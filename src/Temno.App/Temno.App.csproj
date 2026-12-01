@@ -12,9 +12,9 @@
     <AssemblyTitle>Temno</AssemblyTitle>
     <Company>Temno</Company>
     <Authors>Temno</Authors>
-    <Version>0.1.0</Version>
-    <FileVersion>0.1.0.0</FileVersion>
-    <InformationalVersion>0.1.0-windows</InformationalVersion>
+    <Version>0.1.0.1</Version>
+    <FileVersion>0.1.0.1</FileVersion>
+    <InformationalVersion>0.1.0.1-windows</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <!-- WP-406: restore refuses a package whose bytes differ from packages.lock.json. -->
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>

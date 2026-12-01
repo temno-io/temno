@@ -167,22 +167,32 @@ public static class UpdatePackageSignature
                 return null;
             }
 
-            // Two certificates that both match would let Windows verify with one while this reads the other.
+            // Two different certificates that both match would let Windows verify with one while this reads the other.
+            // The same certificate twice is one certificate: Azure Artifact Signing lists the signer's twice (WP-266).
             X509Certificate2? signer = null;
-            var matches = 0;
             foreach (var encoded in certificates)
             {
                 // The package is untrusted: each entry loads as one X.509 certificate, never as PKCS#12 as the constructor would.
                 var certificate = X509CertificateLoader.LoadCertificate(encoded.Span);
-                if (isSigner(certificate) && ++matches == 1)
-                    signer = certificate;
-                else
+                if (!isSigner(certificate))
+                {
                     certificate.Dispose();
+                    continue;
+                }
+                if (signer is null)
+                {
+                    signer = certificate;
+                    continue;
+                }
+                var same = certificate.RawDataMemory.Span.SequenceEqual(signer.RawDataMemory.Span);
+                certificate.Dispose();
+                if (!same)
+                {
+                    signer.Dispose();
+                    return null;
+                }
             }
-            if (matches == 1)
-                return signer;
-            signer?.Dispose();
-            return null;
+            return signer;
         }
         catch (Exception ex) when (ex is AsnContentException or CryptographicException)
         {

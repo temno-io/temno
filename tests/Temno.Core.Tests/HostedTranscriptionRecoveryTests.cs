@@ -232,6 +232,309 @@ public sealed class HostedTranscriptionRecoveryTests : IDisposable
         Assert.Equal(2, server.Admissions);
     }
 
+    [Theory]
+    [InlineData("transcription_not_ready", "Cloud transcription is not configured.")]
+    [InlineData("not_configured", "Hosted services are not configured on this build.")]
+    [InlineData("generation_disabled", "Hosted generation is turned off on the gateway.")]
+    [InlineData("transcription_provider_unfunded", "The hosted provider is down.")]
+    [InlineData("transcription_funding_unavailable", "The hosted provider is down.")]
+    [InlineData("openrouter_unfunded", "The hosted provider is down.")]
+    public async Task Non_transient_service_refusals_fail_fast_without_retries_or_stale_journal(string code, string expectedMessage)
+    {
+        var delays = 0;
+        var reports = new List<string>();
+        using var server = new TranscriptionServer
+        {
+            UploadStatus = HttpStatusCode.ServiceUnavailable,
+            UploadErrorBody = $$"""{"code":"{{code}}"}""",
+        };
+        using var http = new HttpClient(server);
+        var client = new HostedTranscriptionClient("https://transcription.example.test", () => "token", http,
+            new HostedTranscriptionRequestStore(_root), () => "owner-a", (gap, ct) => { delays++; return Task.Delay(1, ct); });
+
+        var error = await Assert.ThrowsAsync<Temno.Core.Account.HostedApiException>(() =>
+            client.TranscribeAsync(Audio, "en", new SyncProgress(reports.Add)));
+
+        Assert.Equal(503, error.StatusCode);
+        Assert.Equal(code, error.Code);
+        Assert.Equal(expectedMessage, error.Message);
+        Assert.Equal(1, server.UploadRequests);
+        Assert.Equal(0, delays);
+        Assert.DoesNotContain(reports, r => r.Contains("Connection interrupted", StringComparison.Ordinal));
+        Assert.Empty(new HostedTranscriptionRequestStore(_root).Pending("owner-a", "https://transcription.example.test"));
+
+        await client.ResumePendingAsync(new NoAudioPreparation());
+        Assert.Equal(1, server.UploadRequests);
+    }
+
+    [Fact]
+    public async Task Non_transient_refusal_during_part_upload_fails_fast_and_preserves_upload_journal_without_exhausting_quota()
+    {
+        var delays = 0;
+        using var server = new TranscriptionServer
+        {
+            MaxLiveUploads = 2,
+            PartStatus = HttpStatusCode.ServiceUnavailable,
+            PartErrorBody = """{"code":"transcription_not_ready"}""",
+        };
+        using var http = new HttpClient(server);
+        var client = new HostedTranscriptionClient("https://transcription.example.test", () => "token", http,
+            new HostedTranscriptionRequestStore(_root), () => "owner-a", (gap, ct) => { delays++; return Task.Delay(1, ct); });
+
+        // Repeat the refusal twice (matching the 2-slot live upload limit on the server).
+        for (var i = 0; i < 2; i++)
+        {
+            var error = await Assert.ThrowsAsync<Temno.Core.Account.HostedApiException>(() => client.TranscribeAsync(Audio, "en", null));
+            Assert.Equal(503, error.StatusCode);
+            Assert.Equal("transcription_not_ready", error.Code);
+        }
+        Assert.Equal(0, delays);
+        Assert.Equal(1, server.Uploads);
+        Assert.Equal(1, server.UploadRequests);
+        var pending = Assert.Single(new HostedTranscriptionRequestStore(_root).Pending("owner-a", "https://transcription.example.test"));
+        Assert.NotNull(pending.UploadId);
+        Assert.False(pending.SubmitStarted);
+
+        // Once readiness recovers, the third attempt reuses the saved UploadId instead of hitting 429 transcription_quota.
+        server.PartStatus = null;
+        server.PartErrorBody = null;
+        Assert.Equal("recognized", (await client.TranscribeAsync(Audio, "en", null)).Text);
+        Assert.Equal(1, server.Uploads);
+        Assert.Equal(1, server.Admissions);
+    }
+
+    [Fact]
+    public async Task Non_transient_refusal_during_finalize_fails_fast_and_preserves_upload_journal()
+    {
+        var delays = 0;
+        using var server = new TranscriptionServer
+        {
+            MaxLiveUploads = 2,
+            FinalizeStatus = HttpStatusCode.ServiceUnavailable,
+            FinalizeErrorBody = """{"code":"transcription_not_ready"}""",
+        };
+        using var http = new HttpClient(server);
+        var client = new HostedTranscriptionClient("https://transcription.example.test", () => "token", http,
+            new HostedTranscriptionRequestStore(_root), () => "owner-a", (gap, ct) => { delays++; return Task.Delay(1, ct); });
+
+        var error = await Assert.ThrowsAsync<Temno.Core.Account.HostedApiException>(() => client.TranscribeAsync(Audio, "en", null));
+        Assert.Equal(503, error.StatusCode);
+        Assert.Equal("transcription_not_ready", error.Code);
+        Assert.Equal(0, delays);
+        var pending = Assert.Single(new HostedTranscriptionRequestStore(_root).Pending("owner-a", "https://transcription.example.test"));
+        Assert.NotNull(pending.UploadId);
+        Assert.False(pending.SubmitStarted);
+
+        server.FinalizeStatus = null;
+        server.FinalizeErrorBody = null;
+        Assert.Equal("recognized", (await client.TranscribeAsync(Audio, "en", null)).Text);
+        Assert.Equal(1, server.Uploads);
+        Assert.Equal(1, server.Admissions);
+    }
+
+    [Fact]
+    public async Task Non_transient_refusal_after_ambiguous_upload_create_preserves_upload_key()
+    {
+        var delays = 0;
+        using var server = new TranscriptionServer
+        {
+            MaxLiveUploads = 2,
+            FailPhase = "upload",
+            RefuseUploadAfterFirstCommit = true,
+            UploadErrorBody = """{"code":"transcription_not_ready"}""",
+        };
+        using var http = new HttpClient(server);
+        var client = new HostedTranscriptionClient("https://transcription.example.test", () => "token", http,
+            new HostedTranscriptionRequestStore(_root), () => "owner-a", (gap, ct) => { delays++; return Task.Delay(1, ct); });
+
+        var error = await Assert.ThrowsAsync<Temno.Core.Account.HostedApiException>(() => client.TranscribeAsync(Audio, "en", null));
+        Assert.Equal(503, error.StatusCode);
+        Assert.Equal("transcription_not_ready", error.Code);
+        Assert.Equal(1, delays);
+        Assert.Equal(2, server.UploadRequests);
+        Assert.Equal(1, server.Uploads);
+        var pending = Assert.Single(new HostedTranscriptionRequestStore(_root).Pending("owner-a", "https://transcription.example.test"));
+        Assert.Null(pending.UploadId);
+        var savedUploadKey = pending.UploadKey;
+
+        server.RefuseUploadAfterFirstCommit = false;
+        server.UploadStatus = null;
+        Assert.Equal("recognized", (await client.TranscribeAsync(Audio, "en", null)).Text);
+        Assert.Equal(1, server.Uploads);
+        Assert.Equal(savedUploadKey, Assert.Single(new HostedTranscriptionRequestStore(_root).Pending("owner-a", "https://transcription.example.test")).UploadKey);
+    }
+
+    [Fact]
+    public async Task Non_transient_refusal_on_preexisting_journal_preserves_upload_key()
+    {
+        var store = new HostedTranscriptionRequestStore(_root);
+        Guid originalKey;
+        using (var seeded = await store.AcquireAsync("owner-a", "https://transcription.example.test", Audio.Sha256.ToUpperInvariant(), "en", null, CancellationToken.None))
+            originalKey = seeded.Request.UploadKey;
+
+        var delays = 0;
+        using var server = new TranscriptionServer
+        {
+            UploadStatus = HttpStatusCode.ServiceUnavailable,
+            UploadErrorBody = """{"code":"transcription_not_ready"}""",
+        };
+        using var http = new HttpClient(server);
+        var client = new HostedTranscriptionClient("https://transcription.example.test", () => "token", http,
+            store, () => "owner-a", (gap, ct) => { delays++; return Task.Delay(1, ct); });
+
+        var error = await Assert.ThrowsAsync<Temno.Core.Account.HostedApiException>(() => client.TranscribeAsync(Audio, "en", null));
+        Assert.Equal(503, error.StatusCode);
+        Assert.Equal("transcription_not_ready", error.Code);
+        Assert.Equal(0, delays);
+        var pending = Assert.Single(store.Pending("owner-a", "https://transcription.example.test"));
+        Assert.Equal(originalKey, pending.UploadKey);
+    }
+
+    [Fact]
+    public async Task Non_transient_refusal_on_job_admission_fails_fast_and_preserves_submitted_journal()
+    {
+        var delays = 0;
+        using var server = new TranscriptionServer
+        {
+            AdmissionStatus = HttpStatusCode.ServiceUnavailable,
+            AdmissionErrorBody = """{"code":"transcription_not_ready"}""",
+        };
+        using var http = new HttpClient(server);
+        var client = new HostedTranscriptionClient("https://transcription.example.test", () => "token", http,
+            new HostedTranscriptionRequestStore(_root), () => "owner-a", (gap, ct) => { delays++; return Task.Delay(1, ct); });
+
+        var error = await Assert.ThrowsAsync<Temno.Core.Account.HostedApiException>(() => client.TranscribeAsync(Audio, "en", null));
+
+        Assert.Equal(503, error.StatusCode);
+        Assert.Equal("transcription_not_ready", error.Code);
+        Assert.Equal(1, server.AdmissionRequests);
+        Assert.Equal(0, delays);
+        var pending = Assert.Single(new HostedTranscriptionRequestStore(_root).Pending("owner-a", "https://transcription.example.test"));
+        Assert.True(pending.SubmitStarted);
+
+        server.AdmissionStatus = null;
+        server.AdmissionErrorBody = null;
+        Assert.Equal("recognized", (await client.TranscribeAsync(Audio, "en", null)).Text);
+        Assert.Equal(1, server.PartsWritten);
+        Assert.Equal(1, server.Admissions);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.ServiceUnavailable, "{}")]
+    [InlineData(HttpStatusCode.ServiceUnavailable, """{"code":"dependency_unavailable"}""")]
+    [InlineData(HttpStatusCode.ServiceUnavailable, """{"code":"transcription_store_unavailable"}""")]
+    [InlineData(HttpStatusCode.BadGateway, "")]
+    [InlineData(HttpStatusCode.InternalServerError, "{}")]
+    [InlineData(HttpStatusCode.GatewayTimeout, "")]
+    [InlineData(HttpStatusCode.TooManyRequests, """{"code":"transcription_quota"}""")]
+    [InlineData(HttpStatusCode.RequestTimeout, "{}")]
+    public async Task Transient_http_errors_still_retry_and_recover(HttpStatusCode status, string body)
+    {
+        var delays = 0;
+        var reports = new List<string>();
+        using var server = new TranscriptionServer
+        {
+            UploadStatusOnce = status,
+            UploadErrorBody = body,
+        };
+        using var http = new HttpClient(server);
+        var client = new HostedTranscriptionClient("https://transcription.example.test", () => "token", http,
+            new HostedTranscriptionRequestStore(_root), () => "owner-a", (gap, ct) => { delays++; return Task.Delay(1, ct); });
+
+        var result = await client.TranscribeAsync(Audio, "en", new SyncProgress(reports.Add));
+
+        Assert.Equal("recognized", result.Text);
+        Assert.Equal(2, server.UploadRequests);
+        Assert.Equal(1, server.Uploads);
+        Assert.Equal(1, server.Admissions);
+        Assert.True(delays >= 1);
+        Assert.Contains(reports, r => r.Contains("Connection interrupted", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Finalize_conflict_409_still_retries_and_recovers()
+    {
+        var delays = 0;
+        using var server = new TranscriptionServer
+        {
+            FinalizeConflictOnce = true,
+        };
+        using var http = new HttpClient(server);
+        var client = new HostedTranscriptionClient("https://transcription.example.test", () => "token", http,
+            new HostedTranscriptionRequestStore(_root), () => "owner-a", (gap, ct) => { delays++; return Task.Delay(1, ct); });
+
+        var result = await client.TranscribeAsync(Audio, "en", null);
+
+        Assert.Equal("recognized", result.Text);
+        Assert.Equal(2, server.FinalizeRequests);
+        Assert.Equal(1, server.Admissions);
+        Assert.True(delays >= 1);
+    }
+
+    [Theory]
+    [InlineData("alignment_quality_failed")]
+    [InlineData("speaker_attribution_unreliable")]
+    [InlineData("speech_span_too_long")]
+    [InlineData("executor_retry_exhausted")]
+    [InlineData("provider_unfunded")]
+    [InlineData(null)]
+    public async Task Failed_job_surfaces_specific_message_and_removes_journal(string? jobError)
+    {
+        using var server = new TranscriptionServer
+        {
+            FailedJob = true,
+            FailedJobError = jobError,
+        };
+        using var http = new HttpClient(server);
+        var client = Client(http);
+
+        var error = await Assert.ThrowsAsync<Temno.Core.Account.HostedApiException>(() => client.TranscribeAsync(Audio, "en", null));
+
+        var expectedCode = jobError ?? "transcription_processing_failed";
+        Assert.Equal(expectedCode, error.Code);
+        Assert.Equal(Temno.Core.Account.HostedApiErrors.Describe(null, expectedCode, null), error.Message);
+        Assert.DoesNotContain("Hosted request failed", error.Message);
+        Assert.Empty(new HostedTranscriptionRequestStore(_root).Pending("owner-a", "https://transcription.example.test"));
+    }
+
+    [Fact]
+    public async Task Cancel_preserves_cancel_intent_and_does_not_hang_on_not_configured()
+    {
+        var retryDelays = 0;
+        using var cancel = new CancellationTokenSource();
+        using var server = new TranscriptionServer
+        {
+            CancelOnStatus = cancel,
+            CancelStatus = HttpStatusCode.ServiceUnavailable,
+            CancelErrorBody = """{"code":"not_configured"}""",
+        };
+        using var http = new HttpClient(server);
+        var client = new HostedTranscriptionClient("https://transcription.example.test", () => "token", http,
+            new HostedTranscriptionRequestStore(_root), () => "owner-a", (gap, ct) =>
+            {
+                if (!ct.IsCancellationRequested) retryDelays++;
+                return Task.Delay(1, ct);
+            });
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => client.TranscribeAsync(Audio, "en", null, cancel.Token));
+
+        Assert.Equal(1, server.CancelRequests);
+        Assert.Equal(0, retryDelays);
+        var pending = Assert.Single(new HostedTranscriptionRequestStore(_root).Pending("owner-a", "https://transcription.example.test"));
+        Assert.True(pending.CancelRequested);
+
+        server.CancelStatus = null;
+        server.CancelErrorBody = null;
+        await client.ResumePendingAsync(new NoAudioPreparation());
+        Assert.Empty(new HostedTranscriptionRequestStore(_root).Pending("owner-a", "https://transcription.example.test"));
+        Assert.Equal(1, server.Cancellations);
+    }
+
+    private sealed class SyncProgress(Action<string> report) : IProgress<string>
+    {
+        public void Report(string value) => report(value);
+    }
+
     private sealed class SimulatedProcessExit : Exception { }
     private sealed class NoAudioPreparation : IPcmWavPreparer
     {
@@ -243,14 +546,18 @@ public sealed class HostedTranscriptionRecoveryTests : IDisposable
     {
         public bool LoseAdmissionResponse;
         public bool CrashAfterAdmission, RejectCancellation, FailedOnce, KeepWorking;
-        public string? FailPhase, CrashPhase;
+        public bool FinalizeConflictOnce, FailedJob, RefuseUploadAfterFirstCommit;
+        public int? MaxLiveUploads;
+        public string? FailPhase, CrashPhase, FailedJobError;
+        public HttpStatusCode? UploadStatus, UploadStatusOnce, PartStatus, FinalizeStatus, AdmissionStatus, CancelStatus;
+        public string? UploadErrorBody, PartErrorBody, FinalizeErrorBody, AdmissionErrorBody, CancelErrorBody;
         public Task? AdmissionWait;
         public TaskCompletionSource AdmissionObserved = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource StatusObserved = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public Action? OnStatus;
         public CancellationTokenSource? CancelOnAdmission;
         public CancellationTokenSource? CancelOnStatus;
-        public int Admissions, Cancellations, RequestCancellations, PartsWritten;
+        public int Admissions, AdmissionRequests, Cancellations, CancelRequests, RequestCancellations, PartsWritten, UploadRequests, FinalizeRequests;
         public int Uploads => _uploads.Count;
         private readonly Dictionary<string, string> _uploads = [];
         private readonly Dictionary<string, string> _jobs = [];
@@ -261,17 +568,42 @@ public sealed class HostedTranscriptionRecoveryTests : IDisposable
             var path = request.RequestUri!.AbsolutePath;
             if (path.EndsWith("/uploads") && request.Method == HttpMethod.Post)
             {
+                UploadRequests++;
+                if (UploadStatus is { } status) return Error(status, UploadErrorBody);
+                if (UploadStatusOnce is { } once) { UploadStatusOnce = null; return Error(once, UploadErrorBody); }
+                if (RefuseUploadAfterFirstCommit && _uploads.Count > 0) return Error(HttpStatusCode.ServiceUnavailable, UploadErrorBody);
                 var key = request.Headers.GetValues("Idempotency-Key").Single();
-                if (!_uploads.TryGetValue(key, out var id)) _uploads[key] = id = Guid.NewGuid().ToString();
+                if (!_uploads.TryGetValue(key, out var id))
+                {
+                    if (MaxLiveUploads is { } cap && _uploads.Count >= cap)
+                        return Error(HttpStatusCode.TooManyRequests, """{"code":"transcription_quota"}""");
+                    _uploads[key] = id = Guid.NewGuid().ToString();
+                }
                 Fail("upload");
                 return Reply(new { id, partCount = 1 });
             }
-            if (path.Contains("/parts/")) { PartsWritten++; Fail("part"); return Reply(new { stored = true }); }
+            if (path.Contains("/parts/"))
+            {
+                PartsWritten++;
+                if (PartStatus is { } status) return Error(status, PartErrorBody);
+                Fail("part");
+                return Reply(new { stored = true });
+            }
             if (path.Contains("/uploads/") && request.Method == HttpMethod.Get)
                 return Reply(new { id = path.Split('/').Last(), state = _finalized.Contains(path.Split('/').Last()) ? "finalized" : "uploading", quotedCredits = 5, storedParts = Array.Empty<int>() });
-            if (path.EndsWith("/finalize")) { _finalized.Add(path.Split('/')[4]); Fail("finalize"); return Reply(new { id = path.Split('/')[4], quotedCredits = 5 }); }
+            if (path.EndsWith("/finalize"))
+            {
+                FinalizeRequests++;
+                if (FinalizeStatus is { } status) return Error(status, FinalizeErrorBody);
+                if (FinalizeConflictOnce) { FinalizeConflictOnce = false; return Error(HttpStatusCode.Conflict, """{"code":"transcription_conflict"}"""); }
+                _finalized.Add(path.Split('/')[4]);
+                Fail("finalize");
+                return Reply(new { id = path.Split('/')[4], quotedCredits = 5 });
+            }
             if (path.EndsWith("/jobs") && request.Method == HttpMethod.Post)
             {
+                AdmissionRequests++;
+                if (AdmissionStatus is { } status) return Error(status, AdmissionErrorBody);
                 var key = request.Headers.GetValues("Idempotency-Key").Single();
                 if (!_jobs.TryGetValue(key, out var id)) { _jobs[key] = id = Guid.NewGuid().ToString(); Admissions++; }
                 if (CrashAfterAdmission) { CrashAfterAdmission = false; throw new SimulatedProcessExit(); }
@@ -283,6 +615,8 @@ public sealed class HostedTranscriptionRecoveryTests : IDisposable
             }
             if (path.EndsWith("/cancel") || path.EndsWith("/cancel-request"))
             {
+                CancelRequests++;
+                if (CancelStatus is { } status) return Error(status, CancelErrorBody);
                 if (RejectCancellation) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) { Content = new StringContent("{}") });
                 if (path.Contains("/submissions/")) RequestCancellations++;
                 Cancellations++; return Reply(new { status = "canceled" });
@@ -294,6 +628,7 @@ public sealed class HostedTranscriptionRecoveryTests : IDisposable
                 Fail("status");
                 CancelOnStatus?.Cancel();
                 StatusObserved.TrySetResult();
+                if (FailedJob) return Reply(new { id = path.Split('/').Last(), status = "failed", error = FailedJobError });
                 return Reply(new { id = path.Split('/').Last(), status = CancelOnStatus is null && !KeepWorking ? "succeeded" : "working" });
             }
             throw new InvalidOperationException("Unexpected fixture request");
@@ -310,6 +645,11 @@ public sealed class HostedTranscriptionRecoveryTests : IDisposable
             await AdmissionWait!;
             return await Reply(new { id, status = "queued" });
         }
+
+        private static Task<HttpResponseMessage> Error(HttpStatusCode status, string? body) => Task.FromResult(new HttpResponseMessage(status)
+        {
+            Content = new StringContent(body ?? "", Encoding.UTF8, "application/json")
+        });
 
         private static Task<HttpResponseMessage> Reply(object value) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
         {

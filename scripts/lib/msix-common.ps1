@@ -197,7 +197,9 @@ function Get-TemnoLockedMsixIdentity {
 
     [pscustomobject]@{
         IdentityName = 'io.temno.windows'
-        Publisher = 'CN=Temno'
+        # The release certificate's subject, exactly (WP-266): Artifact Signing profile temnorelease. Permanent once a
+        # signed copy is installed. Temno-Dev is packaged under CN=Temno instead (Get-TemnoDesktopApp).
+        Publisher = 'CN="Wright Solutions Development, LLC", O="Wright Solutions Development, LLC", L=San Francisco, S=California, C=US'
         DisplayName = 'Temno'
         PublisherDisplayName = 'Temno'
         VisualDisplayName = 'Temno'
@@ -376,8 +378,15 @@ function Get-TemnoMsixSignatureInfo {
         $memory = New-Object System.IO.MemoryStream
         try {
             $stream.CopyTo($memory)
+            $bytes = $memory.ToArray()
+            # AppxSignature.p7x is the four bytes 'PKCX' and then the PKCS #7 data (WP-266 item 6).
+            if ($bytes.Length -le 4 -or [System.Text.Encoding]::ASCII.GetString($bytes, 0, 4) -ne 'PKCX') {
+                throw "Package '$resolvedPath' has an AppxSignature.p7x that does not start with PKCX."
+            }
+            $pkcs7 = New-Object byte[] ($bytes.Length - 4)
+            [System.Array]::Copy($bytes, 4, $pkcs7, 0, $pkcs7.Length)
             $signedCms = New-Object System.Security.Cryptography.Pkcs.SignedCms
-            $signedCms.Decode($memory.ToArray())
+            $signedCms.Decode($pkcs7)
         }
         finally {
             $memory.Dispose()

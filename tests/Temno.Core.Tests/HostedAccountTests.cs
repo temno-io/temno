@@ -164,6 +164,101 @@ public sealed class HostedAccountTests
     }
 
     [Fact]
+    public void HostedApiErrors_TranscriptionStageAndUploadCodesAreDistinctAndPlain()
+    {
+        string[] codes =
+        [
+            "alignment_quality_failed",
+            "speaker_attribution_unreliable",
+            "speech_span_too_long",
+            "speaker_limit",
+            "timing_resolution_insufficient",
+            "executor_retry_exhausted",
+            "provider_unauthorized",
+            "provider_unfunded",
+            "provider_rate_limited",
+            "transcription_processing_failed",
+            "transcription_model_version_changed",
+            "transcript_size_limit",
+            "audio_part_too_large",
+            "invalid_audio_part",
+            "audio_hash_mismatch",
+            "transcription_expired",
+            "invalid_transcription_response",
+            "unrecognized_transcription_schema",
+            "transcription_capability_unavailable",
+            "incomplete_recognition",
+            "usage_unavailable",
+            "invalid_usage",
+        ];
+
+        var messages = codes.Select(code => HostedApiErrors.Describe(null, code, null)).ToArray();
+        Assert.Equal(messages.Length, messages.Distinct().Count());
+        Assert.All(messages, message =>
+        {
+            Assert.False(string.IsNullOrWhiteSpace(message));
+            Assert.DoesNotContain("Hosted request failed", message);
+            Assert.DoesNotContain("LLC", message, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("Wright Solutions", message, StringComparison.OrdinalIgnoreCase);
+        });
+    }
+
+    [Fact]
+    public void HostedApiErrors_AdditionalBackendTranscriptionCodesAvoidGenericFallback()
+    {
+        string[] codes =
+        [
+            "executor_profile_limit",
+            "executor_unavailable",
+            "audio_expired",
+            "audio_manifest_changed",
+            "audio_chunk_changed",
+            "audio_part_missing",
+            "audio_integrity_failed",
+            "audio_not_finalized",
+            "audio_chunk_too_large",
+            "invalid_audio_range",
+            "invalid_audio_manifest",
+            "invalid_sample_rate",
+            "audio_plan_invalid",
+            "invalid_audio_key",
+            "speaker_result_invalid",
+            "alignment_audio_limit",
+            "alignment_text_limit",
+            "alignment_context_limit",
+            "alignment_model_shape",
+            "alignment_model_invalid",
+            "alignment_reserved_token",
+            "alignment_model_failed",
+            "invalid_transcript",
+            "timing_transcript_mismatch",
+            "timing_word_boundary_mismatch",
+            "invalid_timing_duration",
+            "invalid_timing_response",
+            "invalid_generation_id",
+            "openrouter_not_configured",
+            "invalid_language",
+            "invalid_keywords",
+            "transcription_models_unavailable",
+            "transcription_conflict",
+            "transcription_payload_limit",
+            "transcription_quota",
+            "transcription_store_unavailable",
+            "audio_store_unavailable",
+            "transcription_job_missing",
+        ];
+
+        foreach (var code in codes)
+        {
+            var message = HostedApiErrors.Describe(null, code, null);
+            Assert.False(string.IsNullOrWhiteSpace(message), $"Missing message for {code}");
+            Assert.DoesNotContain("Hosted request failed", message);
+            Assert.DoesNotContain("LLC", message, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("Wright Solutions", message, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    [Fact]
     public void Pcm16Wav_WrapsMonoFloats()
     {
         var wav = Pcm16Wav.FromMonoFloats([0f, 0.5f, -0.5f], 16_000);

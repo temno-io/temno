@@ -76,8 +76,9 @@ public sealed class HostedTranscriptionRequestStore
         }
         try
         {
-            if (existingOnly && !File.Exists(path)) throw new FileNotFoundException("The pending request has finished.");
-            var request = File.Exists(path) ? Read(path) : new HostedTranscriptionRequest
+            var isNew = !File.Exists(path);
+            if (existingOnly && isNew) throw new FileNotFoundException("The pending request has finished.");
+            var request = !isNew ? Read(path) : new HostedTranscriptionRequest
             {
                 Version = 1, AccountId = account, Endpoint = endpoint, Sha256 = sha, Language = language,
                 UploadKey = Guid.NewGuid(), JobKey = Guid.NewGuid(),
@@ -86,7 +87,7 @@ public sealed class HostedTranscriptionRequestStore
             };
             if (request.AccountId != account || request.Endpoint != endpoint || request.Sha256 != sha || request.Language != language)
                 throw InvalidJournal();
-            var lease = new Lease(path, gate, request);
+            var lease = new Lease(path, gate, request, isNew);
             lease.Save(); // Both keys reach disk before the first network mutation.
             return lease;
         }
@@ -123,8 +124,9 @@ public sealed class HostedTranscriptionRequestStore
         private readonly string _path;
         private readonly FileStream _gate;
         public HostedTranscriptionRequest Request { get; }
-        internal Lease(string path, FileStream gate, HostedTranscriptionRequest request)
-            => (_path, _gate, Request) = (path, gate, request);
+        public bool IsNew { get; }
+        internal Lease(string path, FileStream gate, HostedTranscriptionRequest request, bool isNew)
+            => (_path, _gate, Request, IsNew) = (path, gate, request, isNew);
 
         public void Save()
         {

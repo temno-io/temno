@@ -213,19 +213,54 @@ public sealed class UpdatePackageVerificationTests
     }
 
     [Fact]
-    public void SignatureNamingTwoMatchingCertificates_IsNotRead()
+    public void SignatureListingTheSignerTwice_IsRead()
     {
-        // Windows could verify with one certificate while this reads the other, so neither is believed.
+        // WP-266: Azure Artifact Signing puts the signer's certificate in the signature twice, byte for byte. That is one
+        // certificate, so Windows and this read the same one, and the release must still update in place.
         var p7x = ReadEntry(Fixture(Signed), UpdatePackageSignature.EntryName);
-        using (var once = UpdatePackageSignature.ReadSigner(p7x))
-            Assert.NotNull(once);
-        Assert.Null(UpdatePackageSignature.ReadSigner(WithCertificatesTwice(p7x)));
+        using (var twice = UpdatePackageSignature.ReadSigner(WithCertificatesTwice(p7x)))
+        {
+            Assert.NotNull(twice);
+            Assert.Equal("CN=Temno Update Fixture", twice!.Subject);
+        }
 
         var path = TempPackage();
         try
         {
             File.Copy(Fixture(Signed), path, overwrite: true);
             ReplaceEntry(path, UpdatePackageSignature.EntryName, WithCertificatesTwice(p7x));
+            var check = UpdatePackageSignature.Verify(path, FixtureApp, "1.2.0", Trusted);
+            Assert.True(check.Accepted, check.Detail);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void SignatureNamingTwoDifferentMatchingCertificates_IsNotRead()
+    {
+        // A second certificate with the signer's issuer and serial number but other bytes: Windows could verify with one
+        // while this reads the other, so neither is believed.
+        var p7x = ReadEntry(Fixture(Signed), UpdatePackageSignature.EntryName);
+        using var signer = UpdatePackageSignature.ReadSigner(p7x);
+        Assert.NotNull(signer);
+        using var key = RSA.Create(2048);
+        var request = new CertificateRequest(signer!.SubjectName, key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        using var lookAlike = request.Create(
+            signer.IssuerName, X509SignatureGenerator.CreateForRSA(key, RSASignaturePadding.Pkcs1),
+            signer.NotBefore, signer.NotAfter, signer.SerialNumberBytes.ToArray());
+        Assert.Equal(signer.SerialNumber, lookAlike.SerialNumber);
+        Assert.False(lookAlike.RawData.AsSpan().SequenceEqual(signer.RawData));
+        var twoSigners = WithCertificates(p7x, certificates => certificates.Append((ReadOnlyMemory<byte>)lookAlike.RawData));
+        Assert.Null(UpdatePackageSignature.ReadSigner(twoSigners));
+
+        var path = TempPackage();
+        try
+        {
+            File.Copy(Fixture(Signed), path, overwrite: true);
+            ReplaceEntry(path, UpdatePackageSignature.EntryName, twoSigners);
             var check = UpdatePackageSignature.Verify(path, FixtureApp, "1.2.0", NeverAsked);
             Assert.Equal(UpdateRefusal.Tampered, check.Refusal);
         }

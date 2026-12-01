@@ -1,7 +1,9 @@
 # Creates a self-signed code-signing certificate for LOCAL MSIX test signing only.
 #
-# The certificate subject is taken from the app manifest's Package/Identity Publisher so it
-# satisfies sign-msix.ps1's exact-subject-match check. The exported PFX can then be passed to
+# The certificate subject is Temno-Dev's publisher, CN=Temno, the identity build-msix.ps1 gives a
+# development package, so it satisfies sign-msix.ps1's exact-subject-match check for Temno-Dev. It is
+# never the manifest's release publisher: only Artifact Signing signs a production package (WP-266),
+# and a self-signed certificate must not carry the legal entity's name. The exported PFX can then be passed to
 # build-msix.ps1 -CertificatePath, and (with -Trust) the public certificate is imported into the
 # current user's Trusted People store so a per-user MSIX install validates.
 #
@@ -23,6 +25,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'lib\msix-common.ps1')
+. (Join-Path $PSScriptRoot 'lib\temno-environment.ps1')
 
 if ([string]::IsNullOrWhiteSpace($Password)) {
     throw 'Password is required so the exported PFX private key is protected.'
@@ -32,11 +35,9 @@ if ($ValidityMonths -lt 1 -or $ValidityMonths -gt 120) {
 }
 
 $repoRoot = Get-TemnoRepoRoot -StartPath $PSScriptRoot
-$manifestPath = Join-Path $repoRoot 'src\Temno.App\Package.appxmanifest'
-$manifest = Read-TemnoAppxManifest -Path $manifestPath
-$subject = $manifest.Publisher
+$subject = (Get-TemnoDesktopApp -Environment development).Publisher
 if ([string]::IsNullOrWhiteSpace($subject) -or $subject -notmatch '^CN=') {
-    throw "Manifest publisher '$subject' must begin with 'CN='."
+    throw "Temno-Dev publisher '$subject' must begin with 'CN='."
 }
 
 if ([string]::IsNullOrWhiteSpace($OutputDirectory)) {

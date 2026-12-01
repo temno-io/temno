@@ -175,6 +175,7 @@ public sealed class HostedTranscriptionClient
         var request = lease.Request;
         if (request.ResultAcknowledged && SourceUnchanged(request)
             && TranscriptDiskCache.TryLoad(request.SourcePath!, out var cached) && cached is not null) return cached;
+        var uploadMayExistOnServer = !lease.IsNew || request.UploadId is not null;
         if (request.ResultAcknowledged && wav is not null)
         {
             // Only a new foreground request after successful local delivery can replace these keys.
@@ -183,41 +184,59 @@ public sealed class HostedTranscriptionClient
             request.SubmitStarted = false; request.ResultAcknowledged = false;
             if (sourcePath is not null) { request.SourcePath = sourcePath; request.SourceIdentity = sourceIdentity; }
             lease.Save();
+            uploadMayExistOnServer = false;
         }
         if (request.JobId is null && !request.SubmitStarted)
         {
             if (wav is null) throw new IOException("The original audio is required to resume its upload.");
-            progress?.Report("Uploading audio…");
-            if (request.UploadId is null)
+            var createAttempts = 0;
+            try
             {
-                var upload = await RetryAsync(() => CreateUploadAsync(wav, request.UploadKey, ct), request, progress, ct).ConfigureAwait(false);
-                request.UploadId = ValidId(upload.Id);
+                progress?.Report("Uploading audio…");
+                if (request.UploadId is null)
+                {
+                    var upload = await RetryAsync(() =>
+                    {
+                        if (++createAttempts > 1) uploadMayExistOnServer = true;
+                        return CreateUploadAsync(wav, request.UploadKey, ct);
+                    }, request, progress, ct).ConfigureAwait(false);
+                    request.UploadId = ValidId(upload.Id);
+                    uploadMayExistOnServer = true;
+                    lease.Save();
+                }
+                var stored = await RetryAsync(() => GetUploadAsync(request.UploadId, ct), request, progress, ct).ConfigureAwait(false);
+                if (stored.State != "finalized")
+                {
+                    for (var ordinal = 0; ordinal < (int)Math.Ceiling(wav.Bytes.Length / (double)PartBytes); ordinal++)
+                    {
+                        if (stored.StoredParts.Contains(ordinal)) continue;
+                        ct.ThrowIfCancellationRequested();
+                        var offset = ordinal * PartBytes;
+                        var length = Math.Min(PartBytes, wav.Bytes.Length - offset);
+                        await RetryAsync(async () =>
+                        {
+                            await PutPartAsync(request.UploadId, ordinal, wav.Bytes.AsMemory(offset, length), ct).ConfigureAwait(false);
+                            return true;
+                        }, request, progress, ct).ConfigureAwait(false);
+                    }
+                }
+
+                progress?.Report("Finalizing upload…");
+                var finalized = stored.State == "finalized" ? stored
+                    : await RetryAsync(() => FinalizeAsync(request.UploadId, ct), request, progress, ct, finalize: true).ConfigureAwait(false);
+                if (finalized.QuotedCredits is not (>= 5 and <= 30)) throw new HostedApiException("The transcription quote was invalid.");
+                request.QuotedCredits = finalized.QuotedCredits;
+                request.SubmitStarted = true;
                 lease.Save();
             }
-            var stored = await RetryAsync(() => GetUploadAsync(request.UploadId, ct), request, progress, ct).ConfigureAwait(false);
-            if (stored.State != "finalized")
+            catch (HostedApiException api) when (!request.SubmitStarted && IsNonTransientServiceRefusal(api.Code))
             {
-                for (var ordinal = 0; ordinal < (int)Math.Ceiling(wav.Bytes.Length / (double)PartBytes); ordinal++)
-                {
-                    if (stored.StoredParts.Contains(ordinal)) continue;
-                    ct.ThrowIfCancellationRequested();
-                    var offset = ordinal * PartBytes;
-                    var length = Math.Min(PartBytes, wav.Bytes.Length - offset);
-                    await RetryAsync(async () =>
-                    {
-                        await PutPartAsync(request.UploadId, ordinal, wav.Bytes.AsMemory(offset, length), ct).ConfigureAwait(false);
-                        return true;
-                    }, request, progress, ct).ConfigureAwait(false);
-                }
+                // Only remove when the upload key was fresh and refused synchronously on attempt 1 (no server upload slot exists).
+                // Preserve any existing/ambiguous upload journal so retries reuse the same server upload instead of exhausting quota.
+                if (request.UploadId is null && !uploadMayExistOnServer && createAttempts <= 1)
+                    lease.Remove();
+                throw;
             }
-
-            progress?.Report("Finalizing upload…");
-            var finalized = stored.State == "finalized" ? stored
-                : await RetryAsync(() => FinalizeAsync(request.UploadId, ct), request, progress, ct, finalize: true).ConfigureAwait(false);
-            if (finalized.QuotedCredits is not (>= 5 and <= 30)) throw new HostedApiException("The transcription quote was invalid.");
-            request.QuotedCredits = finalized.QuotedCredits;
-            request.SubmitStarted = true;
-            lease.Save();
         }
         if (request.JobId is null)
         {
@@ -255,6 +274,27 @@ public sealed class HostedTranscriptionClient
         return true;
     }
 
+    private static bool IsNonTransientServiceRefusal(string? code)
+    {
+        if (string.IsNullOrWhiteSpace(code))
+            return false;
+        return code.Trim().ToLowerInvariant() is
+            "transcription_not_ready" or
+            "not_configured" or
+            "generation_disabled" or
+            "transcription_provider_unfunded" or
+            "transcription_funding_unavailable" or
+            "openrouter_unfunded";
+    }
+
+    private static bool IsRetryableApiError(HostedApiException api, bool finalize)
+    {
+        if (IsNonTransientServiceRefusal(api.Code))
+            return false;
+        return api.StatusCode is 408 or 429 or >= 500
+            || (finalize && string.Equals(api.Code, "transcription_conflict", StringComparison.OrdinalIgnoreCase));
+    }
+
     private async Task<T> RetryAsync<T>(Func<Task<T>> action, HostedTranscriptionRequest request,
         IProgress<string>? progress, CancellationToken ct, bool finalize = false)
     {
@@ -266,8 +306,7 @@ public sealed class HostedTranscriptionClient
             try { return await action().ConfigureAwait(false); }
             catch (Exception error) when (!ct.IsCancellationRequested && (error is HttpRequestException or IOException or JsonException
                 || error is OperationCanceledException
-                || error is HostedApiException api && (api.StatusCode is 408 or 429 or >= 500
-                    || finalize && api.Code == "transcription_conflict")))
+                || error is HostedApiException api && IsRetryableApiError(api, finalize)))
             {
                 progress?.Report("Connection interrupted. Your cloud transcription is saved; waiting to reconnect…");
                 await _delay(TimeSpan.FromSeconds(Math.Min(10, 2 + attempt++ * 2)), ct).ConfigureAwait(false);
@@ -383,9 +422,12 @@ public sealed class HostedTranscriptionClient
             if (status is "failed" or "canceled" or "cancelled" or "expired")
             {
                 lease.Remove(); // The server has reported a terminal, uncharged/released job.
+                var errorCode = string.IsNullOrWhiteSpace(job.Error)
+                    ? "transcription_processing_failed"
+                    : job.Error;
                 throw new HostedApiException(
-                    HostedApiErrors.Describe(null, job.Error, null),
-                    code: job.Error ?? "transcription_processing_failed");
+                    HostedApiErrors.Describe(null, errorCode, null),
+                    code: errorCode);
             }
 
             var chunks = job.ChunkCount is > 0

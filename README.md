@@ -4,7 +4,7 @@
 
 **The next cut is yours.**
 
-<a href="https://github.com/temno-io/temno/releases"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/download-dark-theme.svg" /><source media="(prefers-color-scheme: light)" srcset="assets/download-light-theme.svg" /><img src="assets/download-light-theme.svg" alt="Download Temno for Windows" height="44" /></picture></a>
+<a href="https://temno.io"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/download-dark-theme.svg" /><source media="(prefers-color-scheme: light)" srcset="assets/download-light-theme.svg" /><img src="assets/download-light-theme.svg" alt="Download Temno for Windows" height="44" /></picture></a>
 
 <sub><i>Requires Windows 11, 64-bit</i></sub>
 
@@ -76,7 +76,7 @@ cd temno
 .\scripts\run-app.ps1 -Configuration Release
 ```
 
-The build restores FFmpeg 9.1 as the NuGet package [`Temno.FFmpeg.Runtime.win-x64`](https://www.nuget.org/packages/Temno.FFmpeg.Runtime.win-x64), and `run-app.ps1` fetches the English Whisper model from a pinned revision and checks its size and hash. `.\scripts\ci-build.ps1` does what CI does: a Release build, the Core tests and an unsigned MSIX. `.\scripts\build-zip.ps1` builds the Temno-win-x64.zip a release carries.
+The build restores FFmpeg 9.1 as the NuGet package [`Temno.FFmpeg.Runtime.win-x64`](https://www.nuget.org/packages/Temno.FFmpeg.Runtime.win-x64), and `run-app.ps1` fetches the English Whisper model from a pinned revision and checks its size and hash. `.\scripts\ci-build.ps1` does what CI does: a Release build, the Core tests and an unsigned MSIX. `.\scripts\build-zip.ps1` builds an unsigned portable `Temno-win-x64.zip` folder copy.
 
 A copy you build is the same app. It signs in with your Google account and uses the same credits and plans, and About says "Built from source" with its commit. It never installs Temno's package over itself: when a release is out it names the tag, and you merge that tag and rebuild so your own changes stay.
 
@@ -90,7 +90,7 @@ Temno's FFmpeg is built from FFmpeg's release tarball by the recipe in [`scripts
 
 **How do I install Temno?**
 
-Download Temno-win-x64.zip from the [release](https://github.com/temno-io/temno/releases), extract it and open Temno.App.exe in the extracted folder. Windows asks before it runs a build that is not signed: choose More info, then Run anyway. FFmpeg and the English transcription model come inside the folder.
+Download the signed `.msix` installer from [temno.io](https://temno.io), open it and choose **Install**. Windows checks the package's signature first and shows **Temno** as the publisher, with no certificate setup. FFmpeg and the English transcription model come inside the package.
 
 **Is Temno free?**
 
@@ -106,7 +106,7 @@ Editing, preview, export, local transcription and search stay on your PC, and th
 
 **How does Temno update?**
 
-Temno checks for a new release when it starts, then at most once an hour, and tells you when one is out. This build does not replace itself: download the new release and use it instead of the old folder. Your projects and settings stay where they are.
+Temno checks for updates when it starts, then at most once an hour. When one is ready, it asks first: choose **Install update**, and Windows replaces Temno in place while keeping your projects and settings. It installs only a package from Temno that Windows has verified.
 
 **Is everything open source?**
 

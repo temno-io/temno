@@ -138,6 +138,18 @@ if ($generateAppInstaller) {
 
 & (Join-Path $PSScriptRoot 'verify-msix-config.ps1') -ProjectPath $projectPath -Quiet | Out-Null
 $sourceManifest = Read-TemnoAppxManifest -Path $manifestPath
+# WP-266: a signed production package is a release, and a release's publisher is permanent once anyone installs it,
+# so it must be the validated legal name, not the development certificate's subject. An unsigned production build is
+# not a release: install-app.ps1 registers one from a folder on this machine.
+if ($Environment -eq 'production' -and $signingRequested -and
+    [string]::Equals($sourceManifest.Publisher.Trim(), 'CN=Temno', [System.StringComparison]::OrdinalIgnoreCase)) {
+    throw "A signed production build needs the release publisher, but Package.appxmanifest still declares the development publisher 'CN=Temno'. Sign development builds with the development certificate; a release is signed with sign-msix.ps1 -ArtifactSigning (docs/MSIX_RELEASE.md)."
+}
+# No local certificate signs Temno itself: build it unsigned, then sign it with sign-msix.ps1 -ArtifactSigning, which
+# only the owner runs (WP-266 T1 review, 2026-12-01).
+if ($Environment -eq 'production' -and $signingRequested) {
+    throw "A production package is signed only through Artifact Signing: build it unsigned, then run sign-msix.ps1 -ArtifactSigning on it (docs/MSIX_RELEASE.md). A local certificate signs development builds."
+}
 $fullOutputDirectory = [System.IO.Path]::GetFullPath($OutputDirectory)
 $deployProfile = Get-TemnoDeployProfile -Environment $Environment -ProfileRoot $ProfileRoot
 
@@ -275,23 +287,24 @@ $packagedVcRuntime = Assert-TemnoVcRuntimePackaged -PackagePath $package.FullNam
 Assert-TemnoArtifactEnvironment -Path $package.FullName -Environment $Environment -Label 'Built MSIX' | Out-Null
 
 if ($signingRequested) {
-    $signArguments = @(
-        '-PackagePath', $package.FullName,
-        '-CertificateStore', $CertificateStore
-    )
+    # A hashtable binds by name. An array splat passes '-CertificateStore' and the rest by position (WP-266 item 6).
+    $signArguments = @{
+        PackagePath = $package.FullName
+        CertificateStore = $CertificateStore
+    }
 
     if ($hasCertificatePath) {
-        $signArguments += '-CertificatePath', $CertificatePath
+        $signArguments.CertificatePath = $CertificatePath
         if ($null -ne $CertificatePassword) {
-            $signArguments += '-CertificatePassword', $CertificatePassword
+            $signArguments.CertificatePassword = $CertificatePassword
         }
     }
     else {
-        $signArguments += '-CertificateThumbprint', $CertificateThumbprint
+        $signArguments.CertificateThumbprint = $CertificateThumbprint
     }
 
     if (-not [string]::IsNullOrWhiteSpace($TimestampUrl)) {
-        $signArguments += '-TimestampUrl', $TimestampUrl
+        $signArguments.TimestampUrl = $TimestampUrl
     }
 
     & (Join-Path $PSScriptRoot 'sign-msix.ps1') @signArguments | Out-Null
