@@ -1345,6 +1345,7 @@
                     x:Name="Agent"
                     OpenSettingsRequested="Agent_OpenSettingsRequested"
                     OpenAccountRequested="Agent_OpenAccountRequested"
+                    OpenInspectorRequested="Agent_OpenInspectorRequested"
                     CloseRequested="Agent_CloseRequested"
                     ToolsMutated="Agent_ToolsMutated" />
             </Border>

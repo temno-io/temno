@@ -364,6 +364,18 @@ public sealed partial class TimelineControl : UserControl
         SetSelectedClips(id is null ? Array.Empty<string>() : [id], id);
     }
 
+    public void ClearSelection()
+    {
+        var hadTransition = _selectedTransition is not null;
+        _selectedTransition = null;
+        var changed = ApplySelection(Array.Empty<string>(), null, notify: true);
+        if (!changed && hadTransition)
+        {
+            Rebuild();
+            SelectionChanged?.Invoke(this, null);
+        }
+    }
+
     public void SetSelectedClips(IEnumerable<string> ids, string? focusedClipId = null)
     {
         ApplySelection(ids, focusedClipId, notify: true);

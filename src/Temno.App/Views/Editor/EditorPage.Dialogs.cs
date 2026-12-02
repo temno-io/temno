@@ -514,7 +514,7 @@ public sealed partial class EditorPage : Page
         if (MenuItemMediaPanel is not null)
             MenuItemMediaPanel.IsChecked = _vm.MediaVisible;
         if (MenuItemInspectorPanel is not null)
-            MenuItemInspectorPanel.IsChecked = _vm.InspectorVisible;
+            MenuItemInspectorPanel.IsChecked = !_vm.AgentVisible && _vm.InspectorVisible;
         if (MenuItemAgentPanel is not null)
             MenuItemAgentPanel.IsChecked = _vm.AgentVisible;
     }

@@ -51,8 +51,12 @@ namespace Temno.App.Views.Editor;
 public sealed partial class EditorPage : Page
 {
     private readonly Dictionary<(string Id, string SourcePath, int Height), ImageSource> _mediaThumbCache = new();
+    private readonly Dictionary<string, SelectableMediaBorder> _liveMediaElements = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Border> _liveFolderElements = new(StringComparer.Ordinal);
+    private const string FolderHeaderTag = "Temno.MediaFolderHeader";
     private List<MediaEntryItem> _visibleOrderedMedia = [];
     private string? _pendingPlainClickMediaId;
+    private bool _deferMediaWorkspaceRebuild;
 
     private void BindSession(bool resetPreview = false)
     {
@@ -184,7 +188,10 @@ public sealed partial class EditorPage : Page
     private void SyncInspectorForMediaSelection()
     {
         if (Timeline.SelectedTransition is not null || Timeline.SelectedClipIds.Count > 0)
+        {
+            SyncAgentInspectorBanner();
             return;
+        }
         if (_selectedMediaIds.Count == 1)
         {
             var id = _selectedMediaIds.First();
@@ -192,10 +199,12 @@ public sealed partial class EditorPage : Page
             if (item is not null)
             {
                 Inspector.ShowMediaAsset(item);
+                SyncAgentInspectorBanner();
                 return;
             }
         }
         Inspector.ShowMediaAsset(null);
+        SyncAgentInspectorBanner();
     }
 
     // --- WP-459: View controls, slider, filter & sort flyouts ---
@@ -474,6 +483,7 @@ public sealed partial class EditorPage : Page
             Placement = FlyoutPlacementMode.BottomEdgeAlignedRight,
             ShouldConstrainToRootBounds = true,
         };
+        WindowPopout.SetConstrainContextMenu(menu, true);
 
         void AddSortItem(string label, MediaLibrarySortField field)
         {
@@ -578,6 +588,7 @@ public sealed partial class EditorPage : Page
             Placement = FlyoutPlacementMode.BottomEdgeAlignedRight,
             ShouldConstrainToRootBounds = true,
         };
+        WindowPopout.SetConstrainContextMenu(menu, true);
 
         var importFolder = new MenuFlyoutItem { Text = "Import folder\u2026" };
         importFolder.Click += ImportFolder_Click;
@@ -737,7 +748,14 @@ public sealed partial class EditorPage : Page
     private void RefreshMediaWorkspace()
     {
         if (MediaWorkspaceStack is null) return;
+        if (_deferMediaWorkspaceRebuild)
+        {
+            UpdateMediaSelectionVisuals();
+            return;
+        }
         MediaWorkspaceStack.Children.Clear();
+        _liveMediaElements.Clear();
+        _liveFolderElements.Clear();
 
         var session = AppSession.Current.Session;
         if (session is null)
@@ -861,23 +879,57 @@ public sealed partial class EditorPage : Page
                         {
                             Margin = new Thickness(12, 0, 0, 6),
                             Padding = new Thickness(8, 2, 0, 2),
+                            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
                             BorderBrush = AppTheme.Border.PrimaryBrush,
                             BorderThickness = new Thickness(1, 0, 0, 0),
+                            AllowDrop = true,
                             Child = _mediaViewState.Layout == MediaLibraryLayout.Grid
                                 ? BuildMediaGridPanel(childItems, indentWidth: 22)
                                 : BuildMediaListRows(childItems, includeHeader: false),
                         };
+                        WireDropTarget(container, folder.Id, folder.Name,
+                            onEnter: () =>
+                            {
+                                container.Background = AppTheme.Accent.SelectedBrush;
+                                container.BorderBrush = AppTheme.Accent.BrandBrush;
+                            },
+                            onLeave: () =>
+                            {
+                                container.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+                                container.BorderBrush = AppTheme.Border.PrimaryBrush;
+                            });
                         MediaWorkspaceStack.Children.Add(container);
                     }
                     else
                     {
-                        MediaWorkspaceStack.Children.Add(new TextBlock
+                        var emptyDrop = new Border
                         {
-                            Margin = new Thickness(24, 0, 0, 4),
-                            Text = "Empty folder \u2014 drop media here",
-                            FontSize = AppTheme.FontSize.Xs,
-                            Foreground = AppTheme.Text.TertiaryBrush,
-                        });
+                            Margin = new Thickness(16, 0, 0, 4),
+                            Padding = AppTheme.Padding.SmMdXs,
+                            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+                            BorderBrush = AppTheme.Border.SubtleBrush,
+                            BorderThickness = new Thickness(AppTheme.BorderWidth.Thin),
+                            CornerRadius = AppTheme.CornerRadius.XsSm,
+                            AllowDrop = true,
+                            Child = new TextBlock
+                            {
+                                Text = "Empty folder \u2014 drop media here",
+                                FontSize = AppTheme.FontSize.Xs,
+                                Foreground = AppTheme.Text.TertiaryBrush,
+                            },
+                        };
+                        WireDropTarget(emptyDrop, folder.Id, folder.Name,
+                            onEnter: () =>
+                            {
+                                emptyDrop.Background = AppTheme.Accent.SelectedBrush;
+                                emptyDrop.BorderBrush = AppTheme.Accent.BrandBrush;
+                            },
+                            onLeave: () =>
+                            {
+                                emptyDrop.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+                                emptyDrop.BorderBrush = AppTheme.Border.SubtleBrush;
+                            });
+                        MediaWorkspaceStack.Children.Add(emptyDrop);
                     }
                 }
             }
@@ -1132,20 +1184,27 @@ public sealed partial class EditorPage : Page
             AllowDrop = true,
             CanDrag = !isRenaming,
             Opacity = string.Equals(_draggingFolderId, folder.Id, StringComparison.Ordinal) ? 0.45 : 1.0,
+            Tag = FolderHeaderTag,
             Child = grid,
         };
+        _liveFolderElements[folder.Id] = border;
         AutomationProperties.SetName(border, $"Folder {folder.Name}");
 
         border.PointerPressed += (_, args) =>
         {
             if (isRenaming) return;
+            if (!args.GetCurrentPoint(border).Properties.IsLeftButtonPressed) return;
+            ClearTimelineSelectionForMedia();
             SetFocusedPanel(ShellPanel.Media);
             _selectedFolderId = folder.Id;
             _selectedMediaIds.Clear();
-            SyncMediaSelectionBar();
+            UpdateMediaSelectionVisuals();
             SyncInspectorForMediaSelection();
-            if (args.GetCurrentPoint(border).Properties.IsLeftButtonPressed)
-                RefreshMediaWorkspace();
+        };
+        border.PointerReleased += (_, _) =>
+        {
+            if (!isRenaming)
+                RestoreMediaKeyboardFocusIfTyping();
         };
         border.DoubleTapped += (_, args) =>
         {
@@ -1156,8 +1215,12 @@ public sealed partial class EditorPage : Page
         border.RightTapped += (_, args) =>
         {
             args.Handled = true;
+            ClearTimelineSelectionForMedia();
             SetFocusedPanel(ShellPanel.Media);
             _selectedFolderId = folder.Id;
+            _selectedMediaIds.Clear();
+            UpdateMediaSelectionVisuals();
+            SyncInspectorForMediaSelection();
             BuildFolderContextMenu(folder).ShowAt(border, new FlyoutShowOptions { Position = args.GetPosition(border) });
         };
 
@@ -1166,12 +1229,12 @@ public sealed partial class EditorPage : Page
             _draggingFolderId = folder.Id;
             args.Data.Properties[MediaFolderDragKey] = folder.Id;
             args.Data.RequestedOperation = DataPackageOperation.Move;
-            border.Opacity = 0.45;
+            UpdateMediaSelectionVisuals();
         };
         border.DropCompleted += (_, _) =>
         {
             _draggingFolderId = null;
-            border.Opacity = 1.0;
+            UpdateMediaSelectionVisuals();
         };
 
         WireDropTarget(border, folder.Id, folder.Name,
@@ -1182,8 +1245,9 @@ public sealed partial class EditorPage : Page
             },
             onLeave: () =>
             {
-                border.Background = restBg;
-                border.BorderBrush = restBorder;
+                var sel = string.Equals(_selectedFolderId, folder.Id, StringComparison.Ordinal);
+                border.Background = sel ? AppTheme.Accent.SelectedBrush : AppTheme.Background.RaisedBrush;
+                border.BorderBrush = sel ? AppTheme.Accent.BrandBrush : AppTheme.Border.SubtleBrush;
             });
 
         return border;
@@ -1498,8 +1562,13 @@ public sealed partial class EditorPage : Page
             CanDrag = !isRenaming,
             Opacity = _draggingMediaIds.Contains(item.Id) ? 0.45 : 1.0,
             Child = cardStack,
-            InvokeAction = () => SelectMediaItemWithModifiers(item),
+            InvokeAction = () =>
+            {
+                SelectMediaItemWithModifiers(item);
+                RestoreMediaKeyboardFocusIfTyping();
+            },
         };
+        _liveMediaElements[item.Id] = card;
         AutomationProperties.SetName(card, item.IsOffline ? $"{item.Name}, offline" : item.Name);
 
         WireMediaItemInteractions(card, item, isRenaming);
@@ -1788,8 +1857,13 @@ public sealed partial class EditorPage : Page
             CanDrag = !isRenaming,
             Opacity = _draggingMediaIds.Contains(item.Id) ? 0.45 : 1.0,
             Child = grid,
-            InvokeAction = () => SelectMediaItemWithModifiers(item),
+            InvokeAction = () =>
+            {
+                SelectMediaItemWithModifiers(item);
+                RestoreMediaKeyboardFocusIfTyping();
+            },
         };
+        _liveMediaElements[item.Id] = row;
         AutomationProperties.SetName(row, item.IsOffline ? $"{item.Name}, offline" : item.Name);
 
         WireMediaItemInteractions(row, item, isRenaming);
@@ -1823,6 +1897,72 @@ public sealed partial class EditorPage : Page
         return sp;
     }
 
+    private void UpdateMediaSelectionVisuals()
+    {
+        foreach (var (id, el) in _liveMediaElements)
+        {
+            var isSelected = _selectedMediaIds.Contains(id);
+            el.Background = isSelected ? AppTheme.Accent.SelectedBrush : AppTheme.Background.RaisedBrush;
+            el.BorderBrush = isSelected ? AppTheme.Accent.BrandBrush : AppTheme.Border.SubtleBrush;
+            el.BorderThickness = new Thickness(isSelected ? AppTheme.BorderWidth.Medium : AppTheme.BorderWidth.Thin);
+            el.Opacity = _draggingMediaIds.Contains(id) ? 0.45 : 1.0;
+        }
+
+        foreach (var (folderId, border) in _liveFolderElements)
+        {
+            var isSelected = string.Equals(_selectedFolderId, folderId, StringComparison.Ordinal);
+            border.Background = isSelected ? AppTheme.Accent.SelectedBrush : AppTheme.Background.RaisedBrush;
+            border.BorderBrush = isSelected ? AppTheme.Accent.BrandBrush : AppTheme.Border.SubtleBrush;
+            border.Opacity = string.Equals(_draggingFolderId, folderId, StringComparison.Ordinal) ? 0.45 : 1.0;
+        }
+
+        SyncMediaSelectionBar();
+    }
+
+    private void ClearMediaSelectionForTimeline()
+    {
+        if (_selectedMediaIds.Count == 0 && _selectedFolderId is null)
+            return;
+        _selectedMediaIds.Clear();
+        _selectedFolderId = null;
+        _pendingPlainClickMediaId = null;
+        UpdateMediaSelectionVisuals();
+    }
+
+    private void ClearTimelineSelectionForMedia()
+    {
+        if (Timeline.SelectedClipIds.Count == 0 && Timeline.SelectedTransition is null)
+            return;
+        // Committing a pending numeric Inspector field during ClearSelection can raise ClipEdited -> RefreshAfterEdit.
+        // Suppress MediaWorkspaceStack teardown here so the clicked/dragged media card stays live for CanDrag/DoubleTapped.
+        _suppressTimelineFocusOnSelectionChange = true;
+        _deferMediaWorkspaceRebuild = true;
+        try { Timeline.ClearSelection(); }
+        finally
+        {
+            _deferMediaWorkspaceRebuild = false;
+            _suppressTimelineFocusOnSelectionChange = false;
+        }
+    }
+
+    private void RestoreMediaKeyboardFocusIfTyping()
+    {
+        if (XamlRoot is null) return;
+        if (FocusManager.GetFocusedElement(XamlRoot) is DependencyObject focused && IsTypingSurface(focused))
+            RestoreEditorKeyboardFocus();
+    }
+
+    private static bool IsInsideMediaOrFolderElement(object? originalSource)
+    {
+        for (var cur = originalSource as DependencyObject; cur is not null; cur = VisualTreeHelper.GetParent(cur))
+        {
+            if (cur is SelectableMediaBorder) return true;
+            if (cur is Border b && Equals(b.Tag, FolderHeaderTag)) return true;
+            if (cur is ButtonBase or TextBox or ScrollBar) return true;
+        }
+        return false;
+    }
+
     private void WireMediaItemInteractions(SelectableMediaBorder element, MediaEntryItem item, bool isRenaming)
     {
         element.PointerPressed += (_, args) =>
@@ -1830,7 +1970,8 @@ public sealed partial class EditorPage : Page
             if (isRenaming) return;
             var props = args.GetCurrentPoint(element).Properties;
             if (!props.IsLeftButtonPressed) return;
-            args.Handled = true;
+            // Do NOT set args.Handled = true and NEVER rebuild MediaWorkspaceStack inside PointerPressed:
+            // detaching or swallowing PointerPressed kills WinUI CanDrag and DoubleTapped on this element.
             var ctrl = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(CoreVirtualKeyStates.Down);
             var shift = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(CoreVirtualKeyStates.Down);
             // Preserve multi-selection on plain press of an already-selected card so starting a drag
@@ -1845,13 +1986,27 @@ public sealed partial class EditorPage : Page
             SelectMediaItemWithModifiers(item);
         };
 
-        element.PointerReleased += (_, args) =>
+        element.PointerReleased += (_, _) =>
         {
             if (isRenaming) return;
-            if (!string.Equals(_pendingPlainClickMediaId, item.Id, StringComparison.Ordinal)) return;
-            _pendingPlainClickMediaId = null;
-            args.Handled = true;
-            SelectMediaItemWithModifiers(item);
+            if (string.Equals(_pendingPlainClickMediaId, item.Id, StringComparison.Ordinal))
+            {
+                _pendingPlainClickMediaId = null;
+                SelectMediaItemWithModifiers(item);
+            }
+            RestoreMediaKeyboardFocusIfTyping();
+        };
+
+        element.PointerCanceled += (_, _) =>
+        {
+            if (string.Equals(_pendingPlainClickMediaId, item.Id, StringComparison.Ordinal))
+                _pendingPlainClickMediaId = null;
+        };
+
+        element.PointerCaptureLost += (_, _) =>
+        {
+            if (string.Equals(_pendingPlainClickMediaId, item.Id, StringComparison.Ordinal))
+                _pendingPlainClickMediaId = null;
         };
 
         element.DoubleTapped += (_, args) =>
@@ -1873,10 +2028,10 @@ public sealed partial class EditorPage : Page
                 _selectedMediaIds.Add(item.Id);
                 _selectionAnchorMediaId = item.Id;
                 _selectedFolderId = null;
-                SyncMediaSelectionBar();
-                SyncInspectorForMediaSelection();
-                RefreshMediaWorkspace();
             }
+            ClearTimelineSelectionForMedia();
+            UpdateMediaSelectionVisuals();
+            SyncInspectorForMediaSelection();
             BuildMediaContextMenu(item).ShowAt(element, new FlyoutShowOptions { Position = args.GetPosition(element) });
         };
 
@@ -1889,18 +2044,18 @@ public sealed partial class EditorPage : Page
             _draggingMediaIds.Clear();
             foreach (var id in draggedIds) _draggingMediaIds.Add(id);
 
-            // Preserve TimelineControl.MediaRefDragKey for drag-to-timeline AND carry multi-ID list for bin moves!
+            // Both properties stay plain WinRT strings (never a managed List<string> in DataPackagePropertySet).
             args.Data.Properties[TimelineControl.MediaRefDragKey] = item.Id;
-            args.Data.Properties[MediaIdsDragKey] = draggedIds;
+            args.Data.Properties[MediaIdsDragKey] = MediaLibraryScope.EncodeDragIds(draggedIds);
             args.Data.RequestedOperation = DataPackageOperation.Copy | DataPackageOperation.Move;
-            element.Opacity = 0.45;
+            UpdateMediaSelectionVisuals();
         };
 
         element.DropCompleted += (_, _) =>
         {
             _pendingPlainClickMediaId = null;
             _draggingMediaIds.Clear();
-            element.Opacity = 1.0;
+            UpdateMediaSelectionVisuals();
         };
     }
 
@@ -1940,15 +2095,10 @@ public sealed partial class EditorPage : Page
             _selectionAnchorMediaId = item.Id;
         }
 
-        if (Timeline.SelectedClipIds.Count > 0)
-        {
-            _suppressTimelineFocusOnSelectionChange = true;
-            try { Timeline.SetSelectedClip(null); }
-            finally { _suppressTimelineFocusOnSelectionChange = false; }
-        }
+        ClearTimelineSelectionForMedia();
         SetFocusedPanel(ShellPanel.Media);
+        UpdateMediaSelectionVisuals();
         SyncInspectorForMediaSelection();
-        RefreshMediaWorkspace();
 
         if (_selectedMediaIds.Count == 1)
         {
@@ -1964,16 +2114,17 @@ public sealed partial class EditorPage : Page
 
     private void MediaWorkspaceScroll_PointerPressed(object sender, PointerRoutedEventArgs e)
     {
-        if (e.Handled) return;
+        if (e.Handled || IsInsideMediaOrFolderElement(e.OriginalSource)) return;
+        _pendingPlainClickMediaId = null;
         SetFocusedPanel(ShellPanel.Media);
         if (_selectedMediaIds.Count > 0 || _selectedFolderId is not null)
         {
             _selectedMediaIds.Clear();
             _selectedFolderId = null;
-            SyncMediaSelectionBar();
+            UpdateMediaSelectionVisuals();
             SyncInspectorForMediaSelection();
-            RefreshMediaWorkspace();
         }
+        RestoreMediaKeyboardFocusIfTyping();
     }
 
     // --- Drag-and-drop target helper for folder headers & breadcrumbs ---
@@ -1990,16 +2141,51 @@ public sealed partial class EditorPage : Page
             var hasMedia = args.DataView.Properties.ContainsKey(MediaIdsDragKey);
             var hasFolder = args.DataView.Properties.ContainsKey(MediaFolderDragKey);
             if (!hasMedia && !hasFolder)
+                return; // Let external Explorer StorageItems drags bubble up to MediaPanel_DragOver.
+
+            var session = AppSession.Current.Session;
+            if (session is null)
             {
                 args.AcceptedOperation = DataPackageOperation.None;
+                args.Handled = true;
                 return;
             }
-            if (hasFolder && string.Equals(args.DataView.Properties[MediaFolderDragKey] as string, destinationFolderId, StringComparison.Ordinal))
+
+            if (hasMedia)
             {
-                args.AcceptedOperation = DataPackageOperation.None;
-                return;
+                var raw = args.DataView.Properties[MediaIdsDragKey];
+                var candidateIds = raw is string enc
+                    ? MediaLibraryScope.DecodeDragIds(enc)
+                    : raw as IReadOnlyList<string> ?? [];
+                if (candidateIds.Count == 0 && _draggingMediaIds.Count > 0)
+                    candidateIds = _draggingMediaIds.ToList();
+                var destNorm = MediaLibraryScope.NormalizeFolderId(destinationFolderId);
+                var anyMoves = candidateIds.Any(id =>
+                {
+                    var entry = session.Manifest.Entries.FirstOrDefault(e => e.Id == id);
+                    return entry is not null && !string.Equals(MediaLibraryScope.NormalizeFolderId(entry.FolderId), destNorm, StringComparison.Ordinal);
+                });
+                if (!anyMoves)
+                {
+                    args.AcceptedOperation = DataPackageOperation.None;
+                    args.Handled = true;
+                    return;
+                }
             }
+
+            if (hasFolder)
+            {
+                var draggedFolderId = args.DataView.Properties[MediaFolderDragKey] as string;
+                if (!MediaLibraryScope.CanDropFolderInto(session.Manifest.Folders, draggedFolderId, destinationFolderId))
+                {
+                    args.AcceptedOperation = DataPackageOperation.None;
+                    args.Handled = true;
+                    return;
+                }
+            }
+
             args.AcceptedOperation = DataPackageOperation.Move;
+            args.Handled = true;
             if (args.DragUIOverride is not null)
             {
                 args.DragUIOverride.Caption = $"Move to {destinationLabel}";
@@ -2017,9 +2203,23 @@ public sealed partial class EditorPage : Page
             var session = AppSession.Current.Session;
             if (session is null) return;
 
-            if (args.DataView.Properties.TryGetValue(MediaIdsDragKey, out var rawMedia) && rawMedia is IReadOnlyList<string> ids && ids.Count > 0)
+            if (args.DataView.Properties.TryGetValue(MediaIdsDragKey, out var rawMedia))
             {
-                var res = MediaLibraryCommands.MoveAssets(session, ids, destinationFolderId);
+                var ids = rawMedia is string encoded
+                    ? MediaLibraryScope.DecodeDragIds(encoded)
+                    : rawMedia as IReadOnlyList<string> ?? [];
+                if (ids.Count == 0 && _draggingMediaIds.Count > 0)
+                    ids = _draggingMediaIds.ToList();
+                var destNorm = MediaLibraryScope.NormalizeFolderId(destinationFolderId);
+                var movableIds = ids.Where(id =>
+                {
+                    var entry = session.Manifest.Entries.FirstOrDefault(e => e.Id == id);
+                    return entry is not null && !string.Equals(MediaLibraryScope.NormalizeFolderId(entry.FolderId), destNorm, StringComparison.Ordinal);
+                }).ToList();
+                args.Handled = true;
+                if (movableIds.Count == 0) return;
+
+                var res = MediaLibraryCommands.MoveAssets(session, movableIds, destinationFolderId);
                 if (!res.Ok)
                 {
                     StatusText.Text = res.Error ?? "Could not move media";
@@ -2027,14 +2227,15 @@ public sealed partial class EditorPage : Page
                 }
                 _draggingMediaIds.Clear();
                 RefreshAfterEdit();
-                StatusText.Text = ids.Count == 1
+                StatusText.Text = movableIds.Count == 1
                     ? $"Moved 1 item \u2192 {destinationLabel}"
-                    : $"Moved {ids.Count} items \u2192 {destinationLabel}";
+                    : $"Moved {movableIds.Count} items \u2192 {destinationLabel}";
                 return;
             }
 
             if (args.DataView.Properties.TryGetValue(MediaFolderDragKey, out var rawFolder) && rawFolder is string folderId)
             {
+                args.Handled = true;
                 var res = MediaLibraryCommands.MoveFolders(session, [folderId], destinationFolderId);
                 if (!res.Ok)
                 {
@@ -2057,6 +2258,7 @@ public sealed partial class EditorPage : Page
         var targetIds = multi ? _selectedMediaIds.ToList() : new List<string> { item.Id };
 
         var menu = new MenuFlyout { ShouldConstrainToRootBounds = true };
+        WindowPopout.SetConstrainContextMenu(menu, true);
 
         if (!multi)
         {
@@ -2067,6 +2269,10 @@ public sealed partial class EditorPage : Page
             var addTl = new MenuFlyoutItem { Text = "Add to timeline at playhead" };
             addTl.Click += (_, _) => InsertMediaItemAtPlayhead(item);
             menu.Items.Add(addTl);
+
+            var propsItem = new MenuFlyoutItem { Text = "Properties" };
+            propsItem.Click += (_, _) => OpenInspectorPanel();
+            menu.Items.Add(propsItem);
 
             if (item.UsageCount > 0)
             {
@@ -2094,7 +2300,7 @@ public sealed partial class EditorPage : Page
             menu.Items.Add(relink);
 
             var rename = new MenuFlyoutItem { Text = "Rename", KeyboardAcceleratorTextOverride = "F2" };
-            rename.Click += (_, _) => StartInlineMediaRename(item.Id);
+            rename.Click += (_, _) => DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => StartInlineMediaRename(item.Id));
             menu.Items.Add(rename);
         }
 
@@ -2127,7 +2333,7 @@ public sealed partial class EditorPage : Page
         menu.Items.Add(moveItem);
 
         var newFolderFromSel = new MenuFlyoutItem { Text = "New folder from selection" };
-        newFolderFromSel.Click += (_, _) => CreateFolderFromMediaIds(targetIds);
+        newFolderFromSel.Click += (_, _) => DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => CreateFolderFromMediaIds(targetIds));
         menu.Items.Add(newFolderFromSel);
 
         menu.Items.Add(new MenuFlyoutSeparator());
@@ -2156,13 +2362,14 @@ public sealed partial class EditorPage : Page
     private MenuFlyout BuildFolderContextMenu(MediaFolderItem folder)
     {
         var menu = new MenuFlyout { ShouldConstrainToRootBounds = true };
+        WindowPopout.SetConstrainContextMenu(menu, true);
 
         var open = new MenuFlyoutItem { Text = "Open folder" };
         open.Click += (_, _) => NavigateToMediaFolder(folder.Id);
         menu.Items.Add(open);
 
         var rename = new MenuFlyoutItem { Text = "Rename", KeyboardAcceleratorTextOverride = "F2" };
-        rename.Click += (_, _) => StartInlineFolderRename(folder.Id);
+        rename.Click += (_, _) => DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => StartInlineFolderRename(folder.Id));
         menu.Items.Add(rename);
 
         var labelSub = new MenuFlyoutSubItem { Text = "Label" };
@@ -2201,6 +2408,7 @@ public sealed partial class EditorPage : Page
     private TextBox CreateInlineRenameTextBox(string initialText, Action<string> onCommit, Action onCancel)
     {
         var committed = false;
+        var focusedOnce = false;
         var box = new TextBox
         {
             Text = initialText,
@@ -2209,10 +2417,15 @@ public sealed partial class EditorPage : Page
             FontSize = AppTheme.FontSize.SmMd,
             VerticalAlignment = VerticalAlignment.Center,
         };
+        box.GotFocus += (_, _) => focusedOnce = true;
         box.Loaded += (_, _) =>
         {
-            box.Focus(FocusState.Programmatic);
-            box.SelectAll();
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (committed || !box.IsLoaded) return;
+                box.Focus(FocusState.Programmatic);
+                box.SelectAll();
+            });
         };
         box.KeyDown += (_, args) =>
         {
@@ -2233,7 +2446,7 @@ public sealed partial class EditorPage : Page
         };
         box.LostFocus += (_, _) =>
         {
-            if (committed) return;
+            if (committed || !focusedOnce) return;
             committed = true;
             onCommit(box.Text ?? "");
         };
@@ -2341,9 +2554,8 @@ public sealed partial class EditorPage : Page
         foreach (var item in _visibleOrderedMedia)
             _selectedMediaIds.Add(item.Id);
         _selectionAnchorMediaId = _visibleOrderedMedia.FirstOrDefault()?.Id;
-        SyncMediaSelectionBar();
+        UpdateMediaSelectionVisuals();
         SyncInspectorForMediaSelection();
-        RefreshMediaWorkspace();
         StatusText.Text = _selectedMediaIds.Count == 1
             ? "1 media item selected"
             : $"{_selectedMediaIds.Count} media items selected";
@@ -2394,6 +2606,7 @@ public sealed partial class EditorPage : Page
         if (targetIds.Count == 0) return;
 
         var menu = new MenuFlyout { Placement = FlyoutPlacementMode.TopEdgeAlignedLeft, ShouldConstrainToRootBounds = true };
+        WindowPopout.SetConstrainContextMenu(menu, true);
         var noneItem = new MenuFlyoutItem { Text = "None" };
         noneItem.Click += (_, _) => SetColorLabelForMedia(targetIds, null);
         menu.Items.Add(noneItem);
@@ -2414,6 +2627,7 @@ public sealed partial class EditorPage : Page
         if (targetIds.Count == 0) return;
 
         var menu = new MenuFlyout { Placement = FlyoutPlacementMode.TopEdgeAlignedRight, ShouldConstrainToRootBounds = true };
+        WindowPopout.SetConstrainContextMenu(menu, true);
         var tags = new MenuFlyoutItem { Text = "Add tags\u2026" };
         tags.Click += async (_, _) => await ShowEditTagsDialogAsync(targetIds);
         menu.Items.Add(tags);
@@ -2434,9 +2648,8 @@ public sealed partial class EditorPage : Page
     private void SelectionClear_Click(object sender, RoutedEventArgs e)
     {
         _selectedMediaIds.Clear();
-        SyncMediaSelectionBar();
+        UpdateMediaSelectionVisuals();
         SyncInspectorForMediaSelection();
-        RefreshMediaWorkspace();
     }
 
     // --- Library mutations ---

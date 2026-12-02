@@ -139,4 +139,65 @@ public static class MediaLibraryScope
         var folders = folderCount == 1 ? "1 folder" : $"{folderCount} folders";
         return $"{folders} · {items}";
     }
+
+    /// <summary>
+    /// Encodes dragged media IDs as a plain newline-delimited string so WinRT
+    /// <c>DataPackagePropertySet</c> only receives a primitive HSTRING (never a managed list).
+    /// </summary>
+    public static string EncodeDragIds(IEnumerable<string> ids)
+    {
+        if (ids is null) return "";
+        return string.Join('\n', ids.Where(id => !string.IsNullOrWhiteSpace(id)).Distinct(System.StringComparer.Ordinal));
+    }
+
+    /// <summary>Decodes a drag payload produced by <see cref="EncodeDragIds"/>.</summary>
+    public static IReadOnlyList<string> DecodeDragIds(string? encoded)
+    {
+        if (string.IsNullOrWhiteSpace(encoded)) return [];
+        return encoded
+            .Split('\n', System.StringSplitOptions.RemoveEmptyEntries | System.StringSplitOptions.TrimEntries)
+            .Distinct(System.StringComparer.Ordinal)
+            .ToList();
+    }
+
+    /// <summary>
+    /// Returns false when dropping <paramref name="draggedFolderId"/> onto itself, onto its
+    /// existing parent (no-op), or onto one of its own descendants (cycle).
+    /// </summary>
+    public static bool CanDropFolderInto(
+        IReadOnlyList<MediaFolder> folders,
+        string? draggedFolderId,
+        string? destinationFolderId)
+    {
+        if (string.IsNullOrWhiteSpace(draggedFolderId)) return false;
+        var dest = NormalizeFolderId(destinationFolderId);
+        if (string.Equals(draggedFolderId, dest, System.StringComparison.Ordinal)) return false;
+        if (folders is null || folders.Count == 0) return true;
+
+        var byId = new Dictionary<string, MediaFolder>(System.StringComparer.Ordinal);
+        foreach (var f in folders)
+        {
+            if (!string.IsNullOrEmpty(f.Id))
+                byId[f.Id] = f;
+        }
+
+        if (byId.TryGetValue(draggedFolderId, out var dragged)
+            && string.Equals(NormalizeFolderId(dragged.ParentFolderId), dest, System.StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        // Walk upward from destination to verify draggedFolderId is not an ancestor (guards cycles).
+        var seen = new HashSet<string>(System.StringComparer.Ordinal);
+        var cursor = dest;
+        while (cursor is not null && seen.Add(cursor))
+        {
+            if (string.Equals(cursor, draggedFolderId, System.StringComparison.Ordinal))
+                return false;
+            cursor = byId.TryGetValue(cursor, out var parent)
+                ? NormalizeFolderId(parent.ParentFolderId)
+                : null;
+        }
+        return true;
+    }
 }

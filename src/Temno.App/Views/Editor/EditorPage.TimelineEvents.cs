@@ -87,7 +87,10 @@ public sealed partial class EditorPage : Page
     private void Timeline_SelectionChanged(object? sender, string? clipId)
     {
         if (clipId is not null || Timeline.SelectedTransition is not null)
+        {
+            ClearMediaSelectionForTimeline();
             Preview.ActivateTimelineTab();
+        }
         ShowInspectorForTimelineSelection();
         if (Preview.ArmedTransformClipId is { } armedId
             && (Timeline.SelectedTransition is not null || !Timeline.SelectedClipIds.Contains(armedId)))
@@ -156,6 +159,7 @@ public sealed partial class EditorPage : Page
             Inspector.ShowTransition(block, Timeline.SelectedTransitionExpandLinks);
         else
             Inspector.ShowSelection(Timeline.SelectedClipIds, Timeline.SelectedClipId);
+        SyncAgentInspectorBanner();
     }
 
     /// <summary>
@@ -213,8 +217,7 @@ public sealed partial class EditorPage : Page
                 break;
             }
             case "properties":
-                ShowPanel(ShellPanel.Inspector, forceVisible: true);
-                SetFocusedPanel(ShellPanel.Inspector);
+                OpenInspectorPanel();
                 break;
         }
     }
@@ -282,6 +285,9 @@ public sealed partial class EditorPage : Page
         ApplyPanelVisibility();
         ScheduleLayoutPersist();
     }
+
+    private void Agent_OpenInspectorRequested(object? sender, EventArgs e)
+        => OpenInspectorPanel();
 
     private void Agent_OpenSettingsRequested(object? sender, EventArgs e)
         => _ = OpenSettingsAsync("agent"); // WP-191: the gate promised the AI Chat key

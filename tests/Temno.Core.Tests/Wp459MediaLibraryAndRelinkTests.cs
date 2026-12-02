@@ -643,4 +643,35 @@ public sealed class Wp459MediaLibraryAndRelinkTests : IDisposable
         Assert.Empty(viaSibling);
         Assert.Equal(0, probeCalls);
     }
+
+    [Fact]
+    public void MediaDragIds_RoundTrip_PlainStringPayload_And_CanDropFolderInto_RejectsCyclesAndNoOps()
+    {
+        var encoded = MediaLibraryScope.EncodeDragIds(["M1", "M2", "M1", " ", "M3"]);
+        Assert.Equal("M1\nM2\nM3", encoded);
+        Assert.Equal(["M1", "M2", "M3"], MediaLibraryScope.DecodeDragIds(encoded));
+        Assert.Empty(MediaLibraryScope.DecodeDragIds(null));
+        Assert.Empty(MediaLibraryScope.DecodeDragIds("   "));
+
+        var folders = new List<MediaFolder>
+        {
+            new() { Id = "F-ROOT", Name = "RootBin", ParentFolderId = null },
+            new() { Id = "F-CHILD", Name = "ChildBin", ParentFolderId = "F-ROOT" },
+            new() { Id = "F-GRAND", Name = "GrandBin", ParentFolderId = "F-CHILD" },
+            new() { Id = "F-OTHER", Name = "OtherBin", ParentFolderId = null },
+        };
+
+        // Self-drop, cycle into descendant, and no-op drop onto existing parent are all rejected.
+        Assert.False(MediaLibraryScope.CanDropFolderInto(folders, "F-ROOT", "F-ROOT"));
+        Assert.False(MediaLibraryScope.CanDropFolderInto(folders, "F-ROOT", "F-CHILD"));
+        Assert.False(MediaLibraryScope.CanDropFolderInto(folders, "F-ROOT", "F-GRAND"));
+        Assert.False(MediaLibraryScope.CanDropFolderInto(folders, "F-ROOT", null));
+        Assert.False(MediaLibraryScope.CanDropFolderInto(folders, "F-CHILD", "F-ROOT"));
+
+        // Valid moves into sibling, deeper unrelated folder, or up to root are allowed.
+        Assert.True(MediaLibraryScope.CanDropFolderInto(folders, "F-ROOT", "F-OTHER"));
+        Assert.True(MediaLibraryScope.CanDropFolderInto(folders, "F-CHILD", null));
+        Assert.True(MediaLibraryScope.CanDropFolderInto(folders, "F-CHILD", "F-OTHER"));
+        Assert.True(MediaLibraryScope.CanDropFolderInto(folders, "F-GRAND", "F-ROOT"));
+    }
 }

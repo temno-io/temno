@@ -25,6 +25,28 @@ public sealed partial class AgentPanelControl : UserControl
     public event EventHandler? CloseRequested;
     private void ClosePanel_Click(object sender, RoutedEventArgs e) => CloseRequested?.Invoke(this, EventArgs.Empty);
 
+    public event EventHandler? OpenInspectorRequested;
+    private void OpenInspector_Click(object sender, RoutedEventArgs e) => OpenInspectorRequested?.Invoke(this, EventArgs.Empty);
+
+    /// <summary>
+    /// Surfaces a compact contextual Properties banner while Agent covers the shared right dock
+    /// so selected media/clips/offline warnings are never silently hidden behind Agent chat.
+    /// </summary>
+    public void SetInspectorContext(string? title, string? subtitle, bool isWarning = false)
+    {
+        if (InspectorContextBanner is null) return;
+        if (string.IsNullOrWhiteSpace(title))
+        {
+            InspectorContextBanner.Visibility = Visibility.Collapsed;
+            return;
+        }
+        InspectorContextTitle.Text = title;
+        InspectorContextSubtitle.Text = subtitle ?? "Properties in Inspector";
+        InspectorContextIcon.Icon = isWarning ? Icons.Warning : Icons.Info;
+        InspectorContextIcon.Fill = isWarning ? AppTheme.Status.WarningBrush : AppTheme.Accent.ReadableBrush;
+        InspectorContextBanner.Visibility = Visibility.Visible;
+    }
+
     public event EventHandler? ToolsMutated;
     public event EventHandler? OpenSettingsRequested;
     public event EventHandler? OpenAccountRequested;

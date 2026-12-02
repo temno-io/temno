@@ -626,7 +626,8 @@ public sealed partial class EditorPage : Page
         // gesture is flushed — joined or committed — by the next gesture, discrete commit, undo,
         // tab switch or selection change. An external edit that lands mid-gesture is drawn by the
         // gesture's own commit, which raises ClipEdited and refreshes synchronously.
-        if (Inspector.IsLiveEditActive || Preview.IsTransformDragActive)
+        if (Inspector.IsLiveEditActive || Preview.IsTransformDragActive
+            || _renamingMediaId is not null || _renamingFolderId is not null)
         {
             _sessionRefreshTimer?.Stop();
             _sessionRefreshTimer?.Start();

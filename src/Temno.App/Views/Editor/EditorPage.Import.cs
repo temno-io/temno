@@ -98,6 +98,7 @@ public sealed partial class EditorPage : Page
 
     private void MediaPanel_DragOver(object sender, DragEventArgs e)
     {
+        if (e.Handled) return;
         if (AppSession.Current.Session is not null && e.DataView.Contains(StandardDataFormats.StorageItems))
         {
             e.AcceptedOperation = DataPackageOperation.Copy;

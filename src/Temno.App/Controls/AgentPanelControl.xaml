@@ -8,6 +8,7 @@
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
@@ -101,7 +102,66 @@
             </Grid>
         </Border>
 
-        <Grid Grid.Row="1">
+        <Border
+            x:Name="InspectorContextBanner"
+            Grid.Row="1"
+            Padding="{StaticResource AppTheme.Padding.SmMdXs}"
+            Background="{StaticResource AppTheme.Background.Raised}"
+            BorderBrush="{StaticResource AppTheme.Border.Primary}"
+            BorderThickness="0,0,0,1"
+            Visibility="Collapsed"
+            AutomationProperties.AutomationId="AgentInspectorBanner">
+            <Grid ColumnSpacing="{StaticResource AppTheme.Spacing.Sm}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <shared:FluentIcon
+                    x:Name="InspectorContextIcon"
+                    Width="{StaticResource AppTheme.IconSize.Xs}"
+                    Height="{StaticResource AppTheme.IconSize.Xs}"
+                    VerticalAlignment="Center"
+                    Fill="{StaticResource AppTheme.Accent.Readable}"
+                    Icon="{x:Bind shared:Icons.Info}" />
+                <StackPanel
+                    Grid.Column="1"
+                    VerticalAlignment="Center"
+                    Spacing="{StaticResource AppTheme.Spacing.Hairline}">
+                    <TextBlock
+                        x:Name="InspectorContextTitle"
+                        FontSize="{StaticResource AppTheme.FontSize.Sm}"
+                        FontWeight="SemiBold"
+                        Foreground="{StaticResource AppTheme.Text.Primary}"
+                        TextTrimming="CharacterEllipsis" />
+                    <TextBlock
+                        x:Name="InspectorContextSubtitle"
+                        FontSize="{StaticResource AppTheme.FontSize.Xs}"
+                        Foreground="{StaticResource AppTheme.Text.Tertiary}"
+                        TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+                <Button
+                    x:Name="OpenInspectorBtn"
+                    Grid.Column="2"
+                    MinWidth="0"
+                    MinHeight="{StaticResource AppTheme.ComponentSize.CompactButtonHeight}"
+                    Padding="{StaticResource AppTheme.Padding.SmMdXs}"
+                    VerticalAlignment="Center"
+                    Background="{StaticResource AppTheme.Accent.Selected}"
+                    BorderBrush="{StaticResource AppTheme.Accent.Brand}"
+                    BorderThickness="1"
+                    CornerRadius="{StaticResource AppTheme.CornerRadius.XsSm}"
+                    Foreground="{StaticResource AppTheme.Accent.Readable}"
+                    FontSize="{StaticResource AppTheme.FontSize.Xs}"
+                    Click="OpenInspector_Click"
+                    Content="Properties"
+                    AutomationProperties.AutomationId="AgentOpenInspectorButton"
+                    AutomationProperties.Name="Show selected item properties in Inspector"
+                    ToolTipService.ToolTip="Switch from Agent to Inspector to view properties" />
+            </Grid>
+        </Border>
+
+        <Grid Grid.Row="2">
             <Grid x:Name="ChatPane">
                 <ScrollViewer
                     x:Name="ChatScroll"
@@ -303,7 +363,7 @@
         </Grid>
 
         <Border
-            Grid.Row="2"
+            Grid.Row="3"
             Padding="{StaticResource AppTheme.Padding.SmMd}"
             BorderBrush="{StaticResource AppTheme.Border.Subtle}"
             BorderThickness="0,1,0,0">

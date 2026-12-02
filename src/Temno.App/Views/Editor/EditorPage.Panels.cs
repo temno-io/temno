@@ -159,6 +159,81 @@ public sealed partial class EditorPage : Page
         ToggleInspector.IsChecked = _vm.InspectorVisible;
         UpdateAgentBubbleChrome();
         UpdateFocusRings();
+        SyncAgentInspectorBanner();
+    }
+
+    private void SyncAgentInspectorBanner()
+    {
+        if (Agent is null) return;
+        var session = AppSession.Current.Session;
+        if (session is null || !_vm.AgentVisible)
+        {
+            Agent.SetInspectorContext(null, null);
+            return;
+        }
+
+        if (Timeline.SelectedTransition is { } block)
+        {
+            var title = block.Kind switch
+            {
+                TransitionBlockKind.FadeIn => "Fade in",
+                TransitionBlockKind.FadeOut => "Fade out",
+                _ => "Transition",
+            };
+            Agent.SetInspectorContext(title, "Transition properties");
+            return;
+        }
+
+        if (Timeline.SelectedClipIds.Count > 0)
+        {
+            var allClips = session.ActiveTimeline.Tracks.SelectMany(t => t.Clips).ToList();
+            var selected = allClips.Where(c => Timeline.SelectedClipIds.Contains(c.Id)).ToList();
+            var classification = SelectionSemantics.Classify(
+                selected.Select(c => (c.Id, c.MediaType, c.LinkGroupId)).ToList(),
+                Timeline.SelectedClipId);
+            if (classification.Kind is SelectionSemantics.Kind.Single or SelectionSemantics.Kind.LinkedPair)
+            {
+                var primaryId = classification.PrimaryId ?? Timeline.SelectedClipId ?? Timeline.SelectedClipIds.First();
+                var clip = selected.FirstOrDefault(c => c.Id == primaryId);
+                var clipTitle = clip is not null && !string.IsNullOrWhiteSpace(clip.MediaRef)
+                    ? MediaName(clip.MediaRef)
+                    : clip is not null && !string.IsNullOrWhiteSpace(clip.TextContent)
+                        ? clip.TextContent
+                        : "Selected clip";
+                Agent.SetInspectorContext(clipTitle, "Clip properties");
+            }
+            else
+            {
+                Agent.SetInspectorContext($"{Timeline.SelectedClipIds.Count} clips selected", "Clip properties");
+            }
+            return;
+        }
+
+        if (_selectedMediaIds.Count == 1)
+        {
+            var id = _selectedMediaIds.First();
+            var item = _vm.MediaItems.FirstOrDefault(m => m.Id == id);
+            if (item is not null)
+            {
+                Agent.SetInspectorContext(
+                    item.Name,
+                    item.IsOffline ? "Offline media \u00b7 Relink in Inspector" : "Media properties",
+                    isWarning: item.IsOffline);
+                return;
+            }
+        }
+
+        var offlineCount = _vm.MediaItems.Count(m => m.IsOffline);
+        if (offlineCount > 0)
+        {
+            Agent.SetInspectorContext(
+                offlineCount == 1 ? "1 offline media file" : $"{offlineCount} offline media files",
+                "Relink available in Inspector",
+                isWarning: true);
+            return;
+        }
+
+        Agent.SetInspectorContext(null, null);
     }
     private void MenuToggleAgent_Click(object sender, RoutedEventArgs e)
     {
@@ -207,7 +282,17 @@ public sealed partial class EditorPage : Page
                     MediaCol.Width = new GridLength(_mediaWidth > 10 ? _mediaWidth : EditorLayoutPreferences.DefaultMediaWidth);
                 break;
             case ShellPanel.Inspector:
-                _vm.InspectorVisible = forceVisible || !_vm.InspectorVisible;
+                if (_vm.AgentVisible)
+                {
+                    // Agent shares the right dock: requesting Inspector switches from Agent to Inspector
+                    // instead of toggling _vm.InspectorVisible while staying hidden behind Agent.
+                    _vm.AgentVisible = false;
+                    _vm.InspectorVisible = true;
+                }
+                else
+                {
+                    _vm.InspectorVisible = forceVisible || !_vm.InspectorVisible;
+                }
                 if (_vm.InspectorVisible && InspectorCol.Width.Value < 10)
                     InspectorCol.Width = new GridLength(_inspectorWidth > 10 ? _inspectorWidth : 300);
                 break;
@@ -216,7 +301,8 @@ public sealed partial class EditorPage : Page
 
                 break;
         }
-        EnsurePreviewInUpperGrid();
+        if (!_verticalTopology)
+            EnsurePreviewInUpperGrid();
         ApplyPanelVisibility();
         ScheduleLayoutPersist();
         StatusText.Text = panel switch
@@ -226,6 +312,13 @@ public sealed partial class EditorPage : Page
             ShellPanel.Agent => _vm.AgentVisible ? "Agent panel shown" : "Agent panel hidden",
             _ => StatusText.Text,
         };
+    }
+
+    private void OpenInspectorPanel()
+    {
+        if (_maximized) RestoreLayoutFromMaximize();
+        ShowPanel(ShellPanel.Inspector, forceVisible: true);
+        SetFocusedPanel(ShellPanel.Inspector);
     }
     // --- WP-71 focus + maximize ---
     private void Panel_PointerPressed(object sender, PointerRoutedEventArgs e)
