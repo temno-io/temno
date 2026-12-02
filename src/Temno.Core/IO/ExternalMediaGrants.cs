@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Temno.Core.Models;
 
 namespace Temno.Core.IO;
 
@@ -188,7 +189,7 @@ public static class ExternalMediaGrants
         var bytes = File.ReadAllBytes(file);
         try
         {
-            var document = JsonSerializer.Deserialize<Document>(bytes, Json);
+            var document = JsonSerializer.Deserialize<Document>(JsonOptions.StripUtf8Bom(bytes), Json);
             if (document is null || document.Version > CurrentVersion)
             {
                 damaged = true;

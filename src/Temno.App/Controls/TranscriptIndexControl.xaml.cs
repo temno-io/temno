@@ -262,7 +262,7 @@ public sealed partial class TranscriptIndexControl : UserControl
         {
             var stamp = new TextBlock
             {
-                Text = FormatIndexTimecode(row.StartFrame, _vm.Fps),
+                Text = TimelineGeometry.FormatTimecodeFull(row.StartFrame, _vm.Fps, _vm.DropFrame),
                 FontSize = AppTheme.FontSize.Xs,
                 Foreground = AppTheme.Text.TertiaryBrush,
                 Margin = new Thickness(AppTheme.Spacing.None, AppTheme.Spacing.Xxs, AppTheme.Spacing.SmMd, AppTheme.Spacing.None),
@@ -312,11 +312,11 @@ public sealed partial class TranscriptIndexControl : UserControl
         var fps = session?.ActiveTimeline.Fps ?? 30;
         foreach (var marker in markers)
         {
-            MarkersHost.Children.Add(BuildMarkerRow(marker, fps));
+            MarkersHost.Children.Add(BuildMarkerRow(marker, fps, session?.ActiveTimeline.UsesDropFrame == true));
         }
     }
 
-    private FrameworkElement BuildMarkerRow(Marker marker, int fps)
+    private FrameworkElement BuildMarkerRow(Marker marker, int fps, bool dropFrame)
     {
         // WP-205 (Premiere pass): the swatch is the same diamond as the ruler head so the
         // colour reads identically in both places.
@@ -342,7 +342,7 @@ public sealed partial class TranscriptIndexControl : UserControl
 
         var time = new TextBlock
         {
-            Text = FormatIndexTimecode(marker.Frame, fps),
+            Text = TimelineGeometry.FormatTimecodeFull(marker.Frame, fps, dropFrame),
             FontSize = AppTheme.FontSize.Xs,
             Foreground = AppTheme.Text.TertiaryBrush,
             VerticalAlignment = VerticalAlignment.Center,
@@ -473,7 +473,7 @@ public sealed partial class TranscriptIndexControl : UserControl
             return;
 
         var edit = await MarkerPalette.ShowEditDialogAsync(
-            XamlRoot, marker.Name, marker.Color, marker.Note, marker.Frame, session.ActiveTimeline.Fps);
+            XamlRoot, marker.Name, marker.Color, marker.Note, marker.Frame, session.ActiveTimeline.Fps, session.ActiveTimeline.UsesDropFrame);
         if (edit is null)
             return;
 
@@ -608,18 +608,6 @@ public sealed partial class TranscriptIndexControl : UserControl
         return null;
     }
 
-    private static string FormatIndexTimecode(int frame, int fps)
-    {
-        if (fps <= 0)
-            fps = 30;
-        frame = Math.Max(0, frame);
-        var ff = frame % fps;
-        var totalSeconds = frame / fps;
-        var ss = totalSeconds % 60;
-        var mm = (totalSeconds / 60) % 60;
-        var hh = totalSeconds / 3600;
-        return $"{hh:D2}:{mm:D2}:{ss:D2}:{ff:D2}";
-    }
 
     private static Brush MarkerBrush(string? color) => MarkerPalette.BrushFor(color);
 

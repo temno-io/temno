@@ -1,3 +1,4 @@
+using Temno.Core.Models;
 using Temno.Core.Editing;
 
 namespace Temno.Media.Playback;
@@ -12,7 +13,7 @@ namespace Temno.Media.Playback;
 public sealed class PlaybackClock
 {
     private readonly ITimeSource _timeSource;
-    private int _fps;
+    private FrameRate _fps;
     private int _durationFrames;
     private double _rate = 1.0;
     private FrameRange? _loopRange;
@@ -24,10 +25,10 @@ public sealed class PlaybackClock
     private double _anchorElapsed;
     private int _lastPublishedFrame;
 
-    public PlaybackClock(ITimeSource timeSource, int fps, int durationFrames)
+    public PlaybackClock(ITimeSource timeSource, FrameRate fps, int durationFrames)
     {
         ArgumentNullException.ThrowIfNull(timeSource);
-        if (fps <= 0) throw new ArgumentOutOfRangeException(nameof(fps), "Fps must be positive.");
+        if (fps.Numerator <= 0) throw new ArgumentOutOfRangeException(nameof(fps), "Fps must be positive.");
         if (durationFrames < 0) throw new ArgumentOutOfRangeException(nameof(durationFrames), "Duration cannot be negative.");
         _timeSource = timeSource;
         _fps = fps;
@@ -35,12 +36,12 @@ public sealed class PlaybackClock
     }
 
     /// <summary>Timeline frames per second used to convert elapsed seconds to frames.</summary>
-    public int Fps
+    public FrameRate Fps
     {
         get => _fps;
         set
         {
-            if (value <= 0) throw new ArgumentOutOfRangeException(nameof(value), "Fps must be positive.");
+            if (value.Numerator <= 0) throw new ArgumentOutOfRangeException(nameof(value), "Fps must be positive.");
             Reanchor();
             _fps = value;
         }
@@ -181,7 +182,7 @@ public sealed class PlaybackClock
         if (!IsPlaying) return _anchorFrame;
 
         var elapsed = _timeSource.ElapsedSeconds - _anchorElapsed;
-        var raw = _anchorFrame + elapsed * _rate * _fps;
+        var raw = _anchorFrame + _fps.FramesForSeconds(elapsed * _rate);
         // Mac rounds seconds×fps half-away-from-zero (Swift .rounded()).
         var frame = (int)Math.Round(raw, MidpointRounding.AwayFromZero);
 

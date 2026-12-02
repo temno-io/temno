@@ -23,14 +23,14 @@ public sealed class CaptionImportResult
 /// </summary>
 public static class CaptionImporter
 {
-    public static int FrameFromSeconds(double seconds, int fps)
+    public static int FrameFromSeconds(double seconds, double fps)
     {
         if (fps <= 0)
             throw new ArgumentOutOfRangeException(nameof(fps), "fps must be positive");
         return (int)Math.Round(seconds * fps, MidpointRounding.AwayFromZero);
     }
 
-    public static double SecondsFromFrame(int frame, int fps)
+    public static double SecondsFromFrame(int frame, double fps)
     {
         if (fps <= 0)
             throw new ArgumentOutOfRangeException(nameof(fps), "fps must be positive");
@@ -52,7 +52,7 @@ public static class CaptionImporter
     /// </param>
     public static CaptionImportResult BuildTextClips(
         IReadOnlyList<CaptionEntry> entries,
-        int fps,
+        double fps,
         TextStyle? style = null,
         Transform? transform = null,
         string? captionGroupId = null,
@@ -145,7 +145,7 @@ public static class CaptionImporter
         session.RecordBeforeEdit();
         var timeline = session.ActiveTimeline;
         var build = BuildTextClips(
-            entries, timeline.Fps, style, transform, captionGroupId, maximumGapSeconds, transformFor);
+            entries, timeline.Rate.FramesPerSecond, style, transform, captionGroupId, maximumGapSeconds, transformFor);
         if (build.Clips.Count == 0)
         {
             session.RollbackLastRecord();
@@ -195,7 +195,7 @@ public static class CaptionImporter
     /// text content are ignored; cues are ordered by start frame and numbered
     /// sequentially from 1.
     /// </summary>
-    public static List<CaptionEntry> ToEntries(IEnumerable<Clip> clips, int fps)
+    public static List<CaptionEntry> ToEntries(IEnumerable<Clip> clips, double fps)
     {
         ArgumentNullException.ThrowIfNull(clips);
         if (fps <= 0)
@@ -214,10 +214,10 @@ public static class CaptionImporter
             .ToList();
     }
 
-    public static string ExportSrt(IEnumerable<Clip> clips, int fps)
+    public static string ExportSrt(IEnumerable<Clip> clips, double fps)
         => SrtParser.Serialize(ToEntries(clips, fps));
 
-    public static string ExportVtt(IEnumerable<Clip> clips, int fps)
+    public static string ExportVtt(IEnumerable<Clip> clips, double fps)
         => VttParser.Serialize(ToEntries(clips, fps));
 
     private static Transform CloneTransform(Transform t) => new()

@@ -210,8 +210,9 @@ public sealed class SmartRenderAnalyzer
             // Check source time progression: SourceSeconds delta must match frame interval
             var s0 = frameCheckResults[run.StartFrame].SourceSeconds;
             var sLast = frameCheckResults[run.EndFrame - 1].SourceSeconds;
-            var expectedDelta = (run.FrameCount - 1) / (double)timeline.Fps;
-            var halfFrame = 0.5 / timeline.Fps;
+            var clock = timeline.Rate;
+            var expectedDelta = clock.SecondsForFrames(run.FrameCount - 1);
+            var halfFrame = clock.SecondsForFrames(0.5);
 
             if (Math.Abs((sLast - s0) - expectedDelta) > halfFrame)
             {
@@ -270,9 +271,9 @@ public sealed class SmartRenderAnalyzer
             }
 
             // Verify framerate match
-            if (Math.Abs(probeInfo.FrameRate - timeline.Fps) >= 0.01)
+            if (!probeInfo.Matches(clock))
             {
-                firstIneligibilityReason ??= $"source is {probeInfo.Width}x{probeInfo.Height} {probeInfo.CodecName} {probeInfo.PixelFormat} @ {probeInfo.FrameRate:0.##} but the export target is {timeline.Fps} fps";
+                firstIneligibilityReason ??= $"source is {probeInfo.Width}x{probeInfo.Height} {probeInfo.CodecName} {probeInfo.PixelFormat} @ {probeInfo.FrameRate:0.##} but the export target is {timeline.Rate.Label} fps";
                 rawSegments.Add(new SmartRenderSegment(SmartRenderSegmentKind.Encode, run.StartFrame, run.FrameCount));
                 currentTimelineFrame = run.EndFrame;
                 continue;
@@ -354,7 +355,7 @@ public sealed class SmartRenderAnalyzer
             // is not after it. Sources whose video starts part-way into the container's first frame
             // interval — MPEG-TS, where the audio leads — sit off the timeline's grid by that part,
             // and still map one-to-one.
-            var epsilonSeconds = SampleEpsilonFrames / timeline.Fps;
+            var epsilonSeconds = clock.SecondsForFrames(SampleEpsilonFrames);
             var cursor = run.StartFrame;
             var searchFromSeconds = s0 - epsilonSeconds;
             var copiedInRun = false;
@@ -374,14 +375,14 @@ public sealed class SmartRenderAnalyzer
                 // Whatever happens below, the next attempt starts after this keyframe.
                 searchFromSeconds = k0 + halfFrame;
 
-                var copyStartFrame = run.StartFrame + (int)Math.Floor((k0 - s0) * timeline.Fps + SampleEpsilonFrames);
+                var copyStartFrame = run.StartFrame + (int)Math.Floor(clock.FramesForSeconds(k0 - s0) + SampleEpsilonFrames);
                 if (copyStartFrame >= run.EndFrame)
                 {
                     runReason ??= $"no keyframe inside the last {run.EndFrame - cursor} frames of the run";
                     break;
                 }
 
-                var copyFrameCount = ExactCopyLength(packets, keyPacket, k0, timeline.Fps, run.EndFrame - copyStartFrame);
+                var copyFrameCount = ExactCopyLength(packets, keyPacket, k0, timeline.Rate.FramesPerSecond, run.EndFrame - copyStartFrame);
                 if (copyFrameCount < MinCopyFrames)
                 {
                     runReason ??= copyFrameCount == run.EndFrame - copyStartFrame
@@ -395,9 +396,9 @@ public sealed class SmartRenderAnalyzer
                 // mid-GOP must then be showing a keyframe, so the copy is cut back to the last
                 // keyframe it contains and the frames up to the old end are rendered from there.
                 if (seekInexactReason is not null
-                    && ReseeksOffKeyframe(timeline, copyStartFrame + copyFrameCount, totalFrames, run.MediaPath, keyframes, packets, timeline.Fps))
+                    && ReseeksOffKeyframe(timeline, copyStartFrame + copyFrameCount, totalFrames, run.MediaPath, keyframes, packets, timeline.Rate.FramesPerSecond))
                 {
-                    var aligned = KeyframeAlignedCopyLength(packets, keyPacket, k0, timeline.Fps, copyFrameCount - 1);
+                    var aligned = KeyframeAlignedCopyLength(packets, keyPacket, k0, timeline.Rate.FramesPerSecond, copyFrameCount - 1);
                     if (aligned < MinCopyFrames)
                     {
                         runReason ??= $"the stream copy from keyframe {k0:0.###}s would hand the render after it a mid-GOP seek, which is not exact for this source ({seekInexactReason}), and it holds no keyframe-aligned end at least {MinCopyFrames} frames long";
@@ -422,7 +423,7 @@ public sealed class SmartRenderAnalyzer
                 copiedInRun = true;
 
                 cursor = copyStartFrame + copyFrameCount;
-                searchFromSeconds = s0 + (cursor - run.StartFrame) / (double)timeline.Fps - epsilonSeconds;
+                searchFromSeconds = s0 + clock.SecondsForFrames(cursor - run.StartFrame) - epsilonSeconds;
             }
 
             // The tail the copy could not reach exactly — reordered B-frames past the cut, a
@@ -484,7 +485,7 @@ public sealed class SmartRenderAnalyzer
             reason = $"no copy segments: {firstIneligibilityReason ?? "no eligible matching source media"}";
         }
 
-        return SmartRenderPlan.Create(mergedSegments, totalFrames, reason, timeline.Fps);
+        return SmartRenderPlan.Create(mergedSegments, totalFrames, reason, timeline.Rate);
     }
 
     /// <summary>
@@ -498,7 +499,7 @@ public sealed class SmartRenderAnalyzer
     /// frame only references frames decoded before it, and nothing before a random-access point.
     /// </para>
     /// </summary>
-    internal static int ExactCopyLength(IReadOnlyList<VideoPacket> packets, int keyPacket, double k0, int fps, int maxFrames)
+    internal static int ExactCopyLength(IReadOnlyList<VideoPacket> packets, int keyPacket, double k0, double fps, int maxFrames)
         => ScanCopy(packets, keyPacket, k0, fps, maxFrames).Exact;
 
     /// <summary>
@@ -507,10 +508,10 @@ public sealed class SmartRenderAnalyzer
     /// <paramref name="maxFrames"/>, or 0. Cut there, the render that follows starts on a keyframe.
     /// An open-GOP keyframe never qualifies: its leading pictures are decoded after it.
     /// </summary>
-    internal static int KeyframeAlignedCopyLength(IReadOnlyList<VideoPacket> packets, int keyPacket, double k0, int fps, int maxFrames)
+    internal static int KeyframeAlignedCopyLength(IReadOnlyList<VideoPacket> packets, int keyPacket, double k0, double fps, int maxFrames)
         => ScanCopy(packets, keyPacket, k0, fps, maxFrames).KeyframeAligned;
 
-    private static (int Exact, int KeyframeAligned) ScanCopy(IReadOnlyList<VideoPacket> packets, int keyPacket, double k0, int fps, int maxFrames)
+    private static (int Exact, int KeyframeAligned) ScanCopy(IReadOnlyList<VideoPacket> packets, int keyPacket, double k0, double fps, int maxFrames)
     {
         var exact = 0;
         var aligned = 0;
@@ -593,7 +594,7 @@ public sealed class SmartRenderAnalyzer
     /// at a frame that is not a keyframe, where a fresh seek of an inexact source goes wrong.
     /// </summary>
     private bool ReseeksOffKeyframe(
-        Timeline timeline, int frame, int totalFrames, string mediaPath, int[] keyframes, IReadOnlyList<VideoPacket> packets, int fps)
+        Timeline timeline, int frame, int totalFrames, string mediaPath, int[] keyframes, IReadOnlyList<VideoPacket> packets, double fps)
     {
         if (frame >= totalFrames)
             return false;
@@ -655,7 +656,7 @@ public sealed class SmartRenderAnalyzer
         // 1. Transition active check
         foreach (var rt in activeTransitions)
         {
-            if (rt.IsActiveAt(frame))
+            if (rt.ClipA.Enabled && rt.ClipB.Enabled && rt.IsActiveAt(frame))
             {
                 return FrameCheckResult.Ineligible("transition active");
             }
@@ -667,6 +668,7 @@ public sealed class SmartRenderAnalyzer
             if (track.Type == ClipType.audio || track.Hidden) continue;
             foreach (var clip in track.Clips)
             {
+                if (!clip.Enabled) continue;
                 if (clip.Contains(frame))
                 {
                     if (clip.MediaType == ClipType.text || !string.IsNullOrEmpty(clip.TextContent))

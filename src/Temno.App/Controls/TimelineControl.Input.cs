@@ -51,9 +51,9 @@ public sealed partial class TimelineControl : UserControl
         _ => AppTheme.Background.Prominent,
     };
 
-    private void SyncPlayheadTransforms()
+    private void SyncPlayheadTransforms(double? overrideLiveLeft = null)
     {
-        var liveLeft = BodyScroll.HorizontalOffset;
+        var liveLeft = overrideLiveLeft ?? _pendingScrollX ?? BodyScroll.HorizontalOffset;
         var contentX = _playheadFrame * _pixelsPerFrame;
         var viewX = contentX - liveLeft;
         RulerTransform.X = _viewLeft - liveLeft;
@@ -62,9 +62,9 @@ public sealed partial class TimelineControl : UserControl
         PlayheadHeadTransform.X = viewX - 3;
     }
 
-    private void UpdatePlayheadVisual()
+    private void UpdatePlayheadVisual(double? overrideLiveLeft = null)
     {
-        SyncPlayheadTransforms();
+        SyncPlayheadTransforms(overrideLiveLeft);
         PlayheadLine.Height = Math.Max(BodyContent.Height, 40);
         if (EditorEditContext.Current.ToolMode == EditorToolMode.Blade && _bladeHoverPoint is { } hover)
             UpdateBladeIndication(hover);
@@ -72,21 +72,19 @@ public sealed partial class TimelineControl : UserControl
 
     private void UpdateLabels()
     {
-        var fps = _session?.ActiveTimeline.Fps ?? 30;
-        PlayheadLabel.Text = TimelineGeometry.FormatTimecode(_playheadFrame, fps);
-        // WP-181: how much time the lanes show, not pixels per frame.
-        var seconds = _pixelsPerFrame > 0 ? _viewWidth / _pixelsPerFrame / Math.Max(1, fps) : 0;
-        ZoomLabel.Text = seconds <= 0
-            ? "Zoom"
-            : seconds < 60
-                ? $"Zoom · {seconds:0.#} s in view"
-                : $"Zoom · {(int)(seconds / 60)}:{(int)(seconds % 60):00} in view";
+        var timeline = _session?.ActiveTimeline;
+        var rate = timeline?.Rate ?? new FrameRate(30);
+        PlayheadLabel.Text = TimelineGeometry.FormatTimecode(_playheadFrame, rate.Nominal, timeline?.UsesDropFrame == true);
+        var span = TimelineZoom.FormatViewSpan(_viewWidth, _pixelsPerFrame, rate);
+        ZoomLabel.Text = span.Length == 0 ? "Zoom" : $"Zoom · {span}";
     }
 
-    private void PersistPlayhead()
+    private void PersistPlayhead() => PersistViewState();
+
+    private void PersistViewState(string? timelineId = null)
     {
         if (_session is null) return;
-        var id = _session.ProjectFile.ActiveTimelineId ?? _session.ActiveTimeline.Id;
+        var id = timelineId ?? _session.ProjectFile.ActiveTimelineId ?? _session.ActiveTimeline.Id;
         _session.ProjectFile.ViewStates ??= new Dictionary<string, TimelineViewState>();
         if (!_session.ProjectFile.ViewStates.TryGetValue(id, out var vs))
         {
@@ -95,6 +93,7 @@ public sealed partial class TimelineControl : UserControl
         }
         vs.PlayheadFrame = _playheadFrame;
         vs.ZoomScale = _pixelsPerFrame;
+        vs.ScrollOffsetX = Math.Max(0, _pendingScrollX ?? BodyScroll.HorizontalOffset);
     }
 
     private void Mode_Click(object sender, RoutedEventArgs e)
@@ -127,34 +126,210 @@ public sealed partial class TimelineControl : UserControl
             UpdateBladeIndication(hover);
     }
 
-    private void ZoomIn_Click(object sender, RoutedEventArgs e) => PixelsPerFrame = _pixelsPerFrame * 1.25;
-    private void ZoomOut_Click(object sender, RoutedEventArgs e) => PixelsPerFrame = _pixelsPerFrame / 1.25;
+    private void ZoomIn_Click(object sender, RoutedEventArgs e) => ZoomIn();
+    private void ZoomOut_Click(object sender, RoutedEventArgs e) => ZoomOut();
+
+    public void ZoomIn() => ApplyZoom(_pixelsPerFrame * TimelineZoom.StepFactor, anchorViewportX: null, persistImmediately: true);
+    public void ZoomOut() => ApplyZoom(_pixelsPerFrame / TimelineZoom.StepFactor, anchorViewportX: null, persistImmediately: true);
 
     public void SyncEditModeUi() => SyncModeUi();
 
-    public void FitToWindow() => Fit_Click(this, new RoutedEventArgs());
-
-    private void MaybeFitLongTimeline(int durationFrames)
+    public void FitToWindow()
     {
-        var viewW = Math.Max(100, BodyScroll.ActualWidth > 1 ? BodyScroll.ActualWidth : 800);
-        var framesOnScreen = viewW / Math.Max(_pixelsPerFrame, TimelineGeometry.MinPixelsPerFrame);
-        if (durationFrames > framesOnScreen * 2)
+        if (_session is null) return;
+        _pendingInitialFit = false;
+        _pendingRestoreScrollX = null;
+        var fit = TimelineZoom.FitPixelsPerFrame(_session.ActiveTimeline.TotalFrames, LiveViewportWidth());
+        ApplyZoomToOffset(fit, targetOffset: 0.0, pinnedY: null, persistImmediately: true, forceRedrawIfSameZoom: true);
+    }
+
+    private void MaybeFitLongTimeline(int durationFrames, bool wasEmpty)
+    {
+        if (!wasEmpty) return;
+        var viewW = LiveViewportWidth();
+        var framesOnScreen = viewW / Math.Max(_pixelsPerFrame, TimelineZoom.FloorPixelsPerFrame);
+        if (durationFrames > framesOnScreen * 1.5)
             FitToWindow();
     }
 
-    private void Fit_Click(object sender, RoutedEventArgs e)
+    private void Fit_Click(object sender, RoutedEventArgs e) => FitToWindow();
+
+    private bool ApplyZoom(
+        double requestedPpf,
+        double? anchorViewportX,
+        double? pinnedY = null,
+        bool persistImmediately = false)
     {
-        if (_session is null) return;
-        var frames = Math.Max(1, _session.ActiveTimeline.TotalFrames);
-        var viewW = Math.Max(100, BodyScroll.ActualWidth - 16);
-        PixelsPerFrame = viewW / (frames + TimelineGeometry.EndPaddingFrames * 0.25);
-        BodyScroll.ChangeView(0, BodyScroll.VerticalOffset, null, disableAnimation: true);
+        if (_session is null) return false;
+        _pendingInitialFit = false;
+        _pendingRestoreScrollX = null;
+        var timeline = _session.ActiveTimeline;
+        var viewportW = LiveViewportWidth();
+        var minPpf = TimelineZoom.MinPixelsPerFrame(timeline.TotalFrames, viewportW);
+        var oldPpf = _pixelsPerFrame;
+        var newPpf = double.IsFinite(requestedPpf)
+            ? Math.Clamp(requestedPpf, minPpf, TimelineZoom.MaxPixelsPerFrame)
+            : oldPpf;
+        if (TimelineZoom.AreEquivalent(newPpf, oldPpf))
+            return false;
+
+        var currentOffset = _pendingScrollX ?? BodyScroll.HorizontalOffset;
+        var newContentW = TimelineZoom.ContentWidth(timeline.TotalFrames, newPpf, viewportW);
+        var maxOffset = Math.Max(0, newContentW - viewportW);
+        var targetOffset = anchorViewportX is double vx
+            ? TimelineZoom.CursorAnchoredOffset(vx, oldPpf, newPpf, currentOffset, viewportW, maxOffset)
+            : TimelineZoom.PlayheadAnchoredOffset(_playheadFrame, oldPpf, newPpf, currentOffset, viewportW, maxOffset);
+
+        ApplyZoomToOffset(newPpf, targetOffset, pinnedY, persistImmediately, forceRedrawIfSameZoom: false);
+        return true;
+    }
+
+    private void ApplyZoomToOffset(
+        double newPpf,
+        double targetOffset,
+        double? pinnedY,
+        bool persistImmediately,
+        bool forceRedrawIfSameZoom)
+    {
+        var timeline = _session?.ActiveTimeline;
+        if (timeline is null) return;
+
+        var zoomChanged = !TimelineZoom.AreEquivalent(newPpf, _pixelsPerFrame);
+        var currentX = _pendingScrollX ?? BodyScroll.HorizontalOffset;
+        var viewportW = LiveViewportWidth();
+        var newContentW = TimelineZoom.ContentWidth(timeline.TotalFrames, newPpf, viewportW);
+        var maxOffset = Math.Max(0, newContentW - viewportW);
+        var clampedX = Math.Clamp(double.IsFinite(targetOffset) ? targetOffset : 0, 0, maxOffset);
+        if (!zoomChanged && (!forceRedrawIfSameZoom || Math.Abs(currentX - clampedX) <= 0.5))
+            return;
+
+        var targetY = pinnedY ?? BodyScroll.VerticalOffset;
+        _pixelsPerFrame = newPpf;
+        _pendingScrollX = clampedX;
+        BeginZoomGesture();
+
+        if (_rebuilding)
+        {
+            if (!_rebuildDeferred)
+            {
+                _rebuildDeferred = true;
+                DispatcherQueue.TryEnqueue(() => { _rebuildDeferred = false; Rebuild(); });
+            }
+        }
+        else
+        {
+            _geo = TimelineGeometry.FromTimeline(timeline, _pixelsPerFrame, headerWidth: 0, rulerHeight: 0);
+            var contentH = Math.Max(120, _geo.ContentHeight);
+
+            _rebuilding = true;
+            _viewportTimer?.Stop();
+            var headerHeightChanged = false;
+            try
+            {
+                BodyContent.Width = newContentW;
+                BodyContent.Height = contentH;
+                // Update layout before ChangeView so ScrollViewer knows the new ScrollableWidth and does not clamp.
+                BodyScroll.UpdateLayout();
+                viewportW = LiveViewportWidth();
+                maxOffset = Math.Max(0, newContentW - viewportW);
+                clampedX = Math.Clamp(clampedX, 0, maxOffset);
+                _pendingScrollX = clampedX;
+
+                if (SyncViewportSurfaces(contentH, clampedX))
+                    headerHeightChanged = true;
+                DrawLanes(timeline);
+                BodyScroll.ChangeView(clampedX, targetY, null, disableAnimation: true);
+                if (pinnedY.HasValue)
+                    ApplyHeaderVerticalOffset(targetY);
+                UpdatePlayheadVisual(clampedX);
+                UpdateLabels();
+            }
+            finally
+            {
+                _rebuilding = false;
+            }
+
+            if (headerHeightChanged)
+                ScheduleHeaderVerticalSync();
+            ScheduleScrollCommitVerification(clampedX, targetY, enforceY: pinnedY.HasValue);
+            NotifyViewportWidthIfChanged();
+        }
+
+        if (persistImmediately)
+            PersistViewState();
+        if (zoomChanged)
+            ZoomChanged?.Invoke(this, _pixelsPerFrame);
+    }
+
+    private void BeginZoomGesture()
+    {
+        _isZooming = true;
+        if (_zoomSettleTimer is null)
+        {
+            _zoomSettleTimer = DispatcherQueue.CreateTimer();
+            _zoomSettleTimer.Interval = TimeSpan.FromMilliseconds(150);
+            _zoomSettleTimer.IsRepeating = false;
+            _zoomSettleTimer.Tick += ZoomSettleTimer_Tick;
+        }
+        _zoomSettleTimer.Stop();
+        _zoomSettleTimer.Start();
+    }
+
+    private void ZoomSettleTimer_Tick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
+    {
+        sender.Stop();
+        if (!_isZooming) return;
+        _isZooming = false;
+        _preferCachedStrip = true;
+        PersistViewState();
+        if (_session?.ActiveTimeline is not { } timeline || _rebuilding) return;
+        var headerHeightChanged = SyncViewportSurfaces(Math.Max(120, BodyContent.Height));
+        DrawLanes(timeline);
+        UpdatePlayheadVisual();
+        if (headerHeightChanged)
+            ScheduleHeaderVerticalSync();
+    }
+
+    private void ScheduleScrollCommitVerification(double targetX, double targetY, bool enforceY)
+    {
+        var version = ++_scrollCommitVersion;
+        if (!DispatcherQueue.TryEnqueue(() =>
+            {
+                if (_scrollCommitVersion != version)
+                    return;
+                var needX = Math.Abs(BodyScroll.HorizontalOffset - targetX) > 0.5;
+                var needY = enforceY && Math.Abs(BodyScroll.VerticalOffset - targetY) > 0.5;
+                if (needX || needY)
+                {
+                    BodyScroll.ChangeView(
+                        needX ? targetX : BodyScroll.HorizontalOffset,
+                        enforceY ? targetY : BodyScroll.VerticalOffset,
+                        null,
+                        disableAnimation: true);
+                    if (enforceY)
+                        ApplyHeaderVerticalOffset(targetY);
+                }
+                if (!needX && _pendingScrollX is double settled && Math.Abs(settled - targetX) <= 0.5)
+                    _pendingScrollX = null;
+                _pinningVerticalScroll = false;
+            }))
+        {
+            _pinningVerticalScroll = false;
+        }
     }
 
     private void BodyScroll_ViewChanged(object? sender, ScrollViewerViewChangedEventArgs e)
     {
-        if (!_handlingWheel)
+        if (!_pinningVerticalScroll)
             _lastBodyScrollY = BodyScroll.VerticalOffset;
+        if (_pendingScrollX is double pending)
+        {
+            if (Math.Abs(BodyScroll.HorizontalOffset - pending) <= 0.5
+                || (!e.IsIntermediate && !_rebuilding && !_isZooming))
+            {
+                _pendingScrollX = null;
+            }
+        }
         SyncPlayheadTransforms();
         if (EditorEditContext.Current.ToolMode == EditorToolMode.Blade && _bladeHoverPoint is { } hover)
         {
@@ -164,12 +339,20 @@ public sealed partial class TimelineControl : UserControl
             UpdateBladeIndication(adjusted);
         }
         if (_syncingScroll || _rebuilding)
+            return;
+        SyncHeaderScrollToBody();
+        // Skip redrawing at an intermediate stale offset when lanes are already drawn at the in-flight zoom target.
+        if (_pendingScrollX is double pendingTarget && Math.Abs(pendingTarget - _viewLeft) <= 0.5)
+            return;
+        if (Math.Abs(BodyScroll.HorizontalOffset - _viewLeft) > 0.5
+            || Math.Abs(LiveViewportWidth() - _viewWidth) > 0.5)
         {
             RequestViewportRedraw();
-            return;
         }
-        SyncHeaderScrollToBody();
-        RequestViewportRedraw();
+        else if (!e.IsIntermediate)
+        {
+            PersistViewState();
+        }
     }
 
     private void HeaderScroll_ViewChanged(object? sender, ScrollViewerViewChangedEventArgs e)
@@ -188,14 +371,10 @@ public sealed partial class TimelineControl : UserControl
         _syncingScroll = false;
     }
 
-    private bool _handlingWheel;
-
     private void Timeline_PointerWheelChanged(object sender, PointerRoutedEventArgs e)
     {
-        if (_handlingWheel)
-            return;
-
-        var props = e.GetCurrentPoint(this).Properties;
+        var point = e.GetCurrentPoint(this);
+        var props = point.Properties;
         var delta = props.MouseWheelDelta;
         // WM_MOUSEWHEEL stamps Control in KeyModifiers; Shift/Alt are usually missing.
         // WinUI GetKeyStateForCurrentThread is also unreliable on wheel. Ask user32.
@@ -207,61 +386,58 @@ public sealed partial class TimelineControl : UserControl
         if (action == TimelineWheelAction.VerticalScroll)
             return;
 
-        _handlingWheel = true;
-        // ScrollViewer has already applied the notch (handledEventsToo). Pin Y to the
-        // last committed offset so Ctrl+zoom and Shift+pan do not also scroll tracks.
-        var pinnedY = _lastBodyScrollY;
         e.Handled = true;
+        if (point.Timestamp == _lastWheelTimestamp)
+            return;
+        _lastWheelTimestamp = point.Timestamp;
+        if (delta == 0)
+            return;
+
+        // When handledEventsToo catches an event outside BodyContent, ScrollViewer already applied the
+        // vertical notch; pin Y back to the last committed offset so tracks do not drift vertically.
+        var pinVertical = ReferenceEquals(sender, BodyScroll) || ReferenceEquals(sender, HeaderScroll);
+        var pinnedY = pinVertical ? _lastBodyScrollY : BodyScroll.VerticalOffset;
+        if (pinVertical)
+            _pinningVerticalScroll = true;
 
         if (action == TimelineWheelAction.Zoom)
         {
-            var factor = delta > 0 ? TimelineWheel.WheelZoomFactor : 1 / TimelineWheel.WheelZoomFactor;
-            var oldPpf = _pixelsPerFrame;
-            var newPpf = Math.Clamp(oldPpf * factor, TimelineGeometry.MinPixelsPerFrame, TimelineGeometry.MaxPixelsPerFrame);
-            if (Math.Abs(newPpf - oldPpf) >= 0.0001)
+            var factor = TimelineWheel.ZoomFactorForDelta(delta);
+            var viewX = WheelViewportX(e);
+            if (!ApplyZoom(_pixelsPerFrame * factor, anchorViewportX: viewX, pinnedY: pinVertical ? pinnedY : null))
             {
-                var contentX = WheelContentX(e);
-                var newOffset = TimelineWheel.ZoomHorizontalOffset(contentX, oldPpf, newPpf, BodyScroll.HorizontalOffset);
-                PixelsPerFrame = newPpf;
-                PinScroll(newOffset, pinnedY);
-                return;
+                if (pinVertical)
+                {
+                    var keepX = _pendingScrollX ?? BodyScroll.HorizontalOffset;
+                    BodyScroll.ChangeView(keepX, pinnedY, null, disableAnimation: true);
+                    ApplyHeaderVerticalOffset(pinnedY);
+                    ScheduleScrollCommitVerification(keepX, pinnedY, enforceY: true);
+                }
             }
-
-            PinScroll(BodyScroll.HorizontalOffset, pinnedY);
             return;
         }
 
         var dx = props.IsHorizontalMouseWheel ? delta : -delta;
-        PinScroll(Math.Max(0, BodyScroll.HorizontalOffset + dx), pinnedY);
+        var viewportW = LiveViewportWidth();
+        var contentW = double.IsNaN(BodyContent.Width) ? viewportW : BodyContent.Width;
+        var maxX = Math.Max(0, contentW - viewportW);
+        var nextX = Math.Clamp((_pendingScrollX ?? BodyScroll.HorizontalOffset) + dx, 0, maxX);
+        _pendingScrollX = nextX;
+        BodyScroll.ChangeView(nextX, pinnedY, null, disableAnimation: true);
+        if (pinVertical)
+            ApplyHeaderVerticalOffset(pinnedY);
+        ScheduleScrollCommitVerification(nextX, pinnedY, enforceY: pinVertical);
     }
 
-    private void PinScroll(double x, double y)
+    private double WheelViewportX(PointerRoutedEventArgs e)
     {
-        BodyScroll.ChangeView(x, y, null, disableAnimation: true);
-        ApplyHeaderVerticalOffset(y);
-        if (!DispatcherQueue.TryEnqueue(() =>
-            {
-                BodyScroll.ChangeView(x, y, null, disableAnimation: true);
-                ApplyHeaderVerticalOffset(y);
-                _handlingWheel = false;
-            }))
-            _handlingWheel = false;
-    }
-
-    private double WheelContentX(PointerRoutedEventArgs e)
-    {
-        var viewportW = BodyScroll.ViewportWidth;
-        if (viewportW <= 1)
-            viewportW = BodyScroll.ActualWidth;
-        viewportW = Math.Max(1, viewportW);
+        var viewportW = Math.Max(1, LiveViewportWidth());
         var x = e.GetCurrentPoint(BodyScroll).Position.X;
         // Header column is to the left of BodyScroll → negative X. Zoom about centre,
-        // not the viewport edge (the failure WP-146 exists to stop).
+        // not the viewport edge (WP-146).
         if (double.IsNaN(x) || x < 0)
-            x = viewportW / 2;
-        else
-            x = Math.Clamp(x, 0, viewportW);
-        return BodyScroll.HorizontalOffset + x;
+            return viewportW * 0.5;
+        return Math.Clamp(x, 0, viewportW);
     }
 
     private const int VkShift = 0x10;

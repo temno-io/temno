@@ -17,7 +17,7 @@ public static class ToolIdShortener
 
     private static readonly HashSet<string> ScalarIdKeys = new(StringComparer.Ordinal)
     {
-        "clipId", "sourceClipId", "referenceClipId", "targetClipId",
+        "clipId", "referenceClipId", "targetClipId",
         "mediaRef", "startFrameMediaRef", "endFrameMediaRef",
         "sourceVideoMediaRef", "videoSourceMediaRef", "sourceMediaRef",
         "captionGroupId", "timelineId", "trackId", "item", "from", "reference",
@@ -27,6 +27,8 @@ public static class ToolIdShortener
         // WP-337: add_transition, the image mask, add_captions' subtitle asset and manage_multicam's master. The
         // Mac checkout has no add_transition, so its key list has none of these.
         "clipIdA", "clipIdB", "maskMediaRef", "subtitleMediaRef", "master",
+        // WP-461: copy_clip_attributes source clip.
+        "fromClipId",
     };
 
     private static readonly HashSet<string> ArrayIdKeys = new(StringComparer.Ordinal)
@@ -34,6 +36,8 @@ public static class ToolIdShortener
         "clipIds", "targetClipIds", "items", "ids", "deletes",
         "referenceMediaRefs", "referenceImageMediaRefs",
         "referenceVideoMediaRefs", "referenceAudioMediaRefs",
+        // WP-461: copy_clip_attributes target clips.
+        "toClipIds",
     };
 
     public static JsonObject Expand(JsonObject args, IReadOnlySet<string> universe)

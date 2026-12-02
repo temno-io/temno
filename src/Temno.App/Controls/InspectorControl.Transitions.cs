@@ -72,7 +72,7 @@ public sealed partial class InspectorControl : UserControl
     {
         if (_session is null) return;
         _suppress = true;
-        var fps = Math.Max(1, _session.ActiveTimeline.Fps);
+        var fps = _session.ActiveTimeline.Rate.FramesPerSecond;
         var index = new TransitionIndex(_session.ActiveTimeline);
         var manifest = _session.Manifest;
 
@@ -157,7 +157,7 @@ public sealed partial class InspectorControl : UserControl
         if (_suppress || _session is null || _transitionRef is not { } blockRef || !double.IsFinite(seconds)) return;
         _transitionEdit ??= TransitionDrag.BeginResize(_session, blockRef, rightEdge: true, expandLinks: _transitionExpandLinks);
         if (_transitionEdit is null) return;
-        var fps = Math.Max(1, _session.ActiveTimeline.Fps);
+        var fps = _session.ActiveTimeline.Rate.FramesPerSecond;
         _transitionEdit.Apply((int)Math.Round(seconds * fps));
         ClipPreviewing?.Invoke(this, EventArgs.Empty);
     }

@@ -535,12 +535,14 @@ public static partial class ToolExecutor
     }
 
     /// <summary>
-    /// An inline import's response: the manifest entry exactly as it was always returned, plus the
-    /// Mac's <c>mediaRef</c> and <c>status: "ready"</c>, so a caller can branch on status alone.
+    /// An inline import's response: the manifest entry as media.json writes it (a lowercase string
+    /// <c>type</c>, the real <c>source</c> object), plus the Mac's <c>mediaRef</c> and
+    /// <c>status: "ready"</c>, so a caller can branch on status alone. The queued answer carries the
+    /// same <c>type</c> string.
     /// </summary>
     private static JsonObject ReadyImportResponse(MediaManifestEntry entry)
     {
-        var response = JsonSerializer.SerializeToNode(entry)!.AsObject();
+        var response = JsonSerializer.SerializeToNode(entry, JsonOptions.ForProject)!.AsObject();
         response["mediaRef"] = entry.Id;
         response["status"] = "ready";
         return response;
@@ -567,6 +569,232 @@ public static partial class ToolExecutor
         catch
         {
             // Best-effort cleanup must not replace the outcome being reported.
+        }
+    }
+
+    public sealed record DirectoryImportOutcome(
+        int AssetCount,
+        int FolderCount,
+        IReadOnlyList<string> MediaRefs,
+        IReadOnlyList<string> Errors);
+
+    /// <summary>
+    /// Public entry point for importing a disk directory into <paramref name="parentFolderId"/>,
+    /// mirroring its subdirectory structure in one undoable commit (WP-459).
+    /// </summary>
+    public static DirectoryImportOutcome ImportMediaDirectory(
+        ProjectSession session,
+        string directoryPath,
+        string? parentFolderId = null,
+        bool referenceInPlace = false,
+        CancellationToken cancellationToken = default)
+        => ImportMediaDirectoryCore(session, directoryPath, parentFolderId, referenceInPlace, cancellationToken);
+
+    private static DirectoryImportOutcome ImportMediaDirectoryCore(
+        ProjectSession session,
+        string directoryPath,
+        string? parentFolderId,
+        bool referenceInPlace,
+        CancellationToken cancellationToken,
+        string? destinationFolderPath = null)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        var fullRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directoryPath));
+        if (!Directory.Exists(fullRoot))
+            throw new InvalidOperationException($"Directory not found: {directoryPath}");
+        if ((File.GetAttributes(fullRoot) & FileAttributes.ReparsePoint) != 0)
+            throw new InvalidOperationException($"Refusing to traverse reparse-point directory: {directoryPath}");
+
+        var destSegments = string.IsNullOrWhiteSpace(destinationFolderPath)
+            ? null
+            : destinationFolderPath.Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Where(s => !string.IsNullOrWhiteSpace(s))
+                .ToList();
+        var useDestinationPath = destSegments is { Count: > 0 };
+
+        var rootFolderName = Path.GetFileName(fullRoot);
+        if (string.IsNullOrWhiteSpace(rootFolderName))
+            rootFolderName = "Imported Folder";
+
+        // 1. Walk directory off-lock, skipping hidden directories and reparse points.
+        var filesToImport = new List<(string FilePath, List<string> FolderSegments)>();
+        var queue = new Queue<(string Dir, List<string> Segments)>();
+        queue.Enqueue((fullRoot, [rootFolderName]));
+        while (queue.Count > 0)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var (dir, segments) = queue.Dequeue();
+
+            IEnumerable<string> files;
+            try { files = Directory.EnumerateFiles(dir).OrderBy(f => f, StringComparer.OrdinalIgnoreCase); }
+            catch { continue; }
+            foreach (var file in files)
+            {
+                var name = Path.GetFileName(file);
+                if (name.StartsWith('.')) continue;
+                try
+                {
+                    if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0)
+                        continue;
+                }
+                catch { continue; }
+                if (!MediaLibraryCommands.TryGetTypeFromExtension(Path.GetExtension(file), out _))
+                    continue;
+                filesToImport.Add((file, segments));
+            }
+
+            IEnumerable<string> subdirs;
+            try { subdirs = Directory.EnumerateDirectories(dir).OrderBy(d => d, StringComparer.OrdinalIgnoreCase); }
+            catch { continue; }
+            foreach (var sub in subdirs)
+            {
+                var subName = Path.GetFileName(sub);
+                if (string.IsNullOrWhiteSpace(subName) || subName.StartsWith('.')) continue;
+                try
+                {
+                    if ((File.GetAttributes(sub) & FileAttributes.ReparsePoint) != 0)
+                        continue;
+                }
+                catch { continue; }
+                var childSegments = new List<string>(segments.Count + 1);
+                childSegments.AddRange(segments);
+                childSegments.Add(subName);
+                queue.Enqueue((sub, childSegments));
+            }
+        }
+
+        if (filesToImport.Count == 0)
+            throw new InvalidOperationException($"No supported media found in folder: {directoryPath}");
+
+        var snapshot = ProjectHub.RunSerialized(() => (
+            PackagePath: session.PackagePath,
+            Unreadable: session.ManifestUnreadable,
+            FolderExists: useDestinationPath || MediaLibraryCommands.FolderExistsOrRoot(session.Manifest, parentFolderId)));
+        if (snapshot.Unreadable)
+            throw new InvalidOperationException("media manifest is unreadable; save a compatible project before adding media");
+        if (string.IsNullOrWhiteSpace(snapshot.PackagePath))
+            throw new InvalidOperationException("open a project package before importing media");
+        if (!snapshot.FolderExists)
+            throw new InvalidOperationException($"destination folder not found: {parentFolderId}");
+
+        // 2. Copy/reference + probe off-lock; roll back any copied bytes on cancellation or total failure.
+        var preparedItems = new List<(MediaLibraryCommands.PreparedMediaImport Prepared, List<string> Segments)>();
+        var errors = new List<string>();
+        try
+        {
+            foreach (var (file, segments) in filesToImport)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var prep = MediaLibraryCommands.PrepareImportedFile(
+                    snapshot.PackagePath,
+                    snapshot.Unreadable,
+                    folderExists: true,
+                    file,
+                    name: null,
+                    folderId: null,
+                    ValidateAndProbeImportedMediaMetadata,
+                    out var prepared,
+                    referenceInPlace: referenceInPlace,
+                    cancellationToken: cancellationToken);
+                if (!prep.Ok || prepared is null)
+                {
+                    errors.Add($"{Path.GetFileName(file)}: {prep.Error ?? "import failed"}");
+                    continue;
+                }
+                preparedItems.Add((prepared.Value, segments));
+            }
+
+            if (preparedItems.Count == 0)
+            {
+                var firstErr = errors.Count > 0 ? $" ({errors[0]})" : "";
+                throw new InvalidOperationException($"No valid media could be imported from folder: {directoryPath}{firstErr}");
+            }
+
+            // 3. Commit mirrored folders + all entries in one serialized undo step.
+            var foldersCreated = 0;
+            var mediaRefs = new List<string>(preparedItems.Count);
+            ProjectHub.RunSerialized(() =>
+            {
+                lock (_sessionLock)
+                {
+                    if (session.ManifestUnreadable)
+                        throw new InvalidOperationException("media manifest is unreadable; save a compatible project before adding media");
+                    if (!useDestinationPath && !MediaLibraryCommands.FolderExistsOrRoot(session.Manifest, parentFolderId))
+                        throw new InvalidOperationException($"destination folder not found: {parentFolderId}");
+
+                    var grants = preparedItems
+                        .Where(p => p.Prepared.IsReference)
+                        .Select(p => p.Prepared.Grant ?? ExternalMediaAccess.CreateGrant(p.Prepared.DestinationPath))
+                        .ToList();
+                    if (grants.Count > 0)
+                        session.ExternalMedia.AllowPrepared(grants);
+
+                    session.RecordBeforeEdit();
+                    var folderCache = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+                    string? EnsureFolderSegments(string? rootParentId, IReadOnlyList<string> segments)
+                    {
+                        var currentParent = rootParentId;
+                        var keyPrefix = rootParentId ?? "";
+                        foreach (var seg in segments)
+                        {
+                            var cacheKey = keyPrefix + "/" + seg;
+                            if (folderCache.TryGetValue(cacheKey, out var cachedId))
+                            {
+                                currentParent = cachedId;
+                                keyPrefix = cacheKey;
+                                continue;
+                            }
+
+                            var existing = session.Manifest.Folders.FirstOrDefault(f =>
+                                f.ParentFolderId == currentParent
+                                && string.Equals(f.Name, seg, StringComparison.OrdinalIgnoreCase));
+                            if (existing is not null)
+                            {
+                                currentParent = existing.Id;
+                            }
+                            else
+                            {
+                                var created = new MediaFolder
+                                {
+                                    Id = Guid.NewGuid().ToString().ToUpperInvariant(),
+                                    Name = seg,
+                                    ParentFolderId = currentParent,
+                                };
+                                session.Manifest.Folders.Add(created);
+                                currentParent = created.Id;
+                                foldersCreated++;
+                            }
+                            folderCache[cacheKey] = currentParent;
+                            keyPrefix = cacheKey;
+                        }
+                        return currentParent;
+                    }
+
+                    var effectiveParentId = useDestinationPath
+                        ? EnsureFolderSegments(null, destSegments!)
+                        : parentFolderId;
+
+                    foreach (var (prepared, segments) in preparedItems)
+                    {
+                        prepared.Entry.FolderId = EnsureFolderSegments(effectiveParentId, segments);
+                        session.Manifest.Entries.Add(prepared.Entry);
+                        mediaRefs.Add(prepared.Entry.Id);
+                    }
+                    session.MarkDirty();
+                }
+            });
+
+            return new DirectoryImportOutcome(mediaRefs.Count, foldersCreated, mediaRefs, errors);
+        }
+        catch
+        {
+            foreach (var (prepared, _) in preparedItems)
+            {
+                if (!prepared.IsReference)
+                    TryDeleteFile(prepared.DestinationPath);
+            }
+            throw;
         }
     }
 }

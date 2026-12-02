@@ -23,12 +23,16 @@
             Background="{StaticResource AppTheme.Background.Surface}"
             CornerRadius="{StaticResource AppTheme.CornerRadius.Sm}"
             Padding="{StaticResource AppTheme.Padding.Control}">
-            <Grid ColumnSpacing="{StaticResource AppTheme.Spacing.Md}">
+            <Grid ColumnSpacing="{StaticResource AppTheme.Spacing.Md}" RowSpacing="{StaticResource AppTheme.Spacing.Xxs}">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
                 <Ellipse
                     x:Name="StatusDot"
                     Width="{StaticResource AppTheme.ComponentSize.StatusDotSize}"
@@ -52,6 +56,25 @@
                     OnContent="On"
                     Toggled="EnabledSwitch_Toggled"
                     ToolTipService.ToolTip="Loopback only — do not tunnel this port" />
+                <!--  WP-460: the health readout. Process-wide, so it outlives a restart of the listener.  -->
+                <StackPanel
+                    Grid.Row="1"
+                    Grid.Column="1"
+                    Grid.ColumnSpan="2"
+                    Spacing="{StaticResource AppTheme.Spacing.Xxs}">
+                    <TextBlock
+                        x:Name="LastRequestText"
+                        FontSize="{StaticResource AppTheme.FontSize.Sm}"
+                        Foreground="{StaticResource AppTheme.Text.Tertiary}"
+                        Text="No requests yet. Connect a client below and its calls show here."
+                        TextWrapping="WrapWholeWords" />
+                    <TextBlock
+                        x:Name="RequestCountText"
+                        FontSize="{StaticResource AppTheme.FontSize.Sm}"
+                        Foreground="{StaticResource AppTheme.Text.Tertiary}"
+                        TextWrapping="WrapWholeWords"
+                        Visibility="Collapsed" />
+                </StackPanel>
             </Grid>
         </Border>
 
@@ -126,6 +149,38 @@
             FontSize="{StaticResource AppTheme.FontSize.Sm}"
             Foreground="{StaticResource AppTheme.Status.Success}"
             Visibility="Collapsed" />
+
+        <Border BorderBrush="{StaticResource AppTheme.Border.Primary}" BorderThickness="0,1,0,0" />
+
+        <!--  WP-460: what connected agents may do. The server reads it on every call, so a change needs no restart.  -->
+        <TextBlock
+            FontSize="{StaticResource AppTheme.FontSize.Md}"
+            FontWeight="SemiBold"
+            Foreground="{StaticResource AppTheme.Text.Primary}"
+            Text="External agent access" />
+        <ComboBox
+            x:Name="AccessPicker"
+            HorizontalAlignment="Stretch"
+            AutomationProperties.Name="External agent access"
+            FontSize="{StaticResource AppTheme.FontSize.SmMd}"
+            SelectionChanged="AccessPicker_SelectionChanged"
+            ToolTipService.ToolTip="What agents connected over MCP may do in this editor. A change applies to their next call." />
+        <TextBlock
+            x:Name="AccessExplanation"
+            FontSize="{StaticResource AppTheme.FontSize.SmMd}"
+            Foreground="{StaticResource AppTheme.Text.Tertiary}"
+            TextWrapping="WrapWholeWords" />
+        <TextBlock
+            x:Name="AccessError"
+            FontSize="{StaticResource AppTheme.FontSize.Sm}"
+            Foreground="{StaticResource AppTheme.Status.Error}"
+            TextWrapping="WrapWholeWords"
+            Visibility="Collapsed" />
+        <TextBlock
+            FontSize="{StaticResource AppTheme.FontSize.Sm}"
+            Foreground="{StaticResource AppTheme.Text.Tertiary}"
+            Text="The Agent panel's chat keeps its own approvals."
+            TextWrapping="WrapWholeWords" />
 
         <Border BorderBrush="{StaticResource AppTheme.Border.Primary}" BorderThickness="0,1,0,0" />
 

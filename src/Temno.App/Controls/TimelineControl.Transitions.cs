@@ -168,7 +168,7 @@ public sealed partial class TimelineControl
         var selected = _selectedTransition == block.Ref;
         var locked = IsTrackLocked(block.TrackIndex);
         var audio = block.Clip.MediaType == ClipType.audio;
-        var fps = Math.Max(1, _session?.ActiveTimeline.Fps ?? 30);
+        var fps = _session?.ActiveTimeline.Rate.FramesPerSecond ?? 30;
         var root = new Grid
         {
             Width = Math.Max(1, w),
@@ -290,7 +290,7 @@ public sealed partial class TimelineControl
     }
 
     /// <summary>The longest label that fits: name and length, then the name, then the length.</summary>
-    private string? BlockLabel(TransitionBlock block, int fps, double w)
+    private string? BlockLabel(TransitionBlock block, double fps, double w)
     {
         // One pixel of slack: the measured width is the text's, the chip rounds its layout.
         var room = w - (BlockInsetPx * 2) - (GripWidthPx * 2) - AppTheme.Padding.HXs.Left - AppTheme.Padding.HXs.Right - 1;
@@ -692,7 +692,7 @@ public sealed partial class TimelineControl
     {
         if (_session is null) return [];
         var timeline = _session.ActiveTimeline;
-        var fps = Math.Max(1, timeline.Fps);
+        var fps = timeline.Rate.FramesPerSecond;
         var targets = SnapEngine.CollectTargets(
             timeline.Tracks,
             _playheadFrame,
@@ -711,7 +711,7 @@ public sealed partial class TimelineControl
 
     private void ShowTransitionReadout(Point lanePoint, TransitionDrag drag)
     {
-        var fps = Math.Max(1, _session?.ActiveTimeline.Fps ?? 30);
+        var fps = _session?.ActiveTimeline.Rate.FramesPerSecond ?? 30;
         var name = drag.Ref is { } current && _transitionIndex is not null && TransitionBlocks.Find(_transitionIndex, current) is { } block
             ? block.Name
             : drag.IsCut ? TransitionBlocks.DisplayName(TransitionBlocks.DefaultType) : "Fade";
@@ -862,7 +862,7 @@ public sealed partial class TimelineControl
 
         SelectNewBlock(created.Value, expandLinks: expand);
         if (TransitionBlocks.Find(_session.ActiveTimeline, created.Value) is { } block)
-            message = $"Added {TransitionBlocks.Describe(block, _session.ActiveTimeline.Fps)} {BlockPlace(block)}";
+            message = $"Added {TransitionBlocks.Describe(block, _session.ActiveTimeline.Rate.FramesPerSecond)} {BlockPlace(block)}";
         return true;
     }
 

@@ -31,8 +31,8 @@ public static class ExportFrameRate
         new(120, "120 fps", "120"),
     ];
 
-    public static string MatchTimelineLabel(int timelineFps)
-        => $"Match Timeline ({Math.Max(1, timelineFps)} fps)";
+    public static string MatchTimelineLabel(double timelineFps)
+        => $"Match Timeline ({FormatLabel(Math.Max(1, timelineFps))})";
 
     public static bool TryValidate(double fps, out string? error)
     {
@@ -45,14 +45,14 @@ public static class ExportFrameRate
         return true;
     }
 
-    public static bool MatchesTimeline(double? targetFps, int timelineFps)
+    public static bool MatchesTimeline(double? targetFps, double timelineFps)
         => targetFps is null || Math.Abs(targetFps.Value - timelineFps) < 0.0005;
 
     /// <summary>
     /// Resolves <paramref name="customFps"/> against <paramref name="timelineFps"/>, returning
     /// <c>null</c> when the export matches the timeline's frame rate (no resampling required).
     /// </summary>
-    public static double? ResolveOverride(double? customFps, int timelineFps)
+    public static double? ResolveOverride(double? customFps, double timelineFps)
     {
         if (customFps is not { } fps)
             return null;

@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Temno.Core.Account;
 using Temno.Core.IO;
+using Temno.Core.Models;
 
 namespace Temno.Core.Transcription;
 
@@ -98,7 +99,7 @@ public sealed class HostedTranscriptionRequestStore
     {
         try
         {
-            var request = JsonSerializer.Deserialize<HostedTranscriptionRequest>(File.ReadAllBytes(path), Json);
+            var request = JsonSerializer.Deserialize<HostedTranscriptionRequest>(JsonOptions.StripUtf8Bom(File.ReadAllBytes(path)), Json);
             if (request is null || request.Version != 1 || string.IsNullOrWhiteSpace(request.AccountId)
                 || string.IsNullOrWhiteSpace(request.Endpoint) || request.Sha256 is not { Length: 64 }
                 || !request.Sha256.All(Uri.IsHexDigit)

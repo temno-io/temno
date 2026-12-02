@@ -69,7 +69,7 @@ public static class TranscriptDiskCache
             var path = PathForKey(KeyForPath(mediaPath));
             if (!File.Exists(path)) return false;
             var bytes = File.ReadAllBytes(path);
-            result = JsonSerializer.Deserialize<TranscriptionResult>(bytes, JsonOptions.ForProject);
+            result = JsonSerializer.Deserialize<TranscriptionResult>(JsonOptions.StripUtf8Bom(bytes), JsonOptions.ForProject);
             return result is not null;
         }
         catch

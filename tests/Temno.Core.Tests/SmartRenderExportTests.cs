@@ -30,7 +30,8 @@ public sealed class SmartRenderExportTests
         int seconds = 6,
         int width = 320,
         int height = 240,
-        int gop = 30)
+        int gop = 30,
+        int denominator = 1)
     {
         // The colour description must be set with `setparams` on the filtergraph, not with
         // output-side -color_primaries/-color_trc flags. Since FFmpeg 7 the encoder takes its
@@ -40,7 +41,7 @@ public sealed class SmartRenderExportTests
         // A partially untagged clip is ineligible for smart rendering, so getting this wrong makes
         // every copy test silently exercise the conventional re-encode path instead.
         var args = $"-hide_banner -loglevel error -y -f lavfi "
-                 + $"-i testsrc2=size={width}x{height}:rate={fps}:duration={seconds} "
+                 + $"-i testsrc2=size={width}x{height}:rate={fps}/{denominator}:duration={seconds} "
                  + $"-vf setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv "
                  + $"-c:v libx264 -preset ultrafast -pix_fmt yuv420p -g {gop} -keyint_min {gop} -sc_threshold 0 -bf 0 "
                  + $"\"{path}\"";
@@ -122,8 +123,10 @@ public sealed class SmartRenderExportTests
         return (timeline, resolver);
     }
 
-    [Fact]
-    public async Task ExportAsync_FrameExactCopy_ProducesExactFrameCount()
+    [Theory]
+    [InlineData(30, 1)]
+    [InlineData(30000, 1001)]
+    public async Task ExportAsync_FrameExactCopy_ProducesExactFrameCount(int numerator, int denominator)
     {
         if (!FfmpegFixture.IsAvailable) return;
 
@@ -134,11 +137,12 @@ public sealed class SmartRenderExportTests
             var outputPath = Path.Combine(tempDir, "export_exact.mp4");
 
             // 6s @ 30fps = 180 frames with keyframes every 30 frames
-            await WriteGopAlignedClipAsync(sourcePath, fps: 30, seconds: 6, width: 320, height: 240, gop: 30);
+            await WriteGopAlignedClipAsync(sourcePath, fps: numerator, denominator: denominator, seconds: 6);
 
             var (timeline, resolver) = CreateTimeline(
                 320, 240, 30,
                 ("clip1", sourcePath, 0, 180, 0, null));
+            timeline.Rate = new FrameRate(numerator, denominator);
 
             using var frameSource = new ExportFrameSource();
             using var exporter = new TimelineExporter(
@@ -157,6 +161,8 @@ public sealed class SmartRenderExportTests
 
             var actualFrames = await CountVideoFramesAsync(outputPath);
             Assert.Equal(180, actualFrames);
+            var stream = await new FfmpegStreamProbe().ProbeAsync(outputPath);
+            Assert.Equal(timeline.Rate, stream.ProbedRate);
         }
         finally
         {

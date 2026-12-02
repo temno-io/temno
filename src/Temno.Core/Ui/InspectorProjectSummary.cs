@@ -186,4 +186,32 @@ public sealed record InspectorProjectSummary(
             return $"{count} of {MediaCount} media files are missing from disk";
         }
     }
+
+    /// <summary>WP-459: heading for the actionable ProjectAttentionCard (Figma 04a).</summary>
+    public string? AttentionTitle
+    {
+        get
+        {
+            var count = ReportableProblemCount;
+            if (count == 0) return null;
+            return count == 1 ? "1 media file is offline" : $"{count} media files are offline";
+        }
+    }
+
+    /// <summary>WP-459: descriptive body for the actionable ProjectAttentionCard (Figma 04a).</summary>
+    public string? AttentionBody
+    {
+        get
+        {
+            var count = ReportableProblemCount;
+            if (count == 0) return null;
+            if (count == 1 && !string.IsNullOrWhiteSpace(FirstMissingName))
+                return $"“{FirstMissingName}” can’t be found on disk. Its clips stay on the timeline and play as offline.";
+            if (count == 1)
+                return "1 media file can’t be found on disk. Its clips stay on the timeline and play as offline.";
+            if (!string.IsNullOrWhiteSpace(FirstMissingName))
+                return $"“{FirstMissingName}” and {count - 1} more can’t be found on disk. Their clips stay on the timeline and play as offline.";
+            return $"{count} media files can’t be found on disk. Their clips stay on the timeline and play as offline.";
+        }
+    }
 }

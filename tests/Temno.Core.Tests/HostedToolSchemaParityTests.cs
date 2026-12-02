@@ -114,55 +114,54 @@ public sealed class HostedToolSchemaParityTests
     [Theory]
     [InlineData("export_project")]
     [InlineData("save_export_preset")]
-    public void MaxRenderQuality_SaysItIsASoftwareCrfTarget(string tool)
+    public void QualityAndDeprecatedFlags_DescribeHonestWp280Behavior(string tool)
     {
-        var text = RegistryDescription(tool, "maxRenderQuality");
-        Assert.DoesNotContain("Lanczos", text, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("CRF 18 instead of 23", text);
-        Assert.Contains("(x264, x265)", text);
-        Assert.Contains("No effect on hardware encoders", text);
-        Assert.Contains("ProRes", text);
+        var qualityText = RegistryDescription(tool, "quality");
+        Assert.Contains("x264", qualityText);
+        Assert.Contains("NVENC", qualityText);
+        Assert.Contains("AMF", qualityText);
+        Assert.Contains("QSV", qualityText);
+        Assert.Contains("proresProfile", qualityText);
+
+        var maxQText = RegistryDescription(tool, "maxRenderQuality");
+        Assert.DoesNotContain("Lanczos", maxQText, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Deprecated alias for quality='maximum'", maxQText);
+
+        var maxBitText = RegistryDescription(tool, "maxBitDepth");
+        Assert.Contains("Deprecated compatibility flag", maxBitText);
+        Assert.Contains("no longer switches the codec", maxBitText);
+        Assert.Contains("HEVC 10-bit HDR", maxBitText);
+        Assert.Contains("8-bit SDR render", maxBitText);
     }
 
-    [Theory]
-    [InlineData("export_project")]
-    [InlineData("save_export_preset")]
-    public void MaxBitDepth_SaysTheRenderStaysEightBit(string tool)
-    {
-        var text = RegistryDescription(tool, "maxBitDepth");
-        Assert.Contains("HEVC 10-bit tagged HLG", text);
-        Assert.Contains("rendered in 8-bit SDR and converted", text);
-        Assert.DoesNotContain("Main10", text);
-    }
-
-    // The behaviour the maxRenderQuality text states: the CRF reaches only x264 and x265, and only
-    // when no bitrate was set.
+    // WP-280: quality now changes rate control on every non-ProRes encoder (unless an explicit bitrate overrides it).
     [Theory]
     [InlineData("libx264", VideoCodec.H264, false, true)]
     [InlineData("libx265", VideoCodec.H265, false, true)]
     [InlineData("libx264", VideoCodec.H264, true, false)]
-    [InlineData("libopenh264", VideoCodec.H264, false, false)]
-    [InlineData("h264_nvenc", VideoCodec.H264, false, false)]
-    [InlineData("hevc_nvenc", VideoCodec.H265, false, false)]
-    [InlineData("h264_qsv", VideoCodec.H264, false, false)]
-    [InlineData("hevc_amf", VideoCodec.H265, false, false)]
+    [InlineData("libopenh264", VideoCodec.H264, false, true)]
+    [InlineData("h264_nvenc", VideoCodec.H264, false, true)]
+    [InlineData("hevc_nvenc", VideoCodec.H265, false, true)]
+    [InlineData("h264_qsv", VideoCodec.H264, false, true)]
+    [InlineData("hevc_amf", VideoCodec.H265, false, true)]
+    [InlineData("h264_amf", VideoCodec.H264, false, true)]
     [InlineData("prores_ks", VideoCodec.ProRes, false, false)]
-    public void MaxRenderQuality_ChangesOnlyTheSoftwareCrf(string encoder, VideoCodec codec, bool explicitBitrate, bool changes)
+    public void ExportQuality_ChangesEveryNonProResEncoder_UnlessBitrateIsExplicit(
+        string encoder, VideoCodec codec, bool explicitBitrate, bool changes)
     {
-        string Args(int crf) => ExportEncodeArguments.BuildVideoPassArguments(
-            encoder, 1920, 1080, 30, codec, 20, crf, explicitBitrate, writeFaststart: true, "out.mov");
+        string Args(ExportQuality q) => ExportEncodeArguments.BuildVideoPassArguments(
+            encoder, 1920, 1080, 30, codec, 20, q, explicitBitrate, writeFaststart: true, "out.mov");
 
-        Assert.Equal(changes, Args(18) != Args(23));
-        if (changes) Assert.Contains("-crf 18", Args(18));
+        Assert.Equal(changes, Args(ExportQuality.Maximum) != Args(ExportQuality.Standard));
     }
 
-    // The behaviour the maxBitDepth text states: the frames piped to ffmpeg are 8-bit RGBA, and the
-    // 10-bit HLG picture is a conversion of them.
+    // HEVC 10-bit HDR converts the 8-bit RGBA render via zscale.
     [Fact]
-    public void MaxBitDepth_EncodesAConversionOfTheEightBitRender()
+    public void HevcHdr_EncodesAConversionOfTheEightBitRender()
     {
         var args = ExportEncodeArguments.BuildVideoPassArguments(
-            "libx265", 1920, 1080, 30, VideoCodec.HevcHdr, 20, 23, explicitBitrate: false, writeFaststart: true, "out.mov");
+            "libx265", 1920, 1080, 30, VideoCodec.HevcHdr, 20, ExportQuality.Standard,
+            explicitBitrate: false, writeFaststart: true, "out.mov");
 
         Assert.Contains("-f rawvideo -pix_fmt rgba", args);
         Assert.Contains("zscale=t=arib-std-b67", args);

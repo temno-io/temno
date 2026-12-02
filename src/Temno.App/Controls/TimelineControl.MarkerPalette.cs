@@ -118,7 +118,7 @@ internal static class MarkerPalette
     /// The caller commits through <see cref="EditCommands.UpdateMarker"/> in one undo step.
     /// </summary>
     public static async Task<MarkerEdit?> ShowEditDialogAsync(
-        XamlRoot? xamlRoot, string? name, string? color, string? note, int frame, int fps)
+        XamlRoot? xamlRoot, string? name, string? color, string? note, int frame, int fps, bool dropFrame = false)
     {
         var currentHex = NormalizeHex(color);
         var selectedHex = currentHex;
@@ -209,7 +209,7 @@ internal static class MarkerPalette
 
         var position = new TextBlock
         {
-            Text = $"Position {FormatMarkerTimecode(frame, fps)} · frame {Math.Max(0, frame)}",
+            Text = $"Position {TimelineGeometry.FormatTimecodeFull(frame, fps, dropFrame)} · frame {Math.Max(0, frame)}",
             FontSize = AppTheme.FontSize.Sm,
             Foreground = AppTheme.Text.SecondaryBrush,
         };
@@ -237,15 +237,4 @@ internal static class MarkerPalette
         return new MarkerEdit(finalName, selectedHex, noteBox.Text);
     }
 
-    private static string FormatMarkerTimecode(int frame, int fps)
-    {
-        if (fps <= 0) fps = 30;
-        frame = Math.Max(0, frame);
-        var ff = frame % fps;
-        var totalSeconds = frame / fps;
-        var ss = totalSeconds % 60;
-        var mm = (totalSeconds / 60) % 60;
-        var hh = totalSeconds / 3600;
-        return $"{hh:D2}:{mm:D2}:{ss:D2}:{ff:D2}";
-    }
 }

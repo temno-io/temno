@@ -1,7 +1,18 @@
 using Temno.Core.Editing;
 using Temno.Core.Models;
+using Temno.Core.Ui;
 
 namespace Temno.Core.Session;
+
+public readonly record struct RelinkMediaRequest(
+    string MediaRef,
+    string TargetPath,
+    bool UpdateDisplayName = false);
+
+public readonly record struct RelinkFolderOutcome(
+    int RelinkedCount,
+    int TotalOfflineCount,
+    IReadOnlyList<string> RelinkedMediaRefs);
 
 public static partial class EditCommands
 {
@@ -58,36 +69,141 @@ public static partial class EditCommands
         });
     }
 
-    /// <summary>Points a media entry at a new absolute path (offline relink).</summary>
-    public static EditResult RelinkMediaEntry(ProjectSession session, string mediaRef, string absolutePath)
-    {
-        if (string.IsNullOrWhiteSpace(mediaRef))
-            return EditResult.Fail("mediaRef is required");
-        if (string.IsNullOrWhiteSpace(absolutePath))
-            return EditResult.Fail("absolutePath is required");
+    /// <summary>
+    /// Points a media entry at a replacement file path (offline relink).
+    /// WP-459: files strictly inside <c>&lt;package&gt;/media/</c> (verified by
+    /// <see cref="IO.MediaResolver.ResolveProjectPath"/>, no reparse escape) stay portable as
+    /// <see cref="MediaSource.Project"/> without needing a WP-399 external grant; files outside
+    /// stay <see cref="MediaSource.External"/> with a WP-399 grant.
+    /// </summary>
+    public static EditResult RelinkMediaEntry(
+        ProjectSession session,
+        string mediaRef,
+        string absolutePath,
+        bool updateDisplayName = false,
+        Action<MediaManifestEntry, string>? probeEntry = null)
+        => RelinkMediaEntries(
+            session,
+            [new RelinkMediaRequest(mediaRef, absolutePath, updateDisplayName)],
+            probeEntry);
 
-        var entry = session.Manifest.Entries.FirstOrDefault(e => e.Id == mediaRef);
-        if (entry is null)
-            return EditResult.Fail($"media not found: {mediaRef}");
-        if (MediaLibraryCommands.TryGetTypeFromExtension(Path.GetExtension(absolutePath), out var candidateType)
-            && candidateType != entry.Type)
+    /// <summary>Relinks one or more media entries in a single undoable step (WP-459).</summary>
+    public static EditResult RelinkMediaEntries(
+        ProjectSession session,
+        IReadOnlyList<RelinkMediaRequest> requests,
+        Action<MediaManifestEntry, string>? probeEntry = null)
+    {
+        if (requests is null || requests.Count == 0)
+            return EditResult.Fail("at least one relink request is required");
+
+        var validated = new List<(string MediaRef, string TargetPath, string? ProjectRelativePath, bool UpdateDisplayName)>(requests.Count);
+        foreach (var req in requests)
         {
-            return EditResult.Fail($"cannot relink {entry.Type} media to {candidateType} media");
+            if (string.IsNullOrWhiteSpace(req.MediaRef))
+                return EditResult.Fail("mediaRef is required");
+            if (string.IsNullOrWhiteSpace(req.TargetPath))
+                return EditResult.Fail("absolutePath is required");
+
+            var entry = session.Manifest.Entries.FirstOrDefault(e => e.Id == req.MediaRef);
+            if (entry is null)
+                return EditResult.Fail($"media not found: {req.MediaRef}");
+            if (MediaLibraryCommands.TryGetTypeFromExtension(Path.GetExtension(req.TargetPath), out var candidateType)
+                && candidateType != entry.Type)
+            {
+                return EditResult.Fail($"cannot relink {entry.Type} media to {candidateType} media");
+            }
+
+            string normalizedPath;
+            try
+            {
+                normalizedPath = Path.GetFullPath(req.TargetPath);
+            }
+            catch
+            {
+                normalizedPath = req.TargetPath;
+            }
+
+            string? projectRel = MediaRelinkPlanner.TryGetPackageMediaRelativePath(
+                session.PackagePath, normalizedPath, out var rel)
+                ? rel
+                : null;
+
+            validated.Add((req.MediaRef, projectRel is not null ? normalizedPath : req.TargetPath, projectRel, req.UpdateDisplayName));
         }
 
         return ExecuteWithUndo(session, () =>
         {
-            var target = session.Manifest.Entries.FirstOrDefault(e => e.Id == mediaRef);
-            if (target is null)
-                return EditResult.Fail($"media not found: {mediaRef}");
-            // WP-399: the user picked this file, so the project may use it.
-            session.ExternalMedia.Allow(absolutePath);
-            target.Source = MediaSource.External(absolutePath);
-            if (string.IsNullOrWhiteSpace(target.Name) || target.Name == mediaRef)
-                target.Name = System.IO.Path.GetFileName(absolutePath);
+            foreach (var (mediaRef, targetPath, projectRel, updateDisplayName) in validated)
+            {
+                var target = session.Manifest.Entries.FirstOrDefault(e => e.Id == mediaRef);
+                if (target is null)
+                    return EditResult.Fail($"media not found: {mediaRef}");
+
+                if (projectRel is not null)
+                {
+                    target.Source = MediaSource.Project(projectRel);
+                }
+                else
+                {
+                    // WP-399: the user picked this external file, so the project may use it.
+                    session.ExternalMedia.Allow(targetPath);
+                    target.Source = MediaSource.External(targetPath);
+                }
+
+                if (updateDisplayName)
+                {
+                    var stem = Path.GetFileNameWithoutExtension(targetPath);
+                    if (!string.IsNullOrWhiteSpace(stem))
+                        target.Name = stem;
+                }
+                else if (string.IsNullOrWhiteSpace(target.Name) || target.Name == mediaRef)
+                {
+                    target.Name = Path.GetFileName(targetPath);
+                }
+
+                if (probeEntry is not null && File.Exists(targetPath))
+                    probeEntry(target, targetPath);
+            }
+
             session.MarkDirty();
             return EditResult.Success();
         });
+    }
+
+    /// <summary>
+    /// Recursively matches every currently offline asset by filename under <paramref name="folderPath"/>
+    /// and relinks all compatible matches in one undoable step (WP-459 / Mac EditorViewModel+Relink).
+    /// </summary>
+    public static EditResult RelinkOfflineMediaFromFolder(
+        ProjectSession session,
+        string folderPath,
+        Action<MediaManifestEntry, string>? probeEntry,
+        out RelinkFolderOutcome outcome)
+    {
+        outcome = new RelinkFolderOutcome(0, 0, []);
+        if (string.IsNullOrWhiteSpace(folderPath) || !Directory.Exists(folderPath))
+            return EditResult.Fail($"folder not found: {folderPath}");
+
+        var offline = MediaRelinkPlanner.FindOfflineEntries(session);
+        if (offline.Count == 0)
+            return EditResult.Success();
+
+        var planned = MediaRelinkPlanner.PlanFolderRelink(session.PackagePath, offline, folderPath);
+        if (planned.Count == 0)
+        {
+            outcome = new RelinkFolderOutcome(0, offline.Count, []);
+            return EditResult.Success();
+        }
+
+        var requests = planned
+            .Select(kv => new RelinkMediaRequest(kv.Key, kv.Value.FullPath, UpdateDisplayName: false))
+            .ToList();
+        var result = RelinkMediaEntries(session, requests, probeEntry);
+        if (!result.Ok)
+            return result;
+
+        outcome = new RelinkFolderOutcome(requests.Count, offline.Count, requests.Select(r => r.MediaRef).ToList());
+        return EditResult.Success();
     }
 
     public static EditResult SetProjectSettings(
@@ -96,14 +212,18 @@ public static partial class EditCommands
         int? width,
         int? height,
         string? aspectRatio,
-        string? quality)
+        string? quality,
+        FrameRate? frameRate = null,
+        bool? dropFrame = null)
     {
         return ExecuteWithUndo(session, () =>
         {
             var timeline = session.ActiveTimeline;
-            var newFps = fps ?? timeline.Fps;
-            if (newFps < 1 || newFps > 120)
+            if (fps is < 1 or > 120)
                 return EditResult.Fail("Frame rate must be between 1 and 120 fps.");
+            var requestedRate = frameRate ?? (fps.HasValue ? new FrameRate(fps.Value) : (FrameRate?)null);
+            if (dropFrame == true && session.ProjectFile.Timelines.Any(t => !(requestedRate ?? t.Rate).SupportsDropFrame))
+                return EditResult.Fail("Drop-frame timecode requires 29.97 or 59.94 fps.");
             var newWidth = timeline.Width;
             var newHeight = timeline.Height;
 
@@ -165,7 +285,8 @@ public static partial class EditCommands
 
             foreach (var tl in timelines)
             {
-                tl.Fps = newFps;
+                if (requestedRate is { } rate) tl.Rate = rate;
+                if (dropFrame.HasValue) tl.DropFrame = tl.Rate.SupportsDropFrame && !dropFrame.Value ? false : null;
                 tl.Width = newWidth;
                 tl.Height = newHeight;
                 tl.SettingsConfigured = true;

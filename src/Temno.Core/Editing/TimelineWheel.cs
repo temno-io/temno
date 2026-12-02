@@ -15,6 +15,23 @@ public static class TimelineWheel
 {
     /// <summary>Per-notch scale. Same factor the Windows handler used before this package.</summary>
     public const double WheelZoomFactor = 1.15;
+    /// <summary>Standard Windows WM_MOUSEWHEEL detent delta (WHEEL_DELTA).</summary>
+    public const double WheelDeltaStandard = 120.0;
+    /// <summary>Per-event notch clamp so a huge synthetic or coalesced wheel delta never jumps wildly.</summary>
+    public const double MaxWheelNotchesPerEvent = 6.0;
+
+    /// <summary>
+    /// Continuous multiplicative zoom factor for a Windows <c>MouseWheelDelta</c>. Standard mouse
+    /// notches (±120) produce <see cref="WheelZoomFactor"/> / its reciprocal; fractional touchpad
+    /// pinch deltas scale proportionally; zero delta is a no-op (1.0).
+    /// </summary>
+    public static double ZoomFactorForDelta(int wheelDelta)
+    {
+        if (wheelDelta == 0)
+            return 1.0;
+        var notches = Math.Clamp(wheelDelta / WheelDeltaStandard, -MaxWheelNotchesPerEvent, MaxWheelNotchesPerEvent);
+        return Math.Pow(WheelZoomFactor, notches);
+    }
 
     public static TimelineWheelAction Resolve(bool control, bool shift, bool alt, bool horizontalWheel)
     {

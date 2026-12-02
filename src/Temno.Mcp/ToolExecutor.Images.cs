@@ -155,7 +155,12 @@ public static partial class ToolExecutor
         }
     }
 
-    public static ToolCallResult ExecuteGenerationForProject(ProjectSession project, string name, JsonObject args, string? expectedUserId = null)
+    public static ToolCallResult ExecuteGenerationForProject(
+        ProjectSession project,
+        string name,
+        JsonObject args,
+        string? expectedUserId = null,
+        CancellationToken cancellationToken = default)
     {
         if (name is not ("quote_image" or "generate_image" or "edit_image" or "quote_media" or "generate_video" or "generate_audio" or "upscale_media"))
             return Error("Only generation tools can use a bound generation project.");
@@ -172,18 +177,27 @@ public static partial class ToolExecutor
         var token = HostedRuntime.AccessToken;
         try
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (name == "quote_media")
             {
                 var mediaClient = MediaClientOverride ?? new HostedMediaClient(HostedEndpoints.ResolveGatewayUrl(), () => token);
-                return Success(QuoteMedia(args, project, mediaClient));
+                return Success(QuoteMedia(args, project, mediaClient, cancellationToken));
             }
             var client = ImageClientOverride ?? new HostedImageClient(HostedEndpoints.ResolveGatewayUrl(), () => token);
-            return Success(QuoteImage(args, project, client));
+            return Success(QuoteImage(args, project, client, cancellationToken));
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception ex) { return Error(ex.Message); }
     }
 
-    private static object QuoteImage(JsonObject args, ProjectSession? boundProject = null, HostedImageClient? boundClient = null)
+    private static object QuoteImage(
+        JsonObject args,
+        ProjectSession? boundProject = null,
+        HostedImageClient? boundClient = null,
+        CancellationToken cancellationToken = default)
     {
         var session = boundProject ?? GetSession();
         var client = boundClient ?? GetImageClient();
@@ -198,7 +212,7 @@ public static partial class ToolExecutor
         if (!IsImagesOperation(operation))
             throw new InvalidOperationException("operation must be generate_image or edit_image.");
 
-        var catalog = GetImageCatalogAsync().GetAwaiter().GetResult();
+        var catalog = GetImageCatalogAsync(cancellationToken).GetAwaiter().GetResult();
         var profile = catalog.Get(modelId)
             ?? throw new InvalidOperationException($"Unknown hosted image model '{modelId}'.");
         if (catalog.UnavailabilityReason(profile, operation) is { } reason)
@@ -218,12 +232,12 @@ public static partial class ToolExecutor
         if (maskRef is not null && !op.SupportsMask)
             throw new InvalidOperationException($"{profile.Label} {operation} does not accept a mask.");
 
-        var inputIds = UploadImageAssetsAsync(session, client, mediaRefs, CancellationToken.None)
+        var inputIds = UploadImageAssetsAsync(session, client, mediaRefs, cancellationToken)
             .GetAwaiter().GetResult();
         Guid? maskId = null;
         if (maskRef is not null)
         {
-            var mask = UploadImageAssetsAsync(session, client, [maskRef], CancellationToken.None)
+            var mask = UploadImageAssetsAsync(session, client, [maskRef], cancellationToken)
                 .GetAwaiter().GetResult();
             maskId = mask[0];
         }
@@ -238,7 +252,7 @@ public static partial class ToolExecutor
             InputIds = inputIds,
             MaskId = maskId,
         };
-        var quote = client.QuoteAsync(request).GetAwaiter().GetResult();
+        var quote = client.QuoteAsync(request, cancellationToken).GetAwaiter().GetResult();
         var (_, _, _, fingerprint) = ReadGenerationConfig();
         if (fingerprint != requestIdentity)
             throw new InvalidOperationException("The account or connection changed while checking the price. Please try again.");

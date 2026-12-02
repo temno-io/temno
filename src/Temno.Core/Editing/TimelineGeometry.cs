@@ -136,12 +136,25 @@ public sealed class TimelineGeometry
         return (left, right - left);
     }
 
-    /// <summary>Major tick interval in frames targeting ~80px between labels.</summary>
+    /// <summary>Major tick interval in frames targeting ~80px between labels, from frame-level to multi-hour.</summary>
     public static int MajorTickIntervalFrames(double pixelsPerFrame, int fps)
     {
-        if (pixelsPerFrame <= 0 || fps <= 0) return fps > 0 ? fps : 30;
+        if (pixelsPerFrame <= 0 || !double.IsFinite(pixelsPerFrame) || fps <= 0)
+            return fps > 0 ? fps : 30;
         var rawFrames = 80.0 / pixelsPerFrame;
-        int[] secondMultiples = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1200, 1800, 3600];
+
+        if (rawFrames < fps)
+        {
+            // Sub-second intervals that divide fps evenly keep major ticks aligned on whole-second boundaries.
+            int[] subSecondCandidates = [1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 30];
+            foreach (var frames in subSecondCandidates)
+            {
+                if (frames < fps && fps % frames == 0 && frames >= rawFrames)
+                    return frames;
+            }
+        }
+
+        int[] secondMultiples = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1200, 1800, 3600, 7200, 14400, 21600, 43200, 86400];
         foreach (var sec in secondMultiples)
         {
             var frames = sec * fps;
@@ -153,27 +166,30 @@ public sealed class TimelineGeometry
 
     public static int MinorSubdivisions(int framesPerMajor, double pixelsPerFrame)
     {
+        if (framesPerMajor <= 1 || pixelsPerFrame <= 0 || !double.IsFinite(pixelsPerFrame))
+            return 0;
         var majorPixels = framesPerMajor * pixelsPerFrame;
-        foreach (var divisions in new[] { 10, 5, 4, 2 })
+        foreach (var divisions in new[] { 10, 6, 5, 4, 3, 2 })
         {
-            if (majorPixels / divisions >= 12)
+            if (framesPerMajor % divisions == 0 && majorPixels / divisions >= 12)
                 return divisions;
         }
         return 0;
     }
 
-    public static string FormatTimecode(int frame, int fps)
+    public static string FormatTimecode(int frame, int fps, bool dropFrame = false)
     {
         if (fps <= 0) fps = 30;
-        frame = Math.Max(0, frame);
-        var ff = frame % fps;
-        var totalSeconds = frame / fps;
+        var label = FrameRate.TimecodeLabelFrame(frame, fps, dropFrame);
+        var ff = label % fps;
+        var totalSeconds = label / fps;
+        var separator = dropFrame ? ';' : ':';
         var ss = totalSeconds % 60;
         var mm = (totalSeconds / 60) % 60;
         var hh = totalSeconds / 3600;
         return hh > 0
-            ? $"{hh}:{mm:D2}:{ss:D2}:{ff:D2}"
-            : $"{mm:D2}:{ss:D2}:{ff:D2}";
+            ? $"{hh}:{mm:D2}:{ss:D2}{separator}{ff:D2}"
+            : $"{mm:D2}:{ss:D2}{separator}{ff:D2}";
     }
 
     /// <summary>
@@ -194,16 +210,17 @@ public sealed class TimelineGeometry
         return Math.Max(0, playhead);
     }
 
-    public static string FormatTimecodeFull(int frame, int fps)
+    public static string FormatTimecodeFull(int frame, int fps, bool dropFrame = false)
     {
         if (fps <= 0) fps = 30;
-        frame = Math.Max(0, frame);
-        var ff = frame % fps;
-        var totalSeconds = frame / fps;
+        var label = FrameRate.TimecodeLabelFrame(frame, fps, dropFrame);
+        var ff = label % fps;
+        var totalSeconds = label / fps;
+        var separator = dropFrame ? ';' : ':';
         var ss = totalSeconds % 60;
         var mm = (totalSeconds / 60) % 60;
         var hh = totalSeconds / 3600;
-        return $"{hh:D2}:{mm:D2}:{ss:D2}:{ff:D2}";
+        return $"{hh:D2}:{mm:D2}:{ss:D2}{separator}{ff:D2}";
     }
 
     /// <summary>
@@ -223,16 +240,16 @@ public sealed class TimelineGeometry
     /// then the time without frames, then total seconds, then no label at all. The tick still
     /// draws in every case, so labels never overlap and never drop to one every N ticks.
     /// </summary>
-    public static string RulerLabel(int frame, int fps, double availablePx)
+    public static string RulerLabel(int frame, int fps, double availablePx, bool dropFrame = false)
     {
         if (!double.IsFinite(availablePx) || availablePx < RulerLabelCharPx + RulerLabelGapPx)
             return "";
-        var full = FormatTimecode(frame, fps);
+        var full = FormatTimecode(frame, fps, dropFrame);
         if (LabelFits(full, availablePx)) return full;
-        var compact = CompactTimecode(frame, fps);
+        var compact = CompactTimecode(frame, fps, dropFrame);
         if (LabelFits(compact, availablePx)) return compact;
         if (fps <= 0) fps = 30;
-        var seconds = $"{Math.Max(0, frame) / fps}s";
+        var seconds = $"{FrameRate.TimecodeLabelFrame(frame, fps, dropFrame) / fps}s";
         if (LabelFits(seconds, availablePx)) return seconds;
         return "";
     }
@@ -241,11 +258,10 @@ public sealed class TimelineGeometry
         => text.Length * RulerLabelCharPx + RulerLabelGapPx <= availablePx;
 
     /// <summary>WP-200. <see cref="FormatTimecode"/> without frames and without padded leaders.</summary>
-    public static string CompactTimecode(int frame, int fps)
+    public static string CompactTimecode(int frame, int fps, bool dropFrame = false)
     {
         if (fps <= 0) fps = 30;
-        frame = Math.Max(0, frame);
-        var totalSeconds = frame / fps;
+        var totalSeconds = FrameRate.TimecodeLabelFrame(frame, fps, dropFrame) / fps;
         var ss = totalSeconds % 60;
         var mm = (totalSeconds / 60) % 60;
         var hh = totalSeconds / 3600;

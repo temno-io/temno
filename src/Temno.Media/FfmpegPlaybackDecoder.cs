@@ -124,7 +124,7 @@ public sealed class FfmpegPlaybackDecoder : IDisposable
     /// <param name="outputFpsDenominator">
     /// WP-274. The output rate is <paramref name="outputFps"/> / this, so export can ask for a
     /// 60000/1001 source's own rate instead of 60. The default of 1 leaves the command line exactly
-    /// as it was; preview never passes it.
+    /// as it was for a whole-number clock. Preview passes its exact project rate.
     /// </param>
     public static async Task<FfmpegPlaybackDecoder> StartAsync(
         string path,

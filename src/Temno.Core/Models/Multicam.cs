@@ -59,17 +59,17 @@ public sealed class MulticamMember
     [JsonIgnore]
     public bool Usable => Sync.Confidence > 0 || Sync.Locked;
 
-    public int OffsetFrames(int fps)
+    public int OffsetFrames(double fps)
         => (int)Math.Round(Sync.OffsetSeconds * Math.Max(1, fps));
 
     /// <summary>
     /// Timeline frame of the group origin implied by this member's clip (Mac MulticamSource.Member.anchorFrame).
     /// </summary>
-    public int AnchorFrame(Clip clip, int fps)
+    public int AnchorFrame(Clip clip, double fps)
         => clip.StartFrame - clip.TrimStartFrame - OffsetFrames(fps);
 
     /// <summary>Group-timeline frame range this member covers given source duration (seconds).</summary>
-    public (int Start, int End) Coverage(double sourceDurationSeconds, int fps)
+    public (int Start, int End) Coverage(double sourceDurationSeconds, double fps)
     {
         fps = Math.Max(1, fps);
         var start = (int)Math.Round(Sync.OffsetSeconds * fps);
@@ -77,7 +77,7 @@ public sealed class MulticamMember
         return (start, Math.Max(start, end));
     }
 
-    public int TrimFrameAtGroupFrame(int groupFrame, int fps)
+    public int TrimFrameAtGroupFrame(int groupFrame, double fps)
     {
         fps = Math.Max(1, fps);
         return (int)Math.Round(groupFrame - Sync.OffsetSeconds * fps);

@@ -72,7 +72,7 @@ public sealed class McpArgumentAndPathSafetyTests : IDisposable
     [Fact]
     public void UnknownKeys_AreRejectedOnEveryTool_AndLoggedWithoutValues()
     {
-        Assert.Equal(77, McpToolRegistry.Tools.Count);
+        Assert.Equal(87, McpToolRegistry.Tools.Count);
         var lines = new List<string>();
         void OnLine(string line) => lines.Add(line);
         McpCategoryLog.LineWritten += OnLine;
@@ -110,6 +110,8 @@ public sealed class McpArgumentAndPathSafetyTests : IDisposable
     public void MisspelledClipTrack_DoesNotPlaceAClip()
     {
         var session = ProjectSession.CreateNew();
+        // WP-460: add_clips refuses a mediaRef the library does not hold, so the asset has to exist.
+        session.Manifest.Entries.Add(new MediaManifestEntry { Id = "m1", Name = "m1", Type = ClipType.video, Duration = 10 });
         ProjectHub.ActiveSession = session;
 
         var nested = ToolExecutor.Execute("add_clips", new JsonObject
@@ -835,6 +837,7 @@ public sealed class McpArgumentAndPathSafetyTests : IDisposable
         var port = FreeLoopbackPort();
         var origin = $"http://127.0.0.1:{port}";
         var server = new McpServer("127.0.0.1", port);
+        server.AccessMode = () => McpExternalAccess.Trusted; // WP-460: hermetic; the modes have their own tests
         server.Start();
         using var client = new HttpClient();
         client.DefaultRequestHeaders.Add(McpDefaults.AuthHeaderName, server.AuthToken);
@@ -855,6 +858,8 @@ public sealed class McpArgumentAndPathSafetyTests : IDisposable
 
             var created = await Tool(client, origin, 3, "new_project", new JsonObject { ["name"] = "Http Receipt", ["fps"] = 24 });
             Assert.False(ToolFailed(created), ToolText(created));
+            // WP-460: add_clips refuses a mediaRef the library does not hold, so the asset has to exist.
+            ProjectHub.ActiveSession!.Manifest.Entries.Add(new MediaManifestEntry { Id = "m1", Name = "m1", Type = ClipType.video, Duration = 10 });
 
             var misspelled = await Tool(client, origin, 4, "add_clips", new JsonObject
             {
@@ -1285,6 +1290,7 @@ public sealed class McpArgumentAndPathSafetyTests : IDisposable
         var port = FreeLoopbackPort();
         var origin = $"http://127.0.0.1:{port}";
         var server = new McpServer("127.0.0.1", port);
+        server.AccessMode = () => McpExternalAccess.Trusted; // WP-460: hermetic; the modes have their own tests
         server.Start();
         using var client = new HttpClient();
         client.DefaultRequestHeaders.Add(McpDefaults.AuthHeaderName, server.AuthToken);

@@ -45,7 +45,7 @@ public static class CaptionSpecBuilder
     /// </param>
     public static void Apply(
         List<Clip> clips,
-        int fps,
+        double fps,
         double maximumGapSeconds = DefaultMaximumGapSeconds,
         int? timelineEndFrame = null)
     {
@@ -65,7 +65,7 @@ public static class CaptionSpecBuilder
     }
 
     /// <summary>Mac 0.5 s at 30 fps = 15 frames.</summary>
-    public static int GapFrames(double seconds, int fps)
+    public static int GapFrames(double seconds, double fps)
         => (int)Math.Round(seconds * fps, MidpointRounding.AwayFromZero);
 
     /// <summary>

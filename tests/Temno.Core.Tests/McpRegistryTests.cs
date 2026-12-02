@@ -11,8 +11,8 @@ public class McpRegistryTests
     {
         var tools = McpToolRegistry.Tools;
 
-        // 73 prior tools plus image operations (WP-232) and quote_media (WP-242).
-        Assert.Equal(77, tools.Count);
+        // 73 prior tools plus image operations (WP-232), quote_media (WP-242), and WP-461 (+10).
+        Assert.Equal(87, tools.Count);
 
         // Verify key tools exist
         var toolNames = tools.Select(t => t.Name).ToHashSet();
@@ -30,6 +30,16 @@ public class McpRegistryTests
         Assert.Contains("undo", toolNames);
         Assert.Contains("redo", toolNames);
         Assert.Contains("manage_project", toolNames);
+        Assert.Contains("copy_clip_attributes", toolNames);
+        Assert.Contains("update_transition", toolNames);
+        Assert.Contains("link_clips", toolNames);
+        Assert.Contains("unlink_clips", toolNames);
+        Assert.Contains("trim_clips", toolNames);
+        Assert.Contains("relink_media", toolNames);
+        Assert.Contains("cancel_generation", toolNames);
+        Assert.Contains("get_credit_balance", toolNames);
+        Assert.Contains("list_effects", toolNames);
+        Assert.Contains("list_fonts", toolNames);
         var manageProject = tools.First(t => t.Name == "manage_project");
         Assert.Contains("action", manageProject.InputSchema["required"]!.AsArray().Select(n => n!.GetValue<string>()));
 
@@ -52,6 +62,7 @@ public class McpRegistryTests
         var port = FreeLoopbackPort();
         var origin = $"http://127.0.0.1:{port}";
         var server = new McpServer("127.0.0.1", port);
+        server.AccessMode = () => McpExternalAccess.Trusted; // WP-460: hermetic; the modes have their own tests
         server.Start();
         client.DefaultRequestHeaders.Add(McpDefaults.AuthHeaderName, server.AuthToken);
 

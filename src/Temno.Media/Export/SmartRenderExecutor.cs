@@ -78,12 +78,12 @@ public sealed class SmartRenderExecutor
             throw new InvalidOperationException("Cannot execute an empty smart render plan.");
         }
 
-        if (plan.Fps <= 0)
+        if (plan.Rate is not { Numerator: > 0 } clock)
         {
             throw new InvalidOperationException("Cannot execute a smart render plan without its timeline frame rate.");
         }
 
-        var fps = plan.Fps;
+        var fps = clock.FramesPerSecond;
         var bsf = GetBitstreamFilter(targetCodec);
         var tempDir = Path.Combine(Path.GetTempPath(), $"temno_smart_{Guid.NewGuid():N}");
         Directory.CreateDirectory(tempDir);
@@ -150,7 +150,7 @@ public sealed class SmartRenderExecutor
                 reorderDelay = Math.Max(reorderDelay, delay);
 
                 concatList.Append("file ").Append(Path.GetFileName(segTs)).Append('\n')
-                    .Append("duration ").Append(Seconds(segment.FrameCount / (double)fps)).Append('\n');
+                    .Append("duration ").Append(Seconds(clock.SecondsForFrames(segment.FrameCount))).Append('\n');
             }
 
             cancellationToken.ThrowIfCancellationRequested();
@@ -168,7 +168,7 @@ public sealed class SmartRenderExecutor
             // non-monotonic timestamps for the muxer to patch.
             var listPath = Path.Combine(tempDir, "segments.ffconcat");
             await File.WriteAllTextAsync(listPath, concatList.ToString(), cancellationToken).ConfigureAwait(false);
-            var frameRate = fps.ToString(CultureInfo.InvariantCulture);
+            var frameRate = clock.Expression;
             var delayFrames = reorderDelay.ToString(CultureInfo.InvariantCulture);
             var retime = $"setts=pts=round(PTS*TB*{frameRate})/(TB*{frameRate}):dts=(N-{delayFrames})/(TB*{frameRate})";
             await RunAsync(ffmpegPath,
@@ -223,7 +223,7 @@ public sealed class SmartRenderExecutor
         string ffprobePath,
         string segTs,
         SmartRenderSegment segment,
-        int fps,
+        double fps,
         int index,
         CancellationToken cancellationToken)
     {
@@ -277,7 +277,7 @@ public sealed class SmartRenderExecutor
         string ffprobePath,
         string outputPath,
         int expectedTotalFrames,
-        int fps,
+        double fps,
         CancellationToken cancellationToken = default)
     {
         if (!File.Exists(outputPath))

@@ -52,7 +52,7 @@ public sealed partial class TimelineControl : UserControl
         var entry = _session.Manifest.Entries.FirstOrDefault(e => e.Id == clip.MediaRef);
         if (entry is null) return false;
 
-        var fps = Math.Max(1, _session.ActiveTimeline.Fps);
+        var fps = _session.ActiveTimeline.Rate.FramesPerSecond;
         var clipStart = ThumbnailStripPolicy.VisibleStartSeconds(clip.TrimStartFrame, fps);
         var clipLength = ThumbnailStripPolicy.VisibleDurationSeconds(clip.DurationFrames, clip.Speed, fps);
 
@@ -79,7 +79,9 @@ public sealed partial class TimelineControl : UserControl
         // WP-320: a live trim defers the same way. Sample times move with the edge, and asking for
         // each one blanked the strip and started ffmpeg on the UI thread. After release,
         // _preferCachedStrip keeps the nearest cell up until the exact ones land.
-        var deferExtraction = _isPlaying || IsLiveTrim;
+        // WP-469: defer extraction and hold nearest cached cells during active zoom gestures too,
+        // avoiding throwaway ffmpeg runs and blank-clip flashing on every wheel/slider tick.
+        var deferExtraction = _isPlaying || IsLiveTrim || _isZooming;
         var holdNearest = deferExtraction || _preferCachedStrip;
         List<double>? heldSeconds = null;
         if (holdNearest)
@@ -184,8 +186,8 @@ public sealed partial class TimelineControl : UserControl
         if (_session is null) return;
         // WP-163: deferred during playback (see IsPlaying). Returning before _stripRequested.Add
         // keeps the deferral a deferral: the next redraw after pause re-asks.
-        // WP-320: a live trim defers too. The release rebuild is the one request for the new cells.
-        if (_isPlaying || IsLiveTrim) return;
+        // WP-320/WP-469: live trim and active zoom gestures defer extraction until settle.
+        if (_isPlaying || IsLiveTrim || _isZooming) return;
         var key = (mediaRef, seconds);
         if (!_stripRequested.Add(key)) return;
 

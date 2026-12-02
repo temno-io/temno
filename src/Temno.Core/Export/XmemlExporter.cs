@@ -98,16 +98,7 @@ public static class XmemlExporter
     {
         if (fps <= 0) return "00:00:00:00";
         dropFrame &= SupportsDropFrame(fps);
-        var f = frame;
-        if (dropFrame)
-        {
-            var drop = fps / 15;
-            var framesPerMinute = fps * 60 - drop;
-            var framesPerTenMinutes = fps * 600 - drop * 9;
-            var tens = f / framesPerTenMinutes;
-            var rem = f % framesPerTenMinutes;
-            f += drop * 9 * tens + (rem > drop ? drop * ((rem - drop) / framesPerMinute) : 0);
-        }
+        var f = FrameRate.TimecodeLabelFrame(frame, fps, dropFrame);
         var sep = dropFrame ? ";" : ":";
         var ff = f % fps;
         var ss = (f / fps) % 60;
@@ -124,7 +115,7 @@ public static class XmemlExporter
         private readonly IDictionary<string, SourceTimecode> _startTimecodes;
         // The sequence being written: a nested sequence keeps its own timebase and frame size,
         // and every clipitem inside it counts in that timebase.
-        private int _fps;
+        private FrameRate _fps;
         private int _seqWidth;
         private int _seqHeight;
         private readonly HashSet<(string MediaRef, bool IsAudio)> _emittedFiles = [];
@@ -147,7 +138,7 @@ public static class XmemlExporter
             _resolver = resolver;
             _resolveTimeline = resolveTimeline;
             _startTimecodes = startTimecodes;
-            _fps = Math.Max(1, timeline.Fps);
+            _fps = timeline.Rate;
             _seqWidth = Math.Max(1, timeline.Width);
             _seqHeight = Math.Max(1, timeline.Height);
         }
@@ -167,7 +158,7 @@ public static class XmemlExporter
             var savedFormat = (_fps, _seqWidth, _seqHeight);
             _clipAddresses.Clear();
             _clipsByLinkGroup.Clear();
-            _fps = Math.Max(1, timeline.Fps);
+            _fps = timeline.Rate;
             _seqWidth = Math.Max(1, timeline.Width);
             _seqHeight = Math.Max(1, timeline.Height);
             try
@@ -192,8 +183,8 @@ public static class XmemlExporter
                 [
                     Leaf("name", timeline.Name),
                     Leaf("duration", timeline.TotalFrames),
-                    Rate(_fps),
-                    TimecodeNode(),
+                    Rate(_fps.Nominal, _fps.Denominator == 1001),
+                    TimecodeNode(timeline.UsesDropFrame),
                     El("media",
                     [
                         El("video", [VideoFormatNode(timeline.Width, timeline.Height), .. videoTrackNodes]),
@@ -254,7 +245,7 @@ public static class XmemlExporter
         /// runs past the child's content.
         /// </summary>
         private int ChildFramesInParent(Timeline child)
-            => (int)((long)child.TotalFrames * _fps / Math.Max(1, child.Fps));
+            => child.Rate.ConvertFramesFloor(child.TotalFrames, _fps);
 
         private void IndexAddresses(List<List<Clip>> tracks, bool isAudio)
         {
@@ -301,9 +292,9 @@ public static class XmemlExporter
             {
                 Leaf("masterclipid", MasterclipId(clip, isAudio)),
                 Leaf("name", DisplayName(clip.MediaRef)),
-                Bool("enabled", true),
+                Bool("enabled", clip.Enabled),
                 Leaf("duration", sourceDuration),
-                Rate(_fps),
+                Rate(_fps.Nominal, _fps.Denominator == 1001),
                 Leaf("start", clip.StartFrame),
                 Leaf("end", clip.EndFrame),
                 Leaf("in", inPoint),
@@ -341,9 +332,9 @@ public static class XmemlExporter
             {
                 Leaf("masterclipid", MasterclipId(clip, isAudio)),
                 Leaf("name", child.Name),
-                Bool("enabled", true),
+                Bool("enabled", clip.Enabled),
                 Leaf("duration", childFrames),
-                Rate(_fps),
+                Rate(_fps.Nominal, _fps.Denominator == 1001),
                 Leaf("start", clip.StartFrame),
                 Leaf("end", clip.StartFrame + (outPoint - inPoint)),
                 Leaf("in", inPoint),
@@ -380,7 +371,7 @@ public static class XmemlExporter
 
             // A file element is shared by every clipitem that names it, so its duration counts in
             // the file's own rate, never the sequence's.
-            var (timebase, ntsc) = RateTags(entry?.SourceFps ?? _fps);
+            var (timebase, ntsc) = RateTags(entry?.SourceFps ?? _fps.FramesPerSecond);
             var isImage = entry?.Type == ClipType.image;
             var durationFrames = isImage
                 ? 1
@@ -442,7 +433,7 @@ public static class XmemlExporter
             var entry = _resolver.Entry(mediaRef);
             if (entry is null) return null;
             if (entry.Type == ClipType.image) return 1;
-            return Math.Max(0, (int)Math.Round(entry.Duration * _fps));
+            return Math.Max(0, (int)Math.Round(_fps.FramesForSeconds(entry.Duration)));
         }
 
         private string DisplayName(string mediaRef)
@@ -542,13 +533,13 @@ public static class XmemlExporter
             return links;
         }
 
-        private XmlNode TimecodeNode() => El("timecode",
+        private XmlNode TimecodeNode(bool dropFrame) => El("timecode",
         [
-            Rate(_fps),
-            Leaf("string", "00:00:00:00"),
+            Rate(_fps.Nominal, _fps.Denominator == 1001),
+            Leaf("string", FormatTimecode(0, _fps.Nominal, dropFrame)),
             Leaf("frame", 0),
             Leaf("source", "source"),
-            Leaf("displayformat", "NDF"),
+            Leaf("displayformat", dropFrame ? "DF" : "NDF"),
         ]);
 
         private XmlNode VideoFormatNode(int width, int height) => El("format",
@@ -560,7 +551,7 @@ public static class XmemlExporter
                 Bool("anamorphic", false),
                 Leaf("pixelaspectratio", "square"),
                 Leaf("fielddominance", "none"),
-                Rate(_fps),
+                Rate(_fps.Nominal, _fps.Denominator == 1001),
             ]),
         ]);
 

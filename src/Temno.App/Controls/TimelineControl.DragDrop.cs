@@ -151,6 +151,7 @@ public sealed partial class TimelineControl : UserControl
             Transform = LayoutEngine.FitTransform(entry, _session.ActiveTimeline),
         };
 
+        var wasEmpty = ActiveTimelineHasNoClips();
         var linkAudio = mediaType == ClipType.video && entry.HasAudio != false;
         var result = EditCommands.AddMediaToNewTrack(
             _session, trackType, insertIndex, clip, linkAudio, out var createdTrackIndex, out _);
@@ -160,7 +161,7 @@ public sealed partial class TimelineControl : UserControl
             ? _session.ActiveTimeline.Tracks[createdTrackIndex].Id
             : null;
         SetSelectedClips(LinkGroup.Expand(_session.ActiveTimeline, new[] { clip.Id }), clip.Id);
-        MaybeFitLongTimeline(duration);
+        MaybeFitLongTimeline(duration, wasEmpty);
         TimelineEdited?.Invoke(this, EventArgs.Empty);
         if (createdTrackId is not null)
         {
@@ -188,6 +189,7 @@ public sealed partial class TimelineControl : UserControl
             Transform = LayoutEngine.FitTransform(entry, _session.ActiveTimeline),
         };
 
+        var wasEmpty = ActiveTimelineHasNoClips();
         var ripple = EditorEditContext.Current.RippleDelete;
         var overwrite = !ripple && EditorEditContext.Current.OverwriteOnMove;
         var linkAudio = mediaType == ClipType.video && entry.HasAudio != false;
@@ -206,7 +208,7 @@ public sealed partial class TimelineControl : UserControl
         if (!result.Ok) return false;
 
         SetSelectedClips(LinkGroup.Expand(_session.ActiveTimeline, new[] { videoClip.Id }), videoClip.Id);
-        MaybeFitLongTimeline(duration);
+        MaybeFitLongTimeline(duration, wasEmpty);
         TimelineEdited?.Invoke(this, EventArgs.Empty);
         return true;
     }
@@ -283,10 +285,10 @@ public sealed partial class TimelineControl : UserControl
 
     private int MediaDurationFrames(string? mediaRef)
     {
-        var fps = Math.Max(1, _session?.ActiveTimeline.Fps ?? 30);
+        var fps = _session?.ActiveTimeline.Rate.FramesPerSecond ?? 30;
         var entry = _session?.Manifest.Entries.FirstOrDefault(e => e.Id == mediaRef);
         if (entry is null || entry.Duration <= 0)
-            return DefaultStillDurationSeconds * fps;
+            return (int)Math.Round(DefaultStillDurationSeconds * fps);
         return Math.Max(1, (int)Math.Round(entry.Duration * fps));
     }
 

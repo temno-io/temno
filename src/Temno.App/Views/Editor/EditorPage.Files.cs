@@ -107,6 +107,16 @@ public sealed partial class EditorPage : Page
         codecBox.Items.Add("H.265");
         codecBox.Items.Add("ProRes");
         codecBox.Items.Add("HEVC 10-bit HDR");
+        var qualityBox = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, SelectedIndex = 0 };
+        qualityBox.Items.Add("Standard");
+        qualityBox.Items.Add("High");
+        qualityBox.Items.Add("Maximum");
+        var proresProfileBox = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, SelectedIndex = 3 };
+        proresProfileBox.Items.Add("Proxy");
+        proresProfileBox.Items.Add("LT");
+        proresProfileBox.Items.Add("422");
+        proresProfileBox.Items.Add("HQ");
+        proresProfileBox.Items.Add("4444");
         var resBox = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, SelectedIndex = 0 };
         resBox.Items.Add(ExportOutputSize.ChoiceLabel(ExportResolution.MatchTimeline, timeline.Width, timeline.Height));
         resBox.Items.Add(ExportOutputSize.ChoiceLabel(ExportResolution.R720p, timeline.Width, timeline.Height));
@@ -149,7 +159,7 @@ public sealed partial class EditorPage : Page
             FontSize = AppTheme.FontSize.Md,
         };
         var fpsBox = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, SelectedIndex = 0 };
-        fpsBox.Items.Add(ExportFrameRate.MatchTimelineLabel(timeline.Fps));
+        fpsBox.Items.Add(ExportFrameRate.MatchTimelineLabel(timeline.Rate.FramesPerSecond));
         foreach (var fpsPreset in ExportFrameRate.Presets)
             fpsBox.Items.Add(fpsPreset.Label);
         var customFpsIndex = ExportFrameRate.Presets.Count + 1;
@@ -175,6 +185,30 @@ public sealed partial class EditorPage : Page
             IsChecked = prefs.ResolvePreferHardwareEncode(),
             FontSize = AppTheme.FontSize.Md,
         };
+        var defaultTargetMbps = Math.Clamp(
+            Math.Round(ExportEncodeArguments.DefaultBitrateMbps(timeline.Width, timeline.Height, VideoCodec.H264), 1),
+            ExportPreset.MinBitrateMbps, ExportPreset.MaxBitrateMbps);
+        var useTargetBitrateBox = new CheckBox
+        {
+            Content = "Use target bitrate",
+            IsChecked = false,
+            FontSize = AppTheme.FontSize.Md,
+        };
+        var targetBitrateField = new UnitNumberField
+        {
+            Spec = new UnitFieldSpec
+            {
+                Unit = " Mbps",
+                Minimum = ExportPreset.MinBitrateMbps,
+                Maximum = ExportPreset.MaxBitrateMbps,
+                Step = 0.5,
+                Decimals = 1,
+                UnitsPerPixel = 0.25,
+                Default = defaultTargetMbps,
+            },
+            Value = defaultTargetMbps,
+            IsEnabled = false,
+        };
         var fileNameBox = new TextBox { Text = _vm.ProjectName + ".mp4" };
         var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
         if (!Directory.Exists(folder)) folder = Environment.GetFolderPath(Environment.SpecialFolder.MyVideos);
@@ -183,6 +217,10 @@ public sealed partial class EditorPage : Page
         AutomationProperties.SetName(folderBox, "Export folder");
         AutomationProperties.SetName(formatBox, "Export format");
         AutomationProperties.SetName(codecBox, "Export codec");
+        AutomationProperties.SetAutomationId(qualityBox, "Export.Quality");
+        AutomationProperties.SetName(qualityBox, "Export quality");
+        AutomationProperties.SetAutomationId(proresProfileBox, "Export.ProResProfile");
+        AutomationProperties.SetName(proresProfileBox, "ProRes profile");
         AutomationProperties.SetName(resBox, "Export resolution");
         AutomationProperties.SetAutomationId(customWidthField, "Export.CustomWidth");
         AutomationProperties.SetName(customWidthField, "Export width");
@@ -193,11 +231,19 @@ public sealed partial class EditorPage : Page
         AutomationProperties.SetName(fpsBox, "Export frame rate");
         AutomationProperties.SetAutomationId(customFpsField, "Export.CustomFps");
         AutomationProperties.SetName(customFpsField, "Custom export frame rate");
+        AutomationProperties.SetAutomationId(useTargetBitrateBox, "Export.UseTargetBitrate");
+        AutomationProperties.SetName(useTargetBitrateBox, "Use target bitrate");
+        AutomationProperties.SetAutomationId(targetBitrateField, "Export.TargetBitrate");
+        AutomationProperties.SetName(targetBitrateField, "Target video bitrate");
+        ToolTipService.SetToolTip(qualityBox, "Target visual quality across both hardware and software encoders. High and Maximum raise detail and file size.");
+        ToolTipService.SetToolTip(proresProfileBox, "ProRes profile (Proxy, LT, 422, HQ, or 4444). ProRes sets its data rate from the profile.");
         ToolTipService.SetToolTip(customWidthField, "Custom export width in pixels. Must be even. A different shape is fitted inside with black bars.");
         ToolTipService.SetToolTip(customHeightField, "Custom export height in pixels. Must be even. A different shape is fitted inside with black bars.");
         ToolTipService.SetToolTip(allowUpscaleBox, "Allow a custom size larger than the timeline.");
         ToolTipService.SetToolTip(fpsBox, "Output frame rate. Match Timeline keeps the timeline's native rate.");
         ToolTipService.SetToolTip(customFpsField, "Custom export frame rate (1–120 fps).");
+        ToolTipService.SetToolTip(useTargetBitrateBox, "Override automatic quality mode with a specific average video bitrate.");
+        ToolTipService.SetToolTip(targetBitrateField, "Target average video bitrate in Mbps (0.1–1000). Overrides Quality.");
         var validation = new InfoBar { Severity = InfoBarSeverity.Error, IsOpen = false, IsClosable = true };
         Grid Row(string label, FrameworkElement value)
         {
@@ -218,21 +264,40 @@ public sealed partial class EditorPage : Page
         };
         panel.Children.Add(new TextBlock
         {
-            Text = $"{timeline.Name} · {TimelineGeometry.FormatTimecodeFull(timeline.TotalFrames, timeline.Fps)} · {timeline.Width} × {timeline.Height} · {timeline.Fps} fps",
+            Text = $"{timeline.Name} · {TimelineGeometry.FormatTimecodeFull(timeline.TotalFrames, timeline.Fps, timeline.UsesDropFrame)} · {timeline.Width} × {timeline.Height} · {timeline.Rate.Label} fps",
             Foreground = AppTheme.Text.SecondaryBrush, Margin = AppTheme.Padding.BottomSmMd,
             FontSize = AppTheme.FontSize.SmMd,
         });
         panel.Children.Add(Row("Format", formatBox));
         var codecRow = Row("Codec", codecBox);
+        var qualityRow = Row("Quality", qualityBox);
+        var proresProfileRow = Row("Profile", proresProfileBox);
         var resolutionRow = Row("Resolution", resBox);
         var customWidthRow = Row("Width", customWidthField);
         var customHeightRow = Row("Height", customHeightField);
         var upscaleRow = Row("Upscale", allowUpscaleBox);
         var fpsRow = Row("Frame Rate", fpsBox);
         var customFpsRow = Row("Custom FPS", customFpsField);
-        customWidthRow.Visibility = customHeightRow.Visibility = upscaleRow.Visibility = customFpsRow.Visibility = Visibility.Collapsed;
+        proresProfileRow.Visibility = customWidthRow.Visibility = customHeightRow.Visibility = upscaleRow.Visibility = customFpsRow.Visibility = Visibility.Collapsed;
         var hardwareRow = Row("Hardware", hardwareBox);
+        var targetBitrateRow = Row("Target bitrate", targetBitrateField);
+        targetBitrateRow.Opacity = AppTheme.Opacity.Strong;
+        var advancedPanel = new StackPanel { Spacing = AppTheme.Spacing.Md };
+        advancedPanel.Children.Add(Row("Bitrate mode", useTargetBitrateBox));
+        advancedPanel.Children.Add(targetBitrateRow);
+        var advancedSection = new Expander
+        {
+            Header = "Advanced",
+            Content = advancedPanel,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+        };
+        AutomationProperties.SetAutomationId(advancedSection, "Export.Advanced");
+        AutomationProperties.SetName(advancedSection, "Advanced video settings");
+        ToolTipService.SetToolTip(advancedSection, "Optional target video bitrate override.");
         panel.Children.Add(codecRow);
+        panel.Children.Add(qualityRow);
+        panel.Children.Add(proresProfileRow);
         panel.Children.Add(resolutionRow);
         panel.Children.Add(customWidthRow);
         panel.Children.Add(customHeightRow);
@@ -240,6 +305,61 @@ public sealed partial class EditorPage : Page
         panel.Children.Add(fpsRow);
         panel.Children.Add(customFpsRow);
         panel.Children.Add(hardwareRow);
+        panel.Children.Add(advancedSection);
+        ComboBox AudioChoice(string name, int selected, params string[] choices)
+        {
+            var box = new ComboBox { ItemsSource = choices, SelectedIndex = selected, HorizontalAlignment = HorizontalAlignment.Stretch };
+            AutomationProperties.SetName(box, name);
+            ToolTipService.SetToolTip(box, name);
+            return box;
+        }
+        var audioCodec = AudioChoice("Audio codec", 0, "AAC", "24-bit PCM (MOV)");
+        int[] bitrates = [128, 192, 256, 320];
+        var audioBitrate = AudioChoice("AAC bitrate", 2, "128 kbps", "192 kbps", "256 kbps", "320 kbps");
+        var audioRate = AudioChoice("Sample rate", 0, "48 kHz", "44.1 kHz");
+        var audioChannels = AudioChoice("Channels", 0, "Stereo", "Mono");
+        audioChannels.SelectionChanged += (_, _) =>
+        {
+            var selected = audioBitrate.SelectedIndex;
+            string[] choices = audioChannels.SelectedIndex == 1 ? ["128 kbps", "192 kbps", "256 kbps"]
+                : ["128 kbps", "192 kbps", "256 kbps", "320 kbps"];
+            audioBitrate.ItemsSource = choices;
+            audioBitrate.SelectedIndex = Math.Clamp(selected, 0, choices.Length - 1);
+        };
+        var target = AudioChoice("Loudness target", 0, "Off", "YouTube / Spotify (−14 LUFS)", "Podcast (−16 LUFS)", "EBU R128 (−23 LUFS)", "Custom");
+        var customTarget = new UnitNumberField
+        {
+            Spec = new UnitFieldSpec { Unit = " LUFS", Minimum = ExportAudioSettings.MinTarget, Maximum = ExportAudioSettings.MaxTarget,
+                Step = 0.1, Decimals = 1, UnitsPerPixel = 0.1, Default = -14 },
+            Value = -14,
+        };
+        AutomationProperties.SetName(customTarget, "Custom loudness target");
+        var limiter = new CheckBox { Content = "Limit to −1 dBTP", IsChecked = true };
+        ToolTipService.SetToolTip(limiter, "Hold the encoded audio at or below −1 dBTP.");
+        ToolTipService.SetToolTip(customTarget, "Integrated loudness for the whole export, in LUFS.");
+        var audioPanel = new StackPanel { Spacing = AppTheme.Spacing.Md };
+        audioPanel.Children.Add(Row("Codec", audioCodec));
+        var bitrateRow = Row("Bitrate", audioBitrate);
+        audioPanel.Children.Add(bitrateRow);
+        audioPanel.Children.Add(Row("Sample rate", audioRate));
+        audioPanel.Children.Add(Row("Channels", audioChannels));
+        audioPanel.Children.Add(Row("Loudness", target));
+        var targetRow = Row("Target", customTarget);
+        targetRow.Visibility = Visibility.Collapsed;
+        audioPanel.Children.Add(targetRow);
+        audioPanel.Children.Add(Row("True peak", limiter));
+        target.SelectionChanged += (_, _) => targetRow.Visibility = target.SelectedIndex == 4 ? Visibility.Visible : Visibility.Collapsed;
+        var audioSection = new Expander { Header = "Audio settings", Content = audioPanel,
+            HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch };
+        AutomationProperties.SetName(audioSection, "Audio settings");
+        ToolTipService.SetToolTip(audioSection, "Choose the audio format, loudness target and true-peak limit.");
+        panel.Children.Add(audioSection);
+        string VideoExtension() => audioCodec.SelectedIndex == 1 || codecBox.SelectedIndex is 2 or 3 ? ".mov" : ".mp4";
+        audioCodec.SelectionChanged += (_, _) =>
+        {
+            bitrateRow.Visibility = audioCodec.SelectedIndex == 0 ? Visibility.Visible : Visibility.Collapsed;
+            fileNameBox.Text = Path.ChangeExtension(fileNameBox.Text, VideoExtension());
+        };
         var destination = new StackPanel { Spacing = AppTheme.Spacing.Md, Margin = AppTheme.Padding.TopSmMd };
         destination.Children.Add(new TextBlock { Text = "Destination", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
         destination.Children.Add(Row("File", fileNameBox));
@@ -279,14 +399,29 @@ public sealed partial class EditorPage : Page
             var custom = formatBox.SelectedIndex == 0 && fpsBox.SelectedIndex == customFpsIndex;
             customFpsRow.Visibility = custom ? Visibility.Visible : Visibility.Collapsed;
         }
+        void SyncQualityUi()
+        {
+            var video = formatBox.SelectedIndex == 0;
+            var isProRes = codecBox.SelectedIndex == 2;
+            qualityRow.Visibility = video && !isProRes ? Visibility.Visible : Visibility.Collapsed;
+            proresProfileRow.Visibility = video && isProRes ? Visibility.Visible : Visibility.Collapsed;
+            advancedSection.Visibility = video && !isProRes ? Visibility.Visible : Visibility.Collapsed;
+
+            var overrideBitrate = useTargetBitrateBox.IsChecked == true;
+            qualityBox.IsEnabled = !overrideBitrate;
+            qualityRow.Opacity = overrideBitrate ? AppTheme.Opacity.Strong : AppTheme.Opacity.Opaque;
+            targetBitrateField.IsEnabled = overrideBitrate;
+            targetBitrateRow.Opacity = overrideBitrate ? AppTheme.Opacity.Opaque : AppTheme.Opacity.Strong;
+        }
         void SyncFormatUi()
         {
             var visibility = formatBox.SelectedIndex == 0 ? Visibility.Visible : Visibility.Collapsed;
-            codecRow.Visibility = resolutionRow.Visibility = fpsRow.Visibility = hardwareRow.Visibility = destination.Visibility = visibility;
+            codecRow.Visibility = resolutionRow.Visibility = fpsRow.Visibility = hardwareRow.Visibility = audioSection.Visibility = destination.Visibility = visibility;
             if (visibility != Visibility.Visible)
-                customWidthRow.Visibility = customHeightRow.Visibility = upscaleRow.Visibility = customFpsRow.Visibility = Visibility.Collapsed;
+                qualityRow.Visibility = proresProfileRow.Visibility = advancedSection.Visibility = customWidthRow.Visibility = customHeightRow.Visibility = upscaleRow.Visibility = customFpsRow.Visibility = Visibility.Collapsed;
             else
             {
+                SyncQualityUi();
                 SyncCustomSizeUi();
                 SyncCustomFpsUi();
             }
@@ -294,10 +429,13 @@ public sealed partial class EditorPage : Page
         formatBox.SelectionChanged += (_, _) => SyncFormatUi();
         resBox.SelectionChanged += (_, _) => SyncCustomSizeUi();
         fpsBox.SelectionChanged += (_, _) => SyncCustomFpsUi();
+        useTargetBitrateBox.Checked += (_, _) => SyncQualityUi();
+        useTargetBitrateBox.Unchecked += (_, _) => SyncQualityUi();
         codecBox.SelectionChanged += (_, _) =>
         {
+            SyncQualityUi();
             fileNameBox.Text = Path.ChangeExtension(fileNameBox.Text,
-                codecBox.SelectedIndex is 2 or 3 ? ".mov" : ".mp4");
+                VideoExtension());
         };
         SyncFormatUi();
         var queueList = new ExportQueueView();
@@ -330,7 +468,7 @@ public sealed partial class EditorPage : Page
                 args.Cancel = true;
                 return;
             }
-            outputPath = Path.Combine(directory, Path.ChangeExtension(name, codecBox.SelectedIndex is 2 or 3 ? ".mov" : ".mp4"));
+            outputPath = Path.Combine(directory, Path.ChangeExtension(name, VideoExtension()));
             if (resBox.SelectedIndex == 5)
             {
                 var customW = (int)Math.Round(customWidthField.Value);
@@ -362,6 +500,17 @@ public sealed partial class EditorPage : Page
                 if (!ExportFrameRate.TryValidate(customFps, out var fpsError))
                 {
                     validation.Message = fpsError ?? "Enter a valid frame rate.";
+                    validation.IsOpen = true;
+                    args.Cancel = true;
+                    return;
+                }
+            }
+            if (codecBox.SelectedIndex != 2 && useTargetBitrateBox.IsChecked == true)
+            {
+                var targetMbps = targetBitrateField.Value;
+                if (!double.IsFinite(targetMbps) || targetMbps < ExportPreset.MinBitrateMbps || targetMbps > ExportPreset.MaxBitrateMbps)
+                {
+                    validation.Message = $"Target bitrate must be between {ExportPreset.MinBitrateMbps:0.#} and {ExportPreset.MaxBitrateMbps:0.#} Mbps.";
                     validation.IsOpen = true;
                     args.Cancel = true;
                     return;
@@ -477,7 +626,36 @@ public sealed partial class EditorPage : Page
                 acceleration: acceleration,
                 ownsFrameSource: true);
             exporter.AllowPartialPicture = allowPartialPicture;
-            var preset = new ExportPreset("Export", codec, resolution);
+            var quality = qualityBox.SelectedIndex switch
+            {
+                1 => ExportQuality.High,
+                2 => ExportQuality.Maximum,
+                _ => ExportQuality.Standard,
+            };
+            var proresProfile = proresProfileBox.SelectedIndex switch
+            {
+                0 => ProResProfile.Proxy,
+                1 => ProResProfile.Lt,
+                2 => ProResProfile.Standard,
+                4 => ProResProfile.Profile4444,
+                _ => ProResProfile.Hq,
+            };
+            double? targetBitrateMbps = codec != VideoCodec.ProRes && useTargetBitrateBox.IsChecked == true
+                ? Math.Round(targetBitrateField.Value, 2)
+                : null;
+            var preset = new ExportPreset("Export", codec, resolution, bitrateMbps: targetBitrateMbps,
+                quality: quality, proresProfile: proresProfile)
+            {
+                Audio = new ExportAudioSettings
+                {
+                    Codec = audioCodec.SelectedIndex == 1 ? "pcm_s24le" : "aac",
+                    BitrateKbps = bitrates[audioBitrate.SelectedIndex],
+                    SampleRate = audioRate.SelectedIndex == 0 ? 48000 : 44100,
+                    Channels = audioChannels.SelectedIndex == 0 ? 2 : 1,
+                    Limiter = limiter.IsChecked == true,
+                    TargetLufs = target.SelectedIndex switch { 1 => -14, 2 => -16, 3 => -23, 4 => customTarget.Value, _ => null },
+                },
+            };
             if (resBox.SelectedIndex == 5)
             {
                 preset.CustomWidth = (int)Math.Round(customWidthField.Value);

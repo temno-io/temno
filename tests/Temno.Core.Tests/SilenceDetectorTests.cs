@@ -186,12 +186,18 @@ public class SilenceDetectorTests
     }
 
     [Fact]
-    public void RemoveSilence_McpSchema_RemainsArgumentFreeLikeMac()
+    public void RemoveSilence_McpSchema_KeepsAllArgumentsOptionalLikeMac()
     {
         var schema = McpToolRegistry.Tools.Single(t => t.Name == "remove_silence").InputSchema;
 
-        Assert.Null(schema["properties"]);
+        // WP-461 exposes optional timing/track/dryRun controls while keeping zero-argument calls valid.
         Assert.Null(schema["required"]);
+        var props = Assert.IsType<System.Text.Json.Nodes.JsonObject>(schema["properties"]);
+        Assert.NotNull(props["minPauseMs"]);
+        Assert.NotNull(props["paddingMs"]);
+        Assert.NotNull(props["thresholdDb"]);
+        Assert.NotNull(props["trackIndex"]);
+        Assert.NotNull(props["dryRun"]);
     }
 
     // ---- threshold ------------------------------------------------------------

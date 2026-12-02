@@ -44,8 +44,8 @@ public static class AudioDuckEnvelope
         if (voiceTrack.Hidden || voiceTrack.Muted)
             throw new InvalidOperationException("Voice track is muted or hidden, so it has no audible coverage.");
 
-        var attackFrames = SecondsToFrames(attackSeconds, timeline.Fps);
-        var releaseFrames = SecondsToFrames(releaseSeconds, timeline.Fps);
+        var attackFrames = SecondsToFrames(attackSeconds, timeline.Rate.FramesPerSecond);
+        var releaseFrames = SecondsToFrames(releaseSeconds, timeline.Rate.FramesPerSecond);
         var intervals = MergeCoverage(
             voiceTrack.Clips
                 .Where(clip => clip.DurationFrames > 0)
@@ -55,7 +55,7 @@ public static class AudioDuckEnvelope
         if (intervals.Count == 0)
             throw new InvalidOperationException("Voice track has no positive-duration clips to drive ducking.");
 
-        return new AudioDuckPlan(timeline.Fps, reductionDb, attackFrames, releaseFrames, intervals);
+        return new AudioDuckPlan(timeline.Rate.FramesPerSecond, reductionDb, attackFrames, releaseFrames, intervals);
     }
 
     /// <summary>Overlays this plan on a clip's existing dB envelope and returns whether it changed.</summary>
@@ -110,7 +110,7 @@ public static class AudioDuckEnvelope
     private static void AddLocalPoint(SortedSet<int> points, int timelineFrame, Clip clip)
         => points.Add(Math.Clamp(timelineFrame - clip.StartFrame, 0, clip.DurationFrames));
 
-    private static int SecondsToFrames(double seconds, int fps)
+    private static int SecondsToFrames(double seconds, double fps)
         => Math.Max(0, (int)Math.Round(seconds * fps, MidpointRounding.AwayFromZero));
 
     private static IReadOnlyList<AudioDuckInterval> MergeCoverage(
@@ -146,7 +146,7 @@ public static class AudioDuckEnvelope
 public sealed class AudioDuckPlan
 {
     internal AudioDuckPlan(
-        int fps,
+        double fps,
         double reductionDb,
         int attackFrames,
         int releaseFrames,
@@ -159,7 +159,7 @@ public sealed class AudioDuckPlan
         Intervals = intervals;
     }
 
-    public int Fps { get; }
+    public double Fps { get; }
     public double ReductionDb { get; }
     public int AttackFrames { get; }
     public int ReleaseFrames { get; }

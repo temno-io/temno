@@ -23,7 +23,8 @@ public sealed class MediaImportService
         ProjectSession session,
         IReadOnlyList<string> paths,
         CancellationToken cancellationToken = default,
-        bool referenceInPlace = false)
+        bool referenceInPlace = false,
+        string? folderId = null)
     {
         ArgumentNullException.ThrowIfNull(session);
         var errors = new List<string>();
@@ -34,7 +35,30 @@ public sealed class MediaImportService
             if (cancellationToken.IsCancellationRequested)
                 break;
 
-            var name = Path.GetFileName(path);
+            var name = Path.GetFileName(path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+            if (string.IsNullOrEmpty(name)) name = path;
+
+            if (Directory.Exists(path))
+            {
+                try
+                {
+                    var dirOutcome = await Task.Run(
+                        () => ToolExecutor.ImportMediaDirectory(
+                            session, path, parentFolderId: folderId,
+                            referenceInPlace: referenceInPlace,
+                            cancellationToken: cancellationToken),
+                        cancellationToken).ConfigureAwait(false);
+                    imported += dirOutcome.AssetCount;
+                    foreach (var err in dirOutcome.Errors)
+                        errors.Add(err);
+                }
+                catch (Exception ex)
+                {
+                    errors.Add($"{name}: {ex.Message}");
+                }
+                continue;
+            }
+
             if (!File.Exists(path)) { errors.Add($"{name}: file not found"); continue; }
             if (!IsSupported(path)) { errors.Add($"{name}: unsupported file type"); continue; }
 
@@ -43,7 +67,7 @@ public sealed class MediaImportService
                 // Copy and ffprobe stay on this worker; RunSerialized is only the manifest commit.
                 var result = await Task.Run(
                     () => ToolExecutor.ImportMediaFile(
-                        session, path, referenceInPlace: referenceInPlace,
+                        session, path, folderId: folderId, referenceInPlace: referenceInPlace,
                         cancellationToken: cancellationToken),
                     cancellationToken).ConfigureAwait(false);
                 if (result.IsError)

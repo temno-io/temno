@@ -50,7 +50,7 @@ public sealed partial class TimelineControl : UserControl
             => new(status, null, detail, identity, DateTime.UtcNow);
     }
 
-    private void AddClipWaveform(Clip clip, int fps, double vx, double cy, double vw, double ch)
+    private void AddClipWaveform(Clip clip, double fps, double vx, double cy, double vw, double ch)
     {
         // WP-213: every visible column maps its timeline interval to source seconds and
         // aggregates the envelope over that interval. Scroll, zoom, trim and speed all flow
@@ -212,6 +212,28 @@ public sealed partial class TimelineControl : UserControl
         var path = ResolveWaveformPath(mediaRef);
         if (path is null) return true;
         return !settled.Source.Matches(path);
+    }
+
+    /// <summary>WP-459: clears cached waveforms and filmstrip cells for relinked media refs so timeline visuals refresh immediately.</summary>
+    public void InvalidateMediaCaches(IEnumerable<string> mediaRefs)
+    {
+        var ids = new HashSet<string>(mediaRefs.Where(id => !string.IsNullOrEmpty(id)), StringComparer.Ordinal);
+        if (ids.Count == 0) return;
+
+        foreach (var id in ids)
+        {
+            _waveformCache.Remove(id);
+            if (_waveformInflight.Remove(id, out var cts))
+            {
+                try { cts.Cancel(); } catch { }
+                cts.Dispose();
+            }
+        }
+
+        foreach (var key in _stripCache.Keys.Where(k => ids.Contains(k.MediaRef)).ToList())
+            _stripCache.Remove(key);
+        foreach (var key in _stripRequested.Where(k => ids.Contains(k.MediaRef)).ToList())
+            _stripRequested.Remove(key);
     }
 
     private void CancelWaveformRequests()
@@ -431,6 +453,8 @@ public sealed partial class TimelineControl : UserControl
         TimelineTrace.Mark("vp"); // WP-320 trim probe (TEMNO_TIMELINE_TRACE)
         DrawLanes(timeline);
         UpdatePlayheadVisual();
+        if (!_isZooming)
+            PersistViewState();
         if (headerHeightChanged)
             ScheduleHeaderVerticalSync();
     }

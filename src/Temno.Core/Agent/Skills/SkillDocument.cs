@@ -4,8 +4,8 @@ namespace Temno.Core.Agent.Skills;
 
 /// <summary>
 /// WP-309: one <c>SKILL.md</c> in the Agent Skills format (agentskills.io/specification), which Claude Code,
-/// Codex, Cursor and Gemini CLI also read: YAML frontmatter with <c>name</c> and <c>description</c>, then
-/// Markdown instructions. Temno reads the part of YAML that frontmatter uses (plain, quoted and block
+/// Codex, Grok Build, Muse Code and Gemini CLI also read: YAML frontmatter with <c>name</c> and
+/// <c>description</c>, then Markdown instructions. Temno reads the part of YAML that frontmatter uses (plain, quoted and block
 /// scalars, one level of <c>metadata</c>) and refuses what it cannot read rather than guessing. Fields it
 /// does not use, <c>allowed-tools</c> among them, are read past and named: a skill grants no tools.
 /// Mac analog: <c>Agent/Skills/Skill.swift</c> (<c>SkillFrontmatter</c>), which checks only that the two fields exist.

@@ -14,6 +14,8 @@ namespace Temno.App.Controls;
 public sealed partial class AccountControl : UserControl
 {
     private readonly BillingClient _billing = new();
+    private readonly EmailUpdatesClient _emailUpdatesClient = new();
+    private readonly FileEmailUpdatesPromptStore _emailUpdatesPrompts = new();
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _busyDelay;
     private bool _busy;
     private bool _billingStarted;
@@ -24,6 +26,11 @@ public sealed partial class AccountControl : UserControl
     private bool _checkoutPending;
     private bool _windowHooked;
     private int _billingGeneration;
+    private int _updatesGeneration;
+    private bool _updatesBusy;
+    private bool _firstSignInPromptVisible;
+    private string? _firstSignInNotice;
+    private bool _firstSignInNoticeError;
     private long? _balanceBeforeGrant;
     private string? _billingCode;
     private string _planStamp = "";
@@ -75,12 +82,16 @@ public sealed partial class AccountControl : UserControl
         AccountSessionService.Current.AccountTickled -= OnAccountTickled;
         HookWindow(false);
         ResetBilling();
+        ResetFirstSignInUpdates();
     }
 
     private void OnSessionChanged(object? sender, EventArgs e)
     {
         if (!AccountSessionService.Current.IsSignedIn)
+        {
             ResetBilling();
+            ResetFirstSignInUpdates();
+        }
         else if (!_billingKnown)
             StartBillingLoad();
         DispatcherQueue.TryEnqueue(Render);
@@ -203,6 +214,7 @@ public sealed partial class AccountControl : UserControl
             SignupGrantText.Visibility = note is null ? Visibility.Collapsed : Visibility.Visible;
 
             RenderBilling();
+            RenderFirstSignInUpdates();
         }
 
         if (!session.SignInInProgress && !_busy && string.IsNullOrWhiteSpace(StatusText.Text))
@@ -378,12 +390,16 @@ public sealed partial class AccountControl : UserControl
 
     private async void SignIn_Click(object sender, RoutedEventArgs e)
     {
+        var freshSignIn = false;
+        ResetFirstSignInUpdates();
         SetBusy(true, "Waiting for Google…");
         StatusText.Foreground = AppTheme.Text.TertiaryBrush;
         StatusText.Text = "Waiting for Google in the browser…";
         try
         {
             var outcome = await AccountSessionService.Current.SignInWithGoogleAsync();
+            if (outcome.Kind == SignInOutcomeKind.Exchanged)
+                freshSignIn = true;
             StatusText.Text = outcome.Kind switch
             {
                 SignInOutcomeKind.Exchanged => "Signed in.",
@@ -403,7 +419,11 @@ public sealed partial class AccountControl : UserControl
         {
             SetBusy(false);
             if (AccountSessionService.Current.IsSignedIn)
+            {
                 StartBillingLoad();
+                if (freshSignIn)
+                    _ = CheckAndOfferFirstSignInUpdatesAsync();
+            }
             Render();
         }
     }
@@ -423,6 +443,7 @@ public sealed partial class AccountControl : UserControl
         try
         {
             await QuietRefreshAsync(CancellationToken.None);
+            EmailUpdatesControl.NotifyStateChanged(null);
             ShowCheckoutUpdate();
             StatusText.Text = "";
         }
@@ -445,6 +466,7 @@ public sealed partial class AccountControl : UserControl
         {
             await AccountSessionService.Current.SignOutAsync();
             ResetBilling();
+            ResetFirstSignInUpdates();
             StatusText.Text = "Signed out.";
             StatusText.Foreground = AppTheme.Text.TertiaryBrush;
         }
@@ -954,6 +976,164 @@ public sealed partial class AccountControl : UserControl
         Process.Start(new ProcessStartInfo { FileName = url, UseShellExecute = true });
     }
 
+    // ------------------------------------------------------------------ first-sign-in email updates prompt (WP-326)
+
+    private void RenderFirstSignInUpdates()
+    {
+        var interactive = !_busy && !_updatesBusy;
+        FirstSignInUpdatesCard.Visibility = _firstSignInPromptVisible
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        if (_firstSignInPromptVisible)
+        {
+            SetEnabled(FirstSignInUpdatesJoinButton, interactive);
+            SetEnabled(FirstSignInUpdatesDismissButton, interactive);
+        }
+
+        if (!_firstSignInPromptVisible && !string.IsNullOrEmpty(_firstSignInNotice))
+        {
+            FirstSignInUpdatesNotice.Text = _firstSignInNotice;
+            FirstSignInUpdatesNotice.Foreground = _firstSignInNoticeError
+                ? AppTheme.Status.ErrorBrush
+                : AppTheme.Text.SecondaryBrush;
+            FirstSignInUpdatesNotice.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            FirstSignInUpdatesNotice.Text = "";
+            FirstSignInUpdatesNotice.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private async Task CheckAndOfferFirstSignInUpdatesAsync()
+    {
+        var generation = ++_updatesGeneration;
+        var session = AccountSessionService.Current;
+        var backend = HostedEndpoints.Current;
+        var token = session.AccessToken;
+        if (!session.IsSignedIn || string.IsNullOrEmpty(token) || !backend.AuthConfigured || !backend.AccountsConfigured)
+            return;
+
+        if (_emailUpdatesPrompts.WasOffered(backend.SupabaseUrl, session.UserId))
+            return;
+
+        AccountEmailUpdatesState? loaded;
+        try
+        {
+            loaded = await _emailUpdatesClient.GetStatusAsync(backend.AccountsUrl, token);
+        }
+        catch (Exception)
+        {
+            // Never nag or guess status on transient error; the user can manage updates in Settings -> Privacy.
+            return;
+        }
+
+        if (generation != _updatesGeneration || !AccountSessionService.Current.IsSignedIn)
+            return;
+
+        EmailUpdatesControl.NotifyStateChanged(loaded);
+
+        if (EmailUpdatesPromptRules.ShouldRetireWithoutShowing(loaded))
+        {
+            _emailUpdatesPrompts.MarkOffered(backend.SupabaseUrl, session.UserId);
+            return;
+        }
+
+        if (EmailUpdatesPromptRules.ShouldOfferAfterSignIn(loaded, backend.SupabaseUrl, session.UserId, _emailUpdatesPrompts))
+        {
+            _emailUpdatesPrompts.MarkOffered(backend.SupabaseUrl, session.UserId);
+            _firstSignInPromptVisible = true;
+            _firstSignInNotice = null;
+            _firstSignInNoticeError = false;
+            RenderFirstSignInUpdates();
+            FirstSignInUpdatesCard.Opacity = 0;
+            Motion.FadeIn(FirstSignInUpdatesCard);
+        }
+    }
+
+    private async void FirstSignInUpdatesJoin_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy || _updatesBusy)
+            return;
+
+        var generation = ++_updatesGeneration;
+        var token = AccountSessionService.Current.AccessToken;
+        var backend = HostedEndpoints.Current;
+        _firstSignInPromptVisible = false;
+
+        if (string.IsNullOrEmpty(token) || !backend.AccountsConfigured)
+        {
+            _firstSignInNotice = EmailUpdatesSurfaceCopy.ForError(string.IsNullOrEmpty(token) ? "unauthorized" : "accounts_not_configured");
+            _firstSignInNoticeError = true;
+            RenderFirstSignInUpdates();
+            return;
+        }
+
+        _updatesBusy = true;
+        SetBusy(true, "Sending confirmation email…");
+        try
+        {
+            var updated = await _emailUpdatesClient.SetSubscribedAsync(backend.AccountsUrl, token, subscribed: true);
+            if (generation != _updatesGeneration)
+                return;
+            EmailUpdatesControl.NotifyStateChanged(updated);
+            _firstSignInNoticeError = false;
+            _firstSignInNotice = updated.Status switch
+            {
+                AccountEmailUpdatesStatus.Pending => updated.ConfirmationSent
+                    ? EmailUpdatesSurfaceCopy.FirstSignInPendingSent
+                    : EmailUpdatesSurfaceCopy.FirstSignInPendingCooldown,
+                AccountEmailUpdatesStatus.Confirmed => EmailUpdatesSurfaceCopy.Confirmed,
+                AccountEmailUpdatesStatus.Suppressed => EmailUpdatesSurfaceCopy.Suppressed,
+                _ => null,
+            };
+        }
+        catch (HostedApiException ex)
+        {
+            if (generation != _updatesGeneration)
+                return;
+            var code = ex.Code ?? "network_error";
+            _firstSignInNotice = EmailUpdatesSurfaceCopy.ForError(code);
+            _firstSignInNoticeError = !EmailUpdatesSurfaceCopy.IsCalm(code);
+        }
+        catch (Exception)
+        {
+            if (generation != _updatesGeneration)
+                return;
+            _firstSignInNotice = EmailUpdatesSurfaceCopy.NetworkError;
+            _firstSignInNoticeError = true;
+        }
+        finally
+        {
+            if (generation == _updatesGeneration)
+            {
+                _updatesBusy = false;
+                SetBusy(false);
+                RenderFirstSignInUpdates();
+            }
+        }
+    }
+
+    private void FirstSignInUpdatesDismiss_Click(object sender, RoutedEventArgs e)
+    {
+        _firstSignInPromptVisible = false;
+        _firstSignInNotice = null;
+        _firstSignInNoticeError = false;
+        RenderFirstSignInUpdates();
+    }
+
+    private void ResetFirstSignInUpdates()
+    {
+        _updatesGeneration++;
+        _updatesBusy = false;
+        _firstSignInPromptVisible = false;
+        _firstSignInNotice = null;
+        _firstSignInNoticeError = false;
+        FirstSignInUpdatesCard.Visibility = Visibility.Collapsed;
+        FirstSignInUpdatesNotice.Text = "";
+        FirstSignInUpdatesNotice.Visibility = Visibility.Collapsed;
+    }
+
     private void SetBusy(bool busy, string? label = null)
     {
         _busy = busy;
@@ -964,6 +1144,8 @@ public sealed partial class AccountControl : UserControl
         SetEnabled(ManageBillingButton, !busy);
         SetEnabled(RetryPlansButton, !busy);
         SetEnabled(BuyCreditsButton, !busy);
+        if (AccountSessionService.Current.IsSignedIn)
+            RenderFirstSignInUpdates();
         if (busy)
         {
             BusyLabel.Text = label ?? "Waiting…";

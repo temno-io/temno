@@ -131,14 +131,14 @@ public static class FcpXmlExporter
             return g == 0 ? Zero : new Seconds(numerator / g, denominator / g);
         }
 
-        public static Seconds Frames(long frames, int fps) => Of(frames, Math.Max(1, fps));
+        public static Seconds Frames(long frames, FrameRate fps) => Of(frames * fps.Denominator, fps.Numerator);
 
         public static Seconds operator +(Seconds a, Seconds b) => Of(a.N * b.D + b.N * a.D, a.D * b.D);
 
         /// <summary>This duration multiplied by <paramref name="p"/>/<paramref name="q"/>.</summary>
         public Seconds Times(long p, long q) => Of(N * p, D * q);
 
-        public int CompareTo(Seconds other) => (N * other.D).CompareTo(other.N * D);
+        public int CompareTo(Seconds other) => ((Int128)N * other.D).CompareTo((Int128)other.N * D);
 
         public static Seconds Max(Seconds a, Seconds b) => a.CompareTo(b) >= 0 ? a : b;
 
@@ -223,12 +223,12 @@ public static class FcpXmlExporter
         private readonly FcpXmlVersion _version;
         private readonly FcpXmlTarget _target;
         private readonly IDictionary<string, SourceTimecode> _startTimecodes;
-        private readonly int _rootFps;
+        private readonly FrameRate _rootFps;
         private readonly int _rootWidth;
         private readonly int _rootHeight;
         // The sequence whose story is being written. A nested sequence keeps its own rate and
         // frame size, so every time, position and crop inside it is computed against those.
-        private int _fps;
+        private FrameRate _fps;
         private int _seqWidth;
         private int _seqHeight;
         private readonly string _sequenceFormatId = "r1";
@@ -250,9 +250,9 @@ public static class FcpXmlExporter
             public int Lane { get; }
             public bool Enabled { get; }
             /// <summary>Frame rate of the timeline the clip sits in.</summary>
-            public int Fps { get; }
+            public FrameRate Fps { get; }
 
-            public EmittableClip(Clip clip, int lane, bool enabled, int fps)
+            public EmittableClip(Clip clip, int lane, bool enabled, FrameRate fps)
             {
                 Clip = clip;
                 Lane = lane;
@@ -315,7 +315,7 @@ public static class FcpXmlExporter
             _version = version;
             _target = target;
             _startTimecodes = startTimecodes;
-            _rootFps = Math.Max(1, timeline.Fps);
+            _rootFps = timeline.Rate;
             _rootWidth = timeline.Width;
             _rootHeight = timeline.Height;
             (_fps, _seqWidth, _seqHeight) = (_rootFps, _rootWidth, _rootHeight);
@@ -324,7 +324,7 @@ public static class FcpXmlExporter
         private T InSequence<T>(Timeline timeline, Func<T> build)
         {
             var saved = (_fps, _seqWidth, _seqHeight);
-            (_fps, _seqWidth, _seqHeight) = (Math.Max(1, timeline.Fps), timeline.Width, timeline.Height);
+            (_fps, _seqWidth, _seqHeight) = (timeline.Rate, timeline.Width, timeline.Height);
             try
             {
                 return build();
@@ -444,8 +444,8 @@ public static class FcpXmlExporter
                 new FcpXmlNode("format", new List<(string, string)>
                 {
                     ("id", _sequenceFormatId),
-                    ("name", SequenceFormatName(_rootWidth, _rootHeight, _rootFps)),
-                    ("frameDuration", FrameDuration(_rootFps)),
+                    ("name", SequenceFormatName(_rootWidth, _rootHeight, _rootFps.FramesPerSecond)),
+                    ("frameDuration", Seconds.Frames(1, _rootFps).ToString()),
                     ("width", _rootWidth.ToString()),
                     ("height", _rootHeight.ToString()),
                     ("colorSpace", "1-1-1 (Rec. 709)"),
@@ -498,7 +498,7 @@ public static class FcpXmlExporter
         {
             return (nest.Timeline.Width == _rootWidth
                     && nest.Timeline.Height == _rootHeight
-                    && Math.Max(1, nest.Timeline.Fps) == _rootFps)
+                    && nest.Timeline.Rate == _rootFps)
                 ? _sequenceFormatId
                 : $"{nest.MediaId}Format";
         }
@@ -507,12 +507,12 @@ public static class FcpXmlExporter
         {
             var formatId = NestFormatId(nest);
             if (formatId == _sequenceFormatId) return null;
-            var nestFps = Math.Max(1, nest.Timeline.Fps);
+            var nestFps = nest.Timeline.Rate;
             return new FcpXmlNode("format", new List<(string, string)>
             {
                 ("id", formatId),
-                ("name", SequenceFormatName(nest.Timeline.Width, nest.Timeline.Height, nestFps)),
-                ("frameDuration", FrameDuration(nestFps)),
+                ("name", SequenceFormatName(nest.Timeline.Width, nest.Timeline.Height, nestFps.FramesPerSecond)),
+                ("frameDuration", Seconds.Frames(1, nestFps).ToString()),
                 ("width", nest.Timeline.Width.ToString()),
                 ("height", nest.Timeline.Height.ToString()),
                 ("colorSpace", "1-1-1 (Rec. 709)"),
@@ -536,7 +536,7 @@ public static class FcpXmlExporter
                 ("format", NestFormatId(nest)),
                 ("duration", duration),
                 ("tcStart", "0s"),
-                ("tcFormat", "NDF"),
+                ("tcFormat", nest.Timeline.UsesDropFrame ? "DF" : "NDF"),
                 ("audioLayout", "stereo"),
                 ("audioRate", "48k"),
             }, new List<FcpXmlNode> { new FcpXmlNode("spine", new List<FcpXmlNode> { gap }) });
@@ -618,7 +618,7 @@ public static class FcpXmlExporter
                     ("format", _sequenceFormatId),
                     ("duration", duration),
                     ("tcStart", "0s"),
-                    ("tcFormat", "NDF"),
+                    ("tcFormat", _timeline.UsesDropFrame ? "DF" : "NDF"),
                     ("audioLayout", "stereo"),
                     ("audioRate", "48k"),
                 }, new List<FcpXmlNode> { spine })
@@ -700,7 +700,7 @@ public static class FcpXmlExporter
 
                 // The carrier's trim is in parent frames (the renderer's rule), so the child's
                 // length is converted to parent frames, floored to stay inside its content.
-                var childFrames = (int)((long)child.TotalFrames * _fps / Math.Max(1, child.Fps));
+                var childFrames = child.Rate.ConvertFramesFloor(child.TotalFrames, _fps);
                 var duration = Math.Min(clip.DurationFrames, Math.Max(0, childFrames - clip.TrimStartFrame));
                 if (duration <= 0) return null;
 
@@ -990,8 +990,8 @@ public static class FcpXmlExporter
                 return Time(f - clip.StartFrame);
             }
             var (p, q) = RationalSpeed(clip.Speed);
-            var num = clip.TrimStartFrame * q + (f - clip.StartFrame) * p;
-            return RationalTime(num, _fps * p);
+            var num = (long)clip.TrimStartFrame * q + (long)(f - clip.StartFrame) * p;
+            return Seconds.Of(num * _fps.Denominator, (long)_fps.Numerator * p).ToString();
         }
 
         private FcpXmlNode? CropNode(Clip clip)
@@ -1051,7 +1051,7 @@ public static class FcpXmlExporter
                 return ((origin ?? Seconds.Zero) + Seconds.Frames(clip.TrimStartFrame, _fps)).ToString();
             }
             var (p, q) = RationalSpeed(clip.Speed);
-            return RationalTime(clip.TrimStartFrame * q, _fps * p);
+            return Seconds.Of((long)clip.TrimStartFrame * q * _fps.Denominator, (long)_fps.Numerator * p).ToString();
         }
 
         private FcpXmlNode? TimeMapNode(Clip clip, Seconds media, Seconds? origin = null)
@@ -1094,28 +1094,6 @@ public static class FcpXmlExporter
                 }
             }
             return best;
-        }
-
-        private string RationalTime(int num, int den)
-        {
-            if (num == 0) return "0s";
-            int g = Gcd(Math.Abs(num), Math.Abs(den));
-            int n = num / g;
-            int d = den / g;
-            return d == 1 ? $"{n}s" : $"{n}/{d}s";
-        }
-
-        private int Gcd(int a, int b)
-        {
-            int x = a;
-            int y = b;
-            while (y != 0)
-            {
-                int r = x % y;
-                x = y;
-                y = r;
-            }
-            return Math.Max(1, x);
         }
 
         private sealed class Caps
@@ -1235,9 +1213,9 @@ public static class FcpXmlExporter
         /// <c>format</c> declares (source rate, else the root's) so it is the same whichever sequence
         /// uses the asset — or as far as this clip reads, whichever is longer.
         /// </summary>
-        private Seconds SourceDuration(MediaManifestEntry entry, Clip clip, int fps)
+        private Seconds SourceDuration(MediaManifestEntry entry, Clip clip, FrameRate fps)
         {
-            var frame = FrameLength(entry.SourceFps ?? _rootFps);
+            var frame = FrameLength(entry.SourceFps ?? _rootFps.FramesPerSecond);
             var frames = Math.Max(0L, (long)Math.Round(entry.Duration * frame.D / frame.N));
             var manifest = Seconds.Of(frames * frame.N, frame.D);
             return Seconds.Max(manifest, Seconds.Frames(clip.SourceDurationFrames, fps));
@@ -1282,11 +1260,11 @@ public static class FcpXmlExporter
                     continue;
                 }
 
-                var fps = Math.Max(1, timeline.Fps);
+                var fps = timeline.Rate;
                 var trackClips = track.Clips
                     .Where(IsEmittable)
                     .OrderBy(c => c.StartFrame)
-                    .Select(c => new EmittableClip(c, lane, enabled, fps));
+                    .Select(c => new EmittableClip(c, lane, enabled && c.Enabled, fps));
 
                 clips.AddRange(trackClips);
             }
@@ -1316,14 +1294,7 @@ public static class FcpXmlExporter
             }
         }
 
-        private string Time(int frames)
-        {
-            if (frames == 0) return "0s";
-            int divisor = Gcd(Math.Abs(frames), _fps);
-            int numerator = frames / divisor;
-            int denominator = _fps / divisor;
-            return denominator == 1 ? $"{numerator}s" : $"{numerator}/{denominator}s";
-        }
+        private string Time(int frames) => Seconds.Frames(frames, _fps).ToString();
 
         private string VideoFormatName(int width, int height, double rawFps)
         {
@@ -1480,7 +1451,7 @@ public static class FcpXmlExporter
             if (resource.FormatId == null) return null;
             var width = resource.Entry.SourceWidth ?? _rootWidth;
             var height = resource.Entry.SourceHeight ?? _rootHeight;
-            var rawFPS = resource.Entry.SourceFps ?? _rootFps;
+            var rawFPS = resource.Entry.SourceFps ?? _rootFps.FramesPerSecond;
             return new FcpXmlNode("format", new List<(string, string)>
             {
                 ("id", resource.FormatId),

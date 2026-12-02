@@ -66,14 +66,18 @@ public class ToolExecutorHonestyTests : IDisposable
     {
         var session = ProjectSession.CreateNew();
         ProjectHub.ActiveSession = session;
-        Assert.True(EditCommands.AddClip(session, 0, new Clip
+        // WP-460: the agent's undo and redo touch only the agent's edits, so the seed edit is made as one.
+        using (ProjectSession.AgentEditScope("seed"))
         {
-            Id = "C1",
-            MediaRef = "m",
-            StartFrame = 0,
-            DurationFrames = 10,
-            MediaType = ClipType.video,
-        }).Ok);
+            Assert.True(EditCommands.AddClip(session, 0, new Clip
+            {
+                Id = "C1",
+                MediaRef = "m",
+                StartFrame = 0,
+                DurationFrames = 10,
+                MediaType = ClipType.video,
+            }).Ok);
+        }
 
         var undo = ToolExecutor.Execute("undo", []);
         Assert.False(undo.IsError);

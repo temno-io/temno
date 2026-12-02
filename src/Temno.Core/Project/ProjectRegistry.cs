@@ -4,6 +4,7 @@ using System.IO;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Temno.Core.IO;
+using Temno.Core.Models;
 
 namespace Temno.Core.Project;
 
@@ -73,7 +74,7 @@ public static class ProjectRegistry
 
         try
         {
-            var json = File.ReadAllBytes(RegistryPath);
+            var json = JsonOptions.StripUtf8Bom(File.ReadAllBytes(RegistryPath));
             return JsonSerializer.Deserialize<List<ProjectEntry>>(json)
                 ?? throw new InvalidDataException("Project registry must contain a JSON array.");
         }

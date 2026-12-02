@@ -2,8 +2,16 @@
 using System.Threading;
 using Temno.Core.Models;
 using Temno.Core.Project;
+using Temno.Core.Ui;
 
 namespace Temno.Core.Session;
+
+public readonly record struct DeleteFoldersOutcome(
+    int FoldersRemoved,
+    int AssetsDeleted,
+    int AssetsMoved,
+    int ClipsRemoved,
+    int TimelinesReparented);
 
 /// <summary>Mac: EditorViewModel+Folders.swift and EditorViewModel+Matte.swift.</summary>
 public static class MediaLibraryCommands
@@ -91,6 +99,624 @@ public static class MediaLibraryCommands
         foreach (var folder in changes) folder.ParentFolderId = parentFolderId;
         session.MarkDirty();
         return EditResult.Success();
+    }
+
+    public static EditResult RenameFolder(ProjectSession session, string folderId, string newName)
+    {
+        if (string.IsNullOrWhiteSpace(folderId))
+            return EditResult.Fail("folderId is required");
+        if (string.IsNullOrWhiteSpace(newName))
+            return EditResult.Fail("folder name is required");
+        var folder = session.Manifest.Folders.FirstOrDefault(f => f.Id == folderId);
+        if (folder is null)
+            return EditResult.Fail($"folder not found: {folderId}");
+        var trimmed = newName.Trim();
+        if (string.Equals(folder.Name, trimmed, StringComparison.Ordinal))
+            return EditResult.Success();
+
+        session.RecordBeforeEdit();
+        folder.Name = trimmed;
+        session.MarkDirty();
+        return EditResult.Success();
+    }
+
+    /// <summary>
+    /// Deletes folders and their descendants in one undo step.
+    /// Timelines inside deleted folders are never cascade-deleted; they reparent to root (Mac parity).
+    /// When <paramref name="deleteContents"/> is false, assets move to the nearest surviving parent folder (or root).
+    /// When true, assets inside the deleted folders and timeline clips referencing them are removed.
+    /// </summary>
+    public static EditResult DeleteFolders(
+        ProjectSession session,
+        IEnumerable<string> folderIds,
+        bool deleteContents = false)
+        => DeleteFolders(session, folderIds, deleteContents, out _);
+
+    public static EditResult DeleteFolders(
+        ProjectSession session,
+        IEnumerable<string> folderIds,
+        bool deleteContents,
+        out DeleteFoldersOutcome outcome)
+    {
+        outcome = default;
+        var seedIds = folderIds.Where(id => !string.IsNullOrWhiteSpace(id))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        if (seedIds.Count == 0)
+            return EditResult.Fail("at least one folder id is required");
+
+        var byId = session.Manifest.Folders.ToDictionary(f => f.Id, StringComparer.Ordinal);
+        if (seedIds.Any(id => !byId.ContainsKey(id)))
+            return EditResult.Fail("one or more folders were not found");
+
+        var allFolderIds = CollectFolderIdsIncludingDescendants(session.Manifest, seedIds);
+        if (allFolderIds.Count == 0)
+            return EditResult.Success();
+
+        session.RecordBeforeEdit();
+
+        var timelinesReparented = 0;
+        foreach (var timeline in session.ProjectFile.Timelines)
+        {
+            if (timeline.FolderId is not null && allFolderIds.Contains(timeline.FolderId))
+            {
+                timeline.FolderId = null;
+                timelinesReparented++;
+            }
+        }
+
+        var assetsDeleted = 0;
+        var assetsMoved = 0;
+        var clipsRemoved = 0;
+
+        if (deleteContents)
+        {
+            var assetIdsToDelete = session.Manifest.Entries
+                .Where(e => e.FolderId is not null && allFolderIds.Contains(e.FolderId))
+                .Select(e => e.Id)
+                .ToHashSet(StringComparer.Ordinal);
+            if (assetIdsToDelete.Count > 0)
+            {
+                clipsRemoved = RemoveClipsReferencingAssetsCore(session, assetIdsToDelete);
+                assetsDeleted = session.Manifest.Entries.RemoveAll(e => assetIdsToDelete.Contains(e.Id));
+            }
+        }
+        else
+        {
+            foreach (var entry in session.Manifest.Entries)
+            {
+                if (entry.FolderId is null || !allFolderIds.Contains(entry.FolderId))
+                    continue;
+                entry.FolderId = FindNearestSurvivingParent(byId, entry.FolderId, allFolderIds);
+                assetsMoved++;
+            }
+        }
+
+        var foldersRemoved = session.Manifest.Folders.RemoveAll(f => allFolderIds.Contains(f.Id));
+        session.MarkDirty();
+        outcome = new DeleteFoldersOutcome(foldersRemoved, assetsDeleted, assetsMoved, clipsRemoved, timelinesReparented);
+        return EditResult.Success();
+    }
+
+    public static EditResult MoveTimelines(ProjectSession session, IEnumerable<string> timelineIds, string? folderId)
+    {
+        if (!FolderExistsOrRoot(session.Manifest, folderId))
+            return EditResult.Fail($"destination folder not found: {folderId}");
+        var ids = timelineIds.Where(id => !string.IsNullOrWhiteSpace(id))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        if (ids.Count == 0)
+            return EditResult.Fail("at least one timeline id is required");
+
+        var timelines = ids.Select(id => session.ProjectFile.Timelines.FirstOrDefault(t => t.Id == id)).ToList();
+        if (timelines.Any(t => t is null))
+            return EditResult.Fail("one or more timelines were not found");
+
+        var changes = timelines.Where(t => t!.FolderId != folderId).Cast<Timeline>().ToList();
+        if (changes.Count == 0)
+            return EditResult.Success();
+
+        session.RecordBeforeEdit();
+        foreach (var tl in changes) tl.FolderId = folderId;
+        session.MarkDirty();
+        return EditResult.Success();
+    }
+
+    /// <summary>Creates a folder and moves the selected assets into it as one undo step.</summary>
+    public static EditResult CreateFolderFromSelection(
+        ProjectSession session,
+        string name,
+        string? parentFolderId,
+        IEnumerable<string> mediaRefs,
+        out string? folderId)
+    {
+        folderId = null;
+        if (string.IsNullOrWhiteSpace(name))
+            return EditResult.Fail("folder name is required");
+        if (!FolderExistsOrRoot(session.Manifest, parentFolderId))
+            return EditResult.Fail($"parent folder not found: {parentFolderId}");
+
+        var ids = mediaRefs.Where(id => !string.IsNullOrWhiteSpace(id))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        var entries = ids.Select(id => session.Manifest.Entries.FirstOrDefault(e => e.Id == id)).ToList();
+        if (entries.Any(e => e is null))
+            return EditResult.Fail("one or more media entries were not found");
+
+        var folder = new MediaFolder
+        {
+            Id = Guid.NewGuid().ToString().ToUpperInvariant(),
+            Name = name.Trim(),
+            ParentFolderId = parentFolderId,
+        };
+
+        session.RecordBeforeEdit();
+        session.Manifest.Folders.Add(folder);
+        foreach (var entry in entries)
+            entry!.FolderId = folder.Id;
+        session.MarkDirty();
+        folderId = folder.Id;
+        return EditResult.Success();
+    }
+
+    public static EditResult SetMediaLabel(ProjectSession session, IEnumerable<string> mediaRefs, string? colorLabel)
+    {
+        if (!MediaLabelPalette.TryNormalize(colorLabel, out var canonical))
+            return EditResult.Fail($"unknown color label: {colorLabel}");
+        var ids = mediaRefs.Where(id => !string.IsNullOrWhiteSpace(id))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        if (ids.Count == 0)
+            return EditResult.Fail("at least one mediaRef is required");
+
+        var entries = ids.Select(id => session.Manifest.Entries.FirstOrDefault(e => e.Id == id)).ToList();
+        if (entries.Any(e => e is null))
+            return EditResult.Fail("one or more media entries were not found");
+
+        var changes = entries.Where(e => !string.Equals(e!.ColorLabel, canonical, StringComparison.Ordinal))
+            .Cast<MediaManifestEntry>()
+            .ToList();
+        if (changes.Count == 0)
+            return EditResult.Success();
+
+        session.RecordBeforeEdit();
+        foreach (var entry in changes) entry.ColorLabel = canonical;
+        session.MarkDirty();
+        return EditResult.Success();
+    }
+
+    public static EditResult SetFolderLabel(ProjectSession session, IEnumerable<string> folderIds, string? colorLabel)
+    {
+        if (!MediaLabelPalette.TryNormalize(colorLabel, out var canonical))
+            return EditResult.Fail($"unknown color label: {colorLabel}");
+        var ids = folderIds.Where(id => !string.IsNullOrWhiteSpace(id))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        if (ids.Count == 0)
+            return EditResult.Fail("at least one folder id is required");
+
+        var folders = ids.Select(id => session.Manifest.Folders.FirstOrDefault(f => f.Id == id)).ToList();
+        if (folders.Any(f => f is null))
+            return EditResult.Fail("one or more folders were not found");
+
+        var changes = folders.Where(f => !string.Equals(f!.ColorLabel, canonical, StringComparison.Ordinal))
+            .Cast<MediaFolder>()
+            .ToList();
+        if (changes.Count == 0)
+            return EditResult.Success();
+
+        session.RecordBeforeEdit();
+        foreach (var folder in changes) folder.ColorLabel = canonical;
+        session.MarkDirty();
+        return EditResult.Success();
+    }
+
+    public static EditResult SetMediaTags(ProjectSession session, string mediaRef, IEnumerable<string>? tags)
+    {
+        if (string.IsNullOrWhiteSpace(mediaRef))
+            return EditResult.Fail("mediaRef is required");
+        var entry = session.Manifest.Entries.FirstOrDefault(e => e.Id == mediaRef);
+        if (entry is null)
+            return EditResult.Fail($"media not found: {mediaRef}");
+
+        var normalized = NormalizeTags(tags);
+        if (TagsEqual(entry.Tags, normalized))
+            return EditResult.Success();
+
+        session.RecordBeforeEdit();
+        entry.Tags = normalized;
+        session.MarkDirty();
+        return EditResult.Success();
+    }
+
+    public static EditResult AddMediaTags(ProjectSession session, IEnumerable<string> mediaRefs, IEnumerable<string> tagsToAdd)
+    {
+        var additions = NormalizeTags(tagsToAdd);
+        if (additions is null || additions.Count == 0)
+            return EditResult.Success();
+
+        var ids = mediaRefs.Where(id => !string.IsNullOrWhiteSpace(id))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        if (ids.Count == 0)
+            return EditResult.Fail("at least one mediaRef is required");
+
+        var entries = ids.Select(id => session.Manifest.Entries.FirstOrDefault(e => e.Id == id)).ToList();
+        if (entries.Any(e => e is null))
+            return EditResult.Fail("one or more media entries were not found");
+
+        var updated = new List<(MediaManifestEntry Entry, List<string>? Next)>();
+        foreach (var entry in entries.Cast<MediaManifestEntry>())
+        {
+            var merged = NormalizeTags((entry.Tags ?? Enumerable.Empty<string>()).Concat(additions));
+            if (!TagsEqual(entry.Tags, merged))
+                updated.Add((entry, merged));
+        }
+        if (updated.Count == 0)
+            return EditResult.Success();
+
+        session.RecordBeforeEdit();
+        foreach (var (entry, next) in updated)
+            entry.Tags = next;
+        session.MarkDirty();
+        return EditResult.Success();
+    }
+
+    public static EditResult RemoveMediaTag(ProjectSession session, IEnumerable<string> mediaRefs, string tagToRemove)
+    {
+        var needle = (tagToRemove ?? "").Trim();
+        if (needle.Length == 0)
+            return EditResult.Success();
+
+        var ids = mediaRefs.Where(id => !string.IsNullOrWhiteSpace(id))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        if (ids.Count == 0)
+            return EditResult.Fail("at least one mediaRef is required");
+
+        var entries = ids.Select(id => session.Manifest.Entries.FirstOrDefault(e => e.Id == id)).ToList();
+        if (entries.Any(e => e is null))
+            return EditResult.Fail("one or more media entries were not found");
+
+        var updated = new List<(MediaManifestEntry Entry, List<string>? Next)>();
+        foreach (var entry in entries.Cast<MediaManifestEntry>())
+        {
+            if (entry.Tags is null || entry.Tags.Count == 0)
+                continue;
+            var remaining = NormalizeTags(entry.Tags.Where(t => !string.Equals(t, needle, StringComparison.OrdinalIgnoreCase)));
+            if (!TagsEqual(entry.Tags, remaining))
+                updated.Add((entry, remaining));
+        }
+        if (updated.Count == 0)
+            return EditResult.Success();
+
+        session.RecordBeforeEdit();
+        foreach (var (entry, next) in updated)
+            entry.Tags = next;
+        session.MarkDirty();
+        return EditResult.Success();
+    }
+
+    public static EditResult RemoveMediaEntries(
+        ProjectSession session,
+        IEnumerable<string> mediaRefs,
+        bool force = false,
+        bool removeReferencingClips = false)
+    {
+        var ids = mediaRefs.Where(id => !string.IsNullOrWhiteSpace(id))
+            .Distinct(StringComparer.Ordinal)
+            .ToHashSet(StringComparer.Ordinal);
+        if (ids.Count == 0)
+            return EditResult.Fail("at least one mediaRef is required");
+
+        var existing = session.Manifest.Entries.Select(e => e.Id).ToHashSet(StringComparer.Ordinal);
+        if (ids.Any(id => !existing.Contains(id)))
+            return EditResult.Fail("one or more media entries were not found");
+
+        if (!force && !removeReferencingClips)
+        {
+            var inUse = session.ProjectFile.Timelines
+                .SelectMany(t => t.Tracks)
+                .SelectMany(tr => tr.Clips)
+                .Any(c => ids.Contains(c.MediaRef));
+            if (inUse)
+                return EditResult.Fail("one or more selected media items are used on a timeline; remove those clips first or pass force");
+        }
+
+        session.RecordBeforeEdit();
+        if (removeReferencingClips)
+            RemoveClipsReferencingAssetsCore(session, ids);
+        session.Manifest.Entries.RemoveAll(e => ids.Contains(e.Id));
+        session.MarkDirty();
+        return EditResult.Success();
+    }
+
+    /// <summary>Returns manifest entry IDs not referenced by any clip in any timeline.</summary>
+    public static IReadOnlyList<string> SelectUnusedMedia(ProjectSession session)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        var used = session.ProjectFile.Timelines
+            .SelectMany(t => t.Tracks)
+            .SelectMany(tr => tr.Clips)
+            .Select(c => c.MediaRef)
+            .Where(r => !string.IsNullOrWhiteSpace(r))
+            .ToHashSet(StringComparer.Ordinal);
+
+        return session.Manifest.Entries
+            .Where(e => !used.Contains(e.Id))
+            .Select(e => e.Id)
+            .ToList();
+    }
+
+    public static string? FolderPathString(MediaManifest manifest, string? folderId)
+    {
+        if (string.IsNullOrWhiteSpace(folderId))
+            return null;
+        var path = FolderPath(manifest, folderId);
+        return path.Count == 0 ? null : string.Join("/", path.Select(f => f.Name));
+    }
+
+    public static IReadOnlyList<string> AllFolderPaths(MediaManifest manifest)
+        => manifest.Folders
+            .Select(f => FolderPathString(manifest, f.Id))
+            .Where(p => !string.IsNullOrEmpty(p))
+            .Cast<string>()
+            .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+    public static HashSet<string> CollectFolderIdsIncludingDescendants(MediaManifest manifest, IEnumerable<string> seedIds)
+    {
+        var all = new HashSet<string>(StringComparer.Ordinal);
+        var byParent = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        var existing = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var folder in manifest.Folders)
+        {
+            existing.Add(folder.Id);
+            if (folder.ParentFolderId is not null)
+            {
+                if (!byParent.TryGetValue(folder.ParentFolderId, out var children))
+                {
+                    children = [];
+                    byParent[folder.ParentFolderId] = children;
+                }
+                children.Add(folder.Id);
+            }
+        }
+
+        var queue = new Queue<string>();
+        foreach (var seed in seedIds)
+        {
+            if (existing.Contains(seed) && all.Add(seed))
+                queue.Enqueue(seed);
+        }
+
+        while (queue.Count > 0)
+        {
+            var current = queue.Dequeue();
+            if (!byParent.TryGetValue(current, out var children))
+                continue;
+            foreach (var childId in children)
+            {
+                if (all.Add(childId))
+                    queue.Enqueue(childId);
+            }
+        }
+
+        return all;
+    }
+
+    /// <summary>Counts media entries inside <paramref name="folderId"/> (including nested subfolders by default).</summary>
+    public static int CountItemsInFolder(MediaManifest manifest, string folderId, bool includeDescendants = true)
+    {
+        if (string.IsNullOrWhiteSpace(folderId))
+            return 0;
+        if (!includeDescendants)
+            return manifest.Entries.Count(e => string.Equals(e.FolderId, folderId, StringComparison.Ordinal));
+
+        var scope = CollectFolderIdsIncludingDescendants(manifest, [folderId]);
+        return manifest.Entries.Count(e => e.FolderId is not null && scope.Contains(e.FolderId));
+    }
+
+    public static bool TryParseFolderSegments(string? path, out List<string> segments, out string? error)
+    {
+        segments = [];
+        error = null;
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            error = $"Invalid folder path '{path}'. Use segment names joined by '/', e.g. 'B-roll/Sunset'.";
+            return false;
+        }
+        var raw = path.Split('/');
+        foreach (var part in raw)
+        {
+            var trimmed = part.Trim();
+            if (trimmed.Length == 0)
+            {
+                error = $"Invalid folder path '{path}'. Use segment names joined by '/', e.g. 'B-roll/Sunset'.";
+                segments.Clear();
+                return false;
+            }
+            segments.Add(trimmed);
+        }
+        return segments.Count > 0;
+    }
+
+    /// <summary>
+    /// Resolves an existing folder path (e.g. <c>"B-roll/Aerials"</c>), case-insensitively with exact-case
+    /// tiebreaker. Sets <paramref name="folderId"/> to null without error when a segment does not exist;
+    /// returns false with <paramref name="error"/> on malformed syntax or ambiguous sibling duplicates.
+    /// </summary>
+    public static bool TryResolveFolderPath(
+        MediaManifest manifest,
+        string path,
+        out string? folderId,
+        out string? error)
+    {
+        folderId = null;
+        if (!TryParseFolderSegments(path, out var segments, out error))
+            return false;
+
+        string? parent = null;
+        foreach (var segment in segments)
+        {
+            if (!TryMatchChildFolder(manifest, segment, parent, path, out var nextId, out error))
+                return false;
+            if (nextId is null)
+            {
+                folderId = null;
+                return true;
+            }
+            parent = nextId;
+        }
+
+        folderId = parent;
+        return true;
+    }
+
+    /// <summary>
+    /// Resolves a folder path, creating missing segments inside <paramref name="manifest"/> without recording
+    /// its own undo checkpoint (caller owns undo + MarkDirty).
+    /// </summary>
+    public static bool TryResolveOrCreateFolderPath(
+        MediaManifest manifest,
+        string path,
+        out string? folderId,
+        out List<string> createdPaths,
+        out string? error)
+    {
+        folderId = null;
+        createdPaths = [];
+        if (!TryParseFolderSegments(path, out var segments, out error))
+            return false;
+
+        string? parent = null;
+        var walked = new List<string>(segments.Count);
+        foreach (var segment in segments)
+        {
+            walked.Add(segment);
+            if (!TryMatchChildFolder(manifest, segment, parent, path, out var existingId, out error))
+                return false;
+            if (existingId is not null)
+            {
+                parent = existingId;
+            }
+            else
+            {
+                var created = new MediaFolder
+                {
+                    Id = Guid.NewGuid().ToString().ToUpperInvariant(),
+                    Name = segment,
+                    ParentFolderId = parent,
+                };
+                manifest.Folders.Add(created);
+                parent = created.Id;
+                createdPaths.Add(string.Join("/", walked));
+            }
+        }
+
+        folderId = parent;
+        return true;
+    }
+
+    private static bool TryMatchChildFolder(
+        MediaManifest manifest,
+        string segment,
+        string? parentFolderId,
+        string fullPath,
+        out string? folderId,
+        out string? error)
+    {
+        folderId = null;
+        error = null;
+        var matches = manifest.Folders
+            .Where(f => f.ParentFolderId == parentFolderId
+                        && string.Equals(f.Name, segment, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        if (matches.Count > 1)
+        {
+            var exact = matches.FirstOrDefault(f => string.Equals(f.Name, segment, StringComparison.Ordinal));
+            if (exact is not null)
+            {
+                folderId = exact.Id;
+                return true;
+            }
+            error = $"Folder path '{fullPath}' is ambiguous at '{segment}' ({matches.Count} matches). Rename one of the duplicates first.";
+            return false;
+        }
+        folderId = matches.Count == 1 ? matches[0].Id : null;
+        return true;
+    }
+
+    public static int RemoveClipsReferencingAssetsCore(ProjectSession session, IReadOnlySet<string> assetIds)
+    {
+        var removedClips = 0;
+        foreach (var timeline in session.ProjectFile.Timelines)
+        {
+            var removedClipIds = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var track in timeline.Tracks)
+            {
+                for (var i = track.Clips.Count - 1; i >= 0; i--)
+                {
+                    if (assetIds.Contains(track.Clips[i].MediaRef))
+                    {
+                        removedClipIds.Add(track.Clips[i].Id);
+                        track.Clips.RemoveAt(i);
+                        removedClips++;
+                    }
+                }
+            }
+            if (removedClipIds.Count > 0 && timeline.Transitions is { Count: > 0 })
+            {
+                timeline.Transitions.RemoveAll(tr =>
+                    (!string.IsNullOrEmpty(tr.ClipIdA) && removedClipIds.Contains(tr.ClipIdA))
+                    || (!string.IsNullOrEmpty(tr.ClipIdB) && removedClipIds.Contains(tr.ClipIdB)));
+            }
+        }
+        return removedClips;
+    }
+
+    private static string? FindNearestSurvivingParent(
+        IReadOnlyDictionary<string, MediaFolder> byId,
+        string folderId,
+        IReadOnlySet<string> deletedIds)
+    {
+        var current = byId.TryGetValue(folderId, out var start) ? start.ParentFolderId : null;
+        var visited = new HashSet<string>(StringComparer.Ordinal);
+        while (!string.IsNullOrEmpty(current) && visited.Add(current))
+        {
+            if (!deletedIds.Contains(current) && byId.ContainsKey(current))
+                return current;
+            current = byId.TryGetValue(current, out var folder) ? folder.ParentFolderId : null;
+        }
+        return null;
+    }
+
+    private static List<string>? NormalizeTags(IEnumerable<string>? tags)
+    {
+        if (tags is null) return null;
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var list = new List<string>();
+        foreach (var raw in tags)
+        {
+            var trimmed = (raw ?? "").Trim();
+            if (trimmed.Length == 0) continue;
+            if (seen.Add(trimmed))
+                list.Add(trimmed);
+        }
+        return list.Count == 0 ? null : list;
+    }
+
+    private static bool TagsEqual(List<string>? a, List<string>? b)
+    {
+        var aCount = a?.Count ?? 0;
+        var bCount = b?.Count ?? 0;
+        if (aCount != bCount) return false;
+        for (var i = 0; i < aCount; i++)
+        {
+            if (!string.Equals(a![i], b![i], StringComparison.Ordinal))
+                return false;
+        }
+        return true;
     }
 
     public static EditResult ImportBase64(

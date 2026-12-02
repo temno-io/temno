@@ -4,9 +4,29 @@ using Temno.Core.Models;
 
 namespace Temno.Core.Session;
 
+/// <summary>Who made an undo record (WP-460).</summary>
+public enum EditOrigin
+{
+    /// <summary>The user, in the editor. The default for any record made outside an agent scope.</summary>
+    Editor,
+
+    /// <summary>A tool call: an MCP client, the in-app chat or the Tools console.</summary>
+    Agent,
+}
+
+/// <summary>
+/// The origin and action name of one undo or redo record (WP-460). <paramref name="Call"/> numbers the tool call that
+/// made it (0 for the editor): one call can make several records, and the agent's undo reverts them together.
+/// </summary>
+public readonly record struct EditRecordInfo(EditOrigin Origin, string? Action, long Call = 0);
+
 /// <summary>In-memory open project for UI/MCP (WP-05 will add full undo).</summary>
 public sealed class ProjectSession
 {
+    // WP-460: records made on a flow inside AgentEditScope are the agent's. AsyncLocal, so work the tool call starts
+    // (an import that lands later) keeps the tag, and nothing the user does on another flow picks it up.
+    private static readonly AsyncLocal<EditRecordInfo?> _ambientRecord = new();
+
     private byte[]? _rawManifestBytes;
     private int _revision;
     
@@ -42,6 +62,100 @@ public sealed class ProjectSession
 
     public bool CanUndo() => _undoStack.Count > 0;
     public bool CanRedo() => _redoStack.Count > 0;
+
+    /// <summary>Who made the record <see cref="Undo"/> would revert, or null when there is none (WP-460).</summary>
+    public EditRecordInfo? PeekUndo() => _undoStack.Count > 0 ? _undoStack[^1].Info : null;
+
+    /// <summary>Who made the record <see cref="Redo"/> would re-apply, or null when there is none (WP-460).</summary>
+    public EditRecordInfo? PeekRedo() => _redoStack.Count > 0 ? _redoStack[^1].Info : null;
+
+    /// <summary>
+    /// WP-460: every undo record made on this flow until the scope is disposed is the agent's, named
+    /// <paramref name="action"/> (the tool). The agent's undo reverts only those, as the Mac's does; the editor's
+    /// undo still reverts anything. Scopes nest, and disposing restores the enclosing one.
+    /// </summary>
+    public static IDisposable AgentEditScope(string? action)
+    {
+        var previous = _ambientRecord.Value;
+        // A tool that runs another tool stays one call: the outer name and number win.
+        _ambientRecord.Value = previous is { Origin: EditOrigin.Agent }
+            ? previous
+            : new EditRecordInfo(EditOrigin.Agent, action, Interlocked.Increment(ref _nextAgentCall));
+        return new AmbientRestore(previous);
+    }
+
+    private static long _nextAgentCall;
+
+    private static EditRecordInfo CurrentRecordInfo => _ambientRecord.Value ?? new EditRecordInfo(EditOrigin.Editor, null);
+
+    /// <summary>
+    /// WP-460: the agent's undo. Reverts every record the most recent tool call made, when that call was the agent's,
+    /// and returns it; returns null and changes nothing when the top record is the user's (or there is none). Throws,
+    /// changing nothing, while an editor gesture is open or when the call made more records than the undo history
+    /// keeps, so it could only be undone in part.
+    /// </summary>
+    public EditRecordInfo? UndoAgentEdit()
+    {
+        ThrowIfEditorGestureOpen();
+        if (PeekUndo() is not { Origin: EditOrigin.Agent } top)
+            return null;
+        if (top.Call != 0 && _truncatedCalls.Contains(top.Call))
+            throw new InvalidOperationException(
+                $"The last change ({top.Action ?? "assistant edit"}) made more steps than Temno's undo history keeps "
+                + $"({_maxStackDepth}), so it cannot be undone as a whole. Nothing was undone.");
+        do Undo();
+        while (top.Call != 0 && PeekUndo() is { Origin: EditOrigin.Agent } next && next.Call == top.Call);
+        return top;
+    }
+
+    /// <summary>WP-460: the agent's redo, the mirror of <see cref="UndoAgentEdit"/>.</summary>
+    public EditRecordInfo? RedoAgentEdit()
+    {
+        ThrowIfEditorGestureOpen();
+        if (PeekRedo() is not { Origin: EditOrigin.Agent } top)
+            return null;
+        do Redo();
+        while (top.Call != 0 && PeekRedo() is { Origin: EditOrigin.Agent } next && next.Call == top.Call);
+        return top;
+    }
+
+    // WP-460: tool calls whose oldest records the undo depth pruned away, so the agent cannot revert them whole.
+    private readonly HashSet<long> _truncatedCalls = new();
+    private int _openGestures;
+
+    /// <summary>
+    /// WP-460: true while an editor gesture (an Inspector scrub, a preview drag, a transition drag) holds an open
+    /// undo record. An agent edit made then would land inside the user's gesture, so agent edits and the agent's
+    /// undo wait for it (Mac: "An editor action is in progress").
+    /// </summary>
+    public bool EditorGestureOpen => Volatile.Read(ref _openGestures) > 0;
+
+    internal void GestureOpened() => Interlocked.Increment(ref _openGestures);
+
+    internal void GestureClosed()
+    {
+        if (Interlocked.Decrement(ref _openGestures) < 0)
+            Interlocked.Exchange(ref _openGestures, 0);
+    }
+
+    private const string EditorBusyMessage = "An editor action is in progress in Temno. Try again when it finishes.";
+
+    private void ThrowIfEditorGestureOpen()
+    {
+        if (EditorGestureOpen)
+            throw new InvalidOperationException(EditorBusyMessage);
+    }
+
+    private sealed class AmbientRestore(EditRecordInfo? previous) : IDisposable
+    {
+        private int _disposed;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) == 0)
+                _ambientRecord.Value = previous;
+        }
+    }
 
     public MediaResolver Resolver { get; }
 
@@ -104,12 +218,15 @@ public sealed class ProjectSession
         string name = "Timeline 1",
         int fps = 30,
         int width = 1920,
-        int height = 1080)
+        int height = 1080,
+        FrameRate? frameRate = null,
+        bool? dropFrame = null)
     {
         var timeline = new Timeline
         {
             Name = name,
-            Fps = fps,
+            Rate = frameRate ?? new FrameRate(fps),
+            DropFrame = dropFrame,
             Width = width,
             Height = height,
             Tracks =
@@ -234,8 +351,10 @@ public sealed class ProjectSession
 
     public void RecordBeforeEdit()
     {
+        if (_ambientRecord.Value is { Origin: EditOrigin.Agent })
+            ThrowIfEditorGestureOpen();
         _redoStack.Clear();
-        var snapshot = new SessionSnapshot(ProjectFile, Manifest, ManifestUnreadable, _rawManifestBytes);
+        var snapshot = new SessionSnapshot(ProjectFile, Manifest, ManifestUnreadable, _rawManifestBytes, CurrentRecordInfo);
         _undoStack.Add(snapshot);
         PruneStacks();
     }
@@ -266,12 +385,11 @@ public sealed class ProjectSession
 
         var live = Manifest;
         var liveViews = ProjectFile.ViewStates;
-        var currentSnapshot = new SessionSnapshot(ProjectFile, Manifest, ManifestUnreadable, _rawManifestBytes);
-        _redoStack.Add(currentSnapshot);
-
         var lastIdx = _undoStack.Count - 1;
         var snapshot = _undoStack[lastIdx];
         _undoStack.RemoveAt(lastIdx);
+        // The redo record is the same edit, so it keeps that edit's origin and name.
+        _redoStack.Add(new SessionSnapshot(ProjectFile, Manifest, ManifestUnreadable, _rawManifestBytes, snapshot.Info));
 
         ProjectFile = ProjectFile.Decode(snapshot.ProjectFileBytes);
         Manifest = MediaManifest.Decode(snapshot.ManifestBytes);
@@ -291,12 +409,10 @@ public sealed class ProjectSession
 
         var live = Manifest;
         var liveViews = ProjectFile.ViewStates;
-        var currentSnapshot = new SessionSnapshot(ProjectFile, Manifest, ManifestUnreadable, _rawManifestBytes);
-        _undoStack.Add(currentSnapshot);
-
         var lastIdx = _redoStack.Count - 1;
         var snapshot = _redoStack[lastIdx];
         _redoStack.RemoveAt(lastIdx);
+        _undoStack.Add(new SessionSnapshot(ProjectFile, Manifest, ManifestUnreadable, _rawManifestBytes, snapshot.Info));
 
         ProjectFile = ProjectFile.Decode(snapshot.ProjectFileBytes);
         Manifest = MediaManifest.Decode(snapshot.ManifestBytes);
@@ -361,8 +477,13 @@ public sealed class ProjectSession
     {
         while (_undoStack.Count > _maxStackDepth)
         {
+            var dropped = _undoStack[0].Info.Call;
             _undoStack.RemoveAt(0);
+            if (dropped != 0 && _undoStack.Count > 0 && _undoStack[0].Info.Call == dropped)
+                _truncatedCalls.Add(dropped);
         }
+        if (_truncatedCalls.Count > 0)
+            _truncatedCalls.RemoveWhere(call => !_undoStack.Any(s => s.Info.Call == call));
         while (_redoStack.Count > _maxStackDepth)
         {
             _redoStack.RemoveAt(0);
@@ -375,13 +496,16 @@ public sealed class ProjectSession
         public byte[] ManifestBytes { get; }
         public bool ManifestUnreadable { get; }
         public byte[]? RawManifestBytes { get; }
+        public EditRecordInfo Info { get; }
 
-        public SessionSnapshot(ProjectFile projectFile, MediaManifest manifest, bool manifestUnreadable, byte[]? rawManifestBytes)
+        public SessionSnapshot(ProjectFile projectFile, MediaManifest manifest, bool manifestUnreadable, byte[]? rawManifestBytes,
+            EditRecordInfo info)
         {
             ProjectFileBytes = projectFile.Encode();
             ManifestBytes = manifest.Encode();
             ManifestUnreadable = manifestUnreadable;
             RawManifestBytes = rawManifestBytes;
+            Info = info;
         }
     }
 }

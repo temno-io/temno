@@ -200,19 +200,19 @@ public sealed partial class SettingsControl : UserControl
         WindowPopout.AttachMenu(menu, AgentDefaultModelButton, PopoutSide.Bottom, PopoutAlignment.Center, maxCap: AppTheme.ComponentSize.MenuMaxHeight);
         if (state == HostedChoiceState.NotAvailable)
         {
-            menu.Items.Add(NamedItem(new MenuFlyoutItem { Text = HostedModelNames.LabelFor(_hostedChoice) + " (not available)", IsEnabled = false, Style = RowStyle("DefaultModelMenuItemStyle") }));
-            menu.Items.Add(GroupSeparator());
+            menu.Items.Add(NamedItem(new MenuFlyoutItem { Text = HostedModelNames.LabelFor(_hostedChoice) + " (not available)", IsEnabled = false, Style = TemnoMenu.ItemStyle(dense: true) }));
+            menu.Items.Add(new MenuFlyoutSeparator());
         }
 
         if (_hostedModels is not { Count: > 0 } models)
         {
             // No catalog: the efforts are not known, so the default and the saved choice are plain entries.
-            var plain = NamedItem(new MenuFlyoutItem { Text = HostedModelNames.WithDefaultMark(HostedModelNames.LabelFor(defaultId)), Tag = new DefaultPick("", ""), Style = RowStyle("DefaultModelMenuItemStyle") });
+            var plain = NamedItem(new MenuFlyoutItem { Text = HostedModelNames.WithDefaultMark(HostedModelNames.LabelFor(defaultId)), Tag = new DefaultPick("", ""), Style = TemnoMenu.ItemStyle(dense: true) });
             plain.Click += DefaultModelPlain_Click;
             menu.Items.Add(plain);
             if (_hostedChoice.Length > 0 && state == HostedChoiceState.CatalogUnknown)
             {
-                var saved = NamedItem(new MenuFlyoutItem { Text = HostedModelNames.LabelFor(_hostedChoice), Tag = new DefaultPick(_hostedChoice, _hostedEffort), Style = RowStyle("DefaultModelMenuItemStyle") });
+                var saved = NamedItem(new MenuFlyoutItem { Text = HostedModelNames.LabelFor(_hostedChoice), Tag = new DefaultPick(_hostedChoice, _hostedEffort), Style = TemnoMenu.ItemStyle(dense: true) });
                 saved.Click += DefaultModelPlain_Click;
                 menu.Items.Add(saved);
             }
@@ -223,15 +223,15 @@ public sealed partial class SettingsControl : UserControl
         foreach (var (creator, group) in HostedModelNames.Grouped(models.Where(m => m.Qualified)))
         {
             if (!first)
-                menu.Items.Add(GroupSeparator());
+                menu.Items.Add(new MenuFlyoutSeparator());
             first = false;
-            // A provider's name is smaller type that sits against the models it heads and apart from the group before.
-            menu.Items.Add(NamedItem(new MenuFlyoutItem { Text = creator, IsEnabled = false, Style = RowStyle("DefaultModelMenuHeadingStyle") }));
+            // A provider's name heads its models. The rows are the app's dense menu rows (TemnoMenu, WP-470): this list is long.
+            menu.Items.Add(TemnoMenu.HeadingItem(creator));
             foreach (var model in group)
             {
                 var isDefault = string.Equals(model.Id, defaultId, StringComparison.Ordinal);
                 var label = isDefault ? HostedModelNames.WithDefaultMark(HostedModelNames.Label(model)) : HostedModelNames.Label(model);
-                var sub = new MenuFlyoutSubItem { Text = label, Style = RowStyle("DefaultModelMenuSubItemStyle") };
+                var sub = new MenuFlyoutSubItem { Text = label, Style = TemnoMenu.SubItemStyle(dense: true) };
                 AutomationProperties.SetName(sub, label);
                 foreach (var level in model.Efforts)
                 {
@@ -243,7 +243,7 @@ public sealed partial class SettingsControl : UserControl
                             && string.Equals(selected.Id, model.Id, StringComparison.Ordinal)
                             && string.Equals(effort, level, StringComparison.OrdinalIgnoreCase),
                         Tag = new DefaultPick(model.Id, level),
-                        Style = RowStyle("DefaultModelMenuLevelStyle"),
+                        Style = TemnoMenu.RadioItemStyle(dense: true),
                     };
                     AutomationProperties.SetName(item, AgentChatController.EffortLabel(level));
                     item.Click += DefaultModelEffort_Click;
@@ -254,14 +254,6 @@ public sealed partial class SettingsControl : UserControl
         }
         return menu;
     }
-
-    // The rows' styles are in this control's XAML resources: their height and spacing come from their type, not from the stock
-    // menu row's template (see DefaultModelMenuItemStyle).
-    private Style RowStyle(string key) => (Style)Resources[key];
-
-    // One hairline between groups with 4 DIP above it; the next heading's own 3 DIP follows it, so the line sits nearer the group it opens.
-    private static MenuFlyoutSeparator GroupSeparator() =>
-        new() { Margin = new Thickness(AppTheme.Spacing.None, AppTheme.Spacing.Xs, AppTheme.Spacing.None, AppTheme.Spacing.None) };
 
     private static MenuFlyoutItem NamedItem(MenuFlyoutItem item)
     {
@@ -339,6 +331,8 @@ public sealed partial class SettingsControl : UserControl
             RefreshSearchIndex();
         StyleTab(TabExport, "export");
         StyleTab(TabPrivacy, "privacy");
+        if (_tab == "privacy")
+            EmailUpdatesSection.Refresh();
         StyleTab(TabUpdates, "updates");
     }
 

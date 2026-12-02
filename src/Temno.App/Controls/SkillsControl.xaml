@@ -36,7 +36,7 @@
                     Content="Import"
                     FontSize="{StaticResource AppTheme.FontSize.SmMd}"
                     AutomationProperties.Name="Import a skill"
-                    ToolTipService.ToolTip="Add a skill made for Temno, Claude Code, Codex or Cursor. You read it before it is added.">
+                    ToolTipService.ToolTip="Add a skill made for Temno, Claude Code, Codex, Grok Build or Muse Code. You read it before it is added.">
                     <DropDownButton.Flyout>
                         <MenuFlyout x:Name="ImportSkillFlyout" Placement="BottomEdgeAlignedLeft" ShouldConstrainToRootBounds="True">
                             <MenuFlyoutItem

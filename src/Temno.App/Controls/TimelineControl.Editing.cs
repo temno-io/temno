@@ -145,6 +145,10 @@ public sealed partial class TimelineControl : UserControl
     private void ShowClipContextMenu(FrameworkElement anchor, Windows.Foundation.Point at, string clipId)
     {
         var linked = _selectedClipIds.Count > 1;
+        var selectedClips = _selectedClipIds.Select(FindClip).OfType<Clip>().ToList();
+        var anyEnabled = selectedClips.Count > 0
+            ? selectedClips.Any(c => c.Enabled)
+            : (FindClip(clipId)?.Enabled ?? true);
         var flyout = new MenuFlyout();
         void Add(string text, string action, string? accelerator = null, bool enabled = true)
         {
@@ -160,6 +164,8 @@ public sealed partial class TimelineControl : UserControl
         Add("Delete", "delete", "Delete");
         Add("Ripple Delete", "ripple-delete");
         flyout.Items.Add(new MenuFlyoutSeparator());
+        Add(anyEnabled ? "Disable Clip" : "Enable Clip", "toggle-enabled", "Shift+E");
+        flyout.Items.Add(new MenuFlyoutSeparator());
         AddTransitionItems(flyout, clipId);
         flyout.Items.Add(new MenuFlyoutSeparator());
         Add(linked ? "Unlink Selection" : "Link Selection", linked ? "unlink" : "link", linked ? "Ctrl+Shift+L" : "Ctrl+L");
@@ -168,6 +174,21 @@ public sealed partial class TimelineControl : UserControl
         Add("Reveal Source in Explorer", "reveal-source");
         Add("Properties", "properties");
         WindowPopout.ShowContextMenuAt(flyout, anchor, at);
+    }
+
+    /// <summary>WP-461: toggle <see cref="Clip.Enabled"/> for the selection (and linked partners unless Alt) in one undo step.</summary>
+    public bool TryToggleSelectionEnabled(out bool enabled)
+    {
+        enabled = true;
+        if (_session is null || _selectedClipIds.Count == 0) return false;
+        var ids = ShouldExpandCurrentSelection()
+            ? ExpandLinked(_selectedClipIds)
+            : _selectedClipIds;
+        if (ids.Count == 0) return false;
+        var r = EditCommands.ToggleClipsEnabled(_session, ids.ToArray(), out enabled, expandLinks: false);
+        if (!r.Ok) return false;
+        NotifyEdited();
+        return true;
     }
 
     private void BeginDrag(DragKind kind, ClipTag tag, int pointerFrame)
@@ -824,7 +845,7 @@ public sealed partial class TimelineControl : UserControl
         bool includeExcludedClipBeats)
     {
         if (_session is null) return [];
-        var fps = Math.Max(1, _session.ActiveTimeline.Fps);
+        var fps = _session.ActiveTimeline.Rate.FramesPerSecond;
         return SnapEngine.CollectTargets(
             _session.ActiveTimeline.Tracks,
             _playheadFrame,
@@ -834,7 +855,7 @@ public sealed partial class TimelineControl : UserControl
             includeExcludedClipBeats: includeExcludedClipBeats);
     }
 
-    private IEnumerable<int> BeatSnapFrames(Clip clip, int fps)
+    private IEnumerable<int> BeatSnapFrames(Clip clip, double fps)
     {
         if (_beatStore is null || string.IsNullOrEmpty(clip.MediaRef))
             return Array.Empty<int>();

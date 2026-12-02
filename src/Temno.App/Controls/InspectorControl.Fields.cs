@@ -481,7 +481,7 @@ public sealed partial class InspectorControl : UserControl
     private bool ApplyLiveFieldsToClip(UnitNumberField source)
     {
         if (_session is null || _clipIds.Count == 0) return false;
-        var fps = Math.Max(1, _session.ActiveTimeline.Fps);
+        var fps = _session.ActiveTimeline.Rate.FramesPerSecond;
         var frame = PlayheadFrame;
         var wroteKeyframe = false;
 

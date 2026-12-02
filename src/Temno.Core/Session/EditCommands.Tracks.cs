@@ -547,24 +547,32 @@ public static partial class EditCommands
             return EditResult.Fail("at least two distinct clipIds are required to link");
 
         var timeline = session.ActiveTimeline;
+        var uniqueSet = unique.ToHashSet(StringComparer.Ordinal);
         var found = 0;
         foreach (var track in timeline.Tracks)
         {
             foreach (var clip in track.Clips)
             {
-                if (!unique.Contains(clip.Id, StringComparer.Ordinal)) continue;
-                if (track.Locked)
-                    return EditResult.Fail(TrackLockedError);
+                if (!uniqueSet.Contains(clip.Id)) continue;
                 found++;
             }
         }
         if (found != unique.Count)
             return EditResult.Fail("one or more clipIds were not found");
 
+        // Merge any existing link groups owned by the listed clips so existing A/V pairs are never orphaned.
+        var mergedIds = LinkGroup.Expand(timeline, unique);
+        foreach (var track in timeline.Tracks)
+        {
+            if (!track.Locked) continue;
+            if (track.Clips.Any(c => mergedIds.Contains(c.Id)))
+                return EditResult.Fail(TrackLockedError);
+        }
+
         return ExecuteWithUndo(session, () =>
         {
             var groupId = Guid.NewGuid().ToString().ToUpperInvariant();
-            var idSet = unique.ToHashSet(StringComparer.Ordinal);
+            var idSet = LinkGroup.Expand(session.ActiveTimeline, unique);
             foreach (var track in session.ActiveTimeline.Tracks)
             {
                 foreach (var clip in track.Clips)

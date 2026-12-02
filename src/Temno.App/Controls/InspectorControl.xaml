@@ -113,13 +113,14 @@
                                     <ComboBoxItem x:Name="SettingsQualityCustomItem" Content="Custom" Tag="custom" Visibility="Collapsed" />
                                 </ComboBox>
                                 <TextBlock Grid.Row="1" FontSize="{StaticResource AppTheme.FontSize.Sm}" Foreground="{StaticResource AppTheme.Text.Tertiary}" Text="Frame Rate" VerticalAlignment="Center" />
-                                <ComboBox x:Name="SettingsFpsBox" Grid.Row="1" Grid.Column="1" HorizontalAlignment="Stretch" SelectionChanged="ProjectSettings_Changed">
-                                    <ComboBoxItem Content="24 fps" Tag="24" />
-                                    <ComboBoxItem Content="25 fps" Tag="25" />
-                                    <ComboBoxItem Content="30 fps" Tag="30" IsSelected="True" />
-                                    <ComboBoxItem Content="50 fps" Tag="50" />
-                                    <ComboBoxItem Content="60 fps" Tag="60" />
-                                    <ComboBoxItem Content="Custom" Tag="custom" />
+                                <ComboBox x:Name="SettingsFpsBox" Grid.Row="1" Grid.Column="1" HorizontalAlignment="Stretch" SelectionChanged="ProjectSettings_Changed" />
+                                <TextBlock x:Name="SettingsTimecodeLabel" Grid.Row="2" Text="Timecode"
+                                    FontSize="{StaticResource AppTheme.FontSize.Sm}" Foreground="{StaticResource AppTheme.Text.Tertiary}"
+                                    VerticalAlignment="Center" Visibility="Collapsed" />
+                                <ComboBox x:Name="SettingsTimecodeBox" Grid.Row="2" Grid.Column="1" HorizontalAlignment="Stretch"
+                                    AutomationProperties.Name="Timecode display" Visibility="Collapsed" SelectionChanged="ProjectSettings_Changed">
+                                    <ComboBoxItem Content="Drop-frame" Tag="DF" />
+                                    <ComboBoxItem Content="Non-drop" Tag="NDF" />
                                 </ComboBox>
                                 <TextBlock x:Name="SettingsCustomFpsLabel" Grid.Row="2" FontSize="{StaticResource AppTheme.FontSize.Sm}" Foreground="{StaticResource AppTheme.Text.Tertiary}" Text="Custom FPS" VerticalAlignment="Center" Visibility="Collapsed" />
                                 <shared:UnitNumberField
@@ -146,89 +147,387 @@
 
                     <Border
                         x:Name="ProjectAttentionCard"
-                        Padding="{StaticResource AppTheme.Padding.Sm}"
+                        Padding="{StaticResource AppTheme.Padding.Md}"
+                        Background="{StaticResource AppTheme.Status.WarningFill}"
                         BorderBrush="{StaticResource AppTheme.Status.Warning}"
                         BorderThickness="1"
-                        CornerRadius="{StaticResource AppTheme.CornerRadius.XsSm}"
+                        CornerRadius="{StaticResource AppTheme.CornerRadius.Sm}"
                         Visibility="Collapsed">
-                        <TextBlock
-                            x:Name="ProjectAttentionText"
-                            AutomationProperties.AutomationId="InspectorProjectAttention"
-                            FontSize="{StaticResource AppTheme.FontSize.Sm}"
-                            Foreground="{StaticResource AppTheme.Status.Warning}"
-                            TextWrapping="WrapWholeWords" />
-                    </Border>
-                </StackPanel>
-
-                <StackPanel x:Name="MediaAssetPanel" Spacing="{StaticResource AppTheme.Spacing.Sm}" Visibility="Collapsed">
-                    <TextBlock FontWeight="SemiBold" Foreground="{StaticResource AppTheme.Text.Primary}" Text="Media" />
-                    <TextBlock x:Name="MediaAssetName" FontSize="{StaticResource AppTheme.FontSize.Md}" Foreground="{StaticResource AppTheme.Text.Primary}" TextTrimming="CharacterEllipsis" />
-                    <Grid ColumnSpacing="{StaticResource AppTheme.Spacing.Md}" RowSpacing="{StaticResource AppTheme.Spacing.Sm}">
-                        <Grid.ColumnDefinitions>
-                            <!-- DESIGN.md §1 (WP-197): one 96 px label column (was 72). -->
-                            <ColumnDefinition Width="96" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                        </Grid.RowDefinitions>
-                        <TextBlock FontSize="{StaticResource AppTheme.FontSize.Sm}" Foreground="{StaticResource AppTheme.Text.Tertiary}" Text="Kind" />
-                        <TextBlock x:Name="MediaAssetKind" Grid.Column="1" FontSize="{StaticResource AppTheme.FontSize.Sm}" Foreground="{StaticResource AppTheme.Text.Secondary}" />
-                        <TextBlock Grid.Row="1" FontSize="{StaticResource AppTheme.FontSize.Sm}" Foreground="{StaticResource AppTheme.Text.Tertiary}" Text="Duration" />
-                        <TextBlock x:Name="MediaAssetDuration" Grid.Row="1" Grid.Column="1" FontSize="{StaticResource AppTheme.FontSize.Sm}" Foreground="{StaticResource AppTheme.Text.Secondary}" />
-                        <TextBlock Grid.Row="2" FontSize="{StaticResource AppTheme.FontSize.Sm}" Foreground="{StaticResource AppTheme.Text.Tertiary}" Text="Path" />
-                        <StackPanel Grid.Row="2" Grid.Column="1" Spacing="{StaticResource AppTheme.Spacing.Xxs}">
-                            <Border x:Name="MediaAssetPathTooltipHost" Background="Transparent">
+                        <StackPanel Spacing="{StaticResource AppTheme.Spacing.Sm}">
+                            <StackPanel Orientation="Horizontal" Spacing="{StaticResource AppTheme.Spacing.Sm}">
+                                <shared:FluentIcon
+                                    Width="{StaticResource AppTheme.IconSize.Xs}"
+                                    Height="{StaticResource AppTheme.IconSize.Xs}"
+                                    Fill="{StaticResource AppTheme.Status.Warning}"
+                                    Icon="{x:Bind shared:Icons.Warning}"
+                                    VerticalAlignment="Center" />
                                 <TextBlock
-                                    x:Name="MediaAssetPath"
-                                    IsTextSelectionEnabled="True"
-                                    FontSize="{StaticResource AppTheme.FontSize.Xs}"
-                                    Foreground="{StaticResource AppTheme.Text.Tertiary}"
-                                    TextWrapping="Wrap" />
-                            </Border>
-                            <StackPanel x:Name="MediaAssetPathActions" Orientation="Horizontal" Spacing="{StaticResource AppTheme.Spacing.Xs}" Visibility="Collapsed">
+                                    x:Name="ProjectAttentionTitle"
+                                    FontSize="{StaticResource AppTheme.FontSize.Md}"
+                                    FontWeight="SemiBold"
+                                    Foreground="{StaticResource AppTheme.Text.Primary}"
+                                    TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                            <TextBlock
+                                x:Name="ProjectAttentionText"
+                                AutomationProperties.AutomationId="InspectorProjectAttention"
+                                FontSize="{StaticResource AppTheme.FontSize.SmMd}"
+                                Foreground="{StaticResource AppTheme.Text.Secondary}"
+                                TextWrapping="WrapWholeWords" />
+                            <StackPanel
+                                x:Name="ProjectAttentionActions"
+                                Orientation="Horizontal"
+                                Spacing="{StaticResource AppTheme.Spacing.Sm}"
+                                Visibility="Collapsed">
                                 <Button
-                                    x:Name="CopyMediaPathBtn"
-                                    MinWidth="0"
-                                    MinHeight="0"
-                                    Padding="{StaticResource AppTheme.Padding.XsXxs}"
-                                    Background="Transparent"
-                                    BorderThickness="0"
+                                    x:Name="ProjectAttentionRelinkBtn"
+                                    MinHeight="{StaticResource AppTheme.ComponentSize.CompactButtonHeight}"
+                                    Padding="{StaticResource AppTheme.Padding.SmMdXs}"
+                                    Background="{StaticResource AppTheme.Accent.Selected}"
+                                    BorderBrush="{StaticResource AppTheme.Accent.Brand}"
+                                    BorderThickness="1"
                                     CornerRadius="{StaticResource AppTheme.CornerRadius.XsSm}"
-                                    Foreground="{StaticResource AppTheme.Text.Secondary}"
-                                    Click="CopyMediaPath_Click"
-                                    AutomationProperties.Name="Copy media path"
-                                    ToolTipService.ToolTip="Copy full path">
-                                    <StackPanel Orientation="Horizontal" Spacing="{StaticResource AppTheme.Spacing.Xxs}">
-                                        <FontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" FontSize="{StaticResource AppTheme.FontSize.Xs}" Glyph="&#xE8C8;" />
-                                        <TextBlock x:Name="CopyMediaPathLabel" FontSize="{StaticResource AppTheme.FontSize.Xs}" Text="Copy" />
+                                    Foreground="{StaticResource AppTheme.Accent.Readable}"
+                                    Click="ProjectAttentionRelink_Click"
+                                    AutomationProperties.AutomationId="InspectorProjectRelink"
+                                    AutomationProperties.Name="Relink offline media">
+                                    <StackPanel Orientation="Horizontal" Spacing="{StaticResource AppTheme.Spacing.Xs}">
+                                        <shared:FluentIcon
+                                            Width="{StaticResource AppTheme.IconSize.Xs}"
+                                            Height="{StaticResource AppTheme.IconSize.Xs}"
+                                            Fill="{StaticResource AppTheme.Accent.Readable}"
+                                            Icon="{x:Bind shared:Icons.Link}" />
+                                        <TextBlock FontSize="{StaticResource AppTheme.FontSize.SmMd}" Text="Relink&#x2026;" />
                                     </StackPanel>
                                 </Button>
                                 <Button
-                                    x:Name="RevealMediaPathBtn"
-                                    MinWidth="0"
-                                    MinHeight="0"
-                                    Padding="{StaticResource AppTheme.Padding.XsXxs}"
+                                    x:Name="ProjectAttentionShowMediaBtn"
+                                    MinHeight="{StaticResource AppTheme.ComponentSize.CompactButtonHeight}"
+                                    Padding="{StaticResource AppTheme.Padding.SmMdXs}"
                                     Background="Transparent"
                                     BorderThickness="0"
                                     CornerRadius="{StaticResource AppTheme.CornerRadius.XsSm}"
-                                    Foreground="{StaticResource AppTheme.Text.Secondary}"
-                                    Click="RevealMediaPath_Click"
-                                    AutomationProperties.Name="Reveal media in Explorer"
-                                    ToolTipService.ToolTip="Reveal in Explorer">
-                                    <StackPanel Orientation="Horizontal" Spacing="{StaticResource AppTheme.Spacing.Xxs}">
-                                        <shared:FluentIcon Width="{StaticResource AppTheme.IconSize.Xxs}" Height="{StaticResource AppTheme.IconSize.Xxs}" Fill="{x:Bind RevealMediaPathBtn.Foreground, Mode=OneWay}" Icon="{x:Bind shared:Icons.Folder}" />
-                                        <TextBlock FontSize="{StaticResource AppTheme.FontSize.Xs}" Text="Reveal" />
-                                    </StackPanel>
+                                    Foreground="{StaticResource AppTheme.Text.Primary}"
+                                    Click="ProjectAttentionShowMedia_Click"
+                                    AutomationProperties.AutomationId="InspectorProjectShowOffline"
+                                    AutomationProperties.Name="Show offline files in Media">
+                                    <TextBlock FontSize="{StaticResource AppTheme.FontSize.SmMd}" Text="Show in Media" />
                                 </Button>
                             </StackPanel>
                         </StackPanel>
-                        <TextBlock Grid.Row="3" FontSize="{StaticResource AppTheme.FontSize.Sm}" Foreground="{StaticResource AppTheme.Text.Tertiary}" Text="Id" Visibility="Collapsed" />
-                        <TextBlock x:Name="MediaAssetId" Visibility="Collapsed" Grid.Row="3" Grid.Column="1" FontSize="{StaticResource AppTheme.FontSize.Xs}" Foreground="{StaticResource AppTheme.Text.Tertiary}" TextTrimming="CharacterEllipsis" />
-                    </Grid>
+                    </Border>
+                </StackPanel>
+
+                <StackPanel x:Name="MediaAssetPanel" Spacing="{StaticResource AppTheme.Spacing.Md}" Visibility="Collapsed">
+                    <StackPanel Spacing="{StaticResource AppTheme.Spacing.Xs}">
+                        <Grid ColumnSpacing="{StaticResource AppTheme.Spacing.Sm}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock
+                                x:Name="MediaAssetName"
+                                VerticalAlignment="Center"
+                                FontSize="{StaticResource AppTheme.FontSize.MdLg}"
+                                FontWeight="SemiBold"
+                                Foreground="{StaticResource AppTheme.Text.Primary}"
+                                TextTrimming="CharacterEllipsis" />
+                            <TextBox
+                                x:Name="MediaAssetRenameBox"
+                                Visibility="Collapsed"
+                                KeyDown="MediaAssetRenameBox_KeyDown"
+                                LostFocus="MediaAssetRenameBox_LostFocus"
+                                AutomationProperties.Name="Rename media asset" />
+                            <Button
+                                x:Name="MediaAssetRenameBtn"
+                                Grid.Column="1"
+                                MinWidth="0"
+                                MinHeight="{StaticResource AppTheme.ComponentSize.CompactButtonHeight}"
+                                Padding="{StaticResource AppTheme.Padding.SmXs}"
+                                Background="Transparent"
+                                BorderThickness="0"
+                                CornerRadius="{StaticResource AppTheme.CornerRadius.XsSm}"
+                                Foreground="{StaticResource AppTheme.Text.Secondary}"
+                                Click="MediaAssetRename_Click"
+                                AutomationProperties.AutomationId="InspectorMediaRename"
+                                AutomationProperties.Name="Rename media"
+                                ToolTipService.ToolTip="Rename (F2)">
+                                <shared:FluentIcon
+                                    Width="{StaticResource AppTheme.IconSize.Xs}"
+                                    Height="{StaticResource AppTheme.IconSize.Xs}"
+                                    Fill="{x:Bind MediaAssetRenameBtn.Foreground, Mode=OneWay}"
+                                    Icon="{x:Bind shared:Icons.Rename}" />
+                            </Button>
+                        </Grid>
+                        <StackPanel Orientation="Horizontal" Spacing="{StaticResource AppTheme.Spacing.Sm}">
+                            <TextBlock
+                                x:Name="MediaAssetSubtitle"
+                                VerticalAlignment="Center"
+                                FontSize="{StaticResource AppTheme.FontSize.SmMd}"
+                                Foreground="{StaticResource AppTheme.Text.Tertiary}"
+                                TextTrimming="CharacterEllipsis" />
+                            <Border
+                                x:Name="MediaAssetOfflineBadge"
+                                Padding="{StaticResource AppTheme.Padding.SmXxs}"
+                                Background="{StaticResource AppTheme.Status.WarningFill}"
+                                BorderBrush="{StaticResource AppTheme.Status.Warning}"
+                                BorderThickness="1"
+                                CornerRadius="{StaticResource AppTheme.CornerRadius.XsSm}"
+                                Visibility="Collapsed">
+                                <StackPanel Orientation="Horizontal" Spacing="{StaticResource AppTheme.Spacing.Xs}">
+                                    <shared:FluentIcon
+                                        Width="{StaticResource AppTheme.IconSize.Xxs}"
+                                        Height="{StaticResource AppTheme.IconSize.Xxs}"
+                                        Fill="{StaticResource AppTheme.Status.Warning}"
+                                        Icon="{x:Bind shared:Icons.Warning}" />
+                                    <TextBlock
+                                        FontSize="{StaticResource AppTheme.FontSize.Xs}"
+                                        Foreground="{StaticResource AppTheme.Status.Warning}"
+                                        Text="Offline" />
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </StackPanel>
+
+                    <shared:SectionHeader Title="Label and tags" SectionId="inspector.media.labels">
+                        <shared:SectionHeader.SectionContent>
+                            <Grid ColumnSpacing="{StaticResource AppTheme.Spacing.Md}" RowSpacing="{StaticResource AppTheme.Spacing.SmMd}">
+                                <Grid.ColumnDefinitions>
+                                    <!-- DESIGN.md §1 (WP-197): one 96 px label column. -->
+                                    <ColumnDefinition Width="96" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <TextBlock
+                                    VerticalAlignment="Center"
+                                    FontSize="{StaticResource AppTheme.FontSize.Sm}"
+                                    Foreground="{StaticResource AppTheme.Text.Tertiary}"
+                                    Text="Color label" />
+                                <StackPanel
+                                    x:Name="MediaAssetSwatchHost"
+                                    Grid.Column="1"
+                                    Orientation="Horizontal"
+                                    Spacing="{StaticResource AppTheme.Spacing.Xxs}" />
+
+                                <TextBlock
+                                    Grid.Row="1"
+                                    Margin="{StaticResource AppTheme.Padding.TopXs}"
+                                    FontSize="{StaticResource AppTheme.FontSize.Sm}"
+                                    Foreground="{StaticResource AppTheme.Text.Tertiary}"
+                                    Text="Tags" />
+                                <StackPanel Grid.Row="1" Grid.Column="1" Spacing="{StaticResource AppTheme.Spacing.Xs}">
+                                    <StackPanel
+                                        x:Name="MediaAssetTagsHost"
+                                        Spacing="{StaticResource AppTheme.Spacing.Xs}" />
+                                    <StackPanel Orientation="Horizontal" Spacing="{StaticResource AppTheme.Spacing.Xs}">
+                                        <Button
+                                            x:Name="MediaAssetAddTagBtn"
+                                            MinWidth="0"
+                                            MinHeight="{StaticResource AppTheme.ComponentSize.CompactButtonHeight}"
+                                            Padding="{StaticResource AppTheme.Padding.SmXs}"
+                                            Background="{StaticResource AppTheme.Background.Raised}"
+                                            BorderBrush="{StaticResource AppTheme.Border.Subtle}"
+                                            BorderThickness="1"
+                                            CornerRadius="{StaticResource AppTheme.CornerRadius.XsSm}"
+                                            Foreground="{StaticResource AppTheme.Text.Secondary}"
+                                            Click="MediaAssetAddTag_Click"
+                                            AutomationProperties.AutomationId="InspectorMediaAddTag"
+                                            AutomationProperties.Name="Add tag">
+                                            <StackPanel Orientation="Horizontal" Spacing="{StaticResource AppTheme.Spacing.Xs}">
+                                                <shared:FluentIcon
+                                                    Width="{StaticResource AppTheme.IconSize.Xxs}"
+                                                    Height="{StaticResource AppTheme.IconSize.Xxs}"
+                                                    Fill="{x:Bind MediaAssetAddTagBtn.Foreground, Mode=OneWay}"
+                                                    Icon="{x:Bind shared:Icons.Add}" />
+                                                <TextBlock FontSize="{StaticResource AppTheme.FontSize.Xs}" Text="Tag" />
+                                            </StackPanel>
+                                        </Button>
+                                        <TextBox
+                                            x:Name="MediaAssetAddTagBox"
+                                            MinWidth="120"
+                                            PlaceholderText="Add tag&#x2026;"
+                                            Visibility="Collapsed"
+                                            KeyDown="MediaAssetAddTagBox_KeyDown"
+                                            LostFocus="MediaAssetAddTagBox_LostFocus"
+                                            AutomationProperties.Name="New tag name" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </Grid>
+                        </shared:SectionHeader.SectionContent>
+                    </shared:SectionHeader>
+
+                    <shared:SectionHeader Title="Timeline usage" SectionId="inspector.media.usage">
+                        <shared:SectionHeader.SectionContent>
+                            <StackPanel Spacing="{StaticResource AppTheme.Spacing.Sm}">
+                                <TextBlock
+                                    x:Name="MediaAssetUsageEmpty"
+                                    FontSize="{StaticResource AppTheme.FontSize.SmMd}"
+                                    Foreground="{StaticResource AppTheme.Text.Tertiary}"
+                                    Text="Not used in any timeline" />
+                                <StackPanel x:Name="MediaAssetUsageContent" Spacing="{StaticResource AppTheme.Spacing.Sm}" Visibility="Collapsed">
+                                    <Border
+                                        HorizontalAlignment="Left"
+                                        Padding="{StaticResource AppTheme.Padding.SmXxs}"
+                                        Background="{StaticResource AppTheme.Accent.Selected}"
+                                        CornerRadius="{StaticResource AppTheme.CornerRadius.XsSm}">
+                                        <StackPanel Orientation="Horizontal" Spacing="{StaticResource AppTheme.Spacing.Xs}">
+                                            <shared:FluentIcon
+                                                Width="{StaticResource AppTheme.IconSize.Xxs}"
+                                                Height="{StaticResource AppTheme.IconSize.Xxs}"
+                                                Fill="{StaticResource AppTheme.Accent.Readable}"
+                                                Icon="{x:Bind shared:Icons.Timeline}" />
+                                            <TextBlock
+                                                x:Name="MediaAssetUsageSummary"
+                                                FontSize="{StaticResource AppTheme.FontSize.Xs}"
+                                                Foreground="{StaticResource AppTheme.Accent.Readable}" />
+                                        </StackPanel>
+                                    </Border>
+                                    <StackPanel x:Name="MediaAssetUsageList" Spacing="{StaticResource AppTheme.Spacing.Xs}" />
+                                    <Button
+                                        x:Name="MediaAssetRevealInTimelineBtn"
+                                        HorizontalAlignment="Left"
+                                        MinHeight="{StaticResource AppTheme.ComponentSize.CompactButtonHeight}"
+                                        Padding="{StaticResource AppTheme.Padding.SmMdXs}"
+                                        Background="{StaticResource AppTheme.Background.Raised}"
+                                        BorderBrush="{StaticResource AppTheme.Border.Primary}"
+                                        BorderThickness="1"
+                                        CornerRadius="{StaticResource AppTheme.CornerRadius.XsSm}"
+                                        Foreground="{StaticResource AppTheme.Text.Secondary}"
+                                        Click="MediaAssetRevealInTimeline_Click"
+                                        AutomationProperties.Name="Reveal in Timeline">
+                                        <StackPanel Orientation="Horizontal" Spacing="{StaticResource AppTheme.Spacing.Xs}">
+                                            <shared:FluentIcon
+                                                Width="{StaticResource AppTheme.IconSize.Xs}"
+                                                Height="{StaticResource AppTheme.IconSize.Xs}"
+                                                Fill="{x:Bind MediaAssetRevealInTimelineBtn.Foreground, Mode=OneWay}"
+                                                Icon="{x:Bind shared:Icons.Timeline}" />
+                                            <TextBlock FontSize="{StaticResource AppTheme.FontSize.SmMd}" Text="Reveal in Timeline" />
+                                        </StackPanel>
+                                    </Button>
+                                </StackPanel>
+                            </StackPanel>
+                        </shared:SectionHeader.SectionContent>
+                    </shared:SectionHeader>
+
+                    <shared:SectionHeader Title="File" SectionId="inspector.media.file">
+                        <shared:SectionHeader.SectionContent>
+                            <Grid ColumnSpacing="{StaticResource AppTheme.Spacing.Md}" RowSpacing="{StaticResource AppTheme.Spacing.Sm}">
+                                <Grid.ColumnDefinitions>
+                                    <!-- DESIGN.md §1 (WP-197): one 96 px label column. -->
+                                    <ColumnDefinition Width="96" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <TextBlock FontSize="{StaticResource AppTheme.FontSize.Sm}" Foreground="{StaticResource AppTheme.Text.Tertiary}" Text="Kind" />
+                                <TextBlock x:Name="MediaAssetKind" Grid.Column="1" FontSize="{StaticResource AppTheme.FontSize.Sm}" Foreground="{StaticResource AppTheme.Text.Secondary}" />
+                                <TextBlock x:Name="MediaAssetDimLabel" Grid.Row="1" FontSize="{StaticResource AppTheme.FontSize.Sm}" Foreground="{StaticResource AppTheme.Text.Tertiary}" Text="Dimensions" />
+                                <TextBlock x:Name="MediaAssetDimensions" Grid.Row="1" Grid.Column="1" FontSize="{StaticResource AppTheme.FontSize.Sm}" Foreground="{StaticResource AppTheme.Text.Secondary}" />
+                                <TextBlock Grid.Row="2" FontSize="{StaticResource AppTheme.FontSize.Sm}" Foreground="{StaticResource AppTheme.Text.Tertiary}" Text="Duration" />
+                                <TextBlock x:Name="MediaAssetDuration" Grid.Row="2" Grid.Column="1" FontSize="{StaticResource AppTheme.FontSize.Sm}" Foreground="{StaticResource AppTheme.Text.Secondary}" />
+                                <TextBlock Grid.Row="3" FontSize="{StaticResource AppTheme.FontSize.Sm}" Foreground="{StaticResource AppTheme.Text.Tertiary}" Text="Date added" />
+                                <TextBlock x:Name="MediaAssetDateAdded" Grid.Row="3" Grid.Column="1" FontSize="{StaticResource AppTheme.FontSize.Sm}" Foreground="{StaticResource AppTheme.Text.Secondary}" />
+                                <TextBlock Grid.Row="4" FontSize="{StaticResource AppTheme.FontSize.Sm}" Foreground="{StaticResource AppTheme.Text.Tertiary}" Text="Folder" />
+                                <TextBlock x:Name="MediaAssetFolder" Grid.Row="4" Grid.Column="1" FontSize="{StaticResource AppTheme.FontSize.Sm}" Foreground="{StaticResource AppTheme.Text.Secondary}" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Grid.Row="5" VerticalAlignment="Center" FontSize="{StaticResource AppTheme.FontSize.Sm}" Foreground="{StaticResource AppTheme.Text.Tertiary}" Text="Source" />
+                                <Border
+                                    x:Name="MediaAssetSourcePill"
+                                    Grid.Row="5"
+                                    Grid.Column="1"
+                                    HorizontalAlignment="Left"
+                                    Padding="{StaticResource AppTheme.Padding.SmXxs}"
+                                    CornerRadius="{StaticResource AppTheme.CornerRadius.XsSm}"
+                                    BorderThickness="1">
+                                    <StackPanel Orientation="Horizontal" Spacing="{StaticResource AppTheme.Spacing.Xs}">
+                                        <shared:FluentIcon
+                                            x:Name="MediaAssetSourceIcon"
+                                            Width="{StaticResource AppTheme.IconSize.Xxs}"
+                                            Height="{StaticResource AppTheme.IconSize.Xxs}" />
+                                        <TextBlock x:Name="MediaAssetSourceText" FontSize="{StaticResource AppTheme.FontSize.Xs}" />
+                                    </StackPanel>
+                                </Border>
+                                <TextBlock Grid.Row="6" FontSize="{StaticResource AppTheme.FontSize.Sm}" Foreground="{StaticResource AppTheme.Text.Tertiary}" Text="Path" />
+                                <StackPanel Grid.Row="6" Grid.Column="1" Spacing="{StaticResource AppTheme.Spacing.Xs}">
+                                    <Border x:Name="MediaAssetPathTooltipHost" Background="Transparent">
+                                        <TextBlock
+                                            x:Name="MediaAssetPath"
+                                            IsTextSelectionEnabled="True"
+                                            FontSize="{StaticResource AppTheme.FontSize.Xs}"
+                                            Foreground="{StaticResource AppTheme.Text.Tertiary}"
+                                            TextWrapping="Wrap" />
+                                    </Border>
+                                    <StackPanel x:Name="MediaAssetPathActions" Orientation="Horizontal" Spacing="{StaticResource AppTheme.Spacing.Xs}" Visibility="Collapsed">
+                                        <Button
+                                            x:Name="RelinkMediaAssetBtn"
+                                            MinWidth="0"
+                                            MinHeight="{StaticResource AppTheme.ComponentSize.CompactButtonHeight}"
+                                            Padding="{StaticResource AppTheme.Padding.SmMdXs}"
+                                            Background="{StaticResource AppTheme.Accent.Selected}"
+                                            BorderBrush="{StaticResource AppTheme.Accent.Brand}"
+                                            BorderThickness="1"
+                                            CornerRadius="{StaticResource AppTheme.CornerRadius.XsSm}"
+                                            Foreground="{StaticResource AppTheme.Accent.Readable}"
+                                            Click="RelinkMediaAsset_Click"
+                                            Visibility="Collapsed"
+                                            AutomationProperties.AutomationId="InspectorMediaRelink"
+                                            AutomationProperties.Name="Relink missing media file">
+                                            <StackPanel Orientation="Horizontal" Spacing="{StaticResource AppTheme.Spacing.Xs}">
+                                                <shared:FluentIcon Width="{StaticResource AppTheme.IconSize.Xxs}" Height="{StaticResource AppTheme.IconSize.Xxs}" Fill="{StaticResource AppTheme.Accent.Readable}" Icon="{x:Bind shared:Icons.Link}" />
+                                                <TextBlock FontSize="{StaticResource AppTheme.FontSize.Xs}" Text="Relink&#x2026;" />
+                                            </StackPanel>
+                                        </Button>
+                                        <Button
+                                            x:Name="RevealMediaPathBtn"
+                                            MinWidth="0"
+                                            MinHeight="0"
+                                            Padding="{StaticResource AppTheme.Padding.XsXxs}"
+                                            Background="Transparent"
+                                            BorderThickness="0"
+                                            CornerRadius="{StaticResource AppTheme.CornerRadius.XsSm}"
+                                            Foreground="{StaticResource AppTheme.Text.Secondary}"
+                                            Click="RevealMediaPath_Click"
+                                            AutomationProperties.Name="Reveal media in Explorer"
+                                            ToolTipService.ToolTip="Reveal in Explorer">
+                                            <StackPanel Orientation="Horizontal" Spacing="{StaticResource AppTheme.Spacing.Xxs}">
+                                                <shared:FluentIcon Width="{StaticResource AppTheme.IconSize.Xxs}" Height="{StaticResource AppTheme.IconSize.Xxs}" Fill="{x:Bind RevealMediaPathBtn.Foreground, Mode=OneWay}" Icon="{x:Bind shared:Icons.Folder}" />
+                                                <TextBlock FontSize="{StaticResource AppTheme.FontSize.Xs}" Text="Reveal" />
+                                            </StackPanel>
+                                        </Button>
+                                        <Button
+                                            x:Name="CopyMediaPathBtn"
+                                            MinWidth="0"
+                                            MinHeight="0"
+                                            Padding="{StaticResource AppTheme.Padding.XsXxs}"
+                                            Background="Transparent"
+                                            BorderThickness="0"
+                                            CornerRadius="{StaticResource AppTheme.CornerRadius.XsSm}"
+                                            Foreground="{StaticResource AppTheme.Text.Secondary}"
+                                            Click="CopyMediaPath_Click"
+                                            AutomationProperties.Name="Copy media path"
+                                            ToolTipService.ToolTip="Copy full path">
+                                            <StackPanel Orientation="Horizontal" Spacing="{StaticResource AppTheme.Spacing.Xxs}">
+                                                <shared:FluentIcon Width="{StaticResource AppTheme.IconSize.Xxs}" Height="{StaticResource AppTheme.IconSize.Xxs}" Fill="{x:Bind CopyMediaPathBtn.Foreground, Mode=OneWay}" Icon="{x:Bind shared:Icons.Copy}" />
+                                                <TextBlock x:Name="CopyMediaPathLabel" FontSize="{StaticResource AppTheme.FontSize.Xs}" Text="Copy" />
+                                            </StackPanel>
+                                        </Button>
+                                    </StackPanel>
+                                </StackPanel>
+                                <TextBlock Grid.Row="7" FontSize="{StaticResource AppTheme.FontSize.Sm}" Foreground="{StaticResource AppTheme.Text.Tertiary}" Text="Id" Visibility="Collapsed" />
+                                <TextBlock x:Name="MediaAssetId" Visibility="Collapsed" Grid.Row="7" Grid.Column="1" FontSize="{StaticResource AppTheme.FontSize.Xs}" Foreground="{StaticResource AppTheme.Text.Tertiary}" TextTrimming="CharacterEllipsis" />
+                            </Grid>
+                        </shared:SectionHeader.SectionContent>
+                    </shared:SectionHeader>
                 </StackPanel>
 
                 <!-- WP-252: a transition block selected on the timeline. -->
@@ -305,6 +604,24 @@
                         Text=""
                         TextWrapping="WrapWholeWords"
                         Visibility="Collapsed" />
+
+                    <shared:EditorRow
+                        x:Name="ClipEnabledRow"
+                        Label="Enabled"
+                        LabelHelp="Turn off to mute this clip's picture and audio without deleting it (Shift+E)."
+                        ResetRequested="ClipEnabledRow_ResetRequested">
+                        <shared:EditorRow.RowContent>
+                            <ToggleSwitch
+                                x:Name="ClipEnabledSwitch"
+                                MinWidth="0"
+                                OffContent="Off"
+                                OnContent="On"
+                                Toggled="ClipEnabled_Toggled"
+                                AutomationProperties.AutomationId="Inspector.ClipEnabled"
+                                AutomationProperties.Name="Clip enabled"
+                                ToolTipService.ToolTip="Enable or disable clip (Shift+E)" />
+                        </shared:EditorRow.RowContent>
+                    </shared:EditorRow>
 
                     <Border
                         x:Name="TabBarHost"

@@ -1,3 +1,4 @@
+using Temno.Core.Models;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -6,7 +7,7 @@ using Temno.App.Theme;
 namespace Temno.App.Services;
 
 /// <summary>What the New Project dialog returns. Defaults are 16:9 1920×1080 at 30 fps.</summary>
-public sealed record NewProjectRequest(string Name, int Fps, int Width, int Height);
+public sealed record NewProjectRequest(string Name, FrameRate Fps, int Width, int Height);
 
 /// <summary>
 /// WP-186: the New Project dialog shared by Home and File → New Project. Name-only creation still
@@ -20,8 +21,6 @@ public static class NewProjectDialog
         ("9:16 · 1080 × 1920", 1080, 1920),
         ("1:1 · 1080 × 1080", 1080, 1080),
     ];
-
-    public static readonly int[] FrameRates = [24, 25, 30, 60];
 
     public static async Task<NewProjectRequest?> ShowAsync(XamlRoot? xamlRoot, string defaultName = "Untitled Project")
     {
@@ -42,9 +41,10 @@ public static class NewProjectDialog
         ToolTipService.SetToolTip(canvasBox, "Canvas size; change it later in the Inspector");
 
         var fpsBox = new ComboBox { Header = "Frame rate", HorizontalAlignment = HorizontalAlignment.Stretch };
-        foreach (var fps in FrameRates)
-            fpsBox.Items.Add($"{fps} fps");
-        fpsBox.SelectedIndex = Array.IndexOf(FrameRates, 30);
+        var frameRates = FrameRate.ProjectPresets;
+        foreach (var fps in frameRates)
+            fpsBox.Items.Add($"{fps.Label} fps");
+        fpsBox.SelectedItem = "30 fps";
         AutomationProperties.SetName(fpsBox, "Frame rate");
         ToolTipService.SetToolTip(fpsBox, "Timeline frame rate; change it later in the Inspector");
 
@@ -78,7 +78,7 @@ public static class NewProjectDialog
 
         var name = string.IsNullOrWhiteSpace(nameBox.Text) ? defaultName : nameBox.Text.Trim();
         var canvas = CanvasPresets[Math.Clamp(canvasBox.SelectedIndex, 0, CanvasPresets.Length - 1)];
-        var rate = FrameRates[Math.Clamp(fpsBox.SelectedIndex, 0, FrameRates.Length - 1)];
+        var rate = frameRates[Math.Clamp(fpsBox.SelectedIndex, 0, frameRates.Count - 1)];
         return new NewProjectRequest(name, rate, canvas.Width, canvas.Height);
     }
 }

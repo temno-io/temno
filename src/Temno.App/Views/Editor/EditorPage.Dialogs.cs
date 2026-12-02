@@ -112,6 +112,7 @@ public sealed partial class EditorPage : Page
                 ("2", "Trim tool"),
                 ("Q / W", "Trim start / end to playhead"),
                 ("Delete", "Delete selection (ripple when Ripple is on)"),
+                ("Shift+E", "Enable / disable selected clip"),
                 ("Ctrl+Z", "Undo"),
                 ("Ctrl+Y  or  Ctrl+Shift+Z", "Redo"),
                 ("Ctrl+L / Ctrl+Shift+L", "Link / unlink selection"),
@@ -121,12 +122,21 @@ public sealed partial class EditorPage : Page
                 ("A", "Select forward on the current track"),
                 ("Shift+A", "Select forward on all tracks"),
                 ("Ctrl+scroll", "Zoom the timeline at the pointer"),
+                ("Ctrl+=  /  Ctrl+-", "Zoom the timeline in / out"),
+                ("Ctrl+0", "Fit timeline to window"),
                 ("Shift+scroll  or  Alt+scroll", "Pan the timeline"),
             ]),
             ("Panels",
             [
                 ("`", "Maximize the focused panel"),
                 ("Esc", "Restore the layout, or leave full screen"),
+            ]),
+            ("Media library",
+            [
+                ("F2", "Rename selected media or folder inline"),
+                ("Ctrl+A", "Select all visible media"),
+                ("Backspace / Alt+↑", "Navigate up one folder"),
+                ("Delete", "Remove selected media or folder"),
             ]),
             ("Project",
             [
@@ -418,8 +428,8 @@ public sealed partial class EditorPage : Page
             "Could not create project");
     }
 
-    private async void MenuNewFolder_Click(object sender, RoutedEventArgs e)
-        => await CreateFolderInCurrentLocationAsync();
+    private void MenuNewFolder_Click(object sender, RoutedEventArgs e)
+        => NewFolder_Click(sender, e);
 
     private async void MenuOpenProject_Click(object sender, RoutedEventArgs e)
     {

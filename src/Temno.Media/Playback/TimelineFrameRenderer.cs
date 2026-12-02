@@ -329,7 +329,7 @@ public sealed class TimelineFrameRenderer : IDisposable
             ReportSkipped(layer.ClipId, layer.MediaRef, "nested sequence could not be resolved");
             return null;
         }
-        var nestedFrame = NestedTimelineFrame(layer, frame, timeline.Fps, nested.Fps);
+        var nestedFrame = NestedTimelineFrame(layer, nested.Rate);
         var nestedW = Math.Max(1, nested.Width);
         var nestedH = Math.Max(1, nested.Height);
         var nestedRendered = await RenderAsync(
@@ -381,6 +381,7 @@ public sealed class TimelineFrameRenderer : IDisposable
 
             foreach (var clip in track.Clips)
             {
+                if (!clip.Enabled) continue;
                 if (!clip.Contains(frame)) continue;
                 if (clip.MediaType != ClipType.text && string.IsNullOrEmpty(clip.TextContent)) continue;
                 var text = clip.TextContent ?? "";
@@ -715,6 +716,7 @@ public sealed class TimelineFrameRenderer : IDisposable
     private async Task<CompositorLayer?> DecodeClipAsLayerAsync(
         Timeline timeline, Clip clip, int frame, int trackIndex, int depth, CancellationToken cancellationToken)
     {
+        if (!clip.Enabled) return null;
         if (clip.MediaType is ClipType.text or ClipType.audio) return null;
         var opacity = clip.OpacityAt(frame);
         if (opacity <= 0) return null;
@@ -726,7 +728,7 @@ public sealed class TimelineFrameRenderer : IDisposable
         {
             var nested = ResolveNestedTimeline(clip.MediaRef);
             if (nested is null) return null;
-            var nestedFrame = NestedTimelineFrameForClip(clip, opacityFrame, timeline.Fps, nested.Fps);
+            var nestedFrame = NestedTimelineFrameForClip(clip, opacityFrame, timeline.Rate, nested.Rate);
             var rendered = await RenderAsync(
                     nested, nestedFrame, Math.Max(1, nested.Width), Math.Max(1, nested.Height),
                     depth + 1, cancellationToken)
@@ -747,7 +749,7 @@ public sealed class TimelineFrameRenderer : IDisposable
 
         var sourceSeconds = clip.MediaType is ClipType.image or ClipType.lottie
             ? 0.0
-            : TimelineFrameResolver.SourceSecondsAt(clip, opacityFrame, timeline.Fps);
+            : TimelineFrameResolver.SourceSecondsAt(clip, opacityFrame, timeline.Rate);
 
         try
         {
@@ -815,20 +817,16 @@ public sealed class TimelineFrameRenderer : IDisposable
     }
 
     /// <summary>Map parent clip local time into nested timeline frames (trim+speed aware).</summary>
-    private static int NestedTimelineFrame(ResolvedFrameClip layer, int parentFrame, int parentFps, int nestedFps)
+    private static int NestedTimelineFrame(ResolvedFrameClip layer, FrameRate nestedFps)
     {
-        parentFps = Math.Max(1, parentFps);
-        nestedFps = Math.Max(1, nestedFps);
         // SourceSecondsAt already encodes trim/speed in parent fps units as seconds.
-        return Math.Max(0, (int)Math.Round(layer.SourceSeconds * nestedFps));
+        return Math.Max(0, (int)Math.Round(nestedFps.FramesForSeconds(layer.SourceSeconds)));
     }
 
-    private static int NestedTimelineFrameForClip(Clip clip, int parentFrame, int parentFps, int nestedFps)
+    private static int NestedTimelineFrameForClip(Clip clip, int parentFrame, FrameRate parentFps, FrameRate nestedFps)
     {
-        parentFps = Math.Max(1, parentFps);
-        nestedFps = Math.Max(1, nestedFps);
         var seconds = TimelineFrameResolver.SourceSecondsAt(clip, parentFrame, parentFps);
-        return Math.Max(0, (int)Math.Round(seconds * nestedFps));
+        return Math.Max(0, (int)Math.Round(nestedFps.FramesForSeconds(seconds)));
     }
 
     /// <summary>
@@ -939,6 +937,7 @@ public sealed class TimelineFrameRenderer : IDisposable
             if (track.Hidden) continue;
             foreach (var clip in track.Clips)
             {
+                if (!clip.Enabled) continue;
                 if (!clip.Contains(frame) || !IsPictureClip(clip)) continue;
                 // WP-405: a crop that leaves nothing visible draws nothing, like zero opacity.
                 if (clip.OpacityAt(frame) > 0 && !CropHidesPicture(clip.CropAt(frame))) return false;
@@ -972,7 +971,7 @@ public sealed class TimelineFrameRenderer : IDisposable
         var list = new List<ResolvedTransition>();
         foreach (var rt in timeline.ResolvedTransitions)
         {
-            if (rt.IsActiveAt(frame))
+            if (rt.ClipA.Enabled && rt.ClipB.Enabled && rt.IsActiveAt(frame))
                 list.Add(rt);
         }
         return list;

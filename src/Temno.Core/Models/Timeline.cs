@@ -11,8 +11,47 @@ public sealed class Timeline
     [JsonPropertyName("name")]
     public string Name { get; set; } = "Timeline 1";
 
-    [JsonPropertyName("fps")]
-    public int Fps { get; set; } = 30;
+    [JsonInclude, JsonPropertyName("fps")]
+    public int StoredFps { get; private set; } = 30;
+
+    [JsonIgnore]
+    public int Fps
+    {
+        get => StoredFps;
+        set
+        {
+            StoredFps = value;
+            FpsNumerator = FpsDenominator = null;
+            DropFrame = null;
+        }
+    }
+
+    [JsonPropertyName("fpsNumerator"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? FpsNumerator { get; set; }
+
+    [JsonPropertyName("fpsDenominator"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? FpsDenominator { get; set; }
+
+    [JsonPropertyName("dropFrame"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? DropFrame { get; set; }
+
+    [JsonIgnore]
+    public FrameRate Rate
+    {
+        get => FrameRate.FromStored(Fps, FpsNumerator, FpsDenominator);
+        set
+        {
+            if (!FrameRate.TryProjectRate(value.Numerator, value.Denominator, out _))
+                throw new ArgumentOutOfRangeException(nameof(value), "Unsupported project frame rate.");
+            StoredFps = value.Nominal;
+            FpsNumerator = value.Denominator == 1 ? null : value.Numerator;
+            FpsDenominator = value.Denominator == 1 ? null : value.Denominator;
+            if (!value.SupportsDropFrame) DropFrame = null;
+        }
+    }
+
+    [JsonIgnore]
+    public bool UsesDropFrame => Rate.SupportsDropFrame && DropFrame != false;
 
     [JsonPropertyName("width")]
     public int Width { get; set; } = 1920;
@@ -243,6 +282,32 @@ public sealed class Clip
     [JsonPropertyName("blendMode")]
     public string? BlendMode { get; set; }
 
+    private bool _enabled = true;
+
+    /// <summary>
+    /// When <c>false</c>, the clip is temporarily muted/disabled (skipped by video/audio renderers
+    /// and dimmed on the timeline) without clobbering its authored opacity or volume (WP-461).
+    /// </summary>
+    [JsonIgnore]
+    public bool Enabled
+    {
+        get => _enabled;
+        set => _enabled = value;
+    }
+
+    /// <summary>
+    /// Wire backing for <see cref="Enabled"/>: omitted from <c>project.json</c> when <c>true</c>
+    /// (preserving Mac defensive <c>decodeIfPresent</c> compatibility) and serialized as
+    /// <c>"enabled": false</c> only when disabled.
+    /// </summary>
+    [JsonInclude, JsonPropertyName("enabled"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+    public bool? StoredEnabled
+    {
+        get => _enabled ? null : false;
+        private set => _enabled = value ?? true;
+    }
+
     [JsonIgnore]
     public int EndFrame => StartFrame + DurationFrames;
 
@@ -263,7 +328,7 @@ public sealed class Clip
     /// Maps a source-media time (seconds) into a timeline frame on this clip, or null when
     /// outside the visible source window. Mac: <c>Clip.timelineFrame(sourceSeconds:fps:)</c>.
     /// </summary>
-    public int? TimelineFrameFromSourceSeconds(double sourceSeconds, int fps)
+    public int? TimelineFrameFromSourceSeconds(double sourceSeconds, double fps)
     {
         if (fps <= 0 || DurationFrames <= 0) return null;
         var sourceFrame = sourceSeconds * fps;

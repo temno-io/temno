@@ -27,6 +27,7 @@ public sealed class ProjectFile
 
     public static ProjectFile Decode(ReadOnlySpan<byte> utf8Json)
     {
+        utf8Json = JsonOptions.StripUtf8Bom(utf8Json);
         var options = JsonOptions.ForProject;
 
         // Prefer modern ProjectFile when "timelines" array is present.

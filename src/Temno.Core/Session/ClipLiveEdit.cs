@@ -19,6 +19,8 @@ public sealed class ClipLiveEdit
             throw new InvalidOperationException("ClipLiveEdit is already active.");
 
         session.RecordBeforeEdit();
+        // WP-460: while the gesture is open, agent edits and the agent's undo wait rather than land inside it.
+        session.GestureOpened();
         _session = session;
         _active = true;
         _mutated = false;
@@ -47,6 +49,7 @@ public sealed class ClipLiveEdit
     {
         if (!_active || _session is null) return;
 
+        _session.GestureClosed();
         if (!keep || !_mutated)
             _session.RollbackLastRecord();   // signals: the content went back
         else

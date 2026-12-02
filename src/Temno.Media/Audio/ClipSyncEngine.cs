@@ -94,7 +94,7 @@ public sealed class ClipSyncEngine
 
         var report = new SyncBatchReport();
         var timeline = session.ActiveTimeline;
-        var fps = Math.Max(1, timeline.Fps);
+        var fps = timeline.Rate.FramesPerSecond;
 
         if (!TryFind(session, referenceClipId, out var refClip, out var refTrackIndex) || refClip is null)
         {
@@ -309,7 +309,7 @@ public sealed class ClipSyncEngine
         Clip refClip,
         IReadOnlyList<string> targetClipIds,
         SyncBatchReport report,
-        int fps,
+        double fps,
         CancellationToken cancellationToken)
     {
         var refPath = _resolvePath(refClip.MediaRef);
@@ -462,7 +462,7 @@ public sealed class ClipSyncEngine
         return report;
     }
 
-    private async Task<AudioEnvelope> EnvelopeForClipAsync(Clip clip, int fps, CancellationToken ct)
+    private async Task<AudioEnvelope> EnvelopeForClipAsync(Clip clip, double fps, CancellationToken ct)
     {
         var path = _resolvePath(clip.MediaRef)
             ?? throw new InvalidOperationException("Media offline or unresolved.");

@@ -1,3 +1,5 @@
+using Temno.Core.Models;
+
 namespace Temno.Core.Project;
 
 /// <summary>
@@ -28,7 +30,7 @@ public static class CanvasSizePresets
         ("4K", 2160),
     ];
 
-    public static IReadOnlyList<int> ProjectFrameRates { get; } = [24, 25, 30, 50, 60];
+    public static IReadOnlyList<FrameRate> ProjectFrameRates => FrameRate.ProjectPresets;
 
     public static string? MatchAspectTag(int width, int height)
     {
@@ -54,12 +56,12 @@ public static class CanvasSizePresets
         return null;
     }
 
-    public static string MatchProjectFpsTag(int fps)
+    public static string MatchProjectFpsTag(FrameRate fps)
     {
         foreach (var rate in ProjectFrameRates)
         {
             if (rate == fps)
-                return rate.ToString();
+                return rate.Label;
         }
         return "custom";
     }

@@ -19,6 +19,7 @@ public static class AppTheme
         public static Color Placeholder => Raised;
         public static Color PreviewCanvas { get; } = Colors.Black;
         public static Color OverlayScrim { get; } = Color.FromArgb(0xB8, 0x0B, 0x0B, 0x0D);
+        public static Color OverlayPill { get; } = Color.FromArgb(0xB8, 0x0B, 0x0B, 0x0D);
 
         public static SolidColorBrush BaseBrush { get; } = Brush(Base);
         public static SolidColorBrush SurfaceBrush { get; } = Brush(Surface);
@@ -26,6 +27,7 @@ public static class AppTheme
         public static SolidColorBrush ProminentBrush { get; } = Brush(Prominent);
         public static SolidColorBrush PreviewCanvasBrush { get; } = Brush(PreviewCanvas);
         public static SolidColorBrush OverlayScrimBrush { get; } = Brush(OverlayScrim);
+        public static SolidColorBrush OverlayPillBrush { get; } = Brush(OverlayPill);
     }
 
     public static class Border
@@ -84,10 +86,14 @@ public static class AppTheme
         public static Color Error { get; } = Color.FromArgb(255, 0xE5, 0x4F, 0x4F);
         public static Color Success { get; } = Color.FromArgb(255, 0x4F, 0xB8, 0x5F);
         public static Color Warning { get; } = Color.FromArgb(255, 0xF2, 0xC9, 0x4C);
+        public static Color WarningFill { get; } = Color.FromArgb(0x24, 0xF2, 0xC9, 0x4C);
+        public static Color SuccessFill { get; } = Color.FromArgb(0x24, 0x4F, 0xB8, 0x5F);
 
         public static SolidColorBrush ErrorBrush { get; } = Brush(Error);
         public static SolidColorBrush SuccessBrush { get; } = Brush(Success);
         public static SolidColorBrush WarningBrush { get; } = Brush(Warning);
+        public static SolidColorBrush WarningFillBrush { get; } = Brush(WarningFill);
+        public static SolidColorBrush SuccessFillBrush { get; } = Brush(SuccessFill);
     }
 
     /// <summary>Mac AppTheme.aiGradient / aiGradientDark monochrome tokens.</summary>
@@ -269,10 +275,22 @@ public static class AppTheme
         public static Microsoft.UI.Xaml.Thickness TopSmMdBottomLgXl => new(0, 8, 0, 16);
         public static Microsoft.UI.Xaml.Thickness HXxs => new(2, 0, 2, 0);
         public static Microsoft.UI.Xaml.Thickness LeftXxs => new(2, 0, 0, 0);
+        public static Microsoft.UI.Xaml.Thickness MdLg => new(12);
+        public static Microsoft.UI.Xaml.Thickness SmMdXs => new(8, 4, 8, 4);
+        public static Microsoft.UI.Xaml.Thickness TopSm => new(0, 6, 0, 0);
+        public static Microsoft.UI.Xaml.Thickness BottomXs => new(0, 0, 0, 4);
+        public static Microsoft.UI.Xaml.Thickness BottomSm => new(0, 0, 0, 6);
+        public static Microsoft.UI.Xaml.Thickness TopXs => new(0, 4, 0, 0);
+        // WP-470: menu-row geometry.
+        public static Microsoft.UI.Xaml.Thickness VXs => new(0, 4, 0, 4);
+        public static Microsoft.UI.Xaml.Thickness LeftMd => new(10, 0, 0, 0);
+        public static Microsoft.UI.Xaml.Thickness RightMd => new(0, 0, 10, 0);
+        public static Microsoft.UI.Xaml.Thickness LeftXlXxl => new(24, 0, 0, 0);
     }
 
     public static class CornerRadius
     {
+        public static Microsoft.UI.Xaml.CornerRadius None => new(0);
         public static Microsoft.UI.Xaml.CornerRadius Hairline => new(1);
         public static Microsoft.UI.Xaml.CornerRadius Xxs => new(2);
         public static Microsoft.UI.Xaml.CornerRadius Xs => new(3);
@@ -319,10 +337,16 @@ public static class AppTheme
     {
         public const double WordmarkWidth = 220;
         public const double ControlHeight = 32;
+        public const double CompactButtonHeight = 28;
         /// <summary>The gap a menu leaves between its bottom edge and the window's, so it never touches the edge.</summary>
         public const double MenuWindowMargin = 24;
-        /// <summary>The tallest a long menu grows (the Settings default model menu); it scrolls past this.</summary>
-        public const double MenuMaxHeight = 400;
+        /// <summary>
+        /// The tallest a long menu grows (the Settings default model menu); it scrolls past this. 480 since
+        /// WP-470: with the standard's dense rows the menu shows five of the hosted catalog's six providers, as
+        /// it did at 400 with the 22-DIP rows it had before, and the top of the sixth's label. At 400 it showed
+        /// four and ended on a row's edge, with nothing to say there was more (measured in the running app).
+        /// </summary>
+        public const double MenuMaxHeight = 480;
         public const double HeaderHeight = 40;
         public const double SourceTabsHeight = 36;
         public const double MenuRevealWidth = 193;
@@ -357,14 +381,41 @@ public static class AppTheme
         public const double DropDownMinHeight = 200;
     }
 
+    /// <summary>
+    /// WP-470. The one standard for everything that opens from a trigger: menus, submenus, dropdown
+    /// lists and popovers (docs/DESIGN.md §3, "Menus, dropdowns and popovers"). The brushes, radii and
+    /// row templates are in AppTheme.xaml; these are the metrics code needs.
+    /// </summary>
+    public static class Menu
+    {
+        /// <summary>A row of a menu, a dropdown list or a pick list.</summary>
+        public const double RowHeight = 28;
+        /// <summary>A row of a long list, such as a model catalog.</summary>
+        public const double RowDenseHeight = 24;
+        /// <summary>The slot a check, a radio dot or a row icon sits in.</summary>
+        public const double GlyphSlot = 16;
+        public const double BulletSize = 6;
+        /// <summary>The app's one popover width, and the height a popover scrolls past.</summary>
+        public const double PopoverWidth = 304;
+        public const double PopoverMaxHeight = 360;
+
+        /// <summary>A popover's title, section labels and search field line up with the labels of its rows.</summary>
+        public static Microsoft.UI.Xaml.Thickness TitleMargin => new(Spacing.Md, Spacing.Xs, Spacing.Md, Spacing.Xs);
+        public static Microsoft.UI.Xaml.Thickness HeadingMargin => new(Spacing.Md, Spacing.Xs, Spacing.Md, Spacing.Xxs);
+        /// <summary>A dropdown row's sides are 8, not 10 (its label sits over the closed box's), so its section labels' are too.</summary>
+        public static Microsoft.UI.Xaml.Thickness ComboHeadingMargin => new(Spacing.SmMd, Spacing.Xs, Spacing.SmMd, Spacing.Xxs);
+        public static Microsoft.UI.Xaml.Thickness SearchMargin => new(Spacing.Xs, Spacing.None, Spacing.Xs, Spacing.Xs);
+        public static Microsoft.UI.Xaml.Thickness SeparatorMargin => new(Spacing.None, Spacing.Xs, Spacing.None, Spacing.Xs);
+    }
+
     /// <summary>Mac AppTheme.MediaPanel — icon rail metrics.</summary>
     public static class GenerationPanel
     {
         public const double PromptHeight = 48;
         public const double ToolbarHeight = 24;
         public const double MaxHeight = 320;
-        public const double PopoverWidth = 304;
-        public const double PopoverHeight = 360;
+        public const double PopoverWidth = Menu.PopoverWidth;
+        public const double PopoverHeight = Menu.PopoverMaxHeight;
         public const double HeaderBreakpoint = 420;
         public const double ReferenceSize = 40;
         public const double ReferencePreviewSize = 240;

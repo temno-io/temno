@@ -47,7 +47,8 @@ public class PresetTests
             Assert.Equal("Outfit-Bold", textPreset.Style.FontName);
             Assert.Equal(100, textPreset.Style.FontSize);
 
-            // 3. Perform CRUD on Export Presets
+            // 3. Perform CRUD on Export Presets (legacy maxRenderQuality: true maps to Quality.Maximum;
+            // maxBitDepth is retired and no longer persisted or promoted).
             var exportPreset = store1.SaveExportPreset(
                 name: "Web High Quality",
                 codec: VideoCodec.H265,
@@ -60,8 +61,8 @@ public class PresetTests
             Assert.Equal("Web High Quality", exportPreset.Name);
             Assert.Equal(VideoCodec.H265, exportPreset.Codec);
             Assert.Equal(ExportResolution.R1080p, exportPreset.Resolution);
-            Assert.True(exportPreset.MaxRenderQuality);
-            Assert.True(exportPreset.MaxBitDepth);
+            Assert.Equal(ExportQuality.Maximum, exportPreset.Quality);
+            Assert.Equal(ProResProfile.Hq, exportPreset.ProResProfile);
 
             // 4. Reload from disk using a fresh PresetStore instance
             var store2 = new PresetStore(tempBaseDir);
@@ -80,8 +81,8 @@ public class PresetTests
             Assert.Equal(VideoCodec.H265, loadedExport.Codec);
             Assert.Equal(ExportResolution.R1080p, loadedExport.Resolution);
             Assert.Equal(15.0, loadedExport.BitrateMbps);
-            Assert.True(loadedExport.MaxRenderQuality);
-            Assert.True(loadedExport.MaxBitDepth);
+            Assert.Equal(ExportQuality.Maximum, loadedExport.Quality);
+            Assert.Equal(ProResProfile.Hq, loadedExport.ProResProfile);
 
             // 5. Delete presets
             var removedText = store2.RemoveTextStyle("My Title Look");

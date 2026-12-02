@@ -52,7 +52,9 @@ public sealed partial class McpDispatcherDisciplineTests
     private static readonly HashSet<string> ReachedOnlyOffDispatcher = new(StringComparer.Ordinal)
     {
         "InspectMedia",                             // inspect_media
-        "ValidateAndProbeImportedMediaMetadata",    // import_media
+        "ValidateAndProbeImportedMediaMetadata",    // import_media / relink_media
+        "TryProbeRelinkedMediaMetadata",            // relink_media (off-dispatcher) & Task.Run in EditorPage
+        "TryProbeCandidateDimensions",              // RelinkMediaDialog (invoked inside Task.Run)
         "DownloadImportSource",                     // import_media
         "RemoveSilence",                            // remove_silence
         "DetectBeats",                              // detect_beats
@@ -129,6 +131,7 @@ public sealed partial class McpDispatcherDisciplineTests
             "get_transcript",     // Whisper / cloud transcription
             "list_models",        // network round-trip
             "import_media",
+            "relink_media",
             "inspect_media",
             "remove_silence",
             "detect_beats",

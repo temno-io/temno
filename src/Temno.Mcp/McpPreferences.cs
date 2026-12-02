@@ -6,14 +6,22 @@ using Temno.Core.IO;
 namespace Temno.Mcp;
 
 /// <summary>
-/// User-local MCP service prefs. Path: %LocalAppData%\Temno\mcp-preferences.json
+/// User-local MCP service prefs. Path: <c>mcp-preferences.json</c> under the build's local data root
+/// (<c>%LocalAppData%\Temno</c>, or <c>Temno-Dev</c> for a development build).
 /// Mac: UserDefaults <c>io.palmier.pro.mcp.enabled</c> (default on). Windows also persists the POST token
-/// so Cursor/Claude/Codex/Grok/Gemini configs survive app restarts.
+/// so client configs (Claude, Codex, Antigravity, Grok Build, Custom) survive app restarts, the external
+/// agent access mode (WP-460) and the client last picked in Settings → MCP.
 /// </summary>
 public sealed class McpPreferences
 {
     public bool Enabled { get; set; } = true;
     public string AuthToken { get; set; } = "";
+
+    /// <summary>WP-460: what connected agents may do. Read on every call, so a change applies at once.</summary>
+    public McpExternalAccess ExternalAccess { get; set; } = McpExternalAccess.Ask;
+
+    /// <summary>The setup snippet last picked in Settings → MCP, or null for the default.</summary>
+    public string? SelectedClient { get; set; }
 
     public static string DefaultPath =>
         Path.Combine(
@@ -45,6 +53,8 @@ public sealed class McpPreferences
         {
             Enabled = dto?.Enabled ?? true,
             AuthToken = dto?.AuthToken?.Trim() ?? "",
+            ExternalAccess = McpExternalAccessPolicy.FromWire(dto?.ExternalAccess),
+            SelectedClient = McpClientSetup.NormalizeClientId(dto?.SelectedClient),
         };
         if (!LooksLikeToken(prefs.AuthToken))
             prefs.AuthToken = NewAuthToken();
@@ -73,7 +83,13 @@ public sealed class McpPreferences
             Directory.CreateDirectory(dir);
 
         var json = JsonSerializer.Serialize(
-            new FileDto { Enabled = prefs.Enabled, AuthToken = prefs.AuthToken },
+            new FileDto
+            {
+                Enabled = prefs.Enabled,
+                AuthToken = prefs.AuthToken,
+                ExternalAccess = McpExternalAccessPolicy.ToWire(prefs.ExternalAccess),
+                SelectedClient = McpClientSetup.NormalizeClientId(prefs.SelectedClient),
+            },
             JsonOptions);
         var tmp = file + ".tmp";
         File.WriteAllText(tmp, json);
@@ -115,5 +131,32 @@ public sealed class McpPreferences
 
         [JsonPropertyName("authToken")]
         public string? AuthToken { get; set; }
+
+        [JsonPropertyName("externalAccess")]
+        public string? ExternalAccess { get; set; }
+
+        [JsonPropertyName("selectedClient")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? SelectedClient { get; set; }
+    }
+
+    /// <summary>
+    /// WP-460: the access mode as saved now, read without minting or saving a token. Missing or unreadable reads as
+    /// <see cref="McpExternalAccess.Ask"/>.
+    /// </summary>
+    public static McpExternalAccess ReadExternalAccess(string? path = null)
+    {
+        try
+        {
+            var file = path ?? DefaultPath;
+            if (!File.Exists(file))
+                return McpExternalAccess.Ask;
+            var dto = JsonSerializer.Deserialize<FileDto>(File.ReadAllText(file), JsonOptions);
+            return McpExternalAccessPolicy.FromWire(dto?.ExternalAccess);
+        }
+        catch
+        {
+            return McpExternalAccess.Ask;
+        }
     }
 }

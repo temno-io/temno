@@ -1,4 +1,5 @@
 ﻿using Temno.Core.Models;
+using Temno.Media.Audio;
 
 namespace Temno.Media.Export;
 
@@ -96,6 +97,14 @@ public sealed class ExportJob
     /// Null when hardware ran or the user did not prefer it.
     /// </summary>
     public string? EncoderNote { get { lock (_gate) return _encoderNote; } }
+
+    private ExportAudioMeasurement? _audioMeasurement;
+    public ExportAudioMeasurement? AudioMeasurement { get { lock (_gate) return _audioMeasurement; } }
+
+    internal void SetAudioMeasurement(ExportAudioMeasurement? measurement)
+    {
+        lock (_gate) _audioMeasurement = measurement;
+    }
 
     private string? _encoderName;
     private string? _encoderNote;
@@ -234,7 +243,13 @@ public sealed class ExportJobQueue
         ArgumentException.ThrowIfNullOrWhiteSpace(outputPath);
         ArgumentNullException.ThrowIfNull(work);
 
-        var entry = new JobEntry(new ExportJob(kind, outputPath), work);
+        return Enqueue(new ExportJob(kind, outputPath), work);
+    }
+
+    private ExportJob Enqueue(ExportJob job, Func<IProgress<(int Current, int Total)>, CancellationToken, Task> work)
+    {
+        var outputPath = job.OutputPath;
+        var entry = new JobEntry(job, work);
         lock (_gate)
         {
             if (IsDestinationReserved(outputPath))
@@ -280,19 +295,20 @@ public sealed class ExportJobQueue
         ArgumentNullException.ThrowIfNull(timeline);
         ArgumentNullException.ThrowIfNull(preset);
 
-        ExportJob? job = null;
-        job = Enqueue("video", outputPath, async (progress, cancellationToken) =>
+        var job = new ExportJob("video", outputPath);
+        Enqueue(job, async (progress, cancellationToken) =>
         {
             void OnProgress(int current, int total) => progress.Report((current, total));
             exporter.Progress += OnProgress;
             try
             {
                 var task = exporter.ExportAsync(timeline, preset, outputPath, overwrite, cancellationToken);
-                job?.SetEncoderName(exporter.LastEncoderName);
-                job?.SetEncoderNote(exporter.LastSoftwareEncodeReason);
+                job.SetEncoderName(exporter.LastEncoderName);
+                job.SetEncoderNote(exporter.LastSoftwareEncodeReason);
                 await task.ConfigureAwait(false);
-                job?.SetEncoderName(exporter.LastEncoderName);
-                job?.SetEncoderNote(exporter.LastSoftwareEncodeReason);
+                job.SetAudioMeasurement(exporter.LastAudioMeasurement);
+                job.SetEncoderName(exporter.LastEncoderName);
+                job.SetEncoderNote(exporter.LastSoftwareEncodeReason);
             }
             finally
             {

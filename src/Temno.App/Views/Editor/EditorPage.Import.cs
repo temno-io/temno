@@ -69,6 +69,33 @@ public sealed partial class EditorPage : Page
         }
     }
 
+    private async void ImportFolder_Click(object sender, RoutedEventArgs e)
+        => await ImportFolderAsync();
+
+    private async Task ImportFolderAsync()
+    {
+        if (AppSession.Current.Session is null) return;
+        try
+        {
+            var picker = new FolderPicker
+            {
+                ViewMode = PickerViewMode.List,
+                SuggestedStartLocation = PickerLocationId.VideosLibrary,
+            };
+            picker.FileTypeFilter.Add("*");
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, MainWindowHandle());
+
+            var folder = await picker.PickSingleFolderAsync();
+            if (folder is null) return;
+            await ImportPathsAsync([folder.Path]);
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = "Folder import failed: " + ex.Message;
+            ShowMediaError("Folder import failed", ex.Message + " Check the folder path and try again.");
+        }
+    }
+
     private void MediaPanel_DragOver(object sender, DragEventArgs e)
     {
         if (AppSession.Current.Session is not null && e.DataView.Contains(StandardDataFormats.StorageItems))
@@ -76,7 +103,7 @@ public sealed partial class EditorPage : Page
             e.AcceptedOperation = DataPackageOperation.Copy;
             if (e.DragUIOverride is not null)
             {
-                e.DragUIOverride.Caption = "Import media";
+                e.DragUIOverride.Caption = "Import media or folder";
                 e.DragUIOverride.IsCaptionVisible = true;
                 e.DragUIOverride.IsGlyphVisible = true;
             }
@@ -94,12 +121,20 @@ public sealed partial class EditorPage : Page
         try
         {
             var items = await e.DataView.GetStorageItemsAsync();
-            var paths = items.OfType<StorageFile>().Select(f => f.Path)
-                .Where(MediaImportService.IsSupported).ToList();
+            var paths = new List<string>();
+            foreach (var item in items)
+            {
+                if (item is StorageFolder folder)
+                    paths.Add(folder.Path);
+                else if (item is StorageFile file && MediaImportService.IsSupported(file.Path))
+                    paths.Add(file.Path);
+            }
             if (paths.Count > 0) await ImportPathsAsync(paths);
-            else StatusText.Text = "No supported media files were dropped.";
-            if (paths.Count == 0)
-                ShowMediaError("Nothing imported", "No supported media files were dropped. Use video, image, or audio.");
+            else
+            {
+                StatusText.Text = "No supported media files or folders were dropped.";
+                ShowMediaError("Nothing imported", "No supported media files or folders were dropped. Use video, image, audio, or a folder containing media.");
+            }
         }
         catch (Exception ex)
         {
@@ -157,7 +192,7 @@ public sealed partial class EditorPage : Page
         MediaImportService.ImportOutcome outcome;
         try
         {
-            outcome = await _importer.ImportAsync(session, paths, ct, referenceInPlace);
+            outcome = await _importer.ImportAsync(session, paths, ct, referenceInPlace, folderId: _currentMediaFolderId);
         }
         catch (OperationCanceledException)
         {

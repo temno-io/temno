@@ -396,14 +396,14 @@ public static class TransitionBlocks
     }
 
     /// <summary>Seconds with at most two decimals and no trailing zeros: "1 s", "0.5 s", "0.33 s".</summary>
-    public static string FormatSeconds(int frames, int fps)
+    public static string FormatSeconds(int frames, double fps)
     {
         var seconds = frames / (double)Math.Max(1, fps);
         return seconds.ToString("0.##", CultureInfo.InvariantCulture) + " s";
     }
 
     /// <summary>"Cross Dissolve · 1 s", the block label and the start of its accessible name.</summary>
-    public static string Describe(TransitionBlock block, int fps) => $"{Name(block)} · {FormatSeconds(block.Frames, fps)}";
+    public static string Describe(TransitionBlock block, double fps) => $"{Name(block)} · {FormatSeconds(block.Frames, fps)}";
 
     internal static bool TryFindClip(Timeline timeline, string clipId, out Clip clip, out int trackIndex)
     {

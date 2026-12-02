@@ -225,7 +225,11 @@ public static partial class ToolExecutor
         }
     }
 
-    private static object QuoteMedia(JsonObject args, ProjectSession? boundProject = null, HostedMediaClient? boundClient = null)
+    private static object QuoteMedia(
+        JsonObject args,
+        ProjectSession? boundProject = null,
+        HostedMediaClient? boundClient = null,
+        CancellationToken cancellationToken = default)
     {
         var session = boundProject ?? GetSession();
         var client = boundClient ?? GetMediaClient();
@@ -238,7 +242,7 @@ public static partial class ToolExecutor
         if (!IsMediaOperation(operation))
             throw new InvalidOperationException($"Unknown hosted media operation '{operation}'. Pick one from the hosted media catalog.");
 
-        var catalog = GetMediaCatalogAsync().GetAwaiter().GetResult();
+        var catalog = GetMediaCatalogAsync(cancellationToken).GetAwaiter().GetResult();
         var profile = catalog.Get(modelId)
             ?? throw new InvalidOperationException($"Unknown hosted media model '{modelId}'.");
         if (catalog.UnavailabilityReason(profile, operation) is { } reason)
@@ -258,7 +262,7 @@ public static partial class ToolExecutor
             throw new InvalidOperationException($"This operation needs at least {op.PromptMinLength} prompt characters.");
         var validated = ValidateMediaInputs(session, rawInputs, op, profile);
 
-        var uploaded = UploadMediaAssetsAsync(session, client, validated, requestIdentity, CancellationToken.None)
+        var uploaded = UploadMediaAssetsAsync(session, client, validated, requestIdentity, cancellationToken)
             .GetAwaiter().GetResult();
 
         // The quote binds this exact request; uploads are reused, never repeated.
@@ -270,7 +274,7 @@ public static partial class ToolExecutor
             Settings = settings,
             Inputs = uploaded.Select(u => new HostedMediaInputRef { Role = u.Role, AssetId = u.AssetId }).ToList(),
         };
-        var quote = client.QuoteAsync(request).GetAwaiter().GetResult();
+        var quote = client.QuoteAsync(request, cancellationToken).GetAwaiter().GetResult();
         var (_, _, _, fingerprint) = ReadGenerationConfig();
         if (fingerprint != requestIdentity)
             throw new InvalidOperationException("The account or connection changed while checking the price. Please try again.");
@@ -599,9 +603,9 @@ public static partial class ToolExecutor
     {
         "duration", "aspectRatio", "resolution", "quality",
         "voice", "lyrics", "styleInstructions", "instrumental",
-        "startFrameMediaRef", "endFrameMediaRef", "sourceVideoMediaRef", "sourceClipId",
+        "startFrameMediaRef", "endFrameMediaRef", "sourceVideoMediaRef",
         "referenceImageMediaRefs", "referenceVideoMediaRefs", "referenceAudioMediaRefs",
-        "videoSourceMediaRef", "videoSourceStartFrame", "videoSourceEndFrame",
+        "videoSourceMediaRef",
         "mediaRef",
     };
 

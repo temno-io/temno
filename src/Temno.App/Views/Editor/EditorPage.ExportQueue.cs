@@ -188,12 +188,19 @@ public sealed partial class EditorPage : Page
         }
     }
 
-    /// <summary>Shared by the media row's context menu and the export warning.</summary>
+    /// <summary>Shared by the media panel, Inspector attention card, and export preflight warning (WP-459).</summary>
     private async Task<bool> RelinkMediaAsync(string mediaRef, string displayName)
     {
         var session = AppSession.Current.Session;
         if (session is null) return false;
 
+        // If the target entry is currently offline, open the full WP-459 Relink Offline Media dialog
+        // focused on it (with package suggestions, folder matching, and portable relinking).
+        var entry = session.Manifest.Entries.FirstOrDefault(e => e.Id == mediaRef);
+        if (entry is not null && MediaLibraryQuery.IsEntryOffline(session, entry, out _, out _))
+            return await OpenRelinkOfflineMediaDialogAsync(mediaRef);
+
+        // Online replacement (explicitly relinking an already-online asset to a different file)
         var picker = new FileOpenPicker
         {
             ViewMode = PickerViewMode.List,
@@ -204,12 +211,30 @@ public sealed partial class EditorPage : Page
         var file = await picker.PickSingleFileAsync();
         if (file is null) return false;
 
-        var result = EditCommands.RelinkMediaEntry(session, mediaRef, file.Path);
+        MediaManifestEntry? probed = null;
+        if (entry is not null)
+        {
+            var clipType = entry.Type;
+            var targetPath = file.Path;
+            probed = await Task.Run(() =>
+            {
+                var scratch = new MediaManifestEntry { Id = mediaRef, Type = clipType };
+                ToolExecutor.TryProbeRelinkedMediaMetadata(scratch, targetPath);
+                return scratch;
+            }).ConfigureAwait(true);
+        }
+
+        var result = EditCommands.RelinkMediaEntry(
+            session,
+            mediaRef,
+            file.Path,
+            probeEntry: probed is null ? null : (e, _) => ToolExecutor.CopyRelinkProbedMetadata(probed, e));
         if (!result.Ok)
         {
             StatusText.Text = result.Error ?? "Relink failed";
             return false;
         }
+        InvalidateRelinkedCaches([mediaRef]);
         RefreshAfterEdit();
         StatusText.Text = $"Relinked · {displayName} → {file.Name}";
         return true;
@@ -294,7 +319,7 @@ public sealed partial class EditorPage : Page
         var session = AppSession.Current.Session;
         LibraryTimelinesList.ItemsSource = session?.ProjectFile.Timelines.Select(t =>
             new TimelineTabItem(t.Id, t.Name, t.Id == session.ProjectFile.ActiveTimelineId,
-                details: $"{t.Width} × {t.Height} · {t.Fps} fps · {t.Tracks.Count} tracks")).ToList();
+                details: $"{t.Width} × {t.Height} · {t.Rate.Label} fps · {t.Tracks.Count} tracks")).ToList();
     }
 
     private void TimelineTab_Click(object sender, RoutedEventArgs e)
@@ -472,9 +497,9 @@ public sealed partial class EditorPage : Page
     {
         var session = AppSession.Current.Session;
         if (session is null) return;
-        var fps = Math.Max(1, session.ActiveTimeline.Fps);
+        var rate = session.ActiveTimeline.Rate;
         var start = Timeline.PlayheadFrame;
-        var end = start + fps * 3; // 3s default title
+        var end = start + (int)Math.Round(rate.FramesForSeconds(3)); // 3s default title
         var style = new TextStyle();
         new TextStylePatch { FontSize = 64, IsBold = true }.ApplyTo(style);
         var result = TextClipCommands.AddTexts(session,
@@ -510,45 +535,56 @@ public sealed partial class EditorPage : Page
     }
 
     /// <summary>
-    /// WP-181: the zoom readout says how much time fits in the lanes, not pixels per frame.
+    /// WP-181 / WP-469: the zoom readout says how much time fits in the live lane viewport, not px/f.
     /// </summary>
     private void RefreshZoomReadout(double pixelsPerFrame)
     {
         if (TimelineZoomValue is null) return;
-        var fps = Math.Max(1, AppSession.Current.Session?.ActiveTimeline.Fps ?? 30);
-        var lanes = Timeline.ActualWidth - TimelineGeometry.DefaultHeaderWidth;
-        if (lanes <= 0 || pixelsPerFrame <= 0 || !double.IsFinite(pixelsPerFrame))
-        {
-            TimelineZoomValue.Text = "";
-            return;
-        }
-        var seconds = lanes / pixelsPerFrame / fps;
-        TimelineZoomValue.Text = seconds < 60
-            ? $"{seconds:0.#} s in view"
-            : $"{(int)(seconds / 60)}:{(int)(seconds % 60):00} in view";
+        var rate = AppSession.Current.Session?.ActiveTimeline.Rate ?? new FrameRate(30);
+        TimelineZoomValue.Text = TimelineZoom.FormatViewSpan(Timeline.ViewportWidth, pixelsPerFrame, rate);
     }
 
     private void TimelineZoomSlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
     {
         if (_syncingZoomSlider) return;
-        Timeline.PixelsPerFrame = e.NewValue;
-        RefreshZoomReadout(e.NewValue);
+        var targetPpf = TimelineZoom.PixelsPerFrameFromNormalized(e.NewValue, Timeline.MinPixelsPerFrame);
+        _applyingSliderZoom = true;
+        try
+        {
+            Timeline.PixelsPerFrame = targetPpf;
+        }
+        finally
+        {
+            _applyingSliderZoom = false;
+        }
+        RefreshZoomReadout(Timeline.PixelsPerFrame);
     }
 
     private void Timeline_ZoomChanged(object? sender, double ppf)
+    {
+        if (_applyingSliderZoom)
+        {
+            RefreshZoomReadout(ppf);
+            return;
+        }
+        SyncZoomSliderFromTimeline();
+    }
+
+    private void Timeline_ViewportWidthChanged(object? sender, double viewportWidth)
     {
         SyncZoomSliderFromTimeline();
     }
 
     private void SyncZoomSliderFromTimeline()
     {
+        if (TimelineZoomSlider is null) return;
         _syncingZoomSlider = true;
         try
         {
             var ppf = Timeline.PixelsPerFrame;
-            TimelineZoomSlider.Minimum = TimelineGeometry.MinPixelsPerFrame;
-            TimelineZoomSlider.Maximum = TimelineGeometry.MaxPixelsPerFrame;
-            TimelineZoomSlider.Value = Math.Clamp(ppf, TimelineZoomSlider.Minimum, TimelineZoomSlider.Maximum);
+            var norm = TimelineZoom.NormalizedFromPixelsPerFrame(ppf, Timeline.MinPixelsPerFrame);
+            if (Math.Abs(TimelineZoomSlider.Value - norm) > 1e-6)
+                TimelineZoomSlider.Value = norm;
             RefreshZoomReadout(ppf);
         }
         finally

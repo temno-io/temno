@@ -1,3 +1,4 @@
+using Temno.Core.Models;
 using Temno.Media.Cache;
 
 namespace Temno.Media;
@@ -61,7 +62,7 @@ public sealed class SequentialFrameSource : IFrameSource, IDisposable
     private readonly FrameBufferPool _framePool = new();
     private readonly Dictionary<string, MediaProbeResult> _probeCache = new(StringComparer.OrdinalIgnoreCase);
     private long _useCounter;
-    private int _outputFps = 30;
+    private FrameRate _outputFps = 30;
     private int _restartCount;
     private int _prerollCount;
     private bool _disposed;
@@ -111,12 +112,12 @@ public sealed class SequentialFrameSource : IFrameSource, IDisposable
     private static long PoolBudgetFor(int maxDimension)
         => maxDimension > 1920 ? 192L * 1024 * 1024 : FrameBufferPool.DefaultMaxRetainedBytes;
 
-    public int OutputFps
+    public FrameRate OutputFps
     {
         get => _outputFps;
         set
         {
-            if (value <= 0) throw new ArgumentOutOfRangeException(nameof(value));
+            if (value.Numerator <= 0) throw new ArgumentOutOfRangeException(nameof(value));
             if (_outputFps == value) return;
             _outputFps = value;
             Reset();
@@ -168,7 +169,7 @@ public sealed class SequentialFrameSource : IFrameSource, IDisposable
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
 
-        var dt = 1.0 / _outputFps;
+        var dt = _outputFps.SecondsForFrames(1);
         var t = Math.Max(0, sourceSeconds);
         var pipe = RentPipe(path, t, dt);
         try
@@ -206,7 +207,7 @@ public sealed class SequentialFrameSource : IFrameSource, IDisposable
     {
         if (_disposed || string.IsNullOrWhiteSpace(path)) return;
 
-        var dt = 1.0 / _outputFps;
+        var dt = _outputFps.SecondsForFrames(1);
         var t = Math.Max(0, sourceSeconds);
         Pipe pipe;
         lock (_pipes)
@@ -542,10 +543,11 @@ public sealed class SequentialFrameSource : IFrameSource, IDisposable
         // WP-216: named-pipe 1 MiB transport cuts 4K frame read overhead from ~85 ms to ~16 ms
         // on Windows while falling back cleanly to stdout if ffmpeg cannot open the pipe.
         var useSizedTransport = OperatingSystem.IsWindows() && (long)w * h >= 1920L * 1080L;
+        var outputRate = _outputFps;
         pipe.Decoder = await FfmpegPlaybackDecoder.StartAsync(
-                decodePath, t, _outputFps, w, h, dw, dh, cancellationToken, preferHardware: _preferHardware,
+                decodePath, t, outputRate.Numerator, w, h, dw, dh, cancellationToken, preferHardware: _preferHardware,
                 sizedTransport: useSizedTransport,
-                framePool: _framePool)
+                framePool: _framePool, outputFpsDenominator: outputRate.Denominator)
             .ConfigureAwait(false);
         pipe.ProxyPathInUse = proxyInfo is null ? null : decodePath;
         pipe.NextSeconds = t;

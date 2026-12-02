@@ -265,10 +265,10 @@ public sealed partial class EditorPage
         if (TimelineZoomCluster is { Visibility: Visibility.Collapsed })
         {
             var zoomIn = new MenuFlyoutItem { Text = "Zoom in" };
-            zoomIn.Click += (_, _) => Timeline.PixelsPerFrame *= 1.25;
+            zoomIn.Click += (_, _) => Timeline.ZoomIn();
             menu.Items.Add(zoomIn);
             var zoomOut = new MenuFlyoutItem { Text = "Zoom out" };
-            zoomOut.Click += (_, _) => Timeline.PixelsPerFrame /= 1.25;
+            zoomOut.Click += (_, _) => Timeline.ZoomOut();
             menu.Items.Add(zoomOut);
         }
         var text = new MenuFlyoutItem { Text = "Add text" };
@@ -279,6 +279,18 @@ public sealed partial class EditorPage
 
     private void MenuDisclosure_Click(object sender, RoutedEventArgs e)
         => SetMenusExpanded(MenuDisclosureButton.IsChecked == true);
+
+    private void MenuToggleClipEnabled_Click(object sender, RoutedEventArgs e)
+        => ToggleEnableSelection();
+
+    private void ToggleEnableSelection()
+    {
+        Inspector.EndPendingEdit();
+        if (Timeline.TryToggleSelectionEnabled(out var enabled))
+            StatusText.Text = enabled ? "Clip enabled" : "Clip disabled";
+        else
+            StatusText.Text = "Enable / Disable Clip: select a clip first";
+    }
 
     private void MenuRevealHost_SizeChanged(object sender, SizeChangedEventArgs e)
         => MenuRevealClip.Rect = new Rect(0, 0, e.NewSize.Width, e.NewSize.Height);

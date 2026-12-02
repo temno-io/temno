@@ -103,7 +103,7 @@ public sealed partial class PreviewHostControl : UserControl
             var type = _tabs.Active.MediaType ?? ClipType.video;
             if (type is ClipType.video && !string.IsNullOrEmpty(path) && File.Exists(path))
             {
-                var seconds = CaptionImporter.SecondsFromFrame(PlayheadFrame, MonitorFps);
+                var seconds = MonitorRate.SecondsForFrames(PlayheadFrame);
                 using var decoded = await _playbackFrames.GetFrameAsync(path, seconds).ConfigureAwait(true);
                 if (decoded is not null)
                     return await WriteCapturedPngAsync(decoded).ConfigureAwait(true);
@@ -303,14 +303,8 @@ public sealed partial class PreviewHostControl : UserControl
     internal static (double Width, double Height, double OffsetX, double OffsetY) LetterboxRect(
         double viewW, double viewH, double canvasAspect)
     {
-        if (viewW <= 0 || viewH <= 0 || canvasAspect <= 0) return (0, 0, 0, 0);
-        if (viewW / viewH > canvasAspect)
-        {
-            var contentW = viewH * canvasAspect;
-            return (contentW, viewH, (viewW - contentW) / 2.0, 0);
-        }
-        var contentH = viewW / canvasAspect;
-        return (viewW, contentH, 0, (viewH - contentH) / 2.0);
+        var rect = PreviewHitTester.LetterboxRect(viewW, viewH, canvasAspect);
+        return (rect.Width, rect.Height, rect.X, rect.Y);
     }
 
     private (double Width, double Height, double OffsetX, double OffsetY) CaptionOverlayContentRect()
@@ -381,11 +375,14 @@ public sealed partial class PreviewHostControl : UserControl
     private void UpdateLabels(int frame)
     {
         var fps = MonitorFps;
+        var dropFrame = _session?.ActiveTimeline.UsesDropFrame == true;
         var total = MonitorDurationFrames;
-        PlayheadText.Text = TimelineGeometry.FormatTimecodeFull(frame, fps); // WP-184: HH:MM:SS:FF always
-        DurationText.Text = TimelineGeometry.FormatTimecodeFull(total, fps);
+        PlayheadText.Text = TimelineGeometry.FormatTimecodeFull(frame, fps, dropFrame);
+        DurationText.Text = TimelineGeometry.FormatTimecodeFull(total, fps, dropFrame);
         UpdateScrubFill(frame, total);
         BtnPlay.IsEnabled = CanPlayActiveTab();
+        if (!_transformDragging)
+            SyncTransformOverlay();
     }
 
     private void UpdateScrubFill(int frame, int total)
@@ -839,6 +836,7 @@ public sealed partial class PreviewHostControl : UserControl
         SyncPreviewResolutionPipeline();
         UpdatePreviewResolutionLabel();
         RedrawGuides();
+        SyncTransformOverlay();
         ProjectSettingsChanged?.Invoke(this, EventArgs.Empty);
     }
 

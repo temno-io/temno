@@ -28,26 +28,35 @@ public static class ExportEncodeArguments
         };
     }
 
+    public static double QualityCeilingMultiplier(ExportQuality quality) => quality switch
+    {
+        ExportQuality.Standard => 1.5,
+        ExportQuality.High => 2.0,
+        ExportQuality.Maximum => 3.0,
+        _ => 1.5,
+    };
+
     public static string BuildVideoPassArguments(
         string encoder,
         int width,
         int height,
-        int fps,
+        FrameRate fps,
         VideoCodec codec,
         double bitrateMbps,
-        int crf,
+        ExportQuality quality,
         bool explicitBitrate,
         bool writeFaststart,
         string outputPath,
         int codedWidth = 0,
         int codedHeight = 0,
-        double? outputFps = null)
+        double? outputFps = null,
+        ProResProfile proresProfile = ProResProfile.Hq)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(encoder);
         ArgumentException.ThrowIfNullOrWhiteSpace(outputPath);
         if (width < 2 || height < 2)
             throw new ArgumentOutOfRangeException(nameof(width), "Export size must be at least 2×2.");
-        if (fps <= 0)
+        if (fps.Numerator <= 0)
             throw new ArgumentOutOfRangeException(nameof(fps));
         if (outputFps is { } requestedFps && !ExportFrameRate.TryValidate(requestedFps, out var fpsError))
             throw new ArgumentOutOfRangeException(nameof(outputFps), fpsError);
@@ -57,9 +66,10 @@ public static class ExportEncodeArguments
             throw new ArgumentOutOfRangeException(nameof(codedWidth), "The coded frame cannot be smaller than the rendered picture.");
 
         var inv = CultureInfo.InvariantCulture;
-        var resampledFps = outputFps is { } target && !ExportFrameRate.MatchesTimeline(target, fps) ? target : (double?)null;
-        var effectiveFps = resampledFps ?? fps;
+        var resampledFps = outputFps is { } target && !ExportFrameRate.MatchesTimeline(target, fps.FramesPerSecond) ? target : (double?)null;
+        var effectiveFps = resampledFps ?? fps.FramesPerSecond;
         var isHdr = codec == VideoCodec.HevcHdr;
+        var isHevc = codec is VideoCodec.H265 or VideoCodec.HevcHdr;
         var isNvenc = encoder.Contains("nvenc", StringComparison.OrdinalIgnoreCase);
         var isAmf = encoder.Contains("_amf", StringComparison.OrdinalIgnoreCase);
         var isQsv = encoder.Contains("_qsv", StringComparison.OrdinalIgnoreCase);
@@ -70,28 +80,24 @@ public static class ExportEncodeArguments
 
         string pixFmt;
         if (codec == VideoCodec.ProRes)
-            pixFmt = "yuv422p10le";
+            pixFmt = proresProfile == ProResProfile.Profile4444 ? "yuva444p10le" : "yuv422p10le";
         else if (isHdr)
-            pixFmt = isNvenc ? "p010le" : "yuv420p10le";
+            pixFmt = isHardware ? "p010le" : "yuv420p10le";
         else if (isHardware)
             pixFmt = "nv12";
         else
             pixFmt = "yuv420p";
 
-        var presetFlag = encoder switch
-        {
-            _ when isX264 || isX265 => " -preset medium",
-            _ when isNvenc || isQsv => " -preset medium",
-            _ => "",
-        };
+        var presetFlag = PresetFlag(explicitBitrate ? ExportQuality.Standard : quality, isX264, isX265, isNvenc, isAmf, isQsv);
 
         var rate = RateControl(
-            codec, bitrateMbps, crf, explicitBitrate,
+            codec, isHevc, bitrateMbps, quality, explicitBitrate,
             isNvenc, isAmf, isQsv, isOpenh264, isX264, isX265);
+        var ratePart = string.IsNullOrEmpty(rate) ? "" : " " + rate;
 
         var profile = codec switch
         {
-            VideoCodec.ProRes => " -profile:v 3",
+            VideoCodec.ProRes => $" -profile:v {((int)proresProfile).ToString(inv)}",
             VideoCodec.H264 when !isOpenh264 => " -profile:v high",
             _ => "",
         };
@@ -139,14 +145,14 @@ public static class ExportEncodeArguments
 
         var faststart = writeFaststart ? " -movflags +faststart" : "";
         var size = $"{width.ToString(inv)}x{height.ToString(inv)}";
-        var fpsText = fps.ToString(inv);
+        var fpsText = fps.Expression;
 
         // -hide_banner/-nostats keep stderr to actual errors, so the diagnostic surfaced when a pass
         // fails is the reason rather than 40 lines of build configuration and progress counters.
         return $"-hide_banner -nostats -loglevel error -y "
              + $"-f rawvideo -pix_fmt rgba -s {size} -r {fpsText} -i pipe:0 "
              + $"-vf \"{filter}\" "
-             + $"-c:v {encoder} -pix_fmt {pixFmt}{presetFlag} {rate}{profile}{gop}{color}{tag}{faststart} "
+             + $"-c:v {encoder} -pix_fmt {pixFmt}{presetFlag}{ratePart}{profile}{gop}{color}{tag}{faststart} "
              + $"-an \"{outputPath}\"";
     }
 
@@ -196,11 +202,18 @@ public static class ExportEncodeArguments
         string outputPath,
         int sampleRate = 48000,
         int channels = 2,
-        bool hdr = false)
+        bool hdr = false,
+        ExportAudioSettings? audio = null,
+        string? audioFilter = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(videoPath);
         ArgumentException.ThrowIfNullOrWhiteSpace(outputPath);
         var inv = CultureInfo.InvariantCulture;
+        var outputFormat = audio is null ? "" : $"-ar {audio.SampleRate} -ac {audio.Channels} ";
+        audio ??= new();
+        audio.Validate(outputPath);
+        var audioCodec = audio.Codec == "aac" ? $"aac -b:a {audio.BitrateKbps}k" : "pcm_s24le";
+        var filter = audioFilter is null ? "" : $"-af {audioFilter} ";
         var container = outputPath.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase)
             ? " -f mp4"
             : "";
@@ -208,7 +221,7 @@ public static class ExportEncodeArguments
              + $"-f f32le -ar {sampleRate.ToString(inv)} -ac {channels.ToString(inv)} -i pipe:0 "
              // -c:v copy carries the encoded stream through unchanged, but NOT its colour
              // description on every container/muxer pairing, so restate it on the copy.
-             + "-c:v copy -c:a aac -b:a 256k -map 0:v:0 -map 1:a:0 "
+             + $"-c:v copy -c:a {audioCodec} {filter}{outputFormat}-map 0:v:0 -map 1:a:0 "
              + $"{CopyColorFlags(hdr)}-movflags +faststart{container} "
              + $"\"{outputPath}\"";
     }
@@ -217,10 +230,35 @@ public static class ExportEncodeArguments
         ? "-color_primaries bt2020 -color_trc arib-std-b67 -colorspace bt2020nc -color_range tv "
         : "-color_primaries bt709 -color_trc bt709 -colorspace bt709 -color_range tv ";
 
+    private static string PresetFlag(
+        ExportQuality quality,
+        bool isX264,
+        bool isX265,
+        bool isNvenc,
+        bool isAmf,
+        bool isQsv)
+    {
+        if (isX264 || isX265)
+            return " -preset medium";
+        if (isNvenc)
+            return quality == ExportQuality.Maximum ? " -preset p7 -tune hq" : " -preset p5 -tune hq";
+        if (isAmf)
+            return quality == ExportQuality.Maximum ? " -quality high_quality" : " -quality quality";
+        if (isQsv)
+            return quality switch
+            {
+                ExportQuality.Maximum => " -preset veryslow",
+                ExportQuality.High => " -preset slower",
+                _ => " -preset slow",
+            };
+        return "";
+    }
+
     private static string RateControl(
         VideoCodec codec,
+        bool isHevc,
         double bitrateMbps,
-        int crf,
+        ExportQuality quality,
         bool explicitBitrate,
         bool isNvenc,
         bool isAmf,
@@ -229,21 +267,116 @@ public static class ExportEncodeArguments
         bool isX264,
         bool isX265)
     {
-        var b = Mbps(bitrateMbps);
-        var max = Mbps(bitrateMbps * 1.5);
-        var buf = Mbps(bitrateMbps * 2);
+        var inv = CultureInfo.InvariantCulture;
 
-        if (codec == VideoCodec.ProRes || isOpenh264)
-            return $"-b:v {b}M";
+        // ProRes selects its target bitrate from the profile (Proxy, LT, 422, HQ, 4444) and ignores -b:v.
+        if (codec == VideoCodec.ProRes)
+            return "";
+
+        if (explicitBitrate)
+        {
+            var b = Mbps(bitrateMbps);
+            var max = Mbps(bitrateMbps * 1.5);
+            var buf = Mbps(bitrateMbps * 2.0);
+            if (isOpenh264)
+                return $"-b:v {b}M";
+            if (isNvenc)
+                return $"-rc vbr -b:v {b}M -maxrate {max}M -bufsize {buf}M";
+            if (isAmf)
+                return $"-rc vbr_peak -b:v {b}M -maxrate {max}M -bufsize {buf}M";
+            if (isQsv)
+                return $"-b:v {b}M -maxrate {max}M -bufsize {buf}M";
+            return $"-b:v {b}M -maxrate {max}M -bufsize {buf}M";
+        }
+
+        var ceiling = bitrateMbps * QualityCeilingMultiplier(quality);
+        var cap = Mbps(ceiling);
+        var capBuf = Mbps(ceiling * 2.0);
+
+        if (isX264 || isX265)
+        {
+            var crf = quality switch
+            {
+                ExportQuality.High => 20,
+                ExportQuality.Maximum => 18,
+                _ => 23,
+            };
+            return $"-crf {crf.ToString(inv)} -maxrate {cap}M -bufsize {capBuf}M";
+        }
+
         if (isNvenc)
-            return $"-b:v {b}M -maxrate {max}M -bufsize {buf}M -rc vbr";
+        {
+            // Measured on WP-216 1080p & 4K fixtures (FFmpeg 9.1-temno1, RTX 3090): matches libx264
+            // within ±0.13 VMAF at 0.85×–1.05× x264's size across Standard/High/Maximum.
+            var cq = (isHevc, quality) switch
+            {
+                (false, ExportQuality.Standard) => 28,
+                (false, ExportQuality.High) => 26,
+                (false, ExportQuality.Maximum) => 24,
+                (true, ExportQuality.Standard) => 28,
+                (true, ExportQuality.High) => 25,
+                (true, ExportQuality.Maximum) => 23,
+                _ => 28,
+            };
+            return $"-rc vbr -cq {cq.ToString(inv)} -b:v 0 -maxrate {cap}M -bufsize {capBuf}M";
+        }
+
         if (isAmf)
-            return $"-b:v {b}M -maxrate {max}M -rc vbr_peak";
+        {
+            if (isHevc)
+            {
+                // AMD AMF QVBR quality level runs 1..51 (higher = higher quality, opposite to CRF/CQ).
+                // Measured on WP-216 1080p & 4K fixtures (Radeon VCN): 0.67×–1.04× x264 size, within −1.13 VMAF.
+                var qvbr = quality switch
+                {
+                    ExportQuality.High => 42,
+                    ExportQuality.Maximum => 46,
+                    _ => 38,
+                };
+                return $"-rc qvbr -qvbr_quality_level {qvbr.ToString(inv)} -maxrate {cap}M -bufsize {capBuf}M";
+            }
+
+            // Measured on WP-216 1080p & 4K fixtures (Radeon VCN 3.0): h264_amf -rc qvbr starved initial
+            // GOPs and missed x264 by −3.05 to −3.81 VMAF at equal size, whereas -rc cqp hit −1.06 to
+            // −0.21 VMAF at 0.80×–0.97× x264's size.
+            var qp = quality switch
+            {
+                ExportQuality.High => 26,
+                ExportQuality.Maximum => 24,
+                _ => 28,
+            };
+            var qpText = qp.ToString(inv);
+            return $"-rc cqp -qp_i {qpText} -qp_p {qpText}";
+        }
+
         if (isQsv)
-            return $"-b:v {b}M -maxrate {max}M";
-        if ((isX264 || isX265) && !explicitBitrate)
-            return $"-crf {crf.ToString(CultureInfo.InvariantCulture)} -maxrate {b}M -bufsize {buf}M";
-        return $"-b:v {b}M -maxrate {b}M -bufsize {buf}M";
+        {
+            // Intel QSV ICQ (-global_quality 1..51, lower = higher quality; omitting -b:v/-maxrate selects ICQ).
+            var icq = (isHevc, quality) switch
+            {
+                (false, ExportQuality.Standard) => 26,
+                (false, ExportQuality.High) => 22,
+                (false, ExportQuality.Maximum) => 19,
+                (true, ExportQuality.Standard) => 27,
+                (true, ExportQuality.High) => 23,
+                (true, ExportQuality.Maximum) => 20,
+                _ => 26,
+            };
+            return $"-global_quality {icq.ToString(inv)}";
+        }
+
+        if (isOpenh264)
+        {
+            var scale = quality switch
+            {
+                ExportQuality.High => 1.5,
+                ExportQuality.Maximum => 2.0,
+                _ => 1.0,
+            };
+            return $"-b:v {Mbps(bitrateMbps * scale)}M";
+        }
+
+        return $"-b:v {Mbps(bitrateMbps)}M -maxrate {cap}M -bufsize {capBuf}M";
     }
 
     private static string Mbps(double value) =>

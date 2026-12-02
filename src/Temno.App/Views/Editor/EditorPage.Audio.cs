@@ -255,7 +255,7 @@ public sealed partial class EditorPage : Page
         CancellationToken cancellationToken = default)
     {
         var timeline = session.ActiveTimeline;
-        var fps = Math.Max(1, timeline.Fps);
+        var fps = timeline.Rate.FramesPerSecond;
         var detector = new SilenceDetector();
         var sectionCount = 0;
         var totalSeconds = 0.0;

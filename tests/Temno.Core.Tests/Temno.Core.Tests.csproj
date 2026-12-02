@@ -30,6 +30,7 @@
   </ItemGroup>
   <ItemGroup>
     <!-- WP-356: signed test packages, built by docs/verification/wp-356/make-fixtures.ps1. -->
+    <None Update="Fixtures\Audio\*.flac" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Fixtures\Updates\*.msix" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

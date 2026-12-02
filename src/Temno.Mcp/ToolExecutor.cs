@@ -18,6 +18,7 @@ using Temno.Core.Models;
 using Temno.Core.Project;
 using Temno.Core.Session;
 using Temno.Core.Transcription;
+using Temno.Core.Ui;
 using Temno.Generation;
 using Temno.Media;
 using Temno.Media.Audio;
@@ -47,8 +48,21 @@ public static partial class ToolExecutor
     private static readonly Dictionary<string, CancellationTokenSource> _generationCancellations = new(StringComparer.Ordinal);
     private static IVisualSearchService? _visualSearchService;
 
-    public const string GenerationUnconfiguredMessage =
-        "Set TEMNO_API_BASE_URL, and TEMNO_API_KEY if your endpoint needs one, in Settings or the environment (or TEMNO_USE_FAKE_GENERATION=true for demos). Or sign in and set TEMNO_GATEWAY_URL for hosted jobs.";
+    /// <summary>
+    /// Why generation is off when nothing is configured. The hosted half comes from this build's backend: a
+    /// production build ignores TEMNO_GATEWAY_URL, so naming it would send users to a setting that does nothing.
+    /// </summary>
+    public static string GenerationUnconfiguredMessage
+    {
+        get
+        {
+            const string byok = "Set TEMNO_API_BASE_URL, and TEMNO_API_KEY if your endpoint needs one, in Settings or the environment (or TEMNO_USE_FAKE_GENERATION=true for demos).";
+            var backend = HostedEndpoints.Current;
+            return backend.GatewayConfigured && backend.AuthConfigured
+                ? byok + " Or sign in to your Temno account for hosted generation."
+                : byok + " Hosted generation is off: " + (backend.Problem ?? HostedEndpoints.NotConfiguredMessage);
+        }
+    }
 
     public const string GenerationEndpointMissingMessage =
         "A generation API key is set, but no endpoint URL. Add the endpoint in Settings → Generation or TEMNO_API_BASE_URL, or clear the key.";
@@ -100,18 +114,18 @@ public static partial class ToolExecutor
         "get_timeline", "create_timeline", "set_active_timeline", "set_project_settings", "export_project",
         "manage_exports", "inspect_timeline",
         // Media
-        "get_media", "inspect_media", "import_media", "search_media",
+        "get_media", "inspect_media", "import_media", "relink_media", "search_media",
         // Clips / tracks
         "manage_tracks", "add_clips", "insert_clips", "move_clips", "remove_clips", "split_clips",
-        "restore_linked_audio",
-        "ripple_delete_ranges", "set_clip_properties", "undo", "redo",
+        "restore_linked_audio", "link_clips", "unlink_clips", "trim_clips",
+        "ripple_delete_ranges", "set_clip_properties", "copy_clip_attributes", "undo", "redo",
         // Markers
         "add_marker", "list_markers", "update_marker", "remove_marker",
         // Color / effects / keyframes / transitions
-        "apply_color", "apply_effect", "set_keyframes",
-        "add_transition", "list_transitions", "remove_transition",
+        "apply_color", "apply_effect", "list_effects", "set_keyframes",
+        "add_transition", "list_transitions", "update_transition", "remove_transition",
         // Text
-        "add_texts", "update_text",
+        "add_texts", "update_text", "list_fonts",
         // Transcript
         "get_transcript", "remove_words", "add_captions",
         // Layout / color scopes
@@ -119,8 +133,8 @@ public static partial class ToolExecutor
         // Audio analysis
         "detect_beats", "remove_silence", "sync_clips",
         // Generation
-        "list_models", "generate_video", "generate_image", "generate_audio", "upscale_media",
-        "generate_google", "quote_image", "edit_image", "quote_media", "resume_generation",
+        "list_models", "get_credit_balance", "generate_video", "generate_image", "generate_audio", "upscale_media",
+        "generate_google", "quote_image", "edit_image", "quote_media", "resume_generation", "cancel_generation",
         // WP-96 presets / housekeeping
         "validate_timeline", "suggest_crop", "denoise_audio", "duck_audio", "organize_media",
         "apply_style", "save_text_style", "list_text_styles", "remove_text_style",
@@ -263,7 +277,8 @@ public static partial class ToolExecutor
                     {
                         if (entry.GenerationInput is { } input) input.CancelRequested = true;
                         ProjectHub.ActiveSession?.MarkDirty();
-                        ProjectHub.ActiveSession?.Save();
+                        if (!string.IsNullOrEmpty(ProjectHub.ActiveSession?.PackagePath))
+                            ProjectHub.ActiveSession.Save();
                     }
                 });
             }
@@ -453,6 +468,7 @@ public static partial class ToolExecutor
     private static readonly HashSet<string> OffDispatcherTools = new(StringComparer.Ordinal)
     {
         "import_media",
+        "relink_media",
         "search_media",
         "remove_silence",
         "inspect_media",
@@ -488,6 +504,9 @@ public static partial class ToolExecutor
     private static ToolCallResult ExecuteCore(string name, JsonObject? args)
     {
         args ??= [];
+        // WP-460: every undo record this call makes is the agent's, so the agent's undo reverts only those. Set here,
+        // not in Execute: RunSerialized hands this body to the UI dispatcher, which does not carry the async context.
+        using var agentEdits = ProjectSession.AgentEditScope(name);
         try
         {
             RejectUnknownArguments(name, args);
@@ -536,6 +555,9 @@ public static partial class ToolExecutor
                 case "import_media":
                     return Success(ImportMedia(args));
 
+                case "relink_media":
+                    return Success(RelinkMediaTool(args));
+
                 case "search_media":
                     return Success(SearchMedia(args));
 
@@ -558,6 +580,15 @@ public static partial class ToolExecutor
                 case "restore_linked_audio":
                     return Success(RestoreLinkedAudioTool(args));
 
+                case "link_clips":
+                    return Success(LinkClipsTool(args));
+
+                case "unlink_clips":
+                    return Success(UnlinkClipsTool(args));
+
+                case "trim_clips":
+                    return Success(TrimClipsTool(args));
+
                 case "split_clips":
                     return Success(SplitClips(args));
 
@@ -566,6 +597,9 @@ public static partial class ToolExecutor
 
                 case "set_clip_properties":
                     return Success(SetClipProperties(args));
+
+                case "copy_clip_attributes":
+                    return Success(CopyClipAttributesTool(args));
 
                 case "undo":
                     return Success(Undo());
@@ -580,6 +614,9 @@ public static partial class ToolExecutor
                 case "apply_effect":
                     return Success(ApplyEffectTool(args));
 
+                case "list_effects":
+                    return Success(ListEffects());
+
                 case "set_keyframes":
                     return Success(SetKeyframesTool(args));
 
@@ -588,6 +625,9 @@ public static partial class ToolExecutor
 
                 case "list_transitions":
                     return Success(ListTransitionsTool(args));
+
+                case "update_transition":
+                    return Success(UpdateTransitionTool(args));
 
                 case "remove_transition":
                     return Success(RemoveTransitionTool(args));
@@ -611,6 +651,9 @@ public static partial class ToolExecutor
 
                 case "update_text":
                     return Success(UpdateTextTool(args));
+
+                case "list_fonts":
+                    return Success(ListFonts());
 
                 // --- Transcript ---
                 case "get_transcript":
@@ -637,7 +680,7 @@ public static partial class ToolExecutor
                     return Success(DetectBeats(args));
 
                 case "remove_silence":
-                    return Success(RemoveSilence(new SilenceDetectionOptions()));
+                    return Success(RemoveSilenceTool(args));
 
                 case "sync_clips":
                     return Success(SyncClips(args));
@@ -645,6 +688,9 @@ public static partial class ToolExecutor
                 // --- Generation ---
                 case "list_models":
                     return Success(ListModels(args));
+
+                case "get_credit_balance":
+                    return Success(GetCreditBalance());
 
                 case "upscale_media":
                     return Success(UpscaleMedia(args));
@@ -666,6 +712,9 @@ public static partial class ToolExecutor
 
                 case "resume_generation":
                     return Success(ResumeHostedGeneration(args["mediaRef"]?.GetValue<string>()));
+
+                case "cancel_generation":
+                    return Success(CancelGenerationTool(args));
 
                 case "generate_audio":
                     return Success(GenerateAudio(args));
@@ -767,8 +816,8 @@ public static partial class ToolExecutor
         ArgumentNullException.ThrowIfNull(session);
         try
         {
-            return Success(ImportMediaFileEntry(
-                session, sourcePath, targetName, folderId, referenceInPlace, cancellationToken));
+            return Success(ReadyImportResponse(ImportMediaFileEntry(
+                session, sourcePath, targetName, folderId, referenceInPlace, cancellationToken)));
         }
         catch (Exception ex)
         {
@@ -947,17 +996,19 @@ public static partial class ToolExecutor
                 ?? throw new InvalidOperationException($"Project template not found: {templateName}");
         }
 
+        var requestedRate = ReadProjectRate(args);
+        var dropFrame = args["dropFrame"]?.GetValue<bool>();
         ProjectSession session;
         if (template is not null)
         {
             // WP-399: a template is a file under the user's data folder that may have come from anywhere.
             session = ProjectSession.FromTemplate(template.Project, template.Manifest ?? new MediaManifest());
-            if (args["fps"] is not null)
+            if (requestedRate.HasValue || dropFrame.HasValue)
             {
-                var templateFps = args["fps"]!.GetValue<int>();
                 foreach (var tl in session.ProjectFile.Timelines)
                 {
-                    tl.Fps = templateFps;
+                    if (requestedRate is { } rate) tl.Rate = rate;
+                    ApplyTimecodeMode(tl, dropFrame);
                     tl.SettingsConfigured = true;
                 }
             }
@@ -984,9 +1035,9 @@ public static partial class ToolExecutor
         }
         else
         {
-            var fps = args["fps"]?.GetValue<int>() ?? 30;
             var (width, height) = ResolveCanvas(aspectRatio, quality, 1920, 1080);
-            session = ProjectSession.CreateNew(name: "Timeline 1", fps: fps, width: width, height: height);
+            session = ProjectSession.CreateNew(name: "Timeline 1", width: width, height: height, frameRate: requestedRate);
+            ApplyTimecodeMode(session.ActiveTimeline, dropFrame);
         }
 
         Directory.CreateDirectory(parentDir);
@@ -1007,6 +1058,33 @@ public static partial class ToolExecutor
         ProjectRegistry.Register(packagePath);
 
         return GetProjectSnapshot("created");
+    }
+
+    private static FrameRate? ReadProjectRate(JsonObject args)
+    {
+        var fps = args["fps"]?.Deserialize<double>();
+        var numerator = args["fpsNumerator"]?.GetValue<int>();
+        var denominator = args["fpsDenominator"]?.GetValue<int>();
+        if (numerator.HasValue || denominator.HasValue)
+        {
+            if (!FrameRate.TryProjectRate(numerator ?? 0, denominator ?? 0, out var exact))
+                throw new ArgumentException("Supply both fpsNumerator and fpsDenominator with a supported project rate.");
+            if (fps.HasValue && fps.Value != exact.Nominal
+                && !(FrameRate.TryFromProjectFps(fps.Value, out var decimalRate) && decimalRate == exact))
+                throw new ArgumentException("fps conflicts with the supplied exact frame rate.");
+            return exact;
+        }
+        if (!fps.HasValue) return null;
+        if (FrameRate.TryFromProjectFps(fps.Value, out var rate)) return rate;
+        throw new ArgumentException("Use a whole frame rate from 1 to 120 or 23.976, 29.97 or 59.94.");
+    }
+
+    private static void ApplyTimecodeMode(Timeline timeline, bool? dropFrame)
+    {
+        if (!dropFrame.HasValue) return;
+        if (dropFrame.Value && !timeline.Rate.SupportsDropFrame)
+            throw new ArgumentException("Drop-frame timecode requires 29.97 or 59.94 fps.");
+        timeline.DropFrame = timeline.Rate.SupportsDropFrame && !dropFrame.Value ? false : null;
     }
 
     private static (int Width, int Height) ResolveCanvas(string? aspectRatio, string? quality, int width, int height)
@@ -1198,6 +1276,7 @@ public static partial class ToolExecutor
         if (Math.Abs(partner.Speed - visual.Speed) > 0.0001) outDict["speed"] = Math.Round(partner.Speed, 3);
 
         // Volume and fade properties (only include if they deviate from defaults)
+        if (!partner.Enabled) outDict["enabled"] = false;
         if (Math.Abs(partner.Volume - 1.0) > 0.0001) outDict["volume"] = Math.Round(partner.Volume, 3);
         if (partner.FadeInFrames != 0) outDict["fadeInFrames"] = partner.FadeInFrames;
         if (partner.FadeOutFrames != 0) outDict["fadeOutFrames"] = partner.FadeOutFrames;
@@ -1528,6 +1607,7 @@ public static partial class ToolExecutor
         if (Math.Abs(c.Speed - 1.0) > 0.0001) outDict["speed"] = Math.Round(c.Speed, 3);
         if (Math.Abs(c.Volume - 1.0) > 0.0001) outDict["volume"] = Math.Round(c.Volume, 3);
         if (Math.Abs(c.Opacity - 1.0) > 0.0001) outDict["opacity"] = Math.Round(c.Opacity, 3);
+        if (!c.Enabled) outDict["enabled"] = false;
 
         if (c.FadeInFrames != 0) outDict["fadeInFrames"] = c.FadeInFrames;
         if (c.FadeOutFrames != 0) outDict["fadeOutFrames"] = c.FadeOutFrames;
@@ -1873,10 +1953,13 @@ public static partial class ToolExecutor
             ["id"] = timeline.Id,
             ["name"] = timeline.Name,
             ["fps"] = timeline.Fps,
+            ["fpsNumerator"] = timeline.Rate.Numerator,
+            ["fpsDenominator"] = timeline.Rate.Denominator,
+            ["dropFrame"] = timeline.UsesDropFrame,
             ["width"] = timeline.Width,
             ["height"] = timeline.Height,
             ["totalFrames"] = timeline.TotalFrames,
-            ["durationSeconds"] = (double)timeline.TotalFrames / Math.Max(1, timeline.Fps),
+            ["durationSeconds"] = timeline.Rate.SecondsForFrames(timeline.TotalFrames),
             ["currentFrame"] = PlayheadFrame(session, timeline),
             ["canGenerate"] = true,
             ["tracks"] = tracksList
@@ -1951,7 +2034,8 @@ public static partial class ToolExecutor
             {
                 Id = Timeline.NewId(),
                 Name = name ?? $"Timeline {session.ProjectFile.Timelines.Count + 1}",
-                Fps = active.Fps,
+                Rate = active.Rate,
+                DropFrame = active.DropFrame,
                 Width = active.Width,
                 Height = active.Height,
                 SettingsConfigured = active.SettingsConfigured,
@@ -2016,6 +2100,9 @@ public static partial class ToolExecutor
             active = true,
             totalFrames = target.TotalFrames,
             fps = target.Fps,
+            fpsNumerator = target.Rate.Numerator,
+            fpsDenominator = target.Rate.Denominator,
+            dropFrame = target.UsesDropFrame,
             trackCount = target.Tracks.Count,
             note = note
         };
@@ -2024,13 +2111,13 @@ public static partial class ToolExecutor
     private static object SetProjectSettings(JsonObject args)
     {
         var session = GetSession();
-        var fps = args["fps"]?.GetValue<int>();
+        var rate = ReadProjectRate(args);
         var width = args["width"]?.GetValue<int>();
         var height = args["height"]?.GetValue<int>();
         var aspectRatio = args["aspectRatio"]?.GetValue<string>();
         var quality = args["quality"]?.GetValue<string>();
 
-        var result = EditCommands.SetProjectSettings(session, fps, width, height, aspectRatio, quality);
+        var result = EditCommands.SetProjectSettings(session, null, width, height, aspectRatio, quality, rate, args["dropFrame"]?.GetValue<bool>());
         if (!result.Ok)
         {
             throw new InvalidOperationException(result.Error ?? "Failed to set project settings");
@@ -2039,6 +2126,9 @@ public static partial class ToolExecutor
         return new
         {
             fps = session.ActiveTimeline.Fps,
+            fpsNumerator = session.ActiveTimeline.Rate.Numerator,
+            fpsDenominator = session.ActiveTimeline.Rate.Denominator,
+            dropFrame = session.ActiveTimeline.UsesDropFrame,
             resolution = $"{session.ActiveTimeline.Width}x{session.ActiveTimeline.Height}",
             note = "Settings updated."
         };
@@ -2052,7 +2142,7 @@ public static partial class ToolExecutor
         // Polling is how an agent watches a queued import, so it must not report one stuck pending.
         ResolveInterruptedImports(session);
         var idsToken = args["ids"];
-        var idFilter = new HashSet<string>();
+        var idFilter = new HashSet<string>(StringComparer.Ordinal);
         if (idsToken is JsonArray ja)
         {
             foreach (var item in ja)
@@ -2062,6 +2152,20 @@ public static partial class ToolExecutor
         }
         // Mac: pending means any generationStatus, failures included, so a poll sees how a job ended.
         var pendingOnly = args["pending"]?.GetValue<bool>() == true;
+        var folderPathFilter = args["folder"]?.GetValue<string>();
+        HashSet<string>? folderScope = null;
+        if (!string.IsNullOrWhiteSpace(folderPathFilter))
+        {
+            if (!MediaLibraryCommands.TryResolveFolderPath(session.Manifest, folderPathFilter, out var rootId, out var resolveError))
+                throw new InvalidOperationException(resolveError ?? $"Invalid folder path: '{folderPathFilter}'");
+            if (rootId is null)
+            {
+                var known = MediaLibraryCommands.AllFolderPaths(session.Manifest);
+                var list = known.Count == 0 ? "(none yet)" : string.Join(", ", known);
+                throw new InvalidOperationException($"Folder not found: '{folderPathFilter}'. Folders: {list}");
+            }
+            folderScope = MediaLibraryCommands.CollectFolderIdsIncludingDescendants(session.Manifest, [rootId]);
+        }
 
         var assets = new List<object>();
         foreach (var entry in session.Manifest.Entries)
@@ -2070,6 +2174,9 @@ public static partial class ToolExecutor
             if (pendingOnly
                 && (string.IsNullOrEmpty(entry.GenerationStatus)
                     || entry.GenerationStatus is "none" or DemoGenerationStatus))
+                continue;
+            if (folderScope is not null
+                && (entry.FolderId is null || !folderScope.Contains(entry.FolderId)))
                 continue;
 
             var asset = new Dictionary<string, object>
@@ -2084,6 +2191,11 @@ public static partial class ToolExecutor
             if (entry.SourceFps != null) asset["fps"] = entry.SourceFps.Value;
             if (entry.HasAudio == true) asset["hasAudio"] = true;
             if (entry.FolderId != null) asset["folderId"] = entry.FolderId;
+            if (MediaLibraryCommands.FolderPathString(session.Manifest, entry.FolderId) is { } folderPath)
+                asset["folder"] = folderPath;
+            if (!string.IsNullOrWhiteSpace(entry.ColorLabel)) asset["colorLabel"] = entry.ColorLabel;
+            if (entry.Tags is { Count: > 0 } tags) asset["tags"] = tags;
+            if (MediaLibraryQuery.IsEntryOffline(session, entry, out _, out _)) asset["offline"] = true;
             if (entry.GenerationStatus != null) asset["generationStatus"] = entry.GenerationStatus;
             AddHostedGenerationFields(asset, entry);
 
@@ -2095,14 +2207,24 @@ public static partial class ToolExecutor
             ["assets"] = assets
         };
 
-        if (idFilter.Count == 0 && !pendingOnly)
+        if (idFilter.Count == 0 && !pendingOnly && folderScope is null)
         {
-            payload["timelines"] = session.ProjectFile.Timelines.Select(t => new
+            var folderPaths = MediaLibraryCommands.AllFolderPaths(session.Manifest);
+            if (folderPaths.Count > 0)
+                payload["folders"] = folderPaths;
+            payload["timelines"] = session.ProjectFile.Timelines.Select(t =>
             {
-                timelineId = t.Id,
-                name = t.Name,
-                active = t.Id == session.ProjectFile.ActiveTimelineId,
-                durationSeconds = (double)t.TotalFrames / Math.Max(1, t.Fps)
+                var tl = new Dictionary<string, object>
+                {
+                    ["timelineId"] = t.Id,
+                    ["name"] = t.Name,
+                    ["active"] = t.Id == session.ProjectFile.ActiveTimelineId,
+                    ["durationSeconds"] = t.Rate.SecondsForFrames(t.TotalFrames),
+                };
+                if (t.FolderId != null) tl["folderId"] = t.FolderId;
+                if (MediaLibraryCommands.FolderPathString(session.Manifest, t.FolderId) is { } tlFolder)
+                    tl["folder"] = tlFolder;
+                return tl;
             }).ToList();
         }
 
@@ -2116,6 +2238,7 @@ public static partial class ToolExecutor
     {
         var mediaRef = args["mediaRef"]?.GetValue<string>() ?? throw new InvalidOperationException("mediaRef is required");
         var wantWords = args["wordTimestamps"]?.GetValue<bool>() == true;
+        var wantOverview = args["overview"]?.GetValue<bool>() == true;
         var maxFrames = Math.Clamp(args["maxFrames"]?.GetValue<int>() ?? 3, 1, 8);
         var windowStartArg = Num(args["startSeconds"]);
         var windowEndArg = Num(args["endSeconds"]);
@@ -2154,9 +2277,13 @@ public static partial class ToolExecutor
                 : session.ActiveTimeline.Tracks.SelectMany(t => t.Clips).FirstOrDefault(c => c.Id == clipId);
             if (clipId is not null && clip is null)
                 throw new InvalidOperationException($"Clip not found: {clipId}");
+            // The clip's window decides which span is transcribed, so it must show this asset (Mac rule).
+            if (clip is not null && !string.Equals(clip.MediaRef, entry.Id, StringComparison.Ordinal))
+                throw new InvalidOperationException(
+                    $"Clip {clipId} does not reference mediaRef {mediaRef} (it references {clip.MediaRef})");
 
             return (meta, path, online, entry.Type, entry.Duration, entry.HasAudio, Clip: clip,
-                Fps: session.ActiveTimeline.Fps, Entry: entry, session.Resolver);
+                Fps: session.ActiveTimeline.Rate.FramesPerSecond, Entry: entry, session.Resolver);
         });
 
         // WP-399: what inspect_media returns goes to the caller, often a hosted model, so an allowed
@@ -2174,12 +2301,22 @@ public static partial class ToolExecutor
         if (snap.meta.TryGetValue("externalAccess", out var access))
             snap.meta["note"] = (string)access == "notAllowed" ? NotAllowedMessage(mediaRef) : TargetChangedMessage(mediaRef);
 
+        // The storyboard starts first so it renders while the transcript is made (the Mac runs both at once).
+        Task<Temno.Media.Inspection.Storyboard>? overviewTask = null;
+        if (wantOverview && snap.Type != ClipType.video)
+            snap.meta["overviewNote"] = "overview applies to video only; this asset returns its usual result.";
+        else if (wantOverview && snap.online)
+            overviewTask = Temno.Media.Inspection.StoryboardRenderer.RenderAsync(
+                snap.path, Math.Max(0, windowStartArg ?? 0), windowEndArg);
+
         // Transcription blocks (Whisper can run for minutes), so it stays in this method: inspect_media
         // is registered in OffDispatcherTools and McpDispatcherDisciplineTests accounts for
         // InspectMedia by name. Do not move this call into a helper.
         TranscriptionResult? transcript = null;
         string transcriptSource = "";
         string? transcriptError = null;
+        AudioSpan? transcribedSpan = null;
+        var (spanStart, spanEnd) = InspectTranscriptWindow(snap.Clip, snap.Fps, windowStartArg, windowEndArg);
         if (snap.online && snap.Type is ClipType.video or ClipType.audio && snap.HasAudio != false)
         {
             try
@@ -2188,6 +2325,30 @@ public static partial class ToolExecutor
                 {
                     transcript = cached;
                     transcriptSource = "cache";
+                }
+                else if (WindowNarrowsMedia(spanStart, spanEnd, snap.Duration))
+                {
+                    // Only the window is transcribed, so a spot-check of a long recording takes seconds.
+                    // The partial result stays out of TranscriptDiskCache: other tools read that entry as
+                    // the whole file's transcript.
+                    var provider = GetTranscriptionProvider();
+                    transcriptSource = provider.Provider.ToString();
+                    double? length = spanEnd < double.MaxValue ? Math.Max(0, spanEnd - spanStart) : null;
+                    var wav = Path.Combine(Path.GetTempPath(), $"temno-inspect-span-{Guid.NewGuid():N}.wav");
+                    try
+                    {
+                        transcribedSpan = length is <= 0
+                            ? null
+                            : AudioSpanExtractor.ExtractWavAsync(snap.path, spanStart, length, wav).GetAwaiter().GetResult();
+                        transcript = transcribedSpan is null
+                            ? new TranscriptionResult()
+                            : provider.TranscribeAsync(wav, language).GetAwaiter().GetResult()
+                                .Offsetting(transcribedSpan.StartSeconds);
+                    }
+                    finally
+                    {
+                        try { File.Delete(wav); } catch { /* temp cleanup is best-effort */ }
+                    }
                 }
                 else
                 {
@@ -2206,11 +2367,36 @@ public static partial class ToolExecutor
 
         AppendInspectTranscription(
             snap.meta, snap.path, snap.online, snap.Type, snap.HasAudio, snap.Clip, snap.Fps,
-            wantWords, windowStartArg, windowEndArg, transcript, transcriptSource, transcriptError);
+            wantWords, windowStartArg, windowEndArg, transcript, transcriptSource, transcriptError, transcribedSpan);
+
+        var images = new List<TextContent>();
+        if (overviewTask is not null)
+        {
+            try
+            {
+                var board = overviewTask.GetAwaiter().GetResult();
+                snap.meta["overview"] = new Dictionary<string, object>
+                {
+                    ["tileTimestamps"] = board.TileTimestamps.Select(Round3).ToList(),
+                    ["columns"] = board.Columns,
+                    ["rows"] = board.Rows,
+                    ["tileWidth"] = board.TileWidth,
+                    ["tileHeight"] = board.TileHeight,
+                };
+                images.Add(TextContent.FromPng(board.Png));
+            }
+            catch (Exception ex)
+            {
+                // Sample frames below still show the asset.
+                overviewTask = null;
+                snap.meta["overview"] = new Dictionary<string, object> { ["error"] = "Overview failed: " + ex.Message };
+            }
+        }
 
         var content = new List<TextContent> { TextContent.FromText(JsonSerializer.Serialize(snap.meta)) };
+        content.AddRange(images);
 
-        if (snap.online && snap.Type is ClipType.video or ClipType.image)
+        if (overviewTask is null && snap.online && snap.Type is ClipType.video or ClipType.image)
         {
             var windowStart = Math.Max(0, windowStartArg ?? 0);
             var windowEnd = windowEndArg ?? snap.Duration;
@@ -2249,6 +2435,30 @@ public static partial class ToolExecutor
     }
 
     /// <summary>
+    /// The source seconds an inspect_media transcript covers: the startSeconds/endSeconds window,
+    /// narrowed to what a clip shows when clipId scopes the request. End is double.MaxValue when open.
+    /// </summary>
+    private static (double Start, double End) InspectTranscriptWindow(Clip? clip, double fps, double? startArg, double? endArg)
+    {
+        var speed = clip is null ? 1 : Math.Max(clip.Speed, 0.0001);
+        var visibleStart = clip is null ? 0 : clip.TrimStartFrame / (double)fps;
+        var visibleEnd = clip is null
+            ? double.MaxValue
+            : visibleStart + clip.DurationFrames * speed / fps;
+        return (Math.Max(startArg ?? 0, visibleStart), Math.Min(endArg ?? double.MaxValue, visibleEnd));
+    }
+
+    /// <summary>True when the window leaves out part of the media, so transcribing only it is cheaper.</summary>
+    private static bool WindowNarrowsMedia(double start, double end, double durationSeconds)
+    {
+        // Well under a frame: a clip window that spans the whole file is the whole file.
+        const double slack = 0.01;
+        if (start > slack) return true;
+        if (end >= double.MaxValue) return false;
+        return durationSeconds <= 0 || end < durationSeconds - slack;
+    }
+
+    /// <summary>
     /// Mac inspect_media transcript block: sentence rows for spoken media and cue rows for subtitle
     /// assets, using the same on-device Whisper provider and disk cache as get_transcript.
     /// Times are source seconds, or project frames when a clipId scopes the request.
@@ -2260,13 +2470,14 @@ public static partial class ToolExecutor
         ClipType type,
         bool? hasAudio,
         Clip? clip,
-        int fps,
+        double fps,
         bool wantWords,
         double? windowStartArg,
         double? windowEndArg,
         TranscriptionResult? transcript,
         string transcriptSource,
-        string? transcriptError)
+        string? transcriptError,
+        AudioSpan? transcribedSpan)
     {
         if (!online) return;
 
@@ -2315,13 +2526,7 @@ public static partial class ToolExecutor
 
         // A clipId scopes the request to what that clip actually shows, and reports project frames.
         var speed = clip is null ? 1 : Math.Max(clip.Speed, 0.0001);
-        var visibleStart = clip is null ? 0 : clip.TrimStartFrame / (double)fps;
-        var visibleEnd = clip is null
-            ? double.MaxValue
-            : visibleStart + clip.DurationFrames * speed / fps;
-
-        var windowStart = Math.Max(windowStartArg ?? 0, visibleStart);
-        var windowEnd = Math.Min(windowEndArg ?? double.MaxValue, visibleEnd);
+        var (windowStart, windowEnd) = InspectTranscriptWindow(clip, fps, windowStartArg, windowEndArg);
 
         object TimeValue(double seconds)
         {
@@ -2354,6 +2559,13 @@ public static partial class ToolExecutor
         };
         if (segments.Count > rowsOut.Count)
             payload["nextStartSeconds"] = Round3(segments[rowsOut.Count].Start);
+        // Only this span was transcribed (an uncached windowed call), in the same timing as the rows.
+        if (transcribedSpan is not null)
+            payload["transcribedSpan"] = new[]
+            {
+                TimeValue(transcribedSpan.StartSeconds),
+                TimeValue(transcribedSpan.StartSeconds + transcribedSpan.DurationSeconds),
+            };
 
         if (wantWords)
         {
@@ -2378,8 +2590,9 @@ public static partial class ToolExecutor
             // Accept the advertised source={path|url|bytes|matte} shape and the legacy top-level path.
             var path = args["path"]?.GetValue<string>();
             var folderId = args["folderId"]?.GetValue<string>();
-            if (args["folder"]?.GetValue<string>() is { } folderPath)
-                folderId = ResolveFolderId(session, folderPath);
+            var folderPath = args["folder"]?.GetValue<string>();
+            string? ResolveTargetFolderId()
+                => !string.IsNullOrWhiteSpace(folderPath) ? ResolveFolderId(session, folderPath) : folderId;
             var targetName = args["targetName"]?.GetValue<string>() ?? args["name"]?.GetValue<string>();
             if (args["source"] is JsonObject source)
             {
@@ -2394,13 +2607,17 @@ public static partial class ToolExecutor
                 if (path is null && source["url"]?.GetValue<string>() is { } url)
                 {
                     var mimeType = source["mimeType"]?.GetValue<string>();
-                    if (TryQueueUrlImport(session, url, mimeType, targetName, folderId) is { } queued)
+                    var resolvedFolderId = ResolveTargetFolderId();
+                    if (TryQueueUrlImport(session, url, mimeType, targetName, resolvedFolderId) is { } queued)
                         return queued;
                     downloadedSource = DownloadImportSource(url, mimeType);
                     path = downloadedSource;
+                    folderId = resolvedFolderId;
+                    folderPath = null;
                 }
                 if (path is null && source["bytes"]?.GetValue<string>() is { } base64)
                 {
+                    var resolvedFolderId = ResolveTargetFolderId();
                     return ReadyImportResponse(ProjectHub.RunSerialized(() =>
                     {
                         var result = MediaLibraryCommands.ImportBase64(
@@ -2408,7 +2625,7 @@ public static partial class ToolExecutor
                             base64,
                             source["mimeType"]?.GetValue<string>() ?? string.Empty,
                             targetName,
-                            folderId,
+                            resolvedFolderId,
                             ValidateAndProbeImportedMediaMetadata,
                             out var entry);
                         if (!result.Ok || entry is null)
@@ -2418,6 +2635,7 @@ public static partial class ToolExecutor
                 }
                 if (path is null && source["matte"] is JsonObject matte)
                 {
+                    var resolvedFolderId = ResolveTargetFolderId();
                     return ReadyImportResponse(ProjectHub.RunSerialized(() =>
                     {
                         var result = MediaLibraryCommands.CreateMatte(
@@ -2425,7 +2643,7 @@ public static partial class ToolExecutor
                             matte["hex"]?.GetValue<string>() ?? string.Empty,
                             matte["aspectRatio"]?.GetValue<string>(),
                             targetName,
-                            folderId,
+                            resolvedFolderId,
                             out var entry);
                         if (!result.Ok || entry is null)
                             throw new InvalidOperationException(result.Error ?? "source.matte import failed");
@@ -2443,6 +2661,25 @@ public static partial class ToolExecutor
 
             var resolvedPath = ProjectHub.ResolvePath(path);
             var reference = ShouldReferenceInPlace(args["source"] as JsonObject, downloadedSource);
+            if (downloadedSource is null && Directory.Exists(resolvedPath))
+            {
+                var summary = ImportMediaDirectoryCore(
+                    session,
+                    resolvedPath,
+                    folderId,
+                    reference,
+                    CancellationToken.None,
+                    destinationFolderPath: folderPath);
+                return new Dictionary<string, object>
+                {
+                    ["status"] = "ready",
+                    ["imported"] = summary.AssetCount,
+                    ["folders"] = summary.FolderCount,
+                    ["mediaRefs"] = summary.MediaRefs,
+                    ["note"] = $"Imported from '{Path.GetFileName(Path.TrimEndingDirectorySeparator(resolvedPath))}', mirroring its structure. See get_media.",
+                };
+            }
+            folderId = ResolveTargetFolderId();
             // A reference moves no bytes, and a download already landed; only a big copy can queue.
             if (!reference
                 && downloadedSource is null
@@ -2570,7 +2807,7 @@ public static partial class ToolExecutor
             {
                 if (new FileInfo(sourcePath).Length > MaxLottieJsonBytes)
                     throw new InvalidDataException("media validation failed: Lottie JSON exceeds the 100 MiB limit");
-                return JsonDocument.Parse(File.ReadAllBytes(sourcePath));
+                return JsonDocument.Parse(JsonOptions.StripUtf8BomMemory(File.ReadAllBytes(sourcePath)));
             }
 
             using var archive = ZipFile.OpenRead(sourcePath);
@@ -3098,16 +3335,81 @@ public static partial class ToolExecutor
         return new { transitions };
     }
 
+    private static object UpdateTransitionTool(JsonObject args)
+    {
+        var session = GetSession();
+        var id = args["transitionId"]?.GetValue<string>()
+            ?? throw new InvalidOperationException("update_transition: transitionId is required");
+        var type = args["type"]?.GetValue<string>();
+        var durationFrames = ReadOptionalInt(args["durationFrames"], "durationFrames");
+
+        var snapshot = TakeTimelineSnapshot(session.ActiveTimeline);
+        var result = EditCommands.UpdateTransition(session, id, type, durationFrames);
+        if (!result.Ok) throw new InvalidOperationException(result.Error ?? "update_transition failed");
+
+        var updated = session.ActiveTimeline.Transitions.FirstOrDefault(t => string.Equals(t.Id, id, StringComparison.Ordinal));
+        var extra = updated is null
+            ? null
+            : new Dictionary<string, object>
+            {
+                ["transition"] = new
+                {
+                    id = updated.Id,
+                    clipIdA = updated.ClipIdA,
+                    clipIdB = updated.ClipIdB,
+                    type = char.ToLowerInvariant(updated.Type.ToString()[0]) + updated.Type.ToString()[1..],
+                    durationFrames = updated.DurationFrames,
+                },
+            };
+        return GetMutationResult(session, snapshot, extra: extra);
+    }
+
+    private static (int? Width, int? Height) ParseCustomExportDimensions(JsonObject args, string toolName)
+    {
+        var customWidth = ReadOptionalInt(args["customWidth"], "customWidth");
+        var customHeight = ReadOptionalInt(args["customHeight"], "customHeight");
+        if (customWidth is null && customHeight is null)
+            return (null, null);
+        if (customWidth is null || customHeight is null)
+            throw new InvalidOperationException($"{toolName}: customWidth and customHeight must be provided together.");
+        if (!ExportOutputSize.TryValidateCustom(
+            customWidth.Value,
+            customHeight.Value,
+            timelineWidth: int.MaxValue,
+            timelineHeight: int.MaxValue,
+            allowUpscale: true,
+            requireEven: true,
+            out var error))
+        {
+            throw new InvalidOperationException($"{toolName}: {error}");
+        }
+        return (customWidth, customHeight);
+    }
+
     private static object ExportProject(JsonObject args)
     {
         var session = GetSession();
         var mode = (args["mode"]?.GetValue<string>() ?? "video").Trim().ToLowerInvariant();
         if (mode is not ("video" or "xml" or "fcpxml" or "palmier"))
             throw new InvalidOperationException($"Unknown export mode '{mode}'. Use video, fcpxml, xml, or palmier.");
+        if (mode != "video" && args["audio"] != null)
+            throw new ArgumentException("audio options apply only to video exports.");
+        var audio = ReadExportAudio(args);
         var allowOfflineMedia = args["allowOfflineMedia"]?.GetValue<bool>() ?? false;
         if (allowOfflineMedia && mode is "xml" or "fcpxml" or "palmier")
             throw new InvalidOperationException(
                 "export_project: allowOfflineMedia applies only to video mode; xml, fcpxml and palmier exports do not refuse offline media.");
+        var (customWidth, customHeight) = ParseCustomExportDimensions(args, "export_project");
+        if ((customWidth is not null || customHeight is not null) && mode != "video")
+            throw new InvalidOperationException(
+                "export_project: customWidth and customHeight apply only to video mode.");
+        if (mode != "video" && (args["quality"] is not null || args["proresProfile"] is not null || args["bitrateMbps"] is not null))
+            throw new InvalidOperationException(
+                "export_project: quality, proresProfile and bitrateMbps apply only to video mode.");
+        var videoCodec = mode == "video" ? ParseCodec(args["codec"]?.GetValue<string>()) : VideoCodec.H264;
+        var (quality, proresProfile, bitrateMbps, deprecationWarning) = mode == "video"
+            ? ParseExportQualityOptions(args, videoCodec, "export_project")
+            : (ExportQuality.Standard, ProResProfile.Hq, (double?)null, (string?)null);
         var outputPath = args["outputPath"]?.GetValue<string>();
         var omittedPath = string.IsNullOrWhiteSpace(outputPath);
         // WP-398: an omitted outputPath never replaces anything, so it is judged as overwrite=false.
@@ -3116,7 +3418,8 @@ public static partial class ToolExecutor
         {
             outputPath = DefaultExportPath(session, mode);
             if (mode == "video")
-                outputPath = ExportContainer.CoerceExtension(ParseCodec(args["codec"]?.GetValue<string>()), outputPath);
+                outputPath = audio.Codec == "pcm_s24le" ? Path.ChangeExtension(outputPath, ".mov")
+                    : ExportContainer.CoerceExtension(videoCodec, outputPath);
         }
 
         // Every call holds its destination here until it returns, so two calls never pick or write one
@@ -3142,7 +3445,8 @@ public static partial class ToolExecutor
 
         try
         {
-            return ExportProjectTo(args, session, mode, allowOfflineMedia, outputPath, omittedPath, overwrite);
+            return ExportProjectTo(args, session, mode, allowOfflineMedia, outputPath, omittedPath, overwrite, audio,
+                videoCodec, quality, proresProfile, bitrateMbps, deprecationWarning);
         }
         finally
         {
@@ -3183,7 +3487,13 @@ public static partial class ToolExecutor
         bool allowOfflineMedia,
         string outputPath,
         bool omittedPath,
-        bool overwrite)
+        bool overwrite,
+        ExportAudioSettings audio,
+        VideoCodec codec,
+        ExportQuality quality,
+        ProResProfile proresProfile,
+        double? bitrateMbps,
+        string? deprecationWarning)
     {
 
         var timelineId = args["timelineId"]?.GetValue<string>();
@@ -3200,12 +3510,15 @@ public static partial class ToolExecutor
             {
                 if (timeline.TotalFrames <= 0)
                     throw new InvalidOperationException("Timeline has no content to export.");
-                var codec = ParseCodec(args["codec"]?.GetValue<string>());
                 var resolution = ParseResolution(args["resolution"]?.GetValue<string>());
-                var preset = new ExportPreset("export", codec, resolution)
+                var (customWidth, customHeight) = ParseCustomExportDimensions(args, "export_project");
+                audio.Validate(outputPath);
+                var preset = new ExportPreset("export", codec, resolution, bitrateMbps: bitrateMbps,
+                    quality: quality, proresProfile: proresProfile)
                 {
-                    MaxRenderQuality = args["maxRenderQuality"]?.GetValue<bool>() ?? false,
-                    MaxBitDepth = args["maxBitDepth"]?.GetValue<bool>() ?? false,
+                    Audio = audio,
+                    CustomWidth = customWidth,
+                    CustomHeight = customHeight,
                 };
                 // preferHardware arg overrides the saved pref; default comes from user preferences.
                 var preferHardware = args["preferHardware"]?.GetValue<bool>()
@@ -3242,10 +3555,36 @@ public static partial class ToolExecutor
                 if (queue)
                 {
                     var job = _exportQueue.EnqueueVideo(exporter, timeline, preset, outputPath, overwrite: overwrite);
-                    var queued = new { status = "queued", mode, jobId = job.Id, outputPath, codec = codec.ToString(), resolution = resolution.ToString(), preferHardware };
-                    if (preflight is null) return queued;
+                    var queued = new Dictionary<string, object>
+                    {
+                        ["status"] = "queued",
+                        ["mode"] = mode,
+                        ["jobId"] = job.Id,
+                        ["outputPath"] = outputPath,
+                        ["codec"] = codec.ToString(),
+                        ["resolution"] = resolution.ToString(),
+                        ["preferHardware"] = preferHardware,
+                    };
+                    if (codec == VideoCodec.ProRes)
+                        queued["proresProfile"] = ProResProfileParsing.ToWireValue(proresProfile);
+                    else
+                        queued["quality"] = ExportQualityParsing.ToWireValue(quality);
+                    if (bitrateMbps is double queuedMbps)
+                        queued["bitrateMbps"] = queuedMbps;
+                    if (customWidth is int cw && customHeight is int ch)
+                    {
+                        queued["customWidth"] = cw;
+                        queued["customHeight"] = ch;
+                    }
+                    if (preflight is null)
+                    {
+                        if (deprecationWarning is not null) queued["warnings"] = new[] { deprecationWarning };
+                        return queued;
+                    }
                     TrackOfflineExport(job, exporter, preflight);
-                    return WithOfflineReceipt(queued, offlineMedia!, [.. OfflineWarnings(preflight, null)], missingPicture: null);
+                    var queuedWarnings = OfflineWarnings(preflight, null).ToList();
+                    if (deprecationWarning is not null) queuedWarnings.Add(deprecationWarning);
+                    return WithOfflineReceipt(queued, offlineMedia!, queuedWarnings, missingPicture: null);
                 }
 
                 // Run through the queue even when the caller wants to block: the job then has an id
@@ -3258,14 +3597,42 @@ public static partial class ToolExecutor
                     throw new InvalidOperationException(syncJob.Error ?? "Export failed.");
                 if (syncJob.State == ExportJobState.Cancelled)
                     throw new OperationCanceledException($"Export {syncJob.Id} was cancelled.");
-                var exported = new { status = "success", mode, jobId = syncJob.Id, outputPath, codec = codec.ToString(), resolution = resolution.ToString(), encoder = exporter.LastEncoderName, preferHardware };
-                if (preflight is null) return exported;
+                var exported = new Dictionary<string, object?>
+                {
+                    ["status"] = "success",
+                    ["mode"] = mode,
+                    ["jobId"] = syncJob.Id,
+                    ["outputPath"] = outputPath,
+                    ["codec"] = codec.ToString(),
+                    ["resolution"] = resolution.ToString(),
+                    ["encoder"] = exporter.LastEncoderName,
+                    ["preferHardware"] = preferHardware,
+                };
+                if (codec == VideoCodec.ProRes)
+                    exported["proresProfile"] = ProResProfileParsing.ToWireValue(proresProfile);
+                else
+                    exported["quality"] = ExportQualityParsing.ToWireValue(quality);
+                if (bitrateMbps is double syncMbps)
+                    exported["bitrateMbps"] = syncMbps;
+                if (syncJob.AudioMeasurement is { } measured) exported["audioMeasurement"] = measured;
+                if (customWidth is int scw && customHeight is int sch)
+                {
+                    exported["customWidth"] = scw;
+                    exported["customHeight"] = sch;
+                }
+                if (preflight is null)
+                {
+                    if (deprecationWarning is not null) exported["warnings"] = new[] { deprecationWarning };
+                    return exported;
+                }
                 var dropped = exporter.LastVideoDiagnostics;
                 var names = PreflightNames(preflight);
+                var syncWarnings = OfflineWarnings(preflight, MissingPictureSentence(dropped, names)).ToList();
+                if (deprecationWarning is not null) syncWarnings.Add(deprecationWarning);
                 return WithOfflineReceipt(
                     exported,
                     offlineMedia!,
-                    [.. OfflineWarnings(preflight, MissingPictureSentence(dropped, names))],
+                    syncWarnings,
                     MissingPictureJson(dropped, names));
             }
             case "fcpxml":
@@ -3410,35 +3777,86 @@ public static partial class ToolExecutor
         return GetMutationResult(session, snapshot, touched: createdIds);
     }
 
-    private static object UpdateTextTool(JsonObject args)
+    private static TextPatch ParseTextPatch(JsonObject obj, string path)
     {
-        var session = GetSession();
+        var hasContent = obj.ContainsKey("content");
+        var content = OptionalString(obj, "content", $"{path}.content");
         var patch = new TextPatch
         {
-            HasContent = args.ContainsKey("content"),
-            Content = args["content"]?.GetValue<string>(),
-            Style = ParseTextStylePatch(args, "update_text"),
+            HasContent = hasContent,
+            Content = content,
+            Style = ParseTextStylePatch(obj, path),
         };
 
-        if (args["transform"] is JsonObject t)
+        if (obj.TryGetPropertyValue("transform", out var transformNode))
         {
-            patch.CenterX = Num(t["centerX"]);
-            patch.CenterY = Num(t["centerY"]);
-            patch.Width = Num(t["width"]);
-            patch.Height = Num(t["height"]);
+            if (transformNode is not JsonObject t)
+                throw new InvalidOperationException($"{path}.transform must be an object");
+            RejectUnknownKeys(t, $"{path}.transform", "centerX", "centerY", "width", "height");
+            patch.CenterX = OptionalDouble(t, "centerX", $"{path}.transform.centerX");
+            patch.CenterY = OptionalDouble(t, "centerY", $"{path}.transform.centerY");
+            patch.Width = OptionalDouble(t, "width", $"{path}.transform.width");
+            patch.Height = OptionalDouble(t, "height", $"{path}.transform.height");
+            if (!patch.HasTransform)
+                throw new InvalidOperationException($"{path}.transform needs at least one of centerX, centerY, width, height");
         }
 
-        var (setAnimation, animation, highlightOnly) = ParseTextAnimationSpec(args, "update_text");
+        var (setAnimation, animation, highlightOnly) = ParseTextAnimationSpec(obj, path);
         patch.SetAnimation = setAnimation;
         patch.Animation = animation;
         patch.HighlightOnly = highlightOnly;
+        return patch;
+    }
+
+    private static object UpdateTextTool(JsonObject args)
+    {
+        var session = GetSession();
+        var topLevelPatch = ParseTextPatch(args, "update_text");
+
+        if (args.ContainsKey("entries"))
+        {
+            if (args.ContainsKey("clipIds") || args.ContainsKey("captionGroupId") || topLevelPatch.HasAny)
+                throw new InvalidOperationException(
+                    "update_text: do not combine 'entries' with 'clipIds', 'captionGroupId', or top-level text properties.");
+            if (args["entries"] is not JsonArray entriesArr || entriesArr.Count == 0)
+                throw new InvalidOperationException("update_text: 'entries' must be a non-empty array");
+
+            var updates = new List<TextUpdateEntry>(entriesArr.Count);
+            for (var i = 0; i < entriesArr.Count; i++)
+            {
+                if (entriesArr[i] is not JsonObject entryObj)
+                    throw new InvalidOperationException($"entries[{i}] must be an object");
+                var clipId = OptionalString(entryObj, "clipId", $"entries[{i}].clipId");
+                if (string.IsNullOrWhiteSpace(clipId))
+                    throw new InvalidOperationException($"entries[{i}]: clipId is required");
+                var entryPatch = ParseTextPatch(entryObj, $"entries[{i}]");
+                updates.Add(new TextUpdateEntry(clipId, entryPatch));
+            }
+
+            var batchSnapshot = TakeTimelineSnapshot(session.ActiveTimeline);
+            var batchResult = TextClipCommands.UpdateTextEntries(
+                session,
+                updates,
+                out var batchTouched,
+                out var batchNotes);
+            if (!batchResult.Ok) throw new InvalidOperationException(batchResult.Error ?? "update_text failed");
+            return GetMutationResult(
+                session,
+                batchSnapshot,
+                touched: batchTouched,
+                notes: batchNotes,
+                extra: new Dictionary<string, object> { ["updatedCount"] = batchTouched.Count });
+        }
+
+        var clipIds = ParseStrictStringArray(args, "clipIds", "update_text.clipIds");
+        var captionGroupId = OptionalString(args, "captionGroupId", "update_text.captionGroupId");
 
         var snapshot = TakeTimelineSnapshot(session.ActiveTimeline);
         var result = TextClipCommands.UpdateText(
             session,
-            ParseStringArray(args["clipIds"]),
-            args["captionGroupId"]?.GetValue<string>(),
-            patch,
+            clipIds,
+            captionGroupId,
+            topLevelPatch,
             out var touched,
             out var notes);
         if (!result.Ok) throw new InvalidOperationException(result.Error ?? "update_text failed");
@@ -3449,14 +3867,14 @@ public static partial class ToolExecutor
     {
         TextStyle.RGBA? Hex(string key)
         {
-            var value = args[key]?.GetValue<string>();
+            var value = OptionalString(args, key, $"{path}.{key}");
             if (value is null) return null;
             try { return TextClipCommands.ParseHexColor(value); }
             catch (FormatException ex) { throw new InvalidOperationException($"{path}.{key}: {ex.Message}"); }
         }
 
         TextAlignment? alignment = null;
-        if (args["alignment"]?.GetValue<string>() is { } alignRaw)
+        if (OptionalString(args, "alignment", $"{path}.alignment") is { } alignRaw)
         {
             alignment = alignRaw.ToLowerInvariant() switch
             {
@@ -3469,10 +3887,10 @@ public static partial class ToolExecutor
 
         return new TextStylePatch
         {
-            FontName = args["fontName"]?.GetValue<string>(),
-            FontSize = Num(args["fontSize"]),
-            IsBold = args["isBold"]?.GetValue<bool>(),
-            IsItalic = args["isItalic"]?.GetValue<bool>(),
+            FontName = OptionalString(args, "fontName", $"{path}.fontName"),
+            FontSize = OptionalDouble(args, "fontSize", $"{path}.fontSize"),
+            IsBold = OptionalBool(args, "isBold", $"{path}.isBold"),
+            IsItalic = OptionalBool(args, "isItalic", $"{path}.isItalic"),
             Color = Hex("color"),
             Alignment = alignment,
             BorderColor = Hex("borderColor"),
@@ -3506,9 +3924,9 @@ public static partial class ToolExecutor
     private static (bool SetAnimation, TextAnimation? Animation, TextStyle.RGBA? HighlightOnly) ParseTextAnimationSpec(
         JsonObject args, string path)
     {
-        var raw = args["animation"]?.GetValue<string>();
+        var raw = OptionalString(args, "animation", $"{path}.animation");
         TextStyle.RGBA? highlight = null;
-        if (args["highlightColor"]?.GetValue<string>() is { } hex)
+        if (OptionalString(args, "highlightColor", $"{path}.highlightColor") is { } hex)
         {
             try { highlight = TextClipCommands.ParseHexColor(hex); }
             catch (FormatException ex) { throw new InvalidOperationException($"{path}.highlightColor: {ex.Message}"); }
@@ -3555,6 +3973,20 @@ public static partial class ToolExecutor
         var schemaType = schema["type"] is JsonValue typeValue && typeValue.TryGetValue<string>(out var typeText)
             ? typeText
             : null;
+
+        // WP-460: an anyOf (manage_tracks.remove: an index or a selector object) checks the value against the branch
+        // of its own kind, so a selector object's unknown keys are still refused.
+        if (schemaType is null && schema["anyOf"] is JsonArray branches)
+        {
+            var kind = value switch { JsonObject => "object", JsonArray => "array", _ => null };
+            var branch = kind is null
+                ? null
+                : branches.OfType<JsonObject>().FirstOrDefault(b =>
+                    b["type"] is JsonValue t && t.TryGetValue<string>(out var bt) && bt == kind);
+            if (branch is not null)
+                CollectUnknownKeys(value, branch, path, unknown, closedIfNoProperties);
+            return;
+        }
 
         if (value is JsonObject obj && schemaType is null or "object")
         {
@@ -3842,7 +4274,7 @@ public static partial class ToolExecutor
                 ["endFrame"] = group.ClipEndFrame,
             };
             if (segments)
-                clipOut["segments"] = SegmentRows(visible, timeline.Fps);
+                clipOut["segments"] = SegmentRows(visible, timeline.Rate.FramesPerSecond);
             else
                 clipOut["words"] = visible.Select(w => new object[] { w.Index, w.Text, w.StartFrame }).ToList();
             clipsOut.Add(clipOut);
@@ -3851,6 +4283,9 @@ public static partial class ToolExecutor
         var outDict = new Dictionary<string, object>
         {
             ["fps"] = timeline.Fps,
+            ["fpsNumerator"] = timeline.Rate.Numerator,
+            ["fpsDenominator"] = timeline.Rate.Denominator,
+            ["dropFrame"] = timeline.UsesDropFrame,
             ["timing"] = "projectFrames",
             ["transcriptionSource"] = transcript.Source,
             ["clips"] = clipsOut,
@@ -3883,7 +4318,7 @@ public static partial class ToolExecutor
     }
 
     /// <summary>Sentence-ish rows for comprehension reads (Mac segmentRows break rules).</summary>
-    private static List<object[]> SegmentRows(IReadOnlyList<TimelineWord> words, int fps)
+    private static List<object[]> SegmentRows(IReadOnlyList<TimelineWord> words, double fps)
     {
         var rows = new List<object[]>();
         var run = new List<TimelineWord>();
@@ -3967,7 +4402,7 @@ public static partial class ToolExecutor
                     $"No transcript words matched: {string.Join(", ", matches.OrderBy(m => m, StringComparer.Ordinal))}. Re-read get_transcript or pass exact word indices.");
         }
 
-        var keepGapFrames = WordCutPlanner.KeepGapFrames(aggressiveness, timeline.Fps);
+        var keepGapFrames = WordCutPlanner.KeepGapFrames(aggressiveness, timeline.Rate.FramesPerSecond);
         var removedTexts = new List<string>();
         var rangesByTrack = new Dictionary<int, List<FrameRange>>();
         var involvedClipIds = new List<string>();
@@ -4261,6 +4696,9 @@ public static partial class ToolExecutor
                 status = "success",
                 timelineId = timeline.Id,
                 fps = timeline.Fps,
+                fpsNumerator = timeline.Rate.Numerator,
+                fpsDenominator = timeline.Rate.Denominator,
+                dropFrame = timeline.UsesDropFrame,
                 size = $"{timeline.Width}x{timeline.Height}",
                 renderedSize = $"{outW}x{outH}",
                 frames,
@@ -4285,7 +4723,7 @@ public static partial class ToolExecutor
             content.Add(TextContent.FromText(JsonSerializer.Serialize(new
             {
                 frame,
-                seconds = Math.Round(frame / (double)Math.Max(1, timeline.Fps), 3),
+                seconds = Math.Round(frame / (double)timeline.Rate.FramesPerSecond, 3),
                 visibleClips = layers,
             })));
 
@@ -4573,14 +5011,14 @@ public static partial class ToolExecutor
                 atFrame ?? clip.StartFrame + clip.DurationFrames / 2,
                 clip.StartFrame, Math.Max(clip.StartFrame, clip.EndFrame - 1));
             var speed = Math.Max(clip.Speed, 0.0001);
-            sourceSeconds = (clip.TrimStartFrame + (frame - clip.StartFrame) * speed) / (double)Math.Max(1, timeline.Fps);
+            sourceSeconds = (clip.TrimStartFrame + (frame - clip.StartFrame) * speed) / (double)timeline.Rate.FramesPerSecond;
             subjectLabel = $"clip {clipId} (graded) at frame {frame}";
         }
         else
         {
             entry = session.Manifest.Entries.FirstOrDefault(e => e.Id == mediaRef)
                 ?? throw new InvalidOperationException($"Media not found: {mediaRef}");
-            sourceSeconds = entry.Type == ClipType.image ? 0 : Math.Max(0, (atFrame ?? 0) / (double)Math.Max(1, timeline.Fps));
+            sourceSeconds = entry.Type == ClipType.image ? 0 : Math.Max(0, (atFrame ?? 0) / (double)timeline.Rate.FramesPerSecond);
             subjectLabel = $"media {mediaRef} (ungraded) at {sourceSeconds:F2}s";
         }
 
@@ -4665,13 +5103,46 @@ public static partial class ToolExecutor
         int EndFrame,
         string Path);
 
-    private static object RemoveSilence(SilenceDetectionOptions options)
+    private static object RemoveSilenceTool(JsonObject args)
+    {
+        var minPauseMs = OptionalDouble(args, "minPauseMs", "minPauseMs");
+        var paddingMs = OptionalDouble(args, "paddingMs", "paddingMs");
+        var thresholdDb = OptionalDouble(args, "thresholdDb", "thresholdDb");
+        var trackIndex = ReadOptionalInt(args["trackIndex"], "trackIndex");
+        var dryRun = OptionalBool(args, "dryRun", "dryRun") ?? false;
+
+        var options = new SilenceDetectionOptions
+        {
+            MinimumPauseSeconds = minPauseMs.HasValue
+                ? minPauseMs.Value / 1000.0
+                : SilenceDetectionOptions.DefaultMinimumPauseSeconds,
+            SpeechPaddingSeconds = paddingMs.HasValue
+                ? paddingMs.Value / 1000.0
+                : SilenceDetectionOptions.DefaultSpeechPaddingSeconds,
+            ThresholdDb = thresholdDb ?? SilenceDetector.DefaultThresholdDb,
+        };
+        try
+        {
+            options.Validate();
+        }
+        catch (ArgumentOutOfRangeException ex)
+        {
+            throw new InvalidOperationException($"remove_silence: {ex.Message}");
+        }
+
+        return RemoveSilence(options, trackIndex, dryRun);
+    }
+
+    private static object RemoveSilence(SilenceDetectionOptions options, int? trackIndexFilter = null, bool dryRun = false)
     {
         var snap = ProjectHub.RunSerialized(() =>
         {
             var session = GetSession();
             var timeline = session.ActiveTimeline;
-            var fps = Math.Max(1, timeline.Fps);
+            if (trackIndexFilter is { } filterIdx && (filterIdx < 0 || filterIdx >= timeline.Tracks.Count))
+                throw new InvalidOperationException(
+                    $"remove_silence: trackIndex {filterIdx} out of range (timeline has {timeline.Tracks.Count} tracks)");
+            var fps = timeline.Rate.FramesPerSecond;
             var entriesById = session.Manifest.Entries
                 .GroupBy(e => e.Id, StringComparer.Ordinal)
                 .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
@@ -4681,6 +5152,7 @@ public static partial class ToolExecutor
             {
                 foreach (var clip in timeline.Tracks[trackIndex].Clips)
                 {
+                    if (!clip.Enabled) continue;
                     if (clip.MediaType is not (ClipType.video or ClipType.audio)) continue;
                     if (!entriesById.TryGetValue(clip.MediaRef, out var entry) || entry.HasAudio == false) continue;
                     var path = ResolveAssetPath(session, entry);
@@ -4760,16 +5232,36 @@ public static partial class ToolExecutor
             }
         }
 
-        if (rangesByTrack.Count == 0)
+        if (rangesByTrack.Count == 0
+            || (trackIndexFilter is { } requestedTrack && !rangesByTrack.ContainsKey(requestedTrack)))
+        {
+            if (dryRun)
+            {
+                return new Dictionary<string, object?>
+                {
+                    ["status"] = "ok",
+                    ["dryRun"] = true,
+                    ["trackIndex"] = trackIndexFilter,
+                    ["sectionsFound"] = 0,
+                    ["totalRemovedFrames"] = 0,
+                    ["ranges"] = new List<int[]>(),
+                };
+            }
+            if (trackIndexFilter is { } emptyTrack)
+                throw new InvalidOperationException($"No dead air found on track {emptyTrack}.");
             throw new InvalidOperationException(
                 "No dead air on the timeline. The audio has no quiet, speech-free sections, or a transcription/audio backend is unavailable.");
+        }
 
         return ProjectHub.RunSerialized(() =>
         {
             var session = GetSession();
             var timeline = session.ActiveTimeline;
             var mergedByTrack = rangesByTrack.ToDictionary(kv => kv.Key, kv => RippleEngine.MergeRanges(kv.Value));
-            var primaryTrack = mergedByTrack.MaxBy(kv => kv.Value.Sum(r => r.Length)).Key;
+            var primaryTrack = trackIndexFilter ?? mergedByTrack.MaxBy(kv => kv.Value.Sum(r => r.Length)).Key;
+            if (primaryTrack < 0 || primaryTrack >= timeline.Tracks.Count)
+                throw new InvalidOperationException(
+                    $"remove_silence: trackIndex {primaryTrack} out of range (timeline has {timeline.Tracks.Count} tracks)");
             var primaryIds = timeline.Tracks[primaryTrack].Clips.Select(c => c.Id).ToHashSet(StringComparer.Ordinal);
             var expanded = LinkGroup.Expand(timeline, hits.Where(h => primaryIds.Contains(h.ClipId)).Select(h => h.ClipId));
 
@@ -4789,13 +5281,41 @@ public static partial class ToolExecutor
             var heard = reached
                 .Where(t => !timeline.Tracks[t].Muted)
                 .SelectMany(t => timeline.Tracks[t].Clips)
-                .Where(c => sounding.Contains(c.Id) && ClipOverlapsRanges(c, merged))
+                .Where(c => c.Enabled && sounding.Contains(c.Id) && ClipOverlapsRanges(c, merged))
                 .SelectMany(c => SubtractRanges([new FrameRange(c.StartFrame, c.EndFrame)], quiet.GetValueOrDefault(c.Id) ?? []))
                 .ToList();
             merged = SubtractRanges(merged, heard);
             if (merged.Count == 0)
+            {
+                if (dryRun)
+                {
+                    return new Dictionary<string, object?>
+                    {
+                        ["status"] = "ok",
+                        ["dryRun"] = true,
+                        ["trackIndex"] = primaryTrack,
+                        ["sectionsFound"] = 0,
+                        ["totalRemovedFrames"] = 0,
+                        ["ranges"] = new List<int[]>(),
+                    };
+                }
                 throw new InvalidOperationException(
                     "No dead air to remove: every quiet section is audible in another clip the cut would reach, such as a multicam mic.");
+            }
+
+            if (dryRun)
+            {
+                return new Dictionary<string, object>
+                {
+                    ["status"] = "ok",
+                    ["dryRun"] = true,
+                    ["trackIndex"] = primaryTrack,
+                    ["sectionsFound"] = merged.Count,
+                    ["totalRemovedFrames"] = merged.Sum(r => r.Length),
+                    ["ranges"] = merged.Select(r => new[] { r.Start, r.End }).ToList(),
+                };
+            }
+
             var cutTracks = LinkedCutTracks(session, [primaryTrack], merged);
 
             var snapshot = TakeTimelineSnapshot(timeline);
@@ -5078,6 +5598,7 @@ public static partial class ToolExecutor
                     if (queueIndex >= 0) row["queuePosition"] = queueIndex + 1;
                     if (job.TotalFrames > 0) row["frames"] = new[] { job.CurrentFrame, job.TotalFrames };
                     if (job.Error is { } err) row["error"] = err;
+                    if (job.State == ExportJobState.Completed && job.AudioMeasurement is { } measured) row["audioMeasurement"] = measured;
                     AddOfflineExportFields(job, row);
                     return row;
                 }).ToList();
@@ -5173,7 +5694,7 @@ public static partial class ToolExecutor
     private static (int TrimStart, int Duration) ResolveSourceSpan(
         MediaManifestEntry? entry,
         ClipType entryType,
-        int fps,
+        double fps,
         JsonNode? sourceNode,
         int? durationOrEndDelta,
         string path,
@@ -5396,18 +5917,24 @@ public static partial class ToolExecutor
             }
 
             var flagSets = new List<(string Id, bool? Muted, bool? Hidden, bool? SyncLocked)>();
+            var lockSets = new List<(string Id, bool Locked)>();
             if (args["set"] is JsonArray setArr)
             {
                 for (var i = 0; i < setArr.Count; i++)
                 {
                     var entry = setArr[i] as JsonObject
                         ?? throw new InvalidOperationException($"set[{i}] must be an object");
-                    var muted = entry["muted"]?.GetValue<bool>();
-                    var hidden = entry["hidden"]?.GetValue<bool>();
-                    var syncLocked = entry["syncLocked"]?.GetValue<bool>();
-                    if (muted is null && hidden is null && syncLocked is null)
-                        throw new InvalidOperationException($"set[{i}]: pass at least one of muted, hidden, syncLocked");
-                    flagSets.Add((ResolveTrackId(entry, $"set[{i}]"), muted, hidden, syncLocked));
+                    var muted = OptionalBool(entry, "muted", $"set[{i}].muted");
+                    var hidden = OptionalBool(entry, "hidden", $"set[{i}].hidden");
+                    var syncLocked = OptionalBool(entry, "syncLocked", $"set[{i}].syncLocked");
+                    var locked = OptionalBool(entry, "locked", $"set[{i}].locked");
+                    if (muted is null && hidden is null && syncLocked is null && locked is null)
+                        throw new InvalidOperationException($"set[{i}]: pass at least one of muted, hidden, syncLocked, locked");
+                    var trackId = ResolveTrackId(entry, $"set[{i}]");
+                    if (muted is not null || hidden is not null || syncLocked is not null)
+                        flagSets.Add((trackId, muted, hidden, syncLocked));
+                    if (locked is { } isLocked)
+                        lockSets.Add((trackId, isLocked));
                 }
             }
 
@@ -5430,7 +5957,7 @@ public static partial class ToolExecutor
                 }
             }
 
-            var result = EditCommands.ApplyTrackEdits(session, reorders, flagSets, removeIds);
+            var result = EditCommands.ApplyTrackEdits(session, reorders, flagSets, removeIds, lockSets);
             if (!result.Ok)
                 throw new InvalidOperationException(result.Error ?? "Failed to manage tracks");
 
@@ -5486,49 +6013,95 @@ public static partial class ToolExecutor
             + "Use add_captions with subtitleMediaRef to place its cues as caption clips.");
     }
 
+    /// <summary>
+    /// WP-460, Mac <c>clipSource</c>: what an add_clips or insert_clips <c>mediaRef</c> names. A library asset, or a
+    /// timeline id, which places that timeline as a nested sequence clip. Anything else is refused: the old path
+    /// fabricated a 150-frame video clip pointing at nothing.
+    /// </summary>
+    private static (MediaManifestEntry? Entry, ClipType Type) ResolvePlacementSource(
+        ProjectSession session, string mediaRef, string path)
+    {
+        if (session.Manifest.Entries.FirstOrDefault(e => e.Id == mediaRef) is { } entry)
+        {
+            RejectUnplaceableAsset(mediaRef, entry.Type);
+            return (entry, entry.Type);
+        }
+
+        var host = session.ActiveTimeline;
+        if (session.ProjectFile.Timelines.FirstOrDefault(t => t.Id == mediaRef) is not { } child)
+            throw new InvalidOperationException(
+                $"{path}: media asset or timeline not found: {mediaRef}. Use get_media for asset ids, or a timelineId from get_timeline.");
+        if (child.TotalFrames == 0)
+            throw new InvalidOperationException($"{path}: \"{child.Name}\" is empty. Add clips before nesting it.");
+        if (NestReaches(session, child, host.Id))
+            throw new InvalidOperationException($"{path}: Can't nest \"{child.Name}\" — it would contain itself.");
+
+        // A stand-in, never added to the library: the child's length in seconds (at its own rate, which the
+        // renderer maps through) and its canvas, so the clip spans the whole child and fits like media would.
+        var standIn = new MediaManifestEntry
+        {
+            Id = child.Id,
+            Name = child.Name,
+            Type = ClipType.sequence,
+            Duration = child.Rate.SecondsForFrames(child.TotalFrames),
+            SourceWidth = child.Width,
+            SourceHeight = child.Height,
+            HasAudio = EditCommands.TimelineHasAudio(child),
+        };
+        return (standIn, ClipType.sequence);
+    }
+
+    /// <summary>
+    /// WP-460: whether <paramref name="child"/> is <paramref name="hostId"/> or nests it at any depth. A nest edge is any
+    /// clip whose mediaType or sourceClipType is sequence: a package written without sourceClipType still renders as a
+    /// nest through mediaType, so the export walk's sourceClipType-only rule would miss it (T1 finding).
+    /// </summary>
+    private static bool NestReaches(ProjectSession session, Timeline child, string hostId)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var queue = new Queue<Timeline>();
+        queue.Enqueue(child);
+        while (queue.Count > 0)
+        {
+            var timeline = queue.Dequeue();
+            if (timeline.Id == hostId)
+                return true;
+            if (!seen.Add(timeline.Id))
+                continue;
+            foreach (var clip in timeline.Tracks.SelectMany(t => t.Clips))
+            {
+                if (clip.MediaType != ClipType.sequence && clip.SourceClipType != ClipType.sequence)
+                    continue;
+                if (session.ProjectFile.Timelines.FirstOrDefault(t => t.Id == clip.MediaRef) is { } next)
+                    queue.Enqueue(next);
+            }
+        }
+        return false;
+    }
+
     private static object AddClips(JsonObject args)
     {
         var session = GetSession();
         var snapshot = TakeTimelineSnapshot(session.ActiveTimeline);
         var entries = args["entries"] as JsonArray ?? throw new InvalidOperationException("entries is required");
 
-        var prepared = new List<(int TrackIndex, Clip Clip)>();
-        foreach (var item in entries)
+        var prepared = new List<(int? TrackIndex, Clip Clip)>();
+        for (var i = 0; i < entries.Count; i++)
         {
+            var item = entries[i];
             if (item == null) continue;
-            var mediaRef = item["mediaRef"]?.GetValue<string>() ?? throw new InvalidOperationException("mediaRef is required on entries");
+            var path = $"entries[{i}]";
+            var mediaRef = item["mediaRef"]?.GetValue<string>() ?? throw new InvalidOperationException($"{path}: mediaRef is required");
             var trackIndex = item["trackIndex"]?.GetValue<int>();
-            var startFrame = item["startFrame"]?.GetValue<int>() ?? throw new InvalidOperationException("startFrame is required on entries");
+            var startFrame = item["startFrame"]?.GetValue<int>() ?? throw new InvalidOperationException($"{path}: startFrame is required");
             var endFrame = item["endFrame"]?.GetValue<int>();
             var sourceNode = item["source"];
-            
-            var entry = session.Manifest.Entries.FirstOrDefault(e => e.Id == mediaRef);
-            var entryType = entry?.Type ?? ClipType.video;
-            RejectUnplaceableAsset(mediaRef, entryType);
 
-            if (trackIndex == null)
-            {
-                int targetTrackIdx = -1;
-                for (int i = 0; i < session.ActiveTimeline.Tracks.Count; i++)
-                {
-                    var track = session.ActiveTimeline.Tracks[i];
-                    if (track.Type == entryType || (track.Type == ClipType.video && entryType == ClipType.image))
-                    {
-                        targetTrackIdx = i;
-                        break;
-                    }
-                }
-                if (targetTrackIdx == -1)
-                {
-                    session.ActiveTimeline.Tracks.Add(new Track { Type = entryType == ClipType.audio ? ClipType.audio : ClipType.video });
-                    targetTrackIdx = session.ActiveTimeline.Tracks.Count - 1;
-                }
-                trackIndex = targetTrackIdx;
-            }
+            var (entry, entryType) = ResolvePlacementSource(session, mediaRef, path);
 
             int? endDelta = endFrame is { } ef ? ef - startFrame : null;
             var (trimStart, duration) = ResolveSourceSpan(
-                entry, entryType, session.ActiveTimeline.Fps, sourceNode, endDelta, "entries", "endFrame");
+                entry, entryType, session.ActiveTimeline.Rate.FramesPerSecond, sourceNode, endDelta, path, "endFrame");
 
             var clip = new Clip
             {
@@ -5545,16 +6118,43 @@ public static partial class ToolExecutor
                 Transform = LayoutEngine.FitTransform(entry, session.ActiveTimeline),
             };
 
-            prepared.Add((trackIndex.Value, clip));
+            prepared.Add((trackIndex, clip));
         }
 
-        var result = EditCommands.AddClips(session, prepared, overwrite: true);
-        if (!result.Ok)
+        if (prepared.Count == 0)
+            throw new InvalidOperationException("entries must not be empty");
+
+        // WP-460, Mac add_clips: trackIndex on every entry or on none. Omitted everywhere, the clips go on new tracks
+        // (the old path picked the first track of a matching type and overwrote whatever the user had there).
+        var omitted = prepared.Count(p => p.TrackIndex is null);
+        if (omitted > 0 && omitted < prepared.Count)
+            throw new InvalidOperationException(
+                $"Mixed trackIndex: {omitted} of {prepared.Count} entries omitted trackIndex. Either set it on every entry or omit it on every entry (to auto-create shared tracks).");
+
+        EditResult result;
+        Dictionary<string, object>? extra = null;
+        if (omitted == prepared.Count)
         {
-            throw new InvalidOperationException(result.Error ?? "Failed to add clips");
+            result = EditCommands.AddClipsOnNewTracks(
+                session, prepared.Select(p => p.Clip).ToList(), out var videoTrack, out var audioTrack);
+            if (result.Ok)
+            {
+                var created = new List<object>();
+                if (videoTrack is { } v)
+                    created.Add(new Dictionary<string, object> { ["trackIndex"] = v, ["type"] = "video" });
+                if (audioTrack is { } a)
+                    created.Add(new Dictionary<string, object> { ["trackIndex"] = a, ["type"] = "audio" });
+                extra = new Dictionary<string, object> { ["createdTracks"] = created };
+            }
         }
+        else
+        {
+            result = EditCommands.AddClips(session, prepared.Select(p => (p.TrackIndex!.Value, p.Clip)).ToList(), overwrite: true);
+        }
+        if (!result.Ok)
+            throw new InvalidOperationException(result.Error ?? "Failed to add clips");
 
-        return GetMutationResult(session, snapshot, prepared.Select(p => p.Clip.Id).ToList());
+        return GetMutationResult(session, snapshot, prepared.Select(p => p.Clip.Id).ToList(), extra: extra);
     }
 
     private static object InsertClips(JsonObject args)
@@ -5566,19 +6166,19 @@ public static partial class ToolExecutor
         var entries = args["entries"] as JsonArray ?? throw new InvalidOperationException("entries is required");
 
         var list = new List<Clip>();
-        foreach (var item in entries)
+        for (var i = 0; i < entries.Count; i++)
         {
+            var item = entries[i];
             if (item == null) continue;
-            var mediaRef = item["mediaRef"]?.GetValue<string>() ?? throw new InvalidOperationException("mediaRef is required on entries");
+            var path = $"entries[{i}]";
+            var mediaRef = item["mediaRef"]?.GetValue<string>() ?? throw new InvalidOperationException($"{path}: mediaRef is required");
             var durationFrames = item["durationFrames"]?.GetValue<int>();
             var sourceNode = item["source"];
 
-            var entry = session.Manifest.Entries.FirstOrDefault(e => e.Id == mediaRef);
-            var entryType = entry?.Type ?? ClipType.video;
-            RejectUnplaceableAsset(mediaRef, entryType);
+            var (entry, entryType) = ResolvePlacementSource(session, mediaRef, path);
 
             var (trimStart, duration) = ResolveSourceSpan(
-                entry, entryType, session.ActiveTimeline.Fps, sourceNode, durationFrames, "entries", "durationFrames");
+                entry, entryType, session.ActiveTimeline.Rate.FramesPerSecond, sourceNode, durationFrames, path, "durationFrames");
 
             list.Add(new Clip
             {
@@ -5801,6 +6401,17 @@ public static partial class ToolExecutor
             throw new InvalidOperationException($"units must be 'seconds' or 'frames' (got '{units}')");
         if ((clipId is null) == (trackIndexToken is null))
             throw new InvalidOperationException("Provide exactly one of 'clipId' (cut within a single clip; allows 'seconds') or 'trackIndex' (cut project-frame ranges spanning a whole track in one call).");
+        // Mac parity (WP-460): validated as the Mac decodes it, [Int], then ignored; see LinkedCutTracks below.
+        if (args["ignoreSyncLockedTracks"] is { } ignoreSyncLocked)
+        {
+            if (ignoreSyncLocked is not JsonArray ignoredTracks)
+                throw new InvalidOperationException("ignoreSyncLockedTracks must be an array of track indices.");
+            for (var i = 0; i < ignoredTracks.Count; i++)
+            {
+                if (Num(ignoredTracks[i]) is not { } index || index != Math.Floor(index))
+                    throw new InvalidOperationException($"ignoreSyncLockedTracks[{i}]: expected an integer track index.");
+            }
+        }
 
         var raw = new List<(double Start, double End)>();
         for (var i = 0; i < rangesArray.Count; i++)
@@ -5835,7 +6446,7 @@ public static partial class ToolExecutor
             var clipEnd = clip.StartFrame + clip.DurationFrames;
             double ToFrame(double v) => units == "frames"
                 ? v
-                : clip.StartFrame + (v * timeline.Fps - clip.TrimStartFrame) / Math.Max(clip.Speed, 0.0001);
+                : clip.StartFrame + (timeline.Rate.FramesForSeconds(v) - clip.TrimStartFrame) / Math.Max(clip.Speed, 0.0001);
             foreach (var (start, end) in raw)
             {
                 var s = ClampFrame(ToFrame(start), clip.StartFrame, clipEnd);
@@ -5888,32 +6499,44 @@ public static partial class ToolExecutor
         return GetMutationResult(session, snapshot, extra: extra);
     }
 
+    // WP-460 / WP-461: Mac set_clip_properties semantics + crop, fades, rotation, and clip enable/disable.
     private static object SetClipProperties(JsonObject args)
     {
         var session = GetSession();
         var snapshot = TakeTimelineSnapshot(session.ActiveTimeline);
         var clipIdsArray = args["clipIds"] as JsonArray ?? throw new InvalidOperationException("clipIds is required");
-        var durationFrames = args["durationFrames"]?.GetValue<int>();
-        var trimStartFrame = args["trimStartFrame"]?.GetValue<int>();
-        var trimEndFrame = args["trimEndFrame"]?.GetValue<int>();
-        var speed = args["speed"]?.GetValue<double>();
-        var volume = args["volume"]?.GetValue<double>();
-        var opacity = args["opacity"]?.GetValue<double>();
-        var blendMode = args["blendMode"]?.GetValue<string>();
 
-        Transform? transform = null;
-        if (args["transform"] is JsonObject to)
+        TransformEdit? transform = null;
+        if (args["transform"] is { } transformNode)
         {
-            transform = new Transform
-            {
-                CenterX = to["centerX"]?.GetValue<double>() ?? 0.5,
-                CenterY = to["centerY"]?.GetValue<double>() ?? 0.5,
-                Width = to["width"]?.GetValue<double>() ?? 1.0,
-                Height = to["height"]?.GetValue<double>() ?? 1.0,
-                Rotation = 0,
-                FlipHorizontal = to["flipHorizontal"]?.GetValue<bool>() ?? false,
-                FlipVertical = to["flipVertical"]?.GetValue<bool>() ?? false
-            };
+            if (transformNode is not JsonObject to)
+                throw new InvalidOperationException("transform must be an object");
+            RejectUnknownKeys(to, "transform", "centerX", "centerY", "width", "height", "rotation", "flipHorizontal", "flipVertical");
+            transform = new TransformEdit(
+                OptionalDouble(to, "centerX", "transform.centerX"),
+                OptionalDouble(to, "centerY", "transform.centerY"),
+                OptionalDouble(to, "width", "transform.width"),
+                OptionalDouble(to, "height", "transform.height"),
+                OptionalBool(to, "flipHorizontal", "transform.flipHorizontal"),
+                OptionalBool(to, "flipVertical", "transform.flipVertical"),
+                OptionalDouble(to, "rotation", "transform.rotation"));
+            if (!transform.HasAny)
+                throw new InvalidOperationException("transform needs at least one field to set");
+        }
+
+        CropEdit? crop = null;
+        if (args["crop"] is { } cropNode)
+        {
+            if (cropNode is not JsonObject co)
+                throw new InvalidOperationException("crop must be an object");
+            RejectUnknownKeys(co, "crop", "top", "right", "bottom", "left");
+            crop = new CropEdit(
+                OptionalDouble(co, "top", "crop.top"),
+                OptionalDouble(co, "right", "crop.right"),
+                OptionalDouble(co, "bottom", "crop.bottom"),
+                OptionalDouble(co, "left", "crop.left"));
+            if (!crop.HasAny)
+                throw new InvalidOperationException("crop needs at least one side (top, right, bottom, left)");
         }
 
         var clipIds = new List<string>();
@@ -5922,38 +6545,535 @@ public static partial class ToolExecutor
             if (item != null) clipIds.Add(item.GetValue<string>());
         }
 
-        var result = EditCommands.SetClipProperties(
-            session, clipIds, durationFrames, trimStartFrame, trimEndFrame, speed, volume, opacity, transform, blendMode);
-        if (!result.Ok)
+        var edit = new ClipPropertyEdit
         {
-            throw new InvalidOperationException(result.Error ?? "Failed to set clip properties");
-        }
+            DurationFrames = ReadOptionalInt(args["durationFrames"], "durationFrames"),
+            TrimStartFrame = ReadOptionalInt(args["trimStartFrame"], "trimStartFrame"),
+            TrimEndFrame = ReadOptionalInt(args["trimEndFrame"], "trimEndFrame"),
+            Speed = OptionalDouble(args, "speed", "speed"),
+            Volume = OptionalDouble(args, "volume", "volume"),
+            Opacity = OptionalDouble(args, "opacity", "opacity"),
+            Transform = transform,
+            Crop = crop,
+            FadeInFrames = ReadOptionalInt(args["fadeInFrames"], "fadeInFrames"),
+            FadeOutFrames = ReadOptionalInt(args["fadeOutFrames"], "fadeOutFrames"),
+            FadeInCurve = ParseOptionalInterpolation(args["fadeInCurve"], "fadeInCurve"),
+            FadeOutCurve = ParseOptionalInterpolation(args["fadeOutCurve"], "fadeOutCurve"),
+            Enabled = OptionalBool(args, "enabled", "enabled"),
+            BlendMode = args["blendMode"]?.GetValue<string>(),
+        };
 
-        return GetMutationResult(session, snapshot, clipIds);
+        var applied = EditCommands.SetClipPropertiesForAgent(session, clipIds, edit);
+        if (!applied.Outcome.Ok)
+            throw new InvalidOperationException(applied.Outcome.Error ?? "Failed to set clip properties");
+
+        return GetMutationResult(session, snapshot, applied.TouchedClipIds.ToList(), notes: applied.Notes.ToList());
     }
 
+    private static Interpolation? ParseOptionalInterpolation(JsonNode? node, string path)
+    {
+        if (node is null)
+            return null;
+        if (node is not JsonValue value || !value.TryGetValue<string>(out var raw) || string.IsNullOrWhiteSpace(raw))
+            throw new InvalidOperationException($"{path} must be one of: linear, smooth, hold");
+        return raw.Trim().ToLowerInvariant() switch
+        {
+            "linear" => Interpolation.linear,
+            "smooth" => Interpolation.smooth,
+            "hold" => Interpolation.hold,
+            _ => throw new InvalidOperationException($"{path}: unknown curve '{raw}'. Use one of: linear, smooth, hold"),
+        };
+    }
+
+    private static object CopyClipAttributesTool(JsonObject args)
+    {
+        var session = GetSession();
+        var fromClipId = args["fromClipId"]?.GetValue<string>();
+        if (string.IsNullOrWhiteSpace(fromClipId))
+            throw new InvalidOperationException("copy_clip_attributes: fromClipId is required");
+        var toClipIds = ParseStringArray(args["toClipIds"]);
+        if (toClipIds.Count == 0)
+            throw new InvalidOperationException("copy_clip_attributes: toClipIds must be a non-empty array");
+        var domains = ParseStringArray(args["domains"]);
+        if (domains.Count == 0)
+            throw new InvalidOperationException("copy_clip_attributes: domains must be a non-empty array");
+
+        var snapshot = TakeTimelineSnapshot(session.ActiveTimeline);
+        var applied = EditCommands.CopyClipAttributes(session, fromClipId, toClipIds, domains);
+        if (!applied.Outcome.Ok)
+            throw new InvalidOperationException(applied.Outcome.Error ?? "copy_clip_attributes failed");
+
+        return GetMutationResult(session, snapshot, applied.TouchedClipIds.ToList(), notes: applied.Notes.ToList());
+    }
+
+    private static object LinkClipsTool(JsonObject args)
+    {
+        var session = GetSession();
+        var clipIds = ParseStringArray(args["clipIds"]);
+        if (clipIds.Count < 2)
+            throw new InvalidOperationException("link_clips: at least two clipIds are required");
+
+        var snapshot = TakeTimelineSnapshot(session.ActiveTimeline);
+        var result = EditCommands.LinkClips(session, clipIds);
+        if (!result.Ok)
+            throw new InvalidOperationException(result.Error ?? "link_clips failed");
+
+        var groupId = FindClip(session, clipIds[0])?.LinkGroupId ?? "";
+        return GetMutationResult(
+            session,
+            snapshot,
+            touched: clipIds,
+            extra: new Dictionary<string, object> { ["linkGroupId"] = groupId });
+    }
+
+    private static object UnlinkClipsTool(JsonObject args)
+    {
+        var session = GetSession();
+        var clipIds = ParseStringArray(args["clipIds"]);
+        if (clipIds.Count == 0)
+            throw new InvalidOperationException("unlink_clips: at least one clipId is required");
+
+        foreach (var id in clipIds)
+        {
+            if (FindClip(session, id) is null)
+                throw new InvalidOperationException($"unlink_clips: clip not found: {id}");
+        }
+
+        var timeline = session.ActiveTimeline;
+        var expanded = LinkGroup.Expand(timeline, clipIds);
+        var unlinkedIds = timeline.Tracks
+            .Where(t => !t.Locked)
+            .SelectMany(t => t.Clips)
+            .Where(c => expanded.Contains(c.Id) && !string.IsNullOrEmpty(c.LinkGroupId))
+            .Select(c => c.Id)
+            .ToList();
+
+        var snapshot = TakeTimelineSnapshot(timeline);
+        var result = EditCommands.UnlinkClips(session, clipIds);
+        if (!result.Ok)
+            throw new InvalidOperationException(result.Error ?? "unlink_clips failed");
+
+        return GetMutationResult(
+            session,
+            snapshot,
+            touched: unlinkedIds.Count > 0 ? unlinkedIds : clipIds,
+            extra: new Dictionary<string, object> { ["unlinkedCount"] = unlinkedIds.Count });
+    }
+
+    private static object TrimClipsTool(JsonObject args)
+    {
+        var session = GetSession();
+        if (args["trims"] is not JsonArray trimsArr || trimsArr.Count == 0)
+            throw new InvalidOperationException("trim_clips: 'trims' must be a non-empty array");
+
+        var trims = new List<ClipEdgeTrim>(trimsArr.Count);
+        for (var i = 0; i < trimsArr.Count; i++)
+        {
+            if (trimsArr[i] is not JsonObject obj)
+                throw new InvalidOperationException($"trims[{i}] must be an object");
+            var clipId = obj["clipId"]?.GetValue<string>();
+            if (string.IsNullOrWhiteSpace(clipId))
+                throw new InvalidOperationException($"trims[{i}]: clipId is required");
+            var edgeRaw = obj["edge"]?.GetValue<string>()?.Trim().ToLowerInvariant();
+            bool leftEdge = edgeRaw switch
+            {
+                "start" => true,
+                "end" => false,
+                _ => throw new InvalidOperationException($"trims[{i}].edge must be 'start' or 'end'"),
+            };
+            var toFrame = ReadOptionalInt(obj["toFrame"], $"trims[{i}].toFrame")
+                ?? throw new InvalidOperationException($"trims[{i}]: toFrame is required");
+            trims.Add(new ClipEdgeTrim(clipId, leftEdge, toFrame));
+        }
+
+        var snapshot = TakeTimelineSnapshot(session.ActiveTimeline);
+        var result = EditCommands.TrimClipEdges(session, trims);
+        if (!result.Ok)
+            throw new InvalidOperationException(result.Error ?? "trim_clips failed");
+
+        return GetMutationResult(session, snapshot, touched: trims.Select(t => t.ClipId).ToList());
+    }
+
+    private static object RelinkMediaTool(JsonObject args)
+    {
+        var mediaRef = args["mediaRef"]?.GetValue<string>();
+        if (string.IsNullOrWhiteSpace(mediaRef))
+            throw new InvalidOperationException("relink_media: mediaRef is required");
+        var rawPath = args["path"]?.GetValue<string>();
+        if (string.IsNullOrWhiteSpace(rawPath))
+            throw new InvalidOperationException("relink_media: path is required");
+
+        var normalized = ExternalMediaAccess.Normalize(rawPath)
+            ?? throw new InvalidOperationException(
+                "relink_media: path must be a fully qualified local path (device namespaces and alternate data streams are not allowed).");
+        if (!File.Exists(normalized))
+            throw new InvalidOperationException($"relink_media: file not found: {normalized}");
+
+        // Snapshot target entry type under RunSerialized, probe off-dispatcher, then commit under RunSerialized.
+        var snap = ProjectHub.RunSerialized(() =>
+        {
+            var s = GetSession();
+            var existing = s.Manifest.Entries.FirstOrDefault(e => string.Equals(e.Id, mediaRef, StringComparison.Ordinal));
+            return (Session: s, ExistingType: existing?.Type);
+        });
+
+        MediaManifestEntry? probed = null;
+        if (snap.ExistingType is { } entryType)
+        {
+            var scratch = new MediaManifestEntry { Id = mediaRef, Type = entryType };
+            TryProbeRelinkedMediaMetadata(scratch, normalized);
+            probed = scratch;
+        }
+
+        return ProjectHub.RunSerialized(() =>
+        {
+            var session = GetSession();
+            if (!ReferenceEquals(session, snap.Session))
+                throw new InvalidOperationException("relink_media: active project changed while probing replacement file; retry relink_media.");
+            var result = EditCommands.RelinkMediaEntry(
+                session,
+                mediaRef,
+                normalized,
+                updateDisplayName: false,
+                probeEntry: probed is null ? null : (entry, _) => CopyRelinkProbedMetadata(probed, entry));
+            if (!result.Ok)
+                throw new InvalidOperationException(result.Error ?? "relink_media failed");
+
+            var entry = session.Manifest.Entries.FirstOrDefault(e => string.Equals(e.Id, mediaRef, StringComparison.Ordinal));
+            return (object)new
+            {
+                status = "success",
+                mediaRef,
+                path = normalized,
+                portable = entry?.Source is MediaSource.ProjectSource,
+                name = entry?.Name ?? Path.GetFileName(normalized),
+                type = entry?.Type.ToString() ?? "unknown",
+            };
+        });
+    }
+
+    public static void CopyRelinkProbedMetadata(MediaManifestEntry source, MediaManifestEntry target)
+    {
+        if (source.Duration > 0) target.Duration = source.Duration;
+        if (source.SourceWidth is > 0) target.SourceWidth = source.SourceWidth;
+        if (source.SourceHeight is > 0) target.SourceHeight = source.SourceHeight;
+        if (source.SourceFps is > 0) target.SourceFps = source.SourceFps;
+        if (source.HasAudio.HasValue) target.HasAudio = source.HasAudio;
+    }
+
+    /// <summary>
+    /// Best-effort metadata re-probe after relinking an asset (WP-459 D-3). Updates duration,
+    /// dimensions, fps, and audio presence when ffprobe / subtitle / Lottie readers succeed,
+    /// without rejecting synthetic test fixtures.
+    /// </summary>
+    public static void TryProbeRelinkedMediaMetadata(MediaManifestEntry entry, string sourcePath)
+    {
+        if (string.IsNullOrWhiteSpace(sourcePath) || !File.Exists(sourcePath))
+            return;
+        try
+        {
+            ValidateAndProbeImportedMediaMetadata(entry, sourcePath);
+        }
+        catch
+        {
+            // Keep existing metadata if a file cannot be probed (e.g. unit-test stub).
+        }
+    }
+
+    /// <summary>Best-effort dimension probe for Relink Offline Media candidate cards (WP-459).</summary>
+    public static (int? Width, int? Height) TryProbeCandidateDimensions(string sourcePath, ClipType type)
+    {
+        if (string.IsNullOrWhiteSpace(sourcePath) || !File.Exists(sourcePath)
+            || type is not (ClipType.image or ClipType.video))
+            return (null, null);
+        try
+        {
+            var probe = new FfmpegMediaProbe().ProbeAsync(sourcePath).GetAwaiter().GetResult();
+            return (probe.Width > 0 ? probe.Width : null, probe.Height > 0 ? probe.Height : null);
+        }
+        catch
+        {
+            return (null, null);
+        }
+    }
+
+    private static object CancelGenerationTool(JsonObject args)
+    {
+        var session = GetSession();
+        var mediaRef = args["mediaRef"]?.GetValue<string>();
+        if (string.IsNullOrWhiteSpace(mediaRef))
+            throw new InvalidOperationException("cancel_generation: mediaRef is required");
+
+        var entry = session.Manifest.Entries.FirstOrDefault(e => string.Equals(e.Id, mediaRef, StringComparison.Ordinal));
+        var pending = PendingGenerations.FindByPlaceholder(mediaRef);
+        bool hasActiveCts;
+        lock (_genLock)
+            hasActiveCts = _generationCancellations.ContainsKey(mediaRef);
+
+        if (entry is null && pending is null && !hasActiveCts)
+            throw new InvalidOperationException($"Media asset not found: {mediaRef}");
+        if (entry is not null && entry.GenerationInput is null && pending is null && !hasActiveCts)
+            throw new InvalidOperationException($"Media asset '{mediaRef}' is not a generation job.");
+
+        var described = entry is null ? null : GenerationEntryGuard.Describe(entry);
+        var isHosted = (entry is not null && (IsImagesJob(entry) || IsMediaJob(entry))) || pending is not null;
+        var jobId = entry?.GenerationInput?.BackendJobId ?? pending?.JobId;
+        var phase = described?.Phase
+            ?? pending?.Phase
+            ?? (hasActiveCts ? HostedJobPhases.Pending : HostedJobPhases.Landed);
+        var cantCancel = string.Equals(entry?.GenerationStatus, HostedJobPhases.CantCancelStatus, StringComparison.Ordinal)
+            || pending?.CantCancel == true;
+
+        if (cantCancel || phase == HostedJobPhases.Rendering)
+        {
+            return new Dictionary<string, object?>
+            {
+                ["status"] = "already_rendering",
+                ["mediaRef"] = mediaRef,
+                ["canceled"] = false,
+                ["freeCancel"] = false,
+                ["generationPhase"] = HostedJobPhases.Rendering,
+                ["jobId"] = jobId,
+                ["note"] = "Generation is already rendering and can no longer be canceled for free.",
+            };
+        }
+
+        if (phase == HostedJobPhases.Recovering)
+        {
+            return new Dictionary<string, object?>
+            {
+                ["status"] = "already_rendering",
+                ["mediaRef"] = mediaRef,
+                ["canceled"] = false,
+                ["freeCancel"] = false,
+                ["generationPhase"] = HostedJobPhases.Recovering,
+                ["jobId"] = jobId,
+                ["note"] = "Generation finished rendering and is downloading; it cannot be canceled.",
+            };
+        }
+
+        if (phase == HostedJobPhases.Landed)
+        {
+            return new Dictionary<string, object?>
+            {
+                ["status"] = "already_landed",
+                ["mediaRef"] = mediaRef,
+                ["canceled"] = false,
+                ["freeCancel"] = false,
+                ["generationPhase"] = HostedJobPhases.Landed,
+                ["jobId"] = jobId,
+                ["note"] = "Generation has already landed and cannot be canceled.",
+            };
+        }
+
+        if (phase == HostedJobPhases.Failed)
+        {
+            return new Dictionary<string, object?>
+            {
+                ["status"] = "already_failed",
+                ["mediaRef"] = mediaRef,
+                ["canceled"] = false,
+                ["freeCancel"] = false,
+                ["generationPhase"] = HostedJobPhases.Failed,
+                ["generationReason"] = described?.Reason ?? pending?.ServerReason,
+                ["jobId"] = jobId,
+                ["note"] = "Generation already ended.",
+            };
+        }
+
+        var canceled = CancelInFlightGeneration(mediaRef);
+        var freeCancel = canceled && (isHosted || IsFakeGenerationActive());
+        return new Dictionary<string, object?>
+        {
+            ["status"] = canceled ? "canceling" : "not_active",
+            ["mediaRef"] = mediaRef,
+            ["canceled"] = canceled,
+            ["freeCancel"] = freeCancel,
+            ["generationPhase"] = HostedJobPhases.Pending,
+            ["jobId"] = jobId,
+            ["note"] = canceled
+                ? (isHosted
+                    ? "Cancellation requested while pending (free to cancel until rendering starts). Poll get_media with ids:[mediaRef] to confirm final state."
+                    : "Cancellation requested for in-flight generation.")
+                : "No active generation job was found to cancel.",
+        };
+    }
+
+    // Strictly read-only: reads the live cached account session without triggering RefreshBalanceAsync
+    // (which can POST /v1/account/bootstrap, provision credit rows, or consume a pending signup grant).
+    private static object GetCreditBalance()
+    {
+        var account = HostedRuntime.Session;
+        if (account is null || !account.IsSignedIn)
+        {
+            return new Dictionary<string, object?>
+            {
+                ["signedIn"] = false,
+                ["availableCredits"] = null,
+                ["totalCredits"] = null,
+                ["reservedCredits"] = null,
+                ["note"] = "Not signed in to a Temno account. Sign in under Settings → Account to view or use hosted credits.",
+            };
+        }
+
+        var balance = account.Balance;
+        var error = account.BalanceError;
+        var result = new Dictionary<string, object?>
+        {
+            ["signedIn"] = true,
+            ["availableCredits"] = balance?.Available,
+            ["totalCredits"] = balance?.Total,
+            ["reservedCredits"] = balance?.Reserved,
+        };
+        if (balance?.OwnerTesting == true)
+            result["ownerTesting"] = true;
+        if (balance?.NextExpiry is { } expiry)
+            result["nextExpiry"] = new { credits = expiry.Credits, at = expiry.At };
+        if (!string.IsNullOrWhiteSpace(error))
+            result["error"] = error;
+        else if (balance is null)
+            result["note"] = "Signed in, but no credit balance is cached yet.";
+        return result;
+    }
+
+    private static object ListEffects()
+    {
+        var ids = EffectRegistry.CanonicalOrder
+            .Concat(EffectRegistry.Descriptors.Keys
+                .Except(EffectRegistry.CanonicalOrder)
+                .Order(StringComparer.Ordinal));
+        var effects = new List<object>();
+        foreach (var id in ids)
+        {
+            if (EffectRegistry.GetDescriptor(id) is not { } descriptor)
+                continue;
+            var parameters = descriptor.Params
+                .Select(spec => new
+                {
+                    key = spec.Key,
+                    min = spec.Min,
+                    max = spec.Max,
+                    @default = spec.DefaultValue,
+                })
+                .ToList();
+            effects.Add(new
+            {
+                id,
+                name = EffectRegistry.GetDisplayName(id),
+                category = EffectRegistry.GetCategory(id),
+                tool = id.StartsWith("color.", StringComparison.Ordinal) ? "apply_color" : "apply_effect",
+                @params = parameters,
+            });
+        }
+
+        return new
+        {
+            effects,
+            count = effects.Count,
+            note = "Pass apply_effect rows as {type: id, params: {key: value}}. Rows whose tool is apply_color are set through apply_color's named controls.",
+        };
+    }
+
+    private static object ListFonts()
+    {
+        var fonts = Temno.Media.Text.SystemFontCatalog.FamilyNames().ToList();
+        return new
+        {
+            fonts,
+            count = fonts.Count,
+            note = "Pass a family name as fontName to add_texts, update_text, add_captions, or save_text_style.",
+        };
+    }
+
+    private static double? OptionalDouble(JsonObject obj, string key, string path)
+    {
+        if (!obj.TryGetPropertyValue(key, out var node))
+            return null;
+        if (node is not null && Num(node) is { } number && double.IsFinite(number))
+            return number;
+        throw new InvalidOperationException($"{path} must be a finite number");
+    }
+
+    private static bool? OptionalBool(JsonObject obj, string key, string path)
+    {
+        if (!obj.TryGetPropertyValue(key, out var node))
+            return null;
+        if (node is JsonValue value && value.TryGetValue<bool>(out var flag))
+            return flag;
+        throw new InvalidOperationException($"{path} must be true or false");
+    }
+
+    private static string? OptionalString(JsonObject obj, string key, string path)
+    {
+        if (!obj.TryGetPropertyValue(key, out var node))
+            return null;
+        if (node is JsonValue value && value.TryGetValue<string>(out var text))
+            return text;
+        throw new InvalidOperationException($"{path} must be a string");
+    }
+
+    private static List<string> ParseStrictStringArray(JsonObject obj, string key, string path)
+    {
+        if (!obj.TryGetPropertyValue(key, out var node))
+            return [];
+        if (node is not JsonArray arr)
+            throw new InvalidOperationException($"{path} must be an array of strings");
+        var list = new List<string>(arr.Count);
+        for (var i = 0; i < arr.Count; i++)
+        {
+            if (arr[i] is not JsonValue value || !value.TryGetValue<string>(out var text) || string.IsNullOrWhiteSpace(text))
+                throw new InvalidOperationException($"{path}[{i}] must be a non-empty string");
+            list.Add(text);
+        }
+        return list;
+    }
+
+    private static void RejectUnknownKeys(JsonObject obj, string path, params string[] allowed)
+    {
+        foreach (var (key, _) in obj)
+        {
+            if (!allowed.Contains(key, StringComparer.Ordinal))
+                throw new InvalidOperationException(
+                    $"{path}: unknown field '{key}'. Allowed: {string.Join(", ", allowed)}");
+        }
+    }
+
+    // WP-460, Mac ToolExecutor undo: the agent reverts only its own edits. A record made in the editor is the user's,
+    // and reverting it from a chat or an MCP client would silently throw away their work.
     private static object Undo()
     {
         var session = GetSession();
         if (!session.CanUndo())
-        {
             throw new InvalidOperationException("Nothing to undo.");
-        }
-        session.Undo();
+        // One tool call can leave several records (move_clips records per move); they revert together.
+        if (session.UndoAgentEdit() is not { } top)
+            throw new InvalidOperationException(
+                "The most recent change was made in the editor, not by the assistant — not undoing it. "
+                + "The user can undo it in Temno (Ctrl+Z).");
         ResolveInterruptedImports(session);
-        return new { status = "success" };
+        return new
+        {
+            status = "success",
+            undoneAction = top.Action ?? "assistant edit",
+            note = "The timeline is restored to its state before that edit; re-read with get_timeline or get_transcript before editing again.",
+        };
     }
 
     private static object Redo()
     {
         var session = GetSession();
         if (!session.CanRedo())
-        {
             throw new InvalidOperationException("Nothing to redo.");
-        }
-        session.Redo();
+        if (session.RedoAgentEdit() is not { } top)
+            throw new InvalidOperationException(
+                "The most recently undone change was made in the editor, not by the assistant — not redoing it. "
+                + "The user can redo it in Temno (Ctrl+Y).");
         ResolveInterruptedImports(session);
-        return new { status = "success" };
+        return new
+        {
+            status = "success",
+            redoneAction = top.Action ?? "assistant edit",
+        };
     }
 
     // --- Markers implementations ---
@@ -6255,7 +7375,7 @@ public static partial class ToolExecutor
                 (entry, _) =>
                 {
                     entry.Duration = duration;
-                    entry.SourceFps = session.ActiveTimeline.Fps;
+                    entry.SourceFps = session.ActiveTimeline.Rate.FramesPerSecond;
                 });
         });
 
@@ -7039,59 +8159,36 @@ public static partial class ToolExecutor
 
     private static string? ResolveFolderId(ProjectSession session, string? path)
     {
-        if (string.IsNullOrEmpty(path)) return null;
+        if (string.IsNullOrWhiteSpace(path)) return null;
 
-        var segments = path.Split('/')
-            .Select(s => s.Trim())
-            .Where(s => !string.IsNullOrEmpty(s))
-            .ToList();
-
-        if (segments.Count == 0) return null;
-
-        string? parent = null;
-        foreach (var segment in segments)
+        return ProjectHub.RunSerialized(() =>
         {
-            var matches = session.Manifest.Folders
-                .Where(f => f.ParentFolderId == parent && string.Equals(f.Name, segment, StringComparison.OrdinalIgnoreCase))
-                .ToList();
-
-            string? nextId = null;
-            if (matches.Count > 1)
+            lock (_sessionLock)
             {
-                var exact = matches.FirstOrDefault(f => f.Name == segment);
-                if (exact != null)
+                if (!MediaLibraryCommands.TryResolveFolderPath(session.Manifest, path, out var existingId, out var resolveError))
+                    throw new InvalidOperationException(resolveError ?? $"Invalid folder path: '{path}'");
+                if (existingId is not null)
+                    return existingId;
+
+                session.RecordBeforeEdit();
+                if (!MediaLibraryCommands.TryResolveOrCreateFolderPath(
+                        session.Manifest, path, out var createdId, out var createdPaths, out var createError))
                 {
-                    nextId = exact.Id;
+                    session.RollbackLastRecord();
+                    throw new InvalidOperationException(createError ?? $"Invalid folder path: '{path}'");
+                }
+                if (createdPaths.Count > 0)
+                {
+                    session.MarkDirty();
+                    TrySave(session);
                 }
                 else
                 {
-                    nextId = matches.First().Id;
+                    session.RollbackLastRecord();
                 }
+                return createdId;
             }
-            else if (matches.Count == 1)
-            {
-                nextId = matches[0].Id;
-            }
-            else
-            {
-                var newFolder = new MediaFolder
-                {
-                    Id = Guid.NewGuid().ToString().ToUpperInvariant(),
-                    Name = segment,
-                    ParentFolderId = parent
-                };
-                lock (_sessionLock)
-                {
-                    session.Manifest.Folders.Add(newFolder);
-                    session.MarkDirty();
-                    session.Save();
-                }
-                nextId = newFolder.Id;
-            }
-            parent = nextId;
-        }
-
-        return parent;
+        });
     }
 
     private static object GetProjectSnapshot(string status)
@@ -7113,7 +8210,10 @@ public static partial class ToolExecutor
             id = t.Id,
             name = t.Name,
             fps = t.Fps,
-            durationSeconds = (double)t.TotalFrames / Math.Max(1, t.Fps)
+            fpsNumerator = t.Rate.Numerator,
+            fpsDenominator = t.Rate.Denominator,
+            dropFrame = t.UsesDropFrame,
+            durationSeconds = t.Rate.SecondsForFrames(t.TotalFrames)
         }).ToList();
 
         return new
@@ -7122,6 +8222,9 @@ public static partial class ToolExecutor
             name = name,
             path = packagePath,
             fps = timeline.Fps,
+            fpsNumerator = timeline.Rate.Numerator,
+            fpsDenominator = timeline.Rate.Denominator,
+            dropFrame = timeline.UsesDropFrame,
             resolution = $"{timeline.Width}x{timeline.Height}",
             mediaCount = session.Manifest.Entries.Count,
             canGenerate = true,

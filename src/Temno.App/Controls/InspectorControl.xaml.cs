@@ -35,7 +35,11 @@ public sealed partial class InspectorControl : UserControl
     // WP-183: when the selection is one video clip plus its linked audio, the pair is one logical
     // clip. The video clip is shown and edited; timing edits move both; Levels edit the partner.
     private string? _pairAudioId;
+    private string? _mediaAssetId;
     private string? _mediaAssetPath;
+    private IReadOnlyList<MediaClipUsage> _mediaAssetUsages = [];
+    private bool _mediaAssetRenaming;
+    private bool _mediaAssetAddingTag;
     private bool _suppress;
     private bool _projectSettingsSuppress;
     private InspectorClipTab _activeTab = InspectorClipTab.Video;
@@ -139,6 +143,12 @@ public sealed partial class InspectorControl : UserControl
     public event EventHandler? ProjectSettingsChanged;
     /// <summary>Request playhead seek (keyframe nav).</summary>
     public event EventHandler<int>? SeekPlayheadRequested;
+    /// <summary>WP-459: open Relink Offline Media dialog (optional focused media ID).</summary>
+    public event EventHandler<string?>? RelinkRequested;
+    /// <summary>WP-459: jump to Media panel filtered to offline assets.</summary>
+    public event EventHandler? ShowOfflineInMediaRequested;
+    /// <summary>WP-459: reveal a specific timeline clip referencing the inspected media asset.</summary>
+    public event EventHandler<MediaClipUsage>? RevealClipInTimelineRequested;
 
     public InspectorControl()
     {
@@ -238,15 +248,27 @@ public sealed partial class InspectorControl : UserControl
             ClipEdited?.Invoke(this, EventArgs.Empty);
     }
 
-    /// <summary>WP-87: show library media metadata when a media list row is selected.</summary>
+    /// <summary>WP-87 / WP-459: show rich library media metadata, labels, tags, timeline usage, and relink controls.</summary>
     public void ShowMediaAsset(MediaEntryItem? item)
     {
         EndLiveEdit(commit: true);
         if (item is null)
         {
+            _mediaAssetId = null;
+            _mediaAssetUsages = [];
+            EndMediaAssetRename(commit: false);
+            EndMediaAssetAddTag(commit: false);
             MediaAssetPanel.Visibility = Visibility.Collapsed;
             if (FieldsPanel.Visibility != Visibility.Visible)
+            {
                 HideAiEdit();
+                if (TransitionPanel.Visibility != Visibility.Visible && _session is not null)
+                {
+                    EmptyLabel.Visibility = Visibility.Collapsed;
+                    ProjectPanel.Visibility = Visibility.Visible;
+                    RefreshProjectPanel();
+                }
+            }
             return;
         }
 
@@ -260,19 +282,75 @@ public sealed partial class InspectorControl : UserControl
         ProjectPanel.Visibility = Visibility.Collapsed;
         FieldsPanel.Visibility = Visibility.Collapsed;
         MediaAssetPanel.Visibility = Visibility.Visible;
+
+        _mediaAssetId = item.Id;
+        _mediaAssetUsages = item.Usages;
+        EndMediaAssetRename(commit: false);
+        EndMediaAssetAddTag(commit: false);
+
         MediaAssetName.Text = item.Name;
-        MediaAssetKind.Text = item.Kind;
+        ToolTipService.SetToolTip(MediaAssetName, $"{item.Name}\nId {item.Id}");
+        MediaAssetOfflineBadge.Visibility = item.IsOffline ? Visibility.Visible : Visibility.Collapsed;
+
+        var subtitleParts = new List<string> { MediaKindGroup.DisplayName(item.Kind) };
+        if (!string.IsNullOrEmpty(item.ResolutionLabel))
+            subtitleParts.Add(item.ResolutionLabel);
+        if (item.DurationSeconds > 0 && item.DurationLabel != "—")
+            subtitleParts.Add(item.DurationLabel);
+        MediaAssetSubtitle.Text = string.Join(" \u00b7 ", subtitleParts);
+
+        MediaAssetKind.Text = MediaKindGroup.DisplayName(item.Kind);
+        var hasDim = !string.IsNullOrEmpty(item.ResolutionLabel);
+        MediaAssetDimLabel.Visibility = hasDim ? Visibility.Visible : Visibility.Collapsed;
+        MediaAssetDimensions.Visibility = hasDim ? Visibility.Visible : Visibility.Collapsed;
+        MediaAssetDimensions.Text = item.ResolutionLabel ?? "—";
         MediaAssetDuration.Text = item.DurationLabel;
-        _mediaAssetPath = string.IsNullOrEmpty(item.SourcePath) ? null : item.SourcePath;
-        MediaAssetPath.Text = _mediaAssetPath ?? "—";
+        MediaAssetDateAdded.Text = item.DateAdded is { } dt ? dt.ToLocalTime().ToString("MMM d, yyyy") : "—";
+        MediaAssetFolder.Text = string.IsNullOrEmpty(item.FolderPath) ? "Project root" : item.FolderPath;
+
+        if (item.IsProjectSource)
+        {
+            MediaAssetSourcePill.Background = AppTheme.Status.SuccessFillBrush;
+            MediaAssetSourcePill.BorderBrush = AppTheme.Status.SuccessBrush;
+            MediaAssetSourceIcon.Icon = Icons.CheckmarkCircle;
+            MediaAssetSourceIcon.Fill = AppTheme.Status.SuccessBrush;
+            MediaAssetSourceText.Foreground = AppTheme.Status.SuccessBrush;
+            MediaAssetSourceText.Text = "In project \u00b7 portable";
+        }
+        else
+        {
+            MediaAssetSourcePill.Background = AppTheme.Background.RaisedBrush;
+            MediaAssetSourcePill.BorderBrush = AppTheme.Border.PrimaryBrush;
+            MediaAssetSourceIcon.Icon = Icons.Link;
+            MediaAssetSourceIcon.Fill = AppTheme.Text.SecondaryBrush;
+            MediaAssetSourceText.Foreground = AppTheme.Text.SecondaryBrush;
+            MediaAssetSourceText.Text = item.IsBlocked ? "External \u00b7 review required" : "Linked file";
+        }
+
+        var fullPath = !string.IsNullOrEmpty(item.SourcePath) ? item.SourcePath : item.ReferencePath;
+        _mediaAssetPath = string.IsNullOrEmpty(fullPath) ? null : fullPath;
+        var displayPath = string.IsNullOrEmpty(_mediaAssetPath)
+            ? "—"
+            : MediaRelinkPlanner.FormatShortDisplayPath(_mediaAssetPath);
+        MediaAssetPath.Text = item.IsOffline && !string.IsNullOrEmpty(_mediaAssetPath)
+            ? $"Missing {displayPath}"
+            : displayPath;
+        MediaAssetPath.Foreground = item.IsOffline ? AppTheme.Status.WarningBrush : AppTheme.Text.TertiaryBrush;
         ToolTipService.SetToolTip(MediaAssetPathTooltipHost, _mediaAssetPath);
         ToolTipService.SetToolTip(MediaAssetPath, _mediaAssetPath);
+
         var hasPath = !string.IsNullOrEmpty(_mediaAssetPath);
-        MediaAssetPathActions.Visibility = hasPath ? Visibility.Visible : Visibility.Collapsed;
-        RevealMediaPathBtn.IsEnabled = hasPath && (System.IO.File.Exists(_mediaAssetPath) || System.IO.Directory.Exists(_mediaAssetPath));
+        MediaAssetPathActions.Visibility = (hasPath || item.IsOffline) ? Visibility.Visible : Visibility.Collapsed;
+        RelinkMediaAssetBtn.Visibility = item.IsOffline ? Visibility.Visible : Visibility.Collapsed;
+        RevealMediaPathBtn.Visibility = item.IsOffline ? Visibility.Collapsed : Visibility.Visible;
+        RevealMediaPathBtn.IsEnabled = hasPath && !item.IsOffline && (System.IO.File.Exists(_mediaAssetPath) || System.IO.Directory.Exists(_mediaAssetPath));
+        CopyMediaPathBtn.Visibility = hasPath ? Visibility.Visible : Visibility.Collapsed;
         CopyMediaPathLabel.Text = "Copy";
         MediaAssetId.Text = item.Id;
-        ToolTipService.SetToolTip(MediaAssetName, $"{item.Name}\nId {item.Id}");
+
+        BuildMediaLabelSwatches(item.ColorLabel);
+        BuildMediaTagChips(item.Tags);
+        BuildMediaUsageList(item.Usages);
         BindAiEdit(item.Id, item.Kind);
     }
 

@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Temno.App.Controls.Shared;
 using Temno.App.Services;
 using Temno.App.Theme;
 using Temno.Core.Models;
@@ -61,7 +62,7 @@ public sealed partial class GenerationComposer
         if (_activitySignature == signature) return;
         _activitySignature = signature;
         _activityContent.Children.Clear();
-        _activityContent.Children.Add(Label("Project activity", AppTheme.FontSize.MdLg));
+        _activityContent.Children.Add(TemnoMenu.Title("Project activity", inset: false));
         if (entries.Length == 0) _activityContent.Children.Add(Label("No generations yet", AppTheme.FontSize.SmMd));
         foreach (var entry in entries)
         {

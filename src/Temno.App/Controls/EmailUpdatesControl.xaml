@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<UserControl
+    x:Class="Temno.App.Controls.EmailUpdatesControl"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!-- WP-326: Ongoing email-updates preference in Settings -> Privacy.
+         Never pre-checked; never shows an unconfirmed (pending) subscription as confirmed. -->
+    <StackPanel Spacing="{StaticResource AppTheme.Spacing.Sm}">
+        <TextBlock
+            FontSize="{StaticResource AppTheme.FontSize.Lg}"
+            FontWeight="SemiBold"
+            Foreground="{StaticResource AppTheme.Text.Primary}"
+            Text="Email updates" />
+
+        <TextBlock
+            x:Name="SignedOutText"
+            FontSize="{StaticResource AppTheme.FontSize.SmMd}"
+            Foreground="{StaticResource AppTheme.Text.Tertiary}"
+            Text="Sign in under Account to manage Temno email updates. Account emails are not affected."
+            TextWrapping="WrapWholeWords" />
+
+        <StackPanel
+            x:Name="SignedInPane"
+            Spacing="{StaticResource AppTheme.Spacing.Xs}"
+            Visibility="Collapsed">
+            <CheckBox
+                x:Name="EmailUpdatesCheckBox"
+                AutomationProperties.Name="Email me Temno news and updates"
+                Click="EmailUpdates_Click"
+                Content="Email me Temno news and updates"
+                FontSize="{StaticResource AppTheme.FontSize.SmMd}"
+                IsChecked="False"
+                ToolTipService.ToolTip="Join or leave Temno email updates" />
+            <TextBlock
+                x:Name="EmailUpdatesPurposeText"
+                FontSize="{StaticResource AppTheme.FontSize.SmMd}"
+                Foreground="{StaticResource AppTheme.Text.Tertiary}"
+                Text="Temno news and launch updates. Unsubscribe anytime."
+                TextWrapping="WrapWholeWords" />
+            <TextBlock
+                x:Name="EmailUpdatesStatusText"
+                FontSize="{StaticResource AppTheme.FontSize.SmMd}"
+                Foreground="{StaticResource AppTheme.Text.Secondary}"
+                TextWrapping="WrapWholeWords"
+                Visibility="Collapsed" />
+            <StackPanel
+                x:Name="EmailUpdatesActionRow"
+                Orientation="Horizontal"
+                Spacing="{StaticResource AppTheme.Spacing.Sm}"
+                Visibility="Collapsed">
+                <Button
+                    x:Name="RefreshEmailUpdatesButton"
+                    AutomationProperties.Name="Check email update status"
+                    Click="RefreshEmailUpdates_Click"
+                    Content="Check status"
+                    FontSize="{StaticResource AppTheme.FontSize.SmMd}"
+                    ToolTipService.ToolTip="Check whether your email confirmation has landed"
+                    Visibility="Collapsed" />
+                <Button
+                    x:Name="CancelEmailUpdatesButton"
+                    AutomationProperties.Name="Cancel pending email update request"
+                    Click="CancelEmailUpdates_Click"
+                    Content="Cancel request"
+                    FontSize="{StaticResource AppTheme.FontSize.SmMd}"
+                    ToolTipService.ToolTip="Cancel the pending email updates request"
+                    Visibility="Collapsed" />
+                <Button
+                    x:Name="RetryEmailUpdatesButton"
+                    AutomationProperties.Name="Try loading email updates again"
+                    Click="RetryEmailUpdates_Click"
+                    Content="Try again"
+                    FontSize="{StaticResource AppTheme.FontSize.SmMd}"
+                    ToolTipService.ToolTip="Load email update status again"
+                    Visibility="Collapsed" />
+            </StackPanel>
+        </StackPanel>
+    </StackPanel>
+</UserControl>

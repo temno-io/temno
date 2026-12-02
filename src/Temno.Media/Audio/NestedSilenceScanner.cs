@@ -25,12 +25,12 @@ public sealed class NestedSilenceScanner
     /// Hops apply innermost-first.
     /// </summary>
     public sealed record CarrierHop(
-        int ChildFps,
+        double ChildFps,
         int StartFrame,
         int EndFrame,
         int TrimStartFrame,
         double Speed,
-        int ParentFps);
+        double ParentFps);
 
     /// <summary>
     /// An audible inner file reachable only through carriers. Its own fields map source seconds
@@ -46,7 +46,7 @@ public sealed class NestedSilenceScanner
         int StartFrame,
         int EndFrame,
         double Speed,
-        int NestedFps,
+        double NestedFps,
         IReadOnlyList<CarrierHop> Hops)
     {
         internal CarrierProgram? Program { get; init; }
@@ -81,7 +81,8 @@ public sealed class NestedSilenceScanner
         ArgumentNullException.ThrowIfNull(resolveAudioPath);
 
         var results = new List<NestedAudioSource>();
-        var parentFps = Math.Max(1, parent.Fps);
+        var linkedCarrierOwners = TimelineAudioDecoder.LinkedCarrierOwners(parent);
+        var parentFps = parent.Rate.FramesPerSecond;
         for (var trackIndex = 0; trackIndex < parent.Tracks.Count; trackIndex++)
         {
             var track = parent.Tracks[trackIndex];
@@ -91,16 +92,18 @@ public sealed class NestedSilenceScanner
             var previousEndFrame = int.MinValue;
             foreach (var clip in track.Clips.OrderBy(c => c.StartFrame))
             {
+                if (!clip.Enabled) continue;
                 if (clip.DurationFrames <= 0 || clip.StartFrame < previousEndFrame) continue;
                 previousEndFrame = clip.EndFrame;
                 if (!IsSequenceClip(clip)) continue;
+                if (!TimelineAudioDecoder.SpeaksForItsLinkGroup(clip, linkedCarrierOwners)) continue;
                 if (string.IsNullOrWhiteSpace(clip.MediaRef)) continue;
                 if (!IsAudibleSpeed(clip.Speed)) continue;
                 if (clip.DurationFrames <= 0) continue;
                 if (timelineLookup(clip.MediaRef) is not { } nested) continue;
 
                 var hop = new CarrierHop(
-                    Math.Max(1, nested.Fps),
+                    nested.Rate.FramesPerSecond,
                     clip.StartFrame,
                     clip.EndFrame,
                     clip.TrimStartFrame,
@@ -118,7 +121,7 @@ public sealed class NestedSilenceScanner
                 Capture(nested, 1);
                 var placement = new Timeline
                 {
-                    Fps = parentFps,
+                    Rate = parent.Rate,
                     Tracks = [new Track { Type = track.Type, Clips = [Copy(clip)] }],
                 };
                 var program = new CarrierProgram(placement, snapshots, paths);
@@ -132,6 +135,7 @@ public sealed class NestedSilenceScanner
                     snapshots.Add(source.Id, snapshot);
                     foreach (var child in snapshot.Tracks.SelectMany(t => t.Clips))
                     {
+                        if (!child.Enabled) continue;
                         if (IsSequenceClip(child))
                         {
                             if (depth < TimelineFrameRenderer.MaxSequenceNestingDepth
@@ -177,14 +181,14 @@ public sealed class NestedSilenceScanner
             // Unknown or failed contributors must not turn into deletable silence.
             if (decoded.Diagnostics.Count > 0 || decoded.Segments.Count == 0) continue;
             var stereo = AudioMixer.Mix(decoded.Segments, carrier.StartFrame, carrier.DurationFrames,
-                timeline.Fps, SilenceDetector.SampleRate, 2);
+                timeline.Rate, SilenceDetector.SampleRate, 2);
             var peaks = new float[stereo.Length / 2];
             for (var i = 0; i < peaks.Length; i++)
                 peaks[i] = Math.Max(Math.Abs(stereo[i * 2]), Math.Abs(stereo[i * 2 + 1]));
             foreach (var range in SilenceDetector.AnalyzeSamples(peaks, SilenceDetector.SampleRate, options))
             {
                 int Place(double seconds) => Math.Clamp(carrier.StartFrame
-                    + (int)Math.Round(seconds * timeline.Fps, MidpointRounding.AwayFromZero),
+                    + (int)Math.Round(timeline.Rate.FramesForSeconds(seconds), MidpointRounding.AwayFromZero),
                     carrier.StartFrame, carrier.EndFrame);
                 var start = Place(range.Start);
                 var end = Place(range.End);
@@ -192,7 +196,7 @@ public sealed class NestedSilenceScanner
                     hits.Add(new NestedSilenceHit(
                         source.ParentTrackIndex, source.CarrierClipId,
                         new FrameRange(start, end),
-                        (end - start) / (double)timeline.Fps));
+                        timeline.Rate.SecondsForFrames(end - start)));
             }
         }
 
@@ -212,7 +216,7 @@ public sealed class NestedSilenceScanner
         int startFrame,
         int endFrame,
         double speed,
-        int fps)
+        double fps)
     {
         ArgumentNullException.ThrowIfNull(range);
         speed = Math.Max(speed, 0.0001);
@@ -240,9 +244,9 @@ public sealed class NestedSilenceScanner
     public static FrameRange? MapNestedRangeToCarrier(
         int nestedStartFrame,
         int nestedEndFrame,
-        int nestedFps,
+        double nestedFps,
         CarrierHop hop,
-        int parentFps)
+        double parentFps)
     {
         ArgumentNullException.ThrowIfNull(hop);
         if (nestedEndFrame <= nestedStartFrame) return null;
@@ -277,7 +281,8 @@ public sealed class NestedSilenceScanner
         if (depth > TimelineFrameRenderer.MaxSequenceNestingDepth)
             return;
 
-        var fps = Math.Max(1, timeline.Fps);
+        var linkedCarrierOwners = TimelineAudioDecoder.LinkedCarrierOwners(timeline);
+        var fps = timeline.Rate.FramesPerSecond;
         foreach (var track in timeline.Tracks)
         {
             if (track.Muted || track.Hidden) continue;
@@ -286,18 +291,20 @@ public sealed class NestedSilenceScanner
             var previousEndFrame = int.MinValue;
             foreach (var clip in track.Clips.OrderBy(c => c.StartFrame))
             {
+                if (!clip.Enabled) continue;
                 if (clip.DurationFrames <= 0) continue;
                 if (clip.StartFrame < previousEndFrame) continue;
                 previousEndFrame = clip.EndFrame;
 
                 if (IsSequenceClip(clip))
                 {
+                    if (!TimelineAudioDecoder.SpeaksForItsLinkGroup(clip, linkedCarrierOwners)) continue;
                     if (string.IsNullOrWhiteSpace(clip.MediaRef)) continue;
                     if (!IsAudibleSpeed(clip.Speed)) continue;
                     if (timelineLookup(clip.MediaRef) is not { } nested) continue;
 
                     var hop = new CarrierHop(
-                        Math.Max(1, nested.Fps),
+                        nested.Rate.FramesPerSecond,
                         clip.StartFrame,
                         clip.EndFrame,
                         clip.TrimStartFrame,

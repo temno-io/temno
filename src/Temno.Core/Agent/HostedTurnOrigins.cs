@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Temno.Core.IO;
+using Temno.Core.Models;
 
 namespace Temno.Core.Agent;
 
@@ -191,7 +192,7 @@ public static class HostedTurnOrigins
         var bytes = File.ReadAllBytes(file);
         try
         {
-            var document = JsonSerializer.Deserialize<Document>(bytes, Json);
+            var document = JsonSerializer.Deserialize<Document>(JsonOptions.StripUtf8Bom(bytes), Json);
             if (document is null || document.Version > CurrentVersion)
             {
                 damaged = true;

@@ -18,7 +18,7 @@ public static class WaveformSampler
     /// <c>DurationFrames * Speed</c> source frames starting at <c>TrimStartFrame</c>.
     /// Returns NaN when the mapping is undefined (bad fps/speed/duration).
     /// </summary>
-    public static double SourceSecondsForTimelineFrame(Clip clip, double timelineFrame, int fps)
+    public static double SourceSecondsForTimelineFrame(Clip clip, double timelineFrame, double fps)
     {
         ArgumentNullException.ThrowIfNull(clip);
         if (fps <= 0) return double.NaN;
@@ -39,7 +39,7 @@ public static class WaveformSampler
     /// </summary>
     public static float[] SampleVisibleColumns(
         Clip clip,
-        int fps,
+        double fps,
         WaveformEnvelope envelope,
         double pixelsPerFrame,
         double visibleStartContentX,

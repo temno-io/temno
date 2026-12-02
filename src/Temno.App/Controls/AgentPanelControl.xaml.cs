@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
 using Temno.App.Controls.Shared;
 using Temno.App.Services;
 using Temno.App.Theme;
@@ -29,9 +30,16 @@ public sealed partial class AgentPanelControl : UserControl
     public event EventHandler? OpenAccountRequested;
 
     private readonly AgentChatController _chat = new();
+    // Chat sends, Run and Discard: each bumps the generation, and only the current one settles _chatBusy.
     private int _sendGeneration;
-    private bool _busy;
-    private bool _sendingTool;
+    private bool _chatBusy;
+    // WP-460: the Tools command that owns the console, or 0. Only its own send or Cancel on the Tools tab clears it,
+    // and chat activity never reads or writes it, so a chat send, a resume or a tab switch cannot strand it.
+    private int _toolSendId;
+    private int _lastToolSendId;
+    // WP-460: the composer is shared; each tab keeps its own draft. Neither is written to disk.
+    private string _chatDraft = "";
+    private string _toolsDraft = "";
     private bool _chatTab = true;
     private bool _syncingHosted;
     private bool _hostedRenderDeferred;
@@ -48,14 +56,10 @@ public sealed partial class AgentPanelControl : UserControl
         Unloaded += OnUnloaded;
         HostedModelBox.DropDownClosed += (_, _) => OnHostedDropDownClosed();
         HostedEffortBox.DropDownClosed += (_, _) => OnHostedDropDownClosed();
+        // The model list has grown to six creators and eleven models. It renders inside the window, is no taller than
+        // this panel (it scrolls when the panel is shorter), and slides back inside the panel if it pokes out above or below.
         foreach (var box in new[] { HostedModelBox, HostedEffortBox })
-        {
-            box.Loaded += (_, _) => KeepDropDownInEditor(box);
-            EventHandler<object> keepInPanel = (_, _) => KeepOpenListInPanel(box);
-            box.DropDownOpened += (_, _) => { box.LayoutUpdated -= keepInPanel; box.LayoutUpdated += keepInPanel; };
-            box.DropDownClosed += (_, _) => box.LayoutUpdated -= keepInPanel;
-        }
-        SizeChanged += (_, _) => FitHostedDropDowns();
+            WindowPopout.KeepDropDownWithin(box, this, AppTheme.AgentPanel.DropDownMinHeight);
         // WP-251: a disabled header button dims (SetActionEnabled); WinUI's grey disabled chip would
         // make it read as pressed.
         foreach (var action in new[] { NewChatButton, HistoryButton })
@@ -75,10 +79,45 @@ public sealed partial class AgentPanelControl : UserControl
     /// <summary>WP-129: recipes prefill Chat, never Tools, and never send.</summary>
     public void ShowChatTab()
     {
-        _chatTab = true;
-        ChatErrorBar.IsOpen = false;
-        ApplyTabChrome();
+        SelectTab(chat: true);
         ApplyChatCapability();
+    }
+
+    private bool ToolsBusy => _toolSendId != 0;
+
+    /// <summary>The busy state of the tab on screen: the composer, Send/Cancel and the overlay follow it.</summary>
+    private bool Busy => _chatTab ? _chatBusy : ToolsBusy;
+
+    /// <summary>
+    /// WP-460: the Chat draft wherever it is kept. Restored and withdrawn chat text goes here, never into the Tools
+    /// box, even while Tools is on screen.
+    /// </summary>
+    private string ChatDraft
+    {
+        get => (_chatTab ? InputBox.Text : _chatDraft) ?? "";
+        set
+        {
+            if (_chatTab)
+                InputBox.Text = value;
+            else
+                _chatDraft = value;
+        }
+    }
+
+    private void SelectTab(bool chat)
+    {
+        if (_chatTab != chat)
+        {
+            if (_chatTab)
+                _chatDraft = InputBox.Text ?? "";
+            else
+                _toolsDraft = InputBox.Text ?? "";
+            _chatTab = chat;
+            InputBox.Text = chat ? _chatDraft : _toolsDraft;
+            InputBox.Select(InputBox.Text.Length, 0);
+        }
+        ChatErrorBar.IsOpen = false;
+        ApplyBusy();
     }
 
     public void PrefillChat(string text)
@@ -88,6 +127,15 @@ public sealed partial class AgentPanelControl : UserControl
         InputBox.Focus(FocusState.Programmatic);
         var caret = InputBox.Text.Length;
         InputBox.Select(caret, 0);
+    }
+
+    /// <summary>WP-459: starts a fresh Agent chat (if current chat has messages) and prefills a prompt draft without auto-sending.</summary>
+    public void StartNewChatWithDraft(string text)
+    {
+        ShowChatTab();
+        if (_chat.CanStartNewChat && !_chatBusy && _chat.NewChat())
+            AfterChatMoved();
+        PrefillChat(text);
     }
 
     public void FocusUnconfiguredChatCta()
@@ -135,7 +183,7 @@ public sealed partial class AgentPanelControl : UserControl
                 {
                     Interlocked.Exchange(ref _chatRefreshQueued, 0);
                     if (!_loaded) return;
-                    if (!_sendingTool && _busy != _chat.IsBusy) SetBusy(_chat.IsBusy);
+                    if (_chatBusy != _chat.IsBusy) SetBusy(_chat.IsBusy);
                     if (_chat.TakeWithdrawnDraft() is { } withdrawn) RestoreDraft(withdrawn);
                     ApplyChatCapability();
                     RenderChat();
@@ -157,19 +205,11 @@ public sealed partial class AgentPanelControl : UserControl
 
     private void ChatTab_Click(object sender, RoutedEventArgs e)
     {
-        _chatTab = true;
-        ChatErrorBar.IsOpen = false;
-        ApplyTabChrome();
+        SelectTab(chat: true);
         ApplyChatCapability();
     }
 
-    private void ToolsTab_Click(object sender, RoutedEventArgs e)
-    {
-        if (!_sendingTool) SetBusy(_chat.IsBusy);
-        _chatTab = false;
-        ChatErrorBar.IsOpen = false;
-        ApplyTabChrome();
-    }
+    private void ToolsTab_Click(object sender, RoutedEventArgs e) => SelectTab(chat: false);
 
     private void ApplyTabChrome()
     {
@@ -190,7 +230,7 @@ public sealed partial class AgentPanelControl : UserControl
             InputBox,
             _chatTab ? "Message the editor agent" : "Tool command — not a chat model");
         AutomationProperties.SetName(InputBox, _chatTab ? "Chat message" : "Tools command");
-        AutomationProperties.SetName(SendButton, _busy
+        AutomationProperties.SetName(SendButton, Busy
             ? (_chatTab ? "Cancel chat" : "Cancel tool command")
             : (_chatTab ? "Send chat message" : "Send tool command"));
 
@@ -222,7 +262,7 @@ public sealed partial class AgentPanelControl : UserControl
         if (ChatActions is null)
             return;
         ChatActions.Visibility = _chatTab ? Visibility.Visible : Visibility.Collapsed;
-        var ready = _chat.IsConfigured && !_busy;
+        var ready = _chat.IsConfigured && !_chatBusy;
         SetActionEnabled(NewChatButton, ready && _chat.CanStartNewChat);
         SetActionEnabled(HistoryButton, ready && _chat.CanSwitchChat);
     }
@@ -255,30 +295,9 @@ public sealed partial class AgentPanelControl : UserControl
     private void History_Click(object sender, RoutedEventArgs e)
     {
         _armedDelete = null;
-        var body = new StackPanel { Spacing = AppTheme.Spacing.Xxs };
-        var scroll = new ScrollViewer
-        {
-            Content = body,
-            Width = AppTheme.GenerationPanel.PopoverWidth,
-            MaxHeight = AppTheme.GenerationPanel.PopoverHeight,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-        };
-        var flyout = new Flyout
-        {
-            // The app's one popover size, shared with the generation composer.
-            Content = scroll,
-            FlyoutPresenterStyle = new Style(typeof(FlyoutPresenter))
-            {
-                Setters =
-                {
-                    new Setter(PaddingProperty, AppTheme.Padding.SmMd),
-                    new Setter(BackgroundProperty, AppTheme.Background.SurfaceBrush),
-                    new Setter(BorderBrushProperty, AppTheme.Border.PrimaryBrush),
-                    new Setter(CornerRadiusProperty, AppTheme.CornerRadius.Md),
-                },
-            },
-        };
+        var body = new StackPanel();
+        // The app's one popover, as a list of rows (TemnoMenu, WP-470), shared with the generation composer.
+        var flyout = TemnoMenu.Popover(body, out var scroll, list: true);
         flyout.Closed += (_, _) =>
         {
             _armedDelete = null;
@@ -286,26 +305,13 @@ public sealed partial class AgentPanelControl : UserControl
         };
         _historyFlyout = flyout;
         FillHistory(body);
-        WindowPopout.ShowFlyoutAt(
-            flyout,
-            HistoryButton,
-            scroll,
-            PopoutSide.Bottom,
-            PopoutAlignment.Right,
-            maxHeightCap: AppTheme.GenerationPanel.PopoverHeight,
-            preferredWidth: AppTheme.GenerationPanel.PopoverWidth);
+        TemnoMenu.ShowPopover(flyout, HistoryButton, scroll, PopoutSide.Bottom, PopoutAlignment.Right);
     }
 
     private void FillHistory(StackPanel body)
     {
         body.Children.Clear();
-        body.Children.Add(new TextBlock
-        {
-            Text = "Chats in this project",
-            Padding = AppTheme.Padding.SmMdXxs,
-            FontSize = AppTheme.FontSize.Sm,
-            Foreground = AppTheme.Text.TertiaryBrush,
-        });
+        body.Children.Add(TemnoMenu.Heading("Chats in this project"));
         Button? focus = null;
         var now = DateTimeOffset.Now;
         foreach (var entry in _chat.History())
@@ -316,18 +322,13 @@ public sealed partial class AgentPanelControl : UserControl
     private FrameworkElement HistoryRow(StackPanel body, ChatHistoryEntry entry, DateTimeOffset now, ref Button? focus)
     {
         var when = ChatSessionLibrary.RelativeTime(entry.UpdatedAt, now);
-        var open = new Button
-        {
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            Padding = AppTheme.Padding.SmMdSm,
-            CornerRadius = AppTheme.CornerRadius.Sm,
-            BorderThickness = new Thickness(0),
-            // The open chat carries the R3 tonal selection, not only a heavier title.
-            Background = entry.IsCurrent ? AppTheme.Accent.SelectedBrush : new SolidColorBrush(Microsoft.UI.Colors.Transparent),
-            Content = new StackPanel
+        // A pick-list row (TemnoMenu.SelectRow): the open chat carries the tonal selection, the readable accent and
+        // a check in every pointer state, as the chosen row of any dropdown does. The title takes the row's colour.
+        var open = TemnoMenu.SelectRow(
+            new StackPanel
             {
                 Spacing = AppTheme.Spacing.Xxs,
+                Margin = new Thickness(AppTheme.Spacing.None, AppTheme.Spacing.Sm, AppTheme.Spacing.None, AppTheme.Spacing.Sm),
                 Children =
                 {
                     new TextBlock
@@ -335,7 +336,6 @@ public sealed partial class AgentPanelControl : UserControl
                         Text = entry.Title,
                         FontSize = AppTheme.FontSize.Md,
                         FontWeight = entry.IsCurrent ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal,
-                        Foreground = AppTheme.Text.PrimaryBrush,
                         TextTrimming = TextTrimming.CharacterEllipsis,
                         MaxLines = 1,
                     },
@@ -347,11 +347,8 @@ public sealed partial class AgentPanelControl : UserControl
                     },
                 },
             },
-        };
-        // WinUI's hover and press states replace Background; the open chat keeps its tint under the pointer.
-        if (entry.IsCurrent)
-            KeepBackground(open, AppTheme.Accent.SelectedBrush);
-        AutomationProperties.SetName(open, entry.IsCurrent ? $"{entry.Title}, {when}, open now" : $"{entry.Title}, {when}");
+            entry.IsCurrent,
+            entry.IsCurrent ? $"{entry.Title}, {when}, open now" : $"{entry.Title}, {when}");
         ToolTipService.SetToolTip(open, entry.IsCurrent ? "This chat is open" : "Open this chat");
         open.Click += (_, _) =>
         {
@@ -433,7 +430,7 @@ public sealed partial class AgentPanelControl : UserControl
 
     private void ApplyComposerEnabled()
     {
-        if (_busy)
+        if (Busy)
         {
             InputBox.IsEnabled = false;
             SendButton.IsEnabled = true;
@@ -458,9 +455,7 @@ public sealed partial class AgentPanelControl : UserControl
     /// <summary>WP-189: the Connect card's second path. The Tools console needs no model.</summary>
     private void UseTools_Click(object sender, RoutedEventArgs e)
     {
-        _chatTab = false;
-        ChatErrorBar.IsOpen = false;
-        ApplyTabChrome();
+        SelectTab(chat: false);
         InputBox.Focus(FocusState.Programmatic);
     }
 
@@ -474,10 +469,10 @@ public sealed partial class AgentPanelControl : UserControl
     private static string StartupBanner()
     {
         if (App.McpHttpRunning && App.McpEndpoint is not null)
-            return $"Tools CLI ready. Same tools as HTTP MCP at {App.McpEndpoint} — not a chat model. Connect Cursor, Claude, Codex, Grok CLI, or Gemini CLI (Help → MCP Instructions).\nTry: help · get_timeline · get_projects · undo · redo";
+            return $"Tools CLI ready. Same tools as HTTP MCP at {App.McpEndpoint} — not a chat model. Connect Claude, Codex, Antigravity, Grok Build or any MCP client (Help → MCP Instructions).\nTry: help · get_timeline · get_projects · undo · redo";
 
         if (!App.McpPreferenceEnabled)
-            return "Tools CLI ready. HTTP MCP is off (Settings → MCP Server). In-process tools still work.\nTry: help · get_timeline · get_projects · undo · redo";
+            return "Tools CLI ready. HTTP MCP is off (Settings → MCP). In-process tools still work.\nTry: help · get_timeline · get_projects · undo · redo";
 
         if (App.McpStartError is { } err)
             return $"Tools CLI ready. In-process MCP tools for this editor. HTTP {McpDefaults.Host}:{McpDefaults.Port} failed to bind ({err}).\nTry: help · get_timeline · get_projects · undo · redo";
@@ -487,7 +482,7 @@ public sealed partial class AgentPanelControl : UserControl
 
     private void Send_Click(object sender, RoutedEventArgs e)
     {
-        if (_busy)
+        if (Busy)
             CancelInFlight();
         else if (_chatTab)
             SendChat();
@@ -502,7 +497,7 @@ public sealed partial class AgentPanelControl : UserControl
                 .HasFlag(CoreVirtualKeyStates.Down))
             return;
         e.Handled = true;
-        if (_busy)
+        if (Busy)
             return;
         if (_chatTab)
             SendChat();
@@ -510,16 +505,26 @@ public sealed partial class AgentPanelControl : UserControl
             SendTool();
     }
 
+    /// <summary>
+    /// Cancel stops what the tab on screen is waiting for, and only that: a chat turn on Chat, the tool command on
+    /// Tools (WP-460; it used to clear both, so one tab's Cancel could abandon the other's work).
+    /// </summary>
     private void CancelInFlight()
     {
-        _sendGeneration++;
-        _sendingTool = false;
-        _chat.Cancel();
-        SetBusy(_chatTab && _chat.IsBusy);
         if (_chatTab)
+        {
+            _sendGeneration++;
+            _chat.Cancel();
+            SetBusy(_chat.IsBusy);
             ShowChatError("Cancelled.");
-        else
-            AppendToolsAssistant("Cancelled.", error: true);
+            return;
+        }
+
+        // The command may still finish in the background; its send sees it no longer owns the console and drops
+        // the result.
+        _toolSendId = 0;
+        ApplyBusy();
+        AppendToolsAssistant("Cancelled.", error: true);
     }
 
     // WP-257: the multi-line TextBox reports line breaks as \r; the chat, the estimate and the Tools parser see \n.
@@ -528,7 +533,7 @@ public sealed partial class AgentPanelControl : UserControl
     private async void SendChat()
     {
         var text = Draft.Trim();
-        if (string.IsNullOrEmpty(text) || _busy)
+        if (string.IsNullOrEmpty(text) || _chatBusy)
             return;
 
         ChatErrorBar.IsOpen = false;
@@ -543,7 +548,7 @@ public sealed partial class AgentPanelControl : UserControl
         // Sending while a turn is pending reconnects it. Keep a new draft for its own later turn.
         var beforeSend = _chat.Session;
         var resuming = _chat.HasPendingHostedTurn;
-        if (!resuming) InputBox.Text = "";
+        if (!resuming) ChatDraft = "";
         var generation = ++_sendGeneration;
         SetBusy(true);
         try
@@ -613,10 +618,11 @@ public sealed partial class AgentPanelControl : UserControl
         {
             if (generation == _sendGeneration)
             {
+                // The text goes back to the Chat draft, even if Tools is on screen now (WP-460).
                 var afterSend = _chat.Session;
-                if (string.IsNullOrEmpty(InputBox.Text) && (afterSend.Id != beforeSend.Id
+                if (string.IsNullOrEmpty(ChatDraft) && (afterSend.Id != beforeSend.Id
                     || afterSend.Messages.Count == beforeSend.Messages.Count))
-                    InputBox.Text = text;
+                    ChatDraft = text;
                 SetBusy(_chat.IsBusy);
             }
             if (_chat.UsesHosted)
@@ -638,13 +644,13 @@ public sealed partial class AgentPanelControl : UserControl
         var note = string.Join(" ", new[] { pending.Note, pending.RunBlocked }.Where(s => !string.IsNullOrEmpty(s)));
         PendingTurnNote.Text = note;
         PendingTurnNote.Visibility = note.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-        RunPendingButton.IsEnabled = pending.CanRun && !_busy;
-        DiscardPendingButton.IsEnabled = !_busy;
+        RunPendingButton.IsEnabled = pending.CanRun && !_chatBusy;
+        DiscardPendingButton.IsEnabled = !_chatBusy;
     }
 
     private async void RunPending_Click(object sender, RoutedEventArgs e)
     {
-        if (_busy)
+        if (_chatBusy)
             return;
         ChatErrorBar.IsOpen = false;
         var generation = ++_sendGeneration;
@@ -716,7 +722,7 @@ public sealed partial class AgentPanelControl : UserControl
 
     private async void DiscardPending_Click(object sender, RoutedEventArgs e)
     {
-        if (_busy)
+        if (_chatBusy)
             return;
         ChatErrorBar.IsOpen = false;
         var generation = ++_sendGeneration;
@@ -766,7 +772,7 @@ public sealed partial class AgentPanelControl : UserControl
         cancellationToken.ThrowIfCancellationRequested();
         var dialog = AppDialog.Create(XamlRoot);
         dialog.Title = request.Title;
-        dialog.Content = ConsentContent(request);
+        dialog.Content = AgentConsentContent.Build(request, AgentConsentContent.InAppIntro);
         dialog.PrimaryButtonText = request.Action;
         dialog.CloseButtonText = "Don't allow";
         dialog.DefaultButton = ContentDialogButton.Close;
@@ -776,53 +782,14 @@ public sealed partial class AgentPanelControl : UserControl
             ? new AgentToolApproval(request.Id) : null;
     }
 
-    private static StackPanel ConsentContent(AgentToolConsentRequest request)
-    {
-        var body = new StackPanel { Spacing = AppTheme.Spacing.Md, MaxWidth = AppTheme.GenerationPanel.PopoverWidth };
-        body.Children.Add(new TextBlock
-        {
-            Text = "The agent asked to do this. It runs only if you allow it, and only this once.",
-            FontSize = AppTheme.FontSize.SmMd,
-            Foreground = AppTheme.Text.SecondaryBrush,
-            TextWrapping = TextWrapping.WrapWholeWords,
-        });
-        foreach (var (label, value) in request.Details)
-        {
-            body.Children.Add(new StackPanel
-            {
-                Spacing = AppTheme.Spacing.Xxs,
-                Children =
-                {
-                    new TextBlock { Text = label, FontSize = AppTheme.FontSize.Sm, Foreground = AppTheme.Text.TertiaryBrush },
-                    new TextBlock
-                    {
-                        Text = value,
-                        FontSize = AppTheme.FontSize.SmMd,
-                        Foreground = AppTheme.Text.PrimaryBrush,
-                        TextWrapping = TextWrapping.Wrap,
-                        IsTextSelectionEnabled = true,
-                    },
-                },
-            });
-        }
-        if (request.Note is { Length: > 0 } note)
-            body.Children.Add(new TextBlock
-            {
-                Text = note,
-                FontSize = AppTheme.FontSize.Sm,
-                Foreground = AppTheme.Text.TertiaryBrush,
-                TextWrapping = TextWrapping.WrapWholeWords,
-            });
-        return body;
-    }
-
-    // Puts withdrawn text back ahead of anything typed since, on its own line.
+    // Puts withdrawn text back ahead of anything typed since, on its own line. Chat text only ever returns to the
+    // Chat draft; the Tools box is never touched (WP-460: it used to fuse into a Tools command on relaunch).
     private void RestoreDraft(string withdrawn)
     {
-        var current = Draft.Trim();
+        var current = ChatDraft.ReplaceLineEndings("\n").Trim();
         if (current.Contains(withdrawn, StringComparison.Ordinal))
             return;
-        InputBox.Text = current.Length == 0 ? withdrawn : withdrawn + "\n" + current;
+        ChatDraft = current.Length == 0 ? withdrawn : withdrawn + "\n" + current;
     }
 
     // The hold is released or settled when a hosted turn ends; show the balance that results.
@@ -849,7 +816,7 @@ public sealed partial class AgentPanelControl : UserControl
     private async void SendTool()
     {
         var text = Draft.Trim();
-        if (string.IsNullOrEmpty(text) || _busy) return;
+        if (string.IsNullOrEmpty(text) || ToolsBusy) return;
         InputBox.Text = "";
         AppendToolsUser(text);
 
@@ -879,49 +846,54 @@ public sealed partial class AgentPanelControl : UserControl
             return;
         }
 
-        var generation = ++_sendGeneration;
-        _sendingTool = true;
-        SetBusy(true);
+        // WP-460: this send owns the console until it ends or Tools' Cancel takes it back. Nothing else can clear or
+        // keep the id, so the finally always frees the console for the send that took it.
+        var sendId = ++_lastToolSendId;
+        _toolSendId = sendId;
+        ApplyBusy();
         try
         {
             var result = await Task.Run(() => ToolExecutor.Execute(tool, args)).ConfigureAwait(true);
-            if (generation != _sendGeneration)
-                return;
-            var body = string.Join("\n", result.Content.Select(c => c.Text));
-            if (result.IsError)
+            if (_toolSendId == sendId)
             {
-                AppendToolsAssistant("Error:\n" + body, error: true);
-                ShowChatError(body);
+                AppendToolsResult(result);
+                if (result.IsError && !_chatTab)
+                    ShowChatError(string.Join("\n", result.Content.Where(c => !IsToolImage(c)).Select(c => c.Text)));
             }
-            else
-                AppendToolsAssistant(body);
-
+            // A command that finished after Cancel still changed the project; the editor shows that either way.
             if (IsMutationTool(tool))
                 ToolsMutated?.Invoke(this, EventArgs.Empty);
         }
         catch (Exception ex)
         {
-            if (generation != _sendGeneration)
+            if (_toolSendId != sendId)
                 return;
             AppendToolsAssistant(ex.Message, error: true);
-            ShowChatError(ex.Message);
+            if (!_chatTab)
+                ShowChatError(ex.Message);
         }
         finally
         {
-            if (generation == _sendGeneration)
+            if (_toolSendId == sendId)
             {
-                _sendingTool = false;
-                SetBusy(_chat.IsBusy);
+                _toolSendId = 0;
+                ApplyBusy();
             }
         }
     }
 
+    /// <summary>The chat side's busy state: a chat send, Run, Discard, or a hosted turn the controller is running.</summary>
     private void SetBusy(bool busy)
     {
-        _busy = busy;
+        _chatBusy = busy;
+        ApplyBusy();
+    }
+
+    private void ApplyBusy()
+    {
+        var busy = Busy;
         SendButton.Content = busy ? "Cancel" : "Send";
         ApplyTabChrome();
-        ApplyComposerEnabled();
         ToolTipService.SetToolTip(
             SendButton,
             busy ? "Stop waiting for this request" : (_chatTab ? "Send chat message" : "Send tool command"));
@@ -929,7 +901,6 @@ public sealed partial class AgentPanelControl : UserControl
             ArmBusyOverlay();
         else
             HideBusyOverlay();
-        UpdateEmptyChat();
         RenderPendingTurn();
     }
 
@@ -945,7 +916,7 @@ public sealed partial class AgentPanelControl : UserControl
 
     private void OnBusyDelayTick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
     {
-        if (!_busy)
+        if (!Busy)
             return;
         ChatBusyLabel.Text = _chatTab ? "Waiting…" : "Running tool…";
         ChatBusyOverlay.Visibility = Visibility.Visible;
@@ -963,7 +934,7 @@ public sealed partial class AgentPanelControl : UserControl
     {
         if (EmptyChatState is null)
             return;
-        var show = _chatTab && _chat.IsConfigured && !_busy && ChatHost.Children.Count == 0;
+        var show = _chatTab && _chat.IsConfigured && !_chatBusy && ChatHost.Children.Count == 0;
         EmptyChatState.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -1094,7 +1065,12 @@ public sealed partial class AgentPanelControl : UserControl
     private void AppendToolsSystem(string text) =>
         AppendChatBubble(ToolsHost, text, user: false, error: false, receipt: false);
 
+    private const double BubbleMaxWidth = 320;
+
     private void AppendChatBubble(Panel host, string text, bool user, bool error, bool receipt)
+        => AppendBubble(host, BubbleText(text, user, error, receipt), user, error);
+
+    private void AppendBubble(Panel host, UIElement content, bool user, bool error)
     {
         var bg = error
             ? AppTheme.Status.ErrorBrush
@@ -1102,32 +1078,156 @@ public sealed partial class AgentPanelControl : UserControl
                 ? AppTheme.Background.ProminentBrush
                 : AppTheme.Background.RaisedBrush;
 
-        var foreground = error
-            ? AppTheme.Text.PrimaryBrush
-            : receipt
-                ? AppTheme.Text.TertiaryBrush
-                : AppTheme.Text.SecondaryBrush;
-
         var border = new Border
         {
             Background = bg,
             CornerRadius = new CornerRadius(AppTheme.Radius.Sm),
             Padding = AppTheme.Padding.MdSmMd,
             HorizontalAlignment = user ? HorizontalAlignment.Right : HorizontalAlignment.Left,
-            MaxWidth = 320,
-            Child = new TextBlock
-            {
-                Text = text,
-                TextWrapping = TextWrapping.WrapWholeWords,
-                FontSize = receipt ? AppTheme.FontSize.Sm : AppTheme.FontSize.SmMd,
-                Foreground = foreground,
-                FontFamily = new FontFamily(receipt || !user ? "Consolas" : "Segoe UI"),
-                IsTextSelectionEnabled = true,
-            },
+            MaxWidth = BubbleMaxWidth,
+            Child = content,
         };
         host.Children.Add(border);
         if (ReferenceEquals(host, ToolsHost))
-            _ = DispatcherQueue.TryEnqueue(() => ToolsScroll.ChangeView(null, ToolsScroll.ScrollableHeight, null));
+            ScrollToolsToEnd();
+    }
+
+    private static TextBlock BubbleText(string text, bool user, bool error, bool receipt) => new()
+    {
+        Text = text,
+        TextWrapping = TextWrapping.WrapWholeWords,
+        FontSize = receipt ? AppTheme.FontSize.Sm : AppTheme.FontSize.SmMd,
+        Foreground = error
+            ? AppTheme.Text.PrimaryBrush
+            : receipt
+                ? AppTheme.Text.TertiaryBrush
+                : AppTheme.Text.SecondaryBrush,
+        FontFamily = new FontFamily(receipt || !user ? "Consolas" : "Segoe UI"),
+        IsTextSelectionEnabled = true,
+    };
+
+    private void ScrollToolsToEnd()
+        => _ = DispatcherQueue.TryEnqueue(() => ToolsScroll.ChangeView(null, ToolsScroll.ScrollableHeight, null));
+
+    private static bool IsToolImage(TextContent block) => string.Equals(block.Type, "image", StringComparison.Ordinal);
+
+    /// <summary>
+    /// WP-460: one Tools result, its blocks in order. Text reads as it always has; each image block (inspect_timeline,
+    /// inspect_media) shows in the bubble where the tool put it, instead of vanishing.
+    /// </summary>
+    private void AppendToolsResult(ToolCallResult result)
+    {
+        var error = result.IsError;
+        if (!result.Content.Any(IsToolImage))
+        {
+            var body = string.Join("\n", result.Content.Select(c => c.Text));
+            AppendToolsAssistant(error ? "Error:\n" + body : body, error);
+            return;
+        }
+
+        var stack = new StackPanel { Spacing = AppTheme.Spacing.Sm };
+        var text = new List<string?>();
+        if (error)
+            text.Add("Error:");
+        var images = 0;
+        foreach (var block in result.Content)
+        {
+            if (!IsToolImage(block))
+            {
+                text.Add(block.Text);
+                continue;
+            }
+            FlushText();
+            stack.Children.Add(ToolImage(block, ++images, error));
+        }
+        FlushText();
+        AppendBubble(ToolsHost, stack, user: false, error);
+
+        void FlushText()
+        {
+            if (text.Count == 0)
+                return;
+            var joined = string.Join("\n", text);
+            text.Clear();
+            if (joined.Length > 0)
+                stack.Children.Add(BubbleText(joined, user: false, error, receipt: false));
+        }
+    }
+
+    // The bubble's content width: an image never widens the bubble past what a text result would take.
+    private static readonly double ToolImageMaxWidth =
+        BubbleMaxWidth - AppTheme.Padding.MdSmMd.Left - AppTheme.Padding.MdSmMd.Right;
+
+    private FrameworkElement ToolImage(TextContent block, int number, bool error)
+    {
+        var slot = new Grid();
+        var image = new Image { Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Left };
+        AutomationProperties.SetName(image, $"Tool image {number}");
+        slot.Children.Add(image);
+        _ = LoadToolImageAsync(slot, image, block.Data, number, error);
+        return slot;
+    }
+
+    private async Task LoadToolImageAsync(Grid slot, Image image, string? base64, int number, bool error)
+    {
+        try
+        {
+            var bytes = Convert.FromBase64String(base64 ?? "");
+            if (bytes.Length == 0)
+                throw new FormatException("The image block carries no data.");
+            var width = Math.Max(1, Math.Min(ToolImageMaxWidth, PngWidth(bytes) ?? ToolImageMaxWidth));
+            var bitmap = new BitmapImage
+            {
+                DecodePixelType = DecodePixelType.Logical,
+                DecodePixelWidth = (int)Math.Round(width),
+            };
+            using (var stream = new Windows.Storage.Streams.InMemoryRandomAccessStream())
+            {
+                using (var writer = new Windows.Storage.Streams.DataWriter(stream.GetOutputStreamAt(0)))
+                {
+                    writer.WriteBytes(bytes);
+                    await writer.StoreAsync();
+                    await writer.FlushAsync();
+                    writer.DetachStream();
+                }
+                stream.Seek(0);
+                await bitmap.SetSourceAsync(stream);
+            }
+            image.ImageFailed += (_, _) => ShowToolImageError(slot, number, error);
+            image.Width = width;
+            image.Source = bitmap;
+            ScrollToolsToEnd();
+        }
+        catch (Exception)
+        {
+            // Bad base64, bytes that are not an image, or a codec failure: the same designed line for each.
+            ShowToolImageError(slot, number, error);
+        }
+    }
+
+    private static void ShowToolImageError(Grid slot, int number, bool error)
+    {
+        var line = new TextBlock
+        {
+            Text = $"Tool image {number} could not be shown: Temno could not decode it.",
+            FontSize = AppTheme.FontSize.Sm,
+            // Inside an error bubble the red ground already says it; the line keeps the bubble's text colour.
+            Foreground = error ? AppTheme.Text.PrimaryBrush : AppTheme.Status.ErrorBrush,
+            TextWrapping = TextWrapping.WrapWholeWords,
+        };
+        AutomationProperties.SetName(line, line.Text);
+        slot.Children.Clear();
+        slot.Children.Add(line);
+    }
+
+    // The width a PNG declares in its header, so a small image is not stretched past its own pixels.
+    private static double? PngWidth(byte[] png)
+    {
+        ReadOnlySpan<byte> signature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+        if (png.Length < 24 || !png.AsSpan(0, 8).SequenceEqual(signature))
+            return null;
+        var width = System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(png.AsSpan(16, 4));
+        return width is > 0 and <= 100_000 ? width : null;
     }
 
     private void RenderHostedBar()
@@ -1214,7 +1314,7 @@ public sealed partial class AgentPanelControl : UserControl
         var available = AccountSessionService.Current.Balance is { } credits
             ? $"{HostedApiErrors.Credits(credits.Available)} credits available."
             : AccountSessionService.Current.BalanceError ?? "Balance not loaded yet.";
-        var draft = Draft;
+        var draft = ChatDraft.ReplaceLineEndings("\n");
         HostedEstimateText.Text = !string.IsNullOrWhiteSpace(draft) && _chat.DraftEstimate(draft) is { } estimate
             ? $"Est. {HostedEstimate.Range(estimate.Low, estimate.High)} credits. {available}"
             : available;
@@ -1294,7 +1394,7 @@ public sealed partial class AgentPanelControl : UserControl
         {
             box.Items.Clear();
             foreach (var entry in entries)
-                box.Items.Add(entry.Header ? HostedPickerHeader(entry.Label, box.Items.Count == 0) : new ComboBoxItem { Content = entry.Label, Tag = entry.Tag });
+                box.Items.Add(entry.Header ? TemnoMenu.ComboHeading(entry.Label, box.Items.Count == 0) : new ComboBoxItem { Content = entry.Label, Tag = entry.Tag });
         }
 
         ComboBoxItem? selected = null;
@@ -1311,92 +1411,5 @@ public sealed partial class AgentPanelControl : UserControl
             box.SelectedItem = selected;
     }
 
-    // A creator's name over its models, set as a section label rather than a row: semibold caption text, a divider
-    // above every group but the first, and a short row whose label sits close to the models it names (owner,
-    // 2026-11-06: a plain grey row read like a model). Disabled, so the pointer and the keyboard pass over it; the
-    // text sets its own colour so it reads as a label, not a dimmed item. Its sides keep the item padding, so the
-    // label lines up with the model names.
-    private static ComboBoxItem HostedPickerHeader(string creator, bool first)
-    {
-        var sides = Application.Current.Resources.TryGetValue("ComboBoxItemThemePadding", out var value) && value is Thickness item
-            ? item : new Thickness(AppTheme.Spacing.Md, AppTheme.Spacing.None, AppTheme.Spacing.Md, AppTheme.Spacing.None);
-        var label = new StackPanel { Spacing = AppTheme.Spacing.SmMd };
-        if (!first)
-            // Border.Divider matches the list's own surface; the muted decorative tone shows on it.
-            label.Children.Add(new Border { Height = AppTheme.BorderWidth.Thin, Background = AppTheme.Text.MutedBrush });
-        label.Children.Add(new TextBlock
-        {
-            Text = creator,
-            FontSize = AppTheme.FontSize.Sm,
-            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-            Foreground = AppTheme.Text.TertiaryBrush,
-        });
-        var header = new ComboBoxItem
-        {
-            IsEnabled = false,
-            IsTabStop = false,
-            MinHeight = 0,
-            HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            Padding = new Thickness(sides.Left, first ? AppTheme.Spacing.Xs : AppTheme.Spacing.SmMd, sides.Right, AppTheme.Spacing.Xxs),
-            Content = label,
-        };
-        AutomationProperties.SetName(header, creator);
-        AutomationProperties.SetHeadingLevel(header, Microsoft.UI.Xaml.Automation.Peers.AutomationHeadingLevel.Level2);
-        return header;
-    }
-
     private sealed record HostedPickerEntry(string? Tag, string Label, bool Header = false);
-
-    // The model list has grown to six creators and eleven models. WinUI opened it as its own window and placed the
-    // selected row over the picker, so the list overhung the Chat panel and could run past the editor window. It now
-    // renders inside the window, is no taller than this panel (it scrolls when the panel is shorter), and once WinUI
-    // has placed it, it slides back inside the panel if it pokes out above or below.
-    private static void KeepDropDownInEditor(ComboBox box)
-    {
-        // The hosted bar starts collapsed, so its pickers have no template yet when they load.
-        box.ApplyTemplate();
-        if (box.IsDropDownOpen || FindPopup(box) is not { } popup || popup.ShouldConstrainToRootBounds)
-            return;
-        popup.ShouldConstrainToRootBounds = true;
-    }
-
-    private void FitHostedDropDowns()
-    {
-        if (ActualHeight <= 0)
-            return;
-        var height = Math.Max(AppTheme.AgentPanel.DropDownMinHeight, ActualHeight - 2 * AppTheme.Spacing.Md);
-        foreach (var box in new[] { HostedModelBox, HostedEffortBox })
-            if (!box.IsDropDownOpen)
-                box.MaxDropDownHeight = height;
-    }
-
-    // WinUI sets the list's offset whenever the picker arranges; this runs after each layout pass while it is open
-    // and moves the list only when it crosses the panel's edges, so a second pass finds nothing to do.
-    private void KeepOpenListInPanel(ComboBox box)
-    {
-        if (!box.IsDropDownOpen || FindPopup(box) is not { Child: FrameworkElement list } popup || list.ActualHeight <= 0)
-            return;
-        var top = list.TransformToVisual(this).TransformPoint(default).Y;
-        var bottom = top + list.ActualHeight;
-        double edge = AppTheme.Spacing.Md, shift = 0;
-        if (bottom > ActualHeight - edge)
-            shift = ActualHeight - edge - bottom;
-        if (top + shift < edge)
-            shift = edge - top;
-        if (Math.Abs(shift) >= 1)
-            popup.VerticalOffset += shift;
-    }
-
-    private static Microsoft.UI.Xaml.Controls.Primitives.Popup? FindPopup(DependencyObject root)
-    {
-        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
-        {
-            var child = VisualTreeHelper.GetChild(root, i);
-            if (child is Microsoft.UI.Xaml.Controls.Primitives.Popup popup)
-                return popup;
-            if (FindPopup(child) is { } found)
-                return found;
-        }
-        return null;
-    }
 }

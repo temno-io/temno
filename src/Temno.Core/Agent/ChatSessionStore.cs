@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Temno.Core.Models;
 using Temno.Core.Project;
 
 namespace Temno.Core.Agent;
@@ -25,7 +26,7 @@ public static class ChatSessionStore
 
     public static ChatSession Decode(ReadOnlySpan<byte> utf8Json)
     {
-        var session = JsonSerializer.Deserialize<ChatSession>(utf8Json, ChatJson.Options);
+        var session = JsonSerializer.Deserialize<ChatSession>(JsonOptions.StripUtf8Bom(utf8Json), ChatJson.Options);
         if (session is null)
             throw new JsonException("Chat session JSON was empty.");
         return session;

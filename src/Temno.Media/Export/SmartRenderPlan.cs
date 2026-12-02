@@ -1,3 +1,4 @@
+using Temno.Core.Models;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -32,7 +33,13 @@ public sealed record SmartRenderPlan(
     public bool HasCopySegments => CopiedFrames > 0;
 
     /// <summary>Timeline frame rate the segments are counted in; 0 when unknown.</summary>
-    public int Fps { get; init; }
+    public int Fps
+    {
+        get => Rate?.Nominal ?? 0;
+        init => Rate = value == 0 ? null : new FrameRate(value);
+    }
+
+    public FrameRate? Rate { get; init; }
 
     /// <summary>
     /// Validating factory that enforces tiling invariants: ordered by StartFrame, no gaps,
@@ -42,14 +49,18 @@ public sealed record SmartRenderPlan(
         IReadOnlyList<SmartRenderSegment> segments,
         int totalFrames,
         string reason,
-        int fps = 0)
+        int fps = 0) => Create(segments, totalFrames, reason, fps == 0 ? null : new FrameRate(fps));
+
+    public static SmartRenderPlan Create(
+        IReadOnlyList<SmartRenderSegment> segments,
+        int totalFrames,
+        string reason,
+        FrameRate? rate)
     {
         ArgumentNullException.ThrowIfNull(segments);
         ArgumentNullException.ThrowIfNull(reason);
         if (totalFrames < 0)
             throw new ArgumentOutOfRangeException(nameof(totalFrames), "Total frames must be non-negative.");
-        if (fps < 0)
-            throw new ArgumentOutOfRangeException(nameof(fps), "Frame rate must be non-negative.");
 
         Validate(segments, totalFrames);
 
@@ -57,7 +68,7 @@ public sealed record SmartRenderPlan(
             .Where(s => s.Kind == SmartRenderSegmentKind.Copy)
             .Sum(s => s.FrameCount);
 
-        return new SmartRenderPlan(segments, copiedFrames, totalFrames, reason) { Fps = fps };
+        return new SmartRenderPlan(segments, copiedFrames, totalFrames, reason) { Rate = rate };
     }
 
     /// <summary>

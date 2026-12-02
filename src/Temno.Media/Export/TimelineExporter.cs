@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Runtime.ExceptionServices;
 using System.Threading.Channels;
 using Temno.Core.Export;
@@ -124,6 +125,9 @@ public sealed class TimelineExporter : IDisposable
     /// </summary>
     public IReadOnlyList<TimelineAudioDiagnostic> LastAudioDiagnostics { get; private set; } = [];
 
+    /// <summary>Decoded delivery-file loudness and true peak when the export has an audio stream.</summary>
+    public ExportAudioMeasurement? LastAudioMeasurement { get; private set; }
+
     /// <summary>Applied, bypassed, or unavailable audio effects from the most recent export decode.</summary>
     public IReadOnlyList<TimelineAudioEffectStatus> LastAudioEffects { get; private set; } = [];
 
@@ -186,7 +190,7 @@ public sealed class TimelineExporter : IDisposable
         // The file is the fitted box. The compositor renders the timeline's own shape, and a
         // custom box of another shape is padded in the encode so the picture is never stretched.
         var fitted = ExportOutputSize.ResolveFrame(timeline, preset);
-        var outputFps = ExportFrameRate.ResolveOverride(preset.CustomFps, timeline.Fps);
+        var outputFps = ExportFrameRate.ResolveOverride(preset.CustomFps, timeline.Rate.FramesPerSecond);
         var codedW = fitted.Width;
         var codedH = fitted.Height;
         var renderW = fitted.ContentWidth;
@@ -199,13 +203,14 @@ public sealed class TimelineExporter : IDisposable
         LastSmartRenderFallbackReason = null;
         LastSoftwareEncodeReason = null;
 
-        // maxBitDepth forces the 10-bit HEVC HDR encode path (Mac Export dialog parity).
-        var effectiveCodec = preset.MaxBitDepth && preset.Codec is not VideoCodec.HevcHdr
-            ? VideoCodec.HevcHdr
-            : preset.Codec;
+        // WP-280: maxBitDepth no longer promotes the codec silently; HEVC 10-bit HDR stays an explicit codec choice.
+        var effectiveCodec = preset.Codec;
 
         // Preconditions first: everything below decodes audio or renders frames, and a destination
         // ffmpeg will refuse should cost a second to discover, not a full render.
+        LastAudioMeasurement = null;
+        preset.Audio.Validate(outputPath);
+        ExportPreset.ValidateBitrateMbps(preset.BitrateMbps);
         ExportContainer.EnsureCodecMatchesContainer(effectiveCodec, outputPath);
         if (effectiveCodec == VideoCodec.HevcHdr)
             FfmpegEncoderCapabilities.RequireHdrColorSupport();
@@ -226,8 +231,12 @@ public sealed class TimelineExporter : IDisposable
         var decodedAudio = await DecodeExportAudioAsync(timeline, cancellationToken).ConfigureAwait(false);
         var hasAudio = decodedAudio is not null;
 
-        var bitrate = preset.BitrateMbps ?? ExportEncodeArguments.DefaultBitrateMbps(codedW, codedH, effectiveCodec);
-        var crf = preset.MaxRenderQuality ? 18 : 23;
+        var explicitBitrate = effectiveCodec != VideoCodec.ProRes && preset.BitrateMbps.HasValue;
+        var bitrate = explicitBitrate
+            ? preset.BitrateMbps!.Value
+            : ExportEncodeArguments.DefaultBitrateMbps(codedW, codedH, effectiveCodec);
+        var quality = preset.Quality;
+        var proresProfile = preset.ProResProfile;
         var containerIsMov = effectiveCodec is VideoCodec.ProRes or VideoCodec.HevcHdr;
 
         // Both passes write to temp files: a cancelled or failed export must not leave a truncated,
@@ -254,14 +263,21 @@ public sealed class TimelineExporter : IDisposable
             var smartRenderAttempted = false;
             var smartRenderSucceeded = false;
 
-            // A padded file or resampled frame rate does not match the source bitstream. Stream-copying
-            // would drop bars, stretch picture, or emit the wrong frame rate, so smart render stays off.
+            // A padded file, resampled frame rate, explicit target bitrate, or non-Standard quality
+            // does not match the source bitstream (or explicitly asked to re-encode at a target
+            // rate/quality). Stream-copying would drop bars, stretch picture, emit the wrong frame
+            // rate, or silently ignore the requested bitrate/quality, so smart render stays off.
+            var bypassSmartRenderForQuality = effectiveCodec != VideoCodec.ProRes && quality != ExportQuality.Standard;
             if (fitted.IsPadded)
                 LastSmartRenderFallbackReason = "padded to a different shape";
             else if (outputFps is { } targetRate)
                 LastSmartRenderFallbackReason = $"resampled to {ExportFrameRate.FormatLabel(targetRate)}";
+            else if (explicitBitrate)
+                LastSmartRenderFallbackReason = $"target bitrate {bitrate.ToString("0.##", CultureInfo.InvariantCulture)} Mbps requested";
+            else if (bypassSmartRenderForQuality)
+                LastSmartRenderFallbackReason = $"{ExportQualityParsing.DisplayLabel(quality)} quality requested";
 
-            if (!DisableSmartRender && !fitted.IsPadded && outputFps is null)
+            if (!DisableSmartRender && !fitted.IsPadded && outputFps is null && !explicitBitrate && !bypassSmartRenderForQuality)
             {
                 SmartRenderPlan? plan = null;
                 try
@@ -296,7 +312,7 @@ public sealed class TimelineExporter : IDisposable
                             (startFrame, frameCount, framesDoneBefore, segPath, ct) => RenderVideoPassAsync(
                                 ffmpeg, timeline, renderW, renderH, codedW, codedH,
                                 startFrame, frameCount, totalFrames, framesDoneBefore,
-                                codec, bitrate, crf, preset.BitrateMbps.HasValue, effectiveCodec,
+                                codec, bitrate, quality, explicitBitrate, effectiveCodec, proresProfile,
                                 writeFaststart: false, segPath, RecordSkipped, ct),
                             (done, total) => Progress?.Invoke(done, total),
                             cancellationToken).ConfigureAwait(false);
@@ -329,7 +345,7 @@ public sealed class TimelineExporter : IDisposable
                     totalFramesWithContent = await RenderVideoPassAsync(
                         ffmpeg, timeline, renderW, renderH, codedW, codedH,
                         0, totalFrames, totalFrames, 0,
-                        codec, bitrate, crf, preset.BitrateMbps.HasValue, effectiveCodec,
+                        codec, bitrate, quality, explicitBitrate, effectiveCodec, proresProfile,
                         writeFaststart: !hasAudio, tempVideoPath, RecordSkipped, cancellationToken,
                         outputFps).ConfigureAwait(false);
                 }
@@ -350,7 +366,7 @@ public sealed class TimelineExporter : IDisposable
                     totalFramesWithContent = await RenderVideoPassAsync(
                         ffmpeg, timeline, renderW, renderH, codedW, codedH,
                         0, totalFrames, totalFrames, 0,
-                        codec, bitrate, crf, preset.BitrateMbps.HasValue, effectiveCodec,
+                        codec, bitrate, quality, explicitBitrate, effectiveCodec, proresProfile,
                         writeFaststart: !hasAudio, tempVideoPath, RecordSkipped, cancellationToken,
                         outputFps).ConfigureAwait(false);
                 }
@@ -390,9 +406,9 @@ public sealed class TimelineExporter : IDisposable
             // === Pass 2: Mux audio (if any) ===
             if (hasAudio)
             {
-                await MuxAudioPassAsync(
+                LastAudioMeasurement = await MuxAudioPassAsync(
                     ffmpeg, timeline, decodedAudio!.Segments, tempVideoPath, tempFinalPath,
-                    totalFrames, hdr: effectiveCodec == VideoCodec.HevcHdr, cancellationToken)
+                    totalFrames, preset.Audio, hdr: effectiveCodec == VideoCodec.HevcHdr, cancellationToken)
                     .ConfigureAwait(false);
             }
 
@@ -507,9 +523,10 @@ public sealed class TimelineExporter : IDisposable
         int renderW, int renderH,
         int codedW, int codedH,
         int startFrame, int frameCount, int totalFrames, int framesDoneBefore,
-        string codec, double bitrateMbps, int crf,
+        string codec, double bitrateMbps, ExportQuality quality,
         bool explicitBitrate,
         VideoCodec presetCodec,
+        ProResProfile proresProfile,
         bool writeFaststart,
         string outputPath,
         Action<TimelineFrameRenderer.SkippedLayer>? onLayerSkipped,
@@ -517,8 +534,8 @@ public sealed class TimelineExporter : IDisposable
         double? outputFps = null)
     {
         var args = ExportEncodeArguments.BuildVideoPassArguments(
-            codec, renderW, renderH, timeline.Fps, presetCodec, bitrateMbps, crf,
-            explicitBitrate, writeFaststart, outputPath, codedW, codedH, outputFps);
+            codec, renderW, renderH, timeline.Rate, presetCodec, bitrateMbps, quality,
+            explicitBitrate, writeFaststart, outputPath, codedW, codedH, outputFps, proresProfile);
 
         using var process = StartFfmpegProcess(ffmpegPath, args);
         using var cancellationRegistration = ProcessCancellation.KillOnCancellation(process, ct);
@@ -697,78 +714,69 @@ public sealed class TimelineExporter : IDisposable
     private static bool IsCancellation(Exception ex, CancellationToken ct)
         => ct.IsCancellationRequested || ex is OperationCanceledException;
 
-    private async Task MuxAudioPassAsync(
-        string ffmpegPath,
-        Timeline timeline,
-        IReadOnlyList<AudioClipSegment> segments,
-        string videoPath,
-        string outputPath,
-        int totalFrames,
-        bool hdr,
-        CancellationToken ct)
+    private static async Task<ExportAudioMeasurement> MuxAudioPassAsync(
+        string ffmpeg, Timeline timeline, IReadOnlyList<AudioClipSegment> segments,
+        string videoPath, string outputPath, int totalFrames, ExportAudioSettings audio, bool hdr, CancellationToken ct)
     {
-        const int sampleRate = 48000;
-        const int channels = 2;
-
-        var args = ExportEncodeArguments.BuildAudioMuxArguments(videoPath, outputPath, sampleRate, channels, hdr);
-
-        using var process = StartFfmpegProcess(ffmpegPath, args);
-        using var cancellationRegistration = ProcessCancellation.KillOnCancellation(process, ct);
-        var stdin = process.StandardInput.BaseStream;
-        // Drain stderr/stdout concurrently so the mux does not deadlock on a full stderr pipe.
-        var stderrTask = process.StandardError.ReadToEndAsync(ct);
-        var stdoutTask = process.StandardOutput.BaseStream.CopyToAsync(Stream.Null, ct);
-
-        // Render audio in 1-second chunks.
-        var framesPerChunk = timeline.Fps;
-        try
+        async Task WriteMix(Stream stream, CancellationToken token)
         {
-            for (var startFrame = 0; startFrame < totalFrames; startFrame += framesPerChunk)
+            // Decode is always 48 kHz stereo. Convert layout and rate on the continuous stream.
+            for (var start = 0; start < totalFrames; start += timeline.Fps)
             {
-                ct.ThrowIfCancellationRequested();
-                var count = Math.Min(framesPerChunk, totalFrames - startFrame);
-                var pcm = MixAudioChunk(segments, startFrame, count, timeline.Fps, sampleRate, channels);
+                token.ThrowIfCancellationRequested();
+                var count = Math.Min(timeline.Fps, totalFrames - start);
+                var pcm = MixAudioChunk(segments, start, count, timeline.Rate);
                 var bytes = new byte[pcm.Length * sizeof(float)];
                 Buffer.BlockCopy(pcm, 0, bytes, 0, bytes.Length);
-                await stdin.WriteAsync(bytes, ct).ConfigureAwait(false);
+                await stream.WriteAsync(bytes, token).ConfigureAwait(false);
             }
-
-            await stdin.FlushAsync(ct).ConfigureAwait(false);
-            stdin.Close();
         }
-        catch (IOException)
+
+        var input = await ExportAudioMaster.MeasureAsync(ffmpeg, audio, null, WriteMix, ct).ConfigureAwait(false);
+        var gain = (audio.TargetLufs - input.IntegratedLufs) ?? 0;
+        var target = input.IntegratedLufs.HasValue ? audio.TargetLufs : null;
+        double outputTrim = 0;
+        for (var pass = 0; ; pass++)
         {
-            // The mux refuses the header when the video stream and the container disagree (ProRes
-            // into mp4 is the reachable case). Surface ffmpeg's reason instead of the broken pipe.
-            throw await EncodeFailureAsync(
-                "audio mux", "copy", args, process, stderrTask, framesWritten: 0, bytesWritten: 0, ct)
-                .ConfigureAwait(false);
+            var limit = audio.Limiter && input.TruePeakDbtp + gain > ExportAudioMaster.Ceiling;
+            var filter = ExportAudioMaster.MasterFilter(audio, gain, limit, outputTrim);
+            var args = ExportEncodeArguments.BuildAudioMuxArguments(videoPath, outputPath, hdr: hdr, audio: audio, audioFilter: filter);
+            await ExportAudioMaster.RunAsync(ffmpeg, args, WriteMix, ct).ConfigureAwait(false);
+            var delivered = await ExportAudioMaster.MeasureAsync(ffmpeg, audio, outputPath, null, ct).ConfigureAwait(false);
+            var overshoot = audio.Limiter ? (delivered.TruePeakDbtp - ExportAudioMaster.Ceiling) ?? 0 : 0;
+            var loudnessError = target.HasValue ? target - delivered.IntegratedLufs : 0;
+            if (overshoot <= 0 && loudnessError is >= -0.5 and <= 0.5) return delivered;
+            if (pass == 3)
+                throw new InvalidOperationException($"Could not meet the requested audio settings. Encoded file measured " +
+                    $"{delivered.IntegratedLufs:F1} LUFS and {delivered.TruePeakDbtp:F2} dBTP.");
+
+            // Correct AAC or resampling overs from the original float mix, without transcoding the video.
+            if (overshoot > 0) outputTrim -= overshoot + 0.1;
+            if (loudnessError is null) gain += 0.25; // Encoding can push a −70 LUFS target just under the gate.
+            else if (Math.Abs(loudnessError.Value) > 0.5) gain += Math.Clamp(loudnessError.Value, -12, 12);
         }
-
-        await process.WaitForExitAsync(ct).ConfigureAwait(false);
-        var stderr = await stderrTask.ConfigureAwait(false);
-        await stdoutTask.ConfigureAwait(false);
-
-        if (process.ExitCode != 0)
-            throw FfmpegEncodeException.Create("audio mux", "copy", args, process.ExitCode, stderr, framesWritten: 0);
     }
 
     private async Task<TimelineAudioDecodeResult?> DecodeExportAudioAsync(Timeline timeline, CancellationToken cancellationToken)
     {
         LastAudioDiagnostics = [];
         LastAudioEffects = [];
-        var hasAudioLane = timeline.Tracks.Any(track =>
+        static bool IsSequenceClip(Clip clip)
+            => clip.SourceClipType == ClipType.sequence || clip.MediaType == ClipType.sequence;
+
+        var hasDirectAudioClip = timeline.Tracks.Any(track =>
             track.Type == ClipType.audio
             && !track.Muted
             && !track.Hidden
-            && track.Clips.Any(clip => clip.DurationFrames > 0));
+            && track.Clips.Any(clip => clip.Enabled && clip.DurationFrames > 0 && !IsSequenceClip(clip)));
         var hasSequenceClip = timeline.Tracks.Any(track =>
             !track.Muted
             && !track.Hidden
             && track.Clips.Any(clip =>
-                clip.DurationFrames > 0
-                && (clip.SourceClipType == ClipType.sequence || clip.MediaType == ClipType.sequence)));
-        if (!hasAudioLane && !hasSequenceClip)
+                clip.Enabled
+                && clip.DurationFrames > 0
+                && IsSequenceClip(clip)));
+        if (!hasDirectAudioClip && !hasSequenceClip)
             return null;
 
         var decoded = await _audioDecoder.DecodeAsync(
@@ -783,8 +791,13 @@ public sealed class TimelineExporter : IDisposable
         if (decoded.Segments.Count > 0)
             return decoded;
 
-        // Picture-only nested sequences should still export video-only rather than fail.
-        if (!hasAudioLane)
+        // Sequence carriers whose nested timelines have no enabled audible clips (picture-only,
+        // muted, or all child audio clips disabled) export video-only. Still fail if a direct
+        // enabled audio clip exists or if an enabled file-backed audio clip failed/was offline.
+        var hasSourceAudioFailure = decoded.Diagnostics.Any(d =>
+            !d.Reason.StartsWith("Nested-sequence audio omitted:", StringComparison.Ordinal)
+            && !string.Equals(d.Reason, "Skipped zero-duration clip.", StringComparison.Ordinal));
+        if (!hasDirectAudioClip && !hasSourceAudioFailure)
             return null;
 
         var reason = decoded.Diagnostics.FirstOrDefault()?.Reason ?? "no enabled audio clips were eligible.";
@@ -811,12 +824,12 @@ public sealed class TimelineExporter : IDisposable
         IReadOnlyList<AudioClipSegment> segments,
         int startFrame,
         int frameCount,
-        int fps,
+        FrameRate fps,
         int sampleRate = TimelineAudioDecoder.DefaultSampleRate,
         int channelCount = TimelineAudioDecoder.DefaultChannelCount)
     {
         ArgumentNullException.ThrowIfNull(segments);
-        return AudioMixer.Mix(segments, startFrame, frameCount, fps, sampleRate, channelCount);
+        return AudioMixer.Mix(segments, startFrame, frameCount, fps, sampleRate, channelCount, clampOutput: false);
     }
 
     private static Process StartFfmpegProcess(string ffmpegPath, string args)

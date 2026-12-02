@@ -47,8 +47,27 @@ public sealed partial class EditorPage : Page
 {
     private void RootGrid_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
+        if (Preview.IsTransformDragActive)
+        {
+            if (e.Key == VirtualKey.Escape && Preview.TryHandleEscape())
+            {
+                e.Handled = true;
+                return;
+            }
+            if (e.Key is VirtualKey.Menu or VirtualKey.LeftMenu or VirtualKey.RightMenu)
+            {
+                // Holding Alt bypasses canvas snapping; keep WinUI from popping open the MenuBar mid-drag.
+                e.Handled = true;
+                return;
+            }
+        }
         if (HandleMenuKey(e)) return;
         if (TryRouteHistoryKey(e))
+        {
+            e.Handled = true;
+            return;
+        }
+        if (TryHandleZoomShortcut(e))
         {
             e.Handled = true;
             return;
@@ -139,11 +158,51 @@ public sealed partial class EditorPage : Page
         if (sender is not FrameworkElement { Tag: string tag }) return;
         if (!Enum.TryParse<ShellPanel>(tag, out var panel)) return;
         if (panel is not (ShellPanel.Preview or ShellPanel.Timeline)) return;
-        if (IsTypingSurface(e.OriginalSource)) return;
+        if (IsTypingSurface(e.OriginalSource) && !IsTimelineZoomSlider(e.OriginalSource)) return;
         if (XamlRoot is not null && VisualTreeHelper.GetOpenPopupsForXamlRoot(XamlRoot).Count > 0)
             return;
         SetFocusedPanel(panel);
         RestoreEditorKeyboardFocus();
+    }
+
+    private void TimelineZoomSlider_PointerCaptureLost(object sender, PointerRoutedEventArgs e)
+    {
+        if (XamlRoot is not null && VisualTreeHelper.GetOpenPopupsForXamlRoot(XamlRoot).Count > 0)
+            return;
+        SetFocusedPanel(ShellPanel.Timeline);
+        RestoreEditorKeyboardFocus();
+    }
+
+    private bool IsTimelineZoomSlider(object? source)
+        => TimelineZoomSlider is not null && ReferenceEquals(FindAncestor<Slider>(source), TimelineZoomSlider);
+
+    private bool TryHandleZoomShortcut(KeyRoutedEventArgs e)
+    {
+        if (AppSession.Current.Session is null || IsTypingSurface(e.OriginalSource))
+            return false;
+        ReadModifiers(out var ctrl, out _);
+        if (!ctrl)
+            return false;
+
+        const VirtualKey oemPlus = (VirtualKey)187;
+        const VirtualKey oemMinus = (VirtualKey)189;
+        switch (e.Key)
+        {
+            case oemPlus:
+            case VirtualKey.Add:
+                Timeline.ZoomIn();
+                return true;
+            case oemMinus:
+            case VirtualKey.Subtract:
+                Timeline.ZoomOut();
+                return true;
+            case VirtualKey.Number0:
+            case VirtualKey.NumberPad0:
+                Timeline.FitToWindow();
+                return true;
+            default:
+                return false;
+        }
     }
 
     /// <summary>
@@ -194,8 +253,45 @@ public sealed partial class EditorPage : Page
 
         var transportFocus = _focusedPanel is ShellPanel.Timeline or ShellPanel.Preview;
         var timelineFocus = _focusedPanel == ShellPanel.Timeline;
+        var mediaFocus = _focusedPanel == ShellPanel.Media && _mediaRailTab == "Media";
+        var alt = Microsoft.UI.Input.InputKeyboardSource
+            .GetKeyStateForCurrentThread(VirtualKey.Menu)
+            .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
         if (timelineFocus && !Preview.IsTimelineMonitor)
             Preview.ActivateTimelineTab();
+
+        if (mediaFocus)
+        {
+            switch (e.Key)
+            {
+                case VirtualKey.F2:
+                    if (TryStartMediaInlineRename())
+                    {
+                        e.Handled = true;
+                        return;
+                    }
+                    break;
+                case VirtualKey.A when ctrl && !shift:
+                    SelectAllVisibleMedia();
+                    e.Handled = true;
+                    return;
+                case VirtualKey.Back when !ctrl:
+                case VirtualKey.Up when alt && !ctrl:
+                    if (TryNavigateMediaUp())
+                    {
+                        e.Handled = true;
+                        return;
+                    }
+                    break;
+                case VirtualKey.Delete when !ctrl:
+                    if (TryDeleteSelectedMediaOrFolder())
+                    {
+                        e.Handled = true;
+                        return;
+                    }
+                    break;
+            }
+        }
 
         switch (e.Key)
         {
@@ -227,6 +323,11 @@ public sealed partial class EditorPage : Page
             case VirtualKey.B:
                 if (!timelineFocus) return;
                 if (Timeline.TrySplitAtPlayhead()) RefreshAfterEdit();
+                e.Handled = true;
+                break;
+            case VirtualKey.E when shift && !ctrl:
+                if (!timelineFocus) return;
+                ToggleEnableSelection();
                 e.Handled = true;
                 break;
             // WP-205: bare M adds a marker at the playhead. Timeline-scoped like B/Q/W (the
@@ -284,7 +385,11 @@ public sealed partial class EditorPage : Page
                 if (Timeline.TryShowSelectedTransitionMenu()) e.Handled = true;
                 break;
             case VirtualKey.Escape:
-                if (_maximized)
+                if (Preview.TryHandleEscape())
+                {
+                    e.Handled = true;
+                }
+                else if (_maximized)
                 {
                     RestoreLayoutFromMaximize();
                     e.Handled = true;
@@ -352,6 +457,7 @@ public sealed partial class EditorPage : Page
         if (session is null || command == EditorHistoryCommand.None)
             return false;
         Inspector.EndPendingEdit();
+        Preview.EndPendingTransformDrag(commit: true);
         if (command == EditorHistoryCommand.Undo)
             session.Undo();
         else
@@ -360,7 +466,7 @@ public sealed partial class EditorPage : Page
         return true;
     }
 
-    private static EditorKeySurface ClassifyKeySurface(object? source, out bool dropDownOpen)
+    private EditorKeySurface ClassifyKeySurface(object? source, out bool dropDownOpen)
     {
         dropDownOpen = FindAncestor<ComboBoxItem>(source) is not null;
         if (FindAncestor<ContentDialog>(source) is not null)
@@ -377,10 +483,12 @@ public sealed partial class EditorPage : Page
         return IsTypingSurface(source) ? EditorKeySurface.FreeText : EditorKeySurface.None;
     }
 
-    private static bool IsTypingSurface(object? source)
+    private bool IsTypingSurface(object? source)
     {
         for (var d = source as DependencyObject; d is not null; d = VisualTreeHelper.GetParent(d))
         {
+            if (ReferenceEquals(d, TimelineZoomSlider))
+                return false;
             if (d is TextBox or PasswordBox or RichEditBox or AutoSuggestBox or NumberBox or ComboBox or Slider)
                 return true;
             if (d is ContentDialog)
@@ -392,10 +500,13 @@ public sealed partial class EditorPage : Page
     /// <summary>
     /// True when Left/Right/Home should stay with a real text caret, not playhead jog.
     /// Inspector NumberBox/Slider/closed ComboBox are not text carets — clip select focuses them.
+    /// The timeline zoom slider keeps arrow keys when explicitly Tab-focused (pointer release restores RootGrid focus).
     /// </summary>
-    private static bool BlocksFrameJog(object? source)
+    private bool BlocksFrameJog(object? source)
     {
         if (FindAncestor<ContentDialog>(source) is not null)
+            return true;
+        if (IsTimelineZoomSlider(source))
             return true;
         if (FindAncestor<NumberBox>(source) is not null)
             return false;

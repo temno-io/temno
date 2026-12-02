@@ -47,8 +47,22 @@ public static class ProjectHub
             dispatcher = _dispatcher;
 
         if (dispatcher is not null && !dispatcher.HasThreadAccess)
-            return dispatcher.Invoke(() => RunUnderGate(operation));
+        {
+            // WP-460: the UI dispatcher does not carry the caller's async context, so a commit a tool hands over (an
+            // import's manifest write) would lose the tag that makes its undo record the agent's. Carry it across.
+            var context = ExecutionContext.Capture();
+            return context is null
+                ? dispatcher.Invoke(() => RunUnderGate(operation))
+                : dispatcher.Invoke(() => RunInContext(context, operation));
+        }
         return RunUnderGate(operation);
+    }
+
+    private static T RunInContext<T>(ExecutionContext context, Func<T> operation)
+    {
+        var result = default(T)!;
+        ExecutionContext.Run(context, _ => result = RunUnderGate(operation), null);
+        return result;
     }
 
     public static void RunSerialized(Action operation)

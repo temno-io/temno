@@ -18,9 +18,9 @@ namespace Temno.App.Controls;
 
 public sealed partial class GenerationComposer
 {
-    private void RebuildModelState()
+    private void RebuildModelState(bool preserveOperation = false)
     {
-        if (MediaModel is not null) { RebuildMediaState(); return; }
+        if (MediaModel is not null) { RebuildMediaState(preserveOperation); return; }
         _prompt.Visibility = Visibility.Visible;
         _prompt.MaxLength = 0;
         _suppress = true;
@@ -30,11 +30,11 @@ public sealed partial class GenerationComposer
         if (model is not null && !_imageCatalog!.IsAvailable(model, _operation))
             _operation = model.Operations.First(o => _imageCatalog.IsAvailable(model, o.Operation)).Operation;
         _operationButton.Visibility = model is null ? Visibility.Collapsed : Visibility.Visible;
-        SetButtonText(_operationButton, _operation == HostedImageOperations.Edit ? "Edit ▾" : "Generate ▾");
-        var label = ModelsForKind().FirstOrDefault(m => m.Id == _modelId).Name ?? "No available models";
+        SetTrigger(_operationButton, _operation == HostedImageOperations.Edit ? "Edit" : "Generate");
+        var label = ModelsForKind().FirstOrDefault(m => m.Id == _modelId)?.Name ?? "No available models";
         SetButtonText(_models, label);
         ToolTipService.SetToolTip(_models, label);
-        _settingsContent.Children.Add(Label(label, AppTheme.FontSize.Md));
+        _settingsContent.Children.Add(TemnoMenu.Title(label, inset: false));
         if (model is not null)
         {
             var operation = model.Operation(_operation)!;
@@ -254,10 +254,10 @@ public sealed partial class GenerationComposer
             var labels = new[] { "size", "aspect_ratio", "resolution", "quality" }
                 .Select(key => settings[key]?.ToString()).Where(v => !string.IsNullOrEmpty(v)).Select(v => FriendlyValue(v!)).Take(2);
             var summary = string.Join(" · ", labels);
-            SetButtonText(_settings, string.IsNullOrEmpty(summary) ? "Options ▾" : summary + " ▾");
+            SetTrigger(_settings, string.IsNullOrEmpty(summary) ? "Options" : summary);
             ToolTipService.SetToolTip(_settings, "Generation settings: " + summary);
         }
-        catch (InvalidOperationException) { SetButtonText(_settings, "Check options ▾"); }
+        catch (InvalidOperationException) { SetTrigger(_settings, "Check options"); }
     }
 
     private void ShowReferences()
@@ -272,7 +272,7 @@ public sealed partial class GenerationComposer
         }
         var body = new StackPanel { Spacing = AppTheme.Spacing.Sm };
         var limit = ImageModel?.Operation(_operation)?.MaxInputs ?? (_kind is GenerationKind.Upscale or GenerationKind.Video ? 1 : 0);
-        body.Children.Add(Label(_kind == GenerationKind.Upscale ? "Source to upscale" : $"Source images · up to {limit}", AppTheme.FontSize.Md));
+        body.Children.Add(TemnoMenu.Title(_kind == GenerationKind.Upscale ? "Source to upscale" : $"Source images · up to {limit}", inset: false));
         var assets = _project.Manifest.Entries.Where(e => string.IsNullOrEmpty(e.GenerationStatus)
             && (e.Type == ClipType.image || (_kind is GenerationKind.Upscale or GenerationKind.Video && e.Type == ClipType.video))).ToList();
         if (limit == 0) body.Children.Add(Label("This operation does not accept source images.", AppTheme.FontSize.SmMd));
@@ -324,17 +324,40 @@ public sealed partial class GenerationComposer
             _sourceStrip.Children.Add(removeMask);
         }
         _sourceStrip.Visibility = _sourceStrip.Children.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
-        SetButtonText(_referencesButton, _references.Count == 0 ? "+ References" : $"{_references.Count} reference{(_references.Count == 1 ? "" : "s")} ▾");
+        SetTrigger(_referencesButton, _references.Count == 0 ? "+ References" : $"{_references.Count} reference{(_references.Count == 1 ? "" : "s")}", chevron: _references.Count > 0);
+    }
+
+    private void OnPromptTextChanged()
+    {
+        if (_suppress) return;
+        var trimmed = _prompt.Text.Trim();
+        if (string.Equals(trimmed, _lastTrimmedPrompt, StringComparison.Ordinal)
+            && (_quote.IsValid(DateTimeOffset.UtcNow) || _quote.IsQuoting || _debounce.IsRunning))
+        {
+            UpdateCreditDisplay();
+            return;
+        }
+        _lastTrimmedPrompt = trimmed;
+        InvalidateQuote();
+    }
+
+    private void ScheduleQuoteIfNeeded()
+    {
+        if (_suppress || !_ready || !HasHostedQuote || _busy || Visibility != Visibility.Visible) return;
+        if (_quote.IsValid(DateTimeOffset.UtcNow) || _quote.IsQuoting) return;
+        if (MediaModel is not null ? MediaInputsReady() : _prompt.Text.Trim().Length > 0)
+            _debounce?.Start();
     }
 
     private void InvalidateQuote(bool schedule = true)
     {
         if (_suppress) return;
+        CancelInFlightQuote();
         _quote.Invalidate();
         _debounce?.Stop();
+        ClearStaleQuoteMessage();
+        if (schedule) ScheduleQuoteIfNeeded();
         UpdateCreditDisplay();
-        if (schedule && _ready && HasHostedQuote && !_busy && (MediaModel is not null ? MediaInputsReady() : _prompt.Text.Trim().Length > 0) && Visibility == Visibility.Visible)
-            _debounce?.Start();
     }
 
     private bool ContextMatches(ProjectSession? project, string? owner) => project is not null
@@ -342,29 +365,48 @@ public sealed partial class GenerationComposer
         && project.PackagePath == _packagePath
         && owner == AccountSessionService.Current.UserId;
 
-    private async Task RequestQuoteAsync()
+    private Task RequestQuoteAsync()
     {
         _debounce.Stop();
-        if (MediaModel is not null) { await RequestMediaQuoteAsync(); return; }
+        if (_busy || !_ready || _project is null)
+        {
+            UpdateCreditDisplay();
+            return Task.CompletedTask;
+        }
+        if (_quote.IsQuoting && _inFlightQuoteTask is { } active) return active;
+        var task = MediaModel is not null ? RunMediaQuoteAsync() : RunImageQuoteAsync();
+        if (_quote.IsQuoting) _inFlightQuoteTask = task;
+        else UpdateCreditDisplay();
+        return task;
+    }
+
+    private async Task RunImageQuoteAsync()
+    {
         if (_busy || !_ready || ImageModel is not { } model || _project is null) return;
         var prompt = _prompt.Text.Trim();
         if (prompt.Length == 0) { Message("Enter a prompt to check its price."); return; }
         var operation = model.Operation(_operation)!;
         if (_references.Count < operation.MinInputs || _references.Count > operation.MaxInputs)
         { Message($"{(_operation == HostedImageOperations.Edit ? "Edit" : "This model")} needs {operation.MinInputs}–{operation.MaxInputs} source images.", true); return; }
+        JsonObject settings;
+        try { settings = ReadSettings(); }
+        catch (Exception ex) { Message(ex.Message, true); return; }
+
+        CancelInFlightQuote();
         var revision = _quote.BeginQuote();
         var project = _project;
         var owner = AccountSessionService.Current.UserId;
         var version = _loadVersion;
+        var cts = new CancellationTokenSource();
+        _quoteCts = cts;
+        var args = new JsonObject { ["model"] = model.Id, ["operation"] = _operation, ["prompt"] = prompt,
+            ["settings"] = settings, ["referenceMediaRefs"] = new JsonArray(_references.Select(r => JsonValue.Create(r)).ToArray()) };
+        if (!string.IsNullOrEmpty(_mask)) args["maskMediaRef"] = _mask;
+        ClearStaleQuoteMessage();
+        UpdateCreditDisplay();
         try
         {
-            var settings = ReadSettings();
-            var args = new JsonObject { ["model"] = model.Id, ["operation"] = _operation, ["prompt"] = prompt,
-                ["settings"] = settings, ["referenceMediaRefs"] = new JsonArray(_references.Select(r => JsonValue.Create(r)).ToArray()) };
-            if (!string.IsNullOrEmpty(_mask)) args["maskMediaRef"] = _mask;
-            SetBusy(true);
-            Message("Checking price…");
-            var result = await Task.Run(() => ToolExecutor.ExecuteGenerationForProject(project, "quote_image", args, owner));
+            var result = await Task.Run(() => ToolExecutor.ExecuteGenerationForProject(project, "quote_image", args, owner, cts.Token), cts.Token);
             if (version != _loadVersion || !ContextMatches(project, owner) || revision != _quote.Revision) return;
             if (result.IsError) throw new InvalidOperationException(ResultText(result));
             var quote = JsonNode.Parse(result.Content.FirstOrDefault()?.Text ?? "{}");
@@ -373,8 +415,23 @@ public sealed partial class GenerationComposer
                 throw new InvalidOperationException("The price expired. Check it again.");
             Message("Credits are reserved on submit and charged on delivery." + (_imageCatalog?.DevelopmentPrices == true ? " Development prices." : ""));
         }
-        catch (Exception ex) { if (version == _loadVersion && ContextMatches(project, owner)) Message(ex.Message, true); }
-        finally { if (version == _loadVersion) SetBusy(false); }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            if (version == _loadVersion && ContextMatches(project, owner) && revision == _quote.Revision)
+                Message(ex.Message, true);
+        }
+        finally
+        {
+            _quote.EndQuote(revision);
+            if (ReferenceEquals(_quoteCts, cts))
+            {
+                _quoteCts = null;
+                _inFlightQuoteTask = null;
+            }
+            cts.Dispose();
+            if (version == _loadVersion) UpdateCreditDisplay();
+        }
     }
 
     private async Task SubmitAsync()
@@ -385,6 +442,8 @@ public sealed partial class GenerationComposer
         var owner = AccountSessionService.Current.UserId;
         var revision = _quote.Revision;
         var version = _loadVersion;
+        CancelInFlightQuote();
+        _debounce.Stop();
         SetBusy(true);
         try
         {
@@ -430,20 +489,51 @@ public sealed partial class GenerationComposer
             : account.Balance is { } b ? $"{b.Available} credits available; {b.Reserved} reserved" : account.BalanceError ?? "Sign in to use hosted credits");
         var validQuote = _quote.IsValid(DateTimeOffset.UtcNow);
         int? credits = HasHostedQuote && validQuote ? _quote.Credits : null;
-        SetButtonText(_cost, _busy ? "Checking…" : string.IsNullOrEmpty(_modelId) ? "—"
-            : credits is { } cost ? $"{cost} credits" : HasHostedQuote ? "— credits" : "Provider billing");
+        var quoting = HasHostedQuote && _quote.IsQuoting;
+        var pendingQuote = HasHostedQuote && _debounce is { IsRunning: true };
+        var canCheckPrice = MediaModel is null || MediaInputsReady();
         var enough = credits is null || account.Balance is not { } currentBalance || currentBalance.CanCover(credits.Value);
-        _cost.Foreground = enough ? AppTheme.Text.SecondaryBrush : AppTheme.Status.ErrorBrush;
+        long? available = account.Balance is { OwnerTesting: false } nonOwnerBalance ? nonOwnerBalance.Available : null;
+
+        var estimate = GenerationCreditEstimate.Resolve(
+            _loading, _busy, !string.IsNullOrEmpty(_modelId), HasHostedQuote,
+            quoting, pendingQuote, credits, canCheckPrice, enough, available);
+
+        var showSpinner = estimate.ShowSpinner && Visibility == Visibility.Visible;
+        if (showSpinner)
+        {
+            if (_costSpinner.Visibility != Visibility.Visible) _costSpinner.Visibility = Visibility.Visible;
+            if (!_costSpinner.IsActive) _costSpinner.IsActive = true;
+        }
+        else
+        {
+            if (_costSpinner.IsActive) _costSpinner.IsActive = false;
+            if (_costSpinner.Visibility != Visibility.Collapsed) _costSpinner.Visibility = Visibility.Collapsed;
+        }
+        if (_costLabel.Text != estimate.Label) _costLabel.Text = estimate.Label;
+        var costBrush = estimate.IsError
+            ? AppTheme.Status.ErrorBrush
+            : estimate.IsSubtle
+                ? AppTheme.Text.TertiaryBrush
+                : AppTheme.Text.SecondaryBrush;
+        if (!ReferenceEquals(_costLabel.Foreground, costBrush)) _costLabel.Foreground = costBrush;
+        if (!ReferenceEquals(_cost.Foreground, costBrush)) _cost.Foreground = costBrush;
+        if (_cost.IsEnabled != estimate.IsInteractive) _cost.IsEnabled = estimate.IsInteractive;
+        if (AutomationProperties.GetName(_cost) != estimate.AutomationName)
+            AutomationProperties.SetName(_cost, estimate.AutomationName);
+        if (ToolTipService.GetToolTip(_cost) as string != estimate.ToolTip)
+            ToolTipService.SetToolTip(_cost, estimate.ToolTip);
+
         _submit.IsEnabled = !_busy && _ready && !string.IsNullOrEmpty(_modelId)
             && (MediaModel is not null ? MediaInputsReady() : _prompt.Text.Trim().Length > 0 || _kind == GenerationKind.Upscale);
-        _cost.IsEnabled = !_busy && HasHostedQuote && (MediaModel is null || MediaInputsReady());
         if (_cancelNote is not null)
             _cancelNote.Visibility = HasHostedQuote ? Visibility.Visible : Visibility.Collapsed;
         var cancelCopy = HasHostedQuote ? " " + Temno.Core.Generation.HostedJobPhases.CancelCopy : "";
-        ToolTipService.SetToolTip(_submit, (credits is { } price
-            ? (_operation == HostedImageOperations.Edit && ImageModel is not null ? "Edit" : "Generate") + $" for {price} credits"
-            : HasHostedQuote ? "Check price" : "Generate with configured provider") + cancelCopy);
-        ToolTipService.SetToolTip(_cost, (HasHostedQuote ? "Check generation price. " : "Check generation price") + (HasHostedQuote ? Temno.Core.Generation.HostedJobPhases.CancelCopy : ""));
+        var submitTip = (credits is { } price
+            ? (_operation == HostedImageOperations.Edit && ImageModel is not null ? "Edit" : "Generate") + $" for {(price == 1 ? "1 credit" : $"{price} credits")}"
+            : HasHostedQuote ? "Check price" : "Generate with configured provider") + cancelCopy;
+        if (ToolTipService.GetToolTip(_submit) as string != submitTip)
+            ToolTipService.SetToolTip(_submit, submitTip);
     }
 
     private static string ResultText(ToolCallResult result)

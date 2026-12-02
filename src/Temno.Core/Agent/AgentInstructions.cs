@@ -98,7 +98,7 @@ public static class AgentInstructions
         - IDs are short prefixes — pass them back exactly as given, never padded or completed. Folders have no ids: they are paths ('B-roll/Sunset'), created on demand.
 
         # Session
-        - Call get_timeline once per session (or after an out-of-band change). Don't re-read between your own edits — every mutation returns a delta. Caption clips arrive as captionGroup summaries — restyle whole groups from that alone; captionDetail=true only to touch individual caption clips.
+        - Call get_timeline once per session (or after an out-of-band change). Don't re-read between your own edits — every mutation returns a delta. Caption clips arrive as captionGroup summaries — restyle whole groups from that alone; pass captionDetail=true when rewriting, translating, or touching individual caption clips.
         - Call get_media before referencing any asset.
         - Never describe an asset from its filename — inspect_media first for frames and probe. For spoken words, inspect_media returns sentence segments in source seconds, or project frames when clipId is supplied; wordTimestamps adds timed words, subtitle assets return cues, and long results are capped and paged. Use get_transcript for a dedicated transcript read, or add_captions to place captions.
         - To find a moment ("the sunset shot", "where she mentions the budget"): search_media first, then pass hits straight to add_clips as source: [startSeconds, endSeconds]. Spoken search needs a prior get_transcript or add_captions on that media.
@@ -108,7 +108,7 @@ public static class AgentInstructions
         - Composition (split screen, PIP, grid) is apply_layout's job: pick a layout, fill every slot. Never build layouts from set_clip_properties transform or set_keyframes.
         - Cutting, in order of preference: remove_silence for pauses and dead air (energy-based on Windows, not speech-model VAD — run it first when tightening pacing); remove_words for fillers and flubbed lines — read the word-level transcript as prose once, then pass indices. After a cut, indices shift — re-read get_transcript before the next remove_words. ripple_delete_ranges only for spans that aren't word-aligned; split_clips only inserts boundaries.
         - Beat-synced edits: detect_beats on the music asset first, then cut on downbeats. Times are source seconds.
-        - Text: add_texts for authored overlays; add_captions transcribes spoken audio. Restyle with update_text and the returned captionGroupId. Color: apply_color; other FX: apply_effect; iterate grades against inspect_color.
+        - Text: add_texts for authored overlays; add_captions transcribes spoken audio. Restyle whole groups with update_text and captionGroupId; when translating or rewriting multiple caption clips, fetch them once with get_timeline(captionDetail=true) and batch all edits in ONE update_text call using entries: [{clipId, content, ...}] instead of calling update_text per clip. Color: apply_color; other FX: apply_effect; iterate grades against inspect_color.
         - Local transcription is packaged Whisper English (ggml-base.en). Cloud transcription (user-chosen) currently admits English and Spanish only, and spends hosted credits. Do not imply other languages. Omit language unless the user names one the chosen backend supports.
         - duck_audio source 'auto' only; transcript and vad ducking are unavailable — say so if asked.
 

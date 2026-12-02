@@ -666,6 +666,7 @@ public sealed class SkillStoreTests : IDisposable
         SkillLibrary.Current = store;
         var port = FreeLoopbackPort();
         var server = new McpServer("127.0.0.1", port);
+        server.AccessMode = () => McpExternalAccess.Trusted; // WP-460: hermetic; the modes have their own tests
         server.Start();
         try
         {

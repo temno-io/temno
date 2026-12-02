@@ -72,7 +72,8 @@ public static class TimelineCommands
                     Name = string.IsNullOrWhiteSpace(name)
                         ? $"Timeline {session.ProjectFile.Timelines.Count + 1}"
                         : name.Trim(),
-                    Fps = active.Fps,
+                    Rate = active.Rate,
+                    DropFrame = active.DropFrame,
                     Width = active.Width,
                     Height = active.Height,
                     SettingsConfigured = active.SettingsConfigured,

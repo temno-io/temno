@@ -84,7 +84,7 @@ public sealed class TimelineAudioLevelSampler
             return _last;
         }
 
-        var fps = Math.Max(1, timeline.Fps);
+        var fps = timeline.Rate.FramesPerSecond;
         var speed = clip.Speed <= 0 ? 1.0 : clip.Speed;
         var sourceSec = clip.TrimStartFrame / (double)fps
             + (frame - clip.StartFrame) / (double)fps * speed;
@@ -133,6 +133,7 @@ public sealed class TimelineAudioLevelSampler
             var previousEndFrame = int.MinValue;
             foreach (var clip in track.Clips.OrderBy(c => c.StartFrame))
             {
+                if (!clip.Enabled) continue;
                 if (clip.DurationFrames <= 0 || clip.StartFrame < previousEndFrame) continue;
                 previousEndFrame = clip.EndFrame;
                 if (frame < clip.StartFrame || frame >= clip.EndFrame) continue;
@@ -153,7 +154,7 @@ public sealed class TimelineAudioLevelSampler
     /// tracks contribute nothing, invalid speed is skipped) and its depth cap.
     /// Returns the inner file path, the nested-frame source position and the accumulated gain.
     /// </summary>
-    private static (string Path, double SourceSeconds, double Gain, int NestedFrame, int NestedFps)? TryCollectNestedCoveringAudio(
+    private static (string Path, double SourceSeconds, double Gain, int NestedFrame, double NestedFps)? TryCollectNestedCoveringAudio(
         Timeline timeline,
         int frame,
         Func<string, string?> resolvePath,
@@ -163,7 +164,8 @@ public sealed class TimelineAudioLevelSampler
         if (depth >= TimelineFrameRenderer.MaxSequenceNestingDepth)
             return null;
 
-        var fps = Math.Max(1, timeline.Fps);
+        var linkedCarrierOwners = TimelineAudioDecoder.LinkedCarrierOwners(timeline);
+        var fps = timeline.Rate.FramesPerSecond;
         foreach (var track in timeline.Tracks)
         {
             if (track.Muted || track.Hidden) continue;
@@ -171,10 +173,12 @@ public sealed class TimelineAudioLevelSampler
             var previousEndFrame = int.MinValue;
             foreach (var clip in track.Clips.OrderBy(c => c.StartFrame))
             {
+                if (!clip.Enabled) continue;
                 if (clip.DurationFrames <= 0 || clip.StartFrame < previousEndFrame) continue;
                 previousEndFrame = clip.EndFrame;
                 if (frame < clip.StartFrame || frame >= clip.EndFrame) continue;
                 if (!IsSequenceClip(clip)) continue;
+                if (!TimelineAudioDecoder.SpeaksForItsLinkGroup(clip, linkedCarrierOwners)) continue;
                 if (string.IsNullOrWhiteSpace(clip.MediaRef)) continue;
                 if (!double.IsFinite(clip.Speed) || clip.Speed <= 0) continue;
                 if (timelineLookup(clip.MediaRef) is not { } nested) continue;
@@ -183,7 +187,7 @@ public sealed class TimelineAudioLevelSampler
                 // carrier offset stretched by Speed back into nested seconds.
                 var trimSeconds = Math.Max(0, clip.TrimStartFrame) / (double)fps;
                 var nestedSeconds = trimSeconds + (frame - clip.StartFrame) / (double)fps * clip.Speed;
-                var nestedFps = Math.Max(1, nested.Fps);
+                var nestedFps = nested.Rate.FramesPerSecond;
                 var nestedFrame = (int)Math.Floor(nestedSeconds * nestedFps);
                 var carrierGain = clip.VolumeAt(frame);
 
@@ -207,7 +211,7 @@ public sealed class TimelineAudioLevelSampler
         => clip.SourceClipType == ClipType.sequence || clip.MediaType == ClipType.sequence;
 
     private async Task<(float Left, float Right)> SampleNestedAsync(
-        (string Path, double SourceSeconds, double Gain, int NestedFrame, int NestedFps) nested,
+        (string Path, double SourceSeconds, double Gain, int NestedFrame, double NestedFps) nested,
         bool force,
         DateTime now,
         CancellationToken cancellationToken)

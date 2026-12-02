@@ -1,3 +1,4 @@
+using Temno.Core.Models;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
@@ -22,7 +23,13 @@ public sealed record VideoStreamInfo(
     IReadOnlyList<double> KeyframeSeconds,    // ascending pts of every keyframe
     IReadOnlyList<VideoPacket>? Packets = null,   // every packet in decode order; null when not probed
     string? ContainerFormat = null,               // ffprobe format_name, e.g. "mov,mp4,m4a,3gp,3g2,mj2", "mpegts"
-    bool Reshaped = false);                       // WP-405: stored turned (display matrix) or with non-square pixels
+    bool Reshaped = false)                       // WP-405: stored turned (display matrix) or with non-square pixels
+{
+    public FrameRate? ProbedRate { get; init; }
+
+    public bool Matches(FrameRate clock) => ProbedRate is { } exact
+        ? exact == clock : FrameRate.Equals(clock.FramesPerSecond);
+}
 
 /// <summary>
 /// One video packet in decode order. A stream copy of N frames takes the first N packets after a

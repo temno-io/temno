@@ -17,6 +17,7 @@ public sealed class MediaManifest
 
     public static MediaManifest Decode(ReadOnlySpan<byte> utf8Json)
     {
+        utf8Json = JsonOptions.StripUtf8Bom(utf8Json);
         // Mac: missing version → 1 (decodeIfPresent ?? 1). Default property is 2 for new manifests.
         var hasVersion = false;
         try
@@ -34,13 +35,49 @@ public sealed class MediaManifest
             ?? new MediaManifest();
         m.Entries ??= [];
         m.Folders ??= [];
+        NormalizeAdditiveMetadata(m);
         if (!hasVersion)
             m.Version = 1;
         return m;
     }
 
     public byte[] Encode()
-        => JsonSerializer.SerializeToUtf8Bytes(this, JsonOptions.ForProject);
+    {
+        NormalizeAdditiveMetadata(this);
+        return JsonSerializer.SerializeToUtf8Bytes(this, JsonOptions.ForProject);
+    }
+
+    private static void NormalizeAdditiveMetadata(MediaManifest manifest)
+    {
+        foreach (var folder in manifest.Folders)
+        {
+            if (string.IsNullOrWhiteSpace(folder.ColorLabel))
+                folder.ColorLabel = null;
+            else if (Temno.Core.Ui.MediaLabelPalette.TryNormalize(folder.ColorLabel, out var normalized))
+                folder.ColorLabel = normalized;
+        }
+
+        foreach (var entry in manifest.Entries)
+        {
+            if (string.IsNullOrWhiteSpace(entry.ColorLabel))
+                entry.ColorLabel = null;
+            else if (Temno.Core.Ui.MediaLabelPalette.TryNormalize(entry.ColorLabel, out var normalized))
+                entry.ColorLabel = normalized;
+
+            if (entry.Tags is not null)
+            {
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var cleaned = new List<string>(entry.Tags.Count);
+                foreach (var raw in entry.Tags)
+                {
+                    var trimmed = raw?.Trim();
+                    if (!string.IsNullOrEmpty(trimmed) && seen.Add(trimmed))
+                        cleaned.Add(trimmed);
+                }
+                entry.Tags = cleaned.Count == 0 ? null : cleaned;
+            }
+        }
+    }
 }
 
 public sealed class MediaFolder
@@ -53,6 +90,11 @@ public sealed class MediaFolder
 
     [JsonPropertyName("parentFolderId")]
     public string? ParentFolderId { get; set; }
+
+    /// <summary>WP-459: optional NLE palette color label; omitted when empty for Mac compatibility.</summary>
+    [JsonPropertyName("colorLabel")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ColorLabel { get; set; }
 }
 
 public sealed class MediaManifestEntry
@@ -107,6 +149,16 @@ public sealed class MediaManifestEntry
 
     [JsonPropertyName("importInput")]
     public MediaImportInput? ImportInput { get; set; }
+
+    /// <summary>WP-459: optional NLE palette color label; omitted when empty for Mac compatibility.</summary>
+    [JsonPropertyName("colorLabel")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ColorLabel { get; set; }
+
+    /// <summary>WP-459: optional free-text organization tags; omitted when empty for Mac compatibility.</summary>
+    [JsonPropertyName("tags")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<string>? Tags { get; set; }
 }
 
 public sealed class MediaImportInput

@@ -19,7 +19,7 @@ public sealed class ExportColorTaggingTests
     private static string Args(string encoder, VideoCodec codec) =>
         ExportEncodeArguments.BuildVideoPassArguments(
             encoder, 1920, 1080, 30, codec,
-            bitrateMbps: 12, crf: 23, explicitBitrate: false,
+            bitrateMbps: 12, quality: ExportQuality.Standard, explicitBitrate: false,
             writeFaststart: true, outputPath: codec == VideoCodec.ProRes ? "out.mov" : "out.mp4");
 
     [Theory]
@@ -46,7 +46,7 @@ public sealed class ExportColorTaggingTests
     {
         var args = ExportEncodeArguments.BuildVideoPassArguments(
             encoder, 3840, 2160, 30, VideoCodec.HevcHdr,
-            bitrateMbps: 50, crf: 18, explicitBitrate: false,
+            bitrateMbps: 50, quality: ExportQuality.Maximum, explicitBitrate: false,
             writeFaststart: true, outputPath: "hdr.mov");
 
         // The canvas is 8-bit BT.709 sRGB. Declaring it BT.2020 without converting shifts every hue

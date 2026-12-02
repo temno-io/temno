@@ -1,3 +1,4 @@
+using Temno.Core.Models;
 using System.Text.Json;
 using Microsoft.UI.Xaml;
 using Temno.App.Services;
@@ -76,7 +77,7 @@ public sealed class ProjectItemViewModel
             if (!info.Exists || info.Length > 16L * 1024 * 1024)
                 return ("", 0);
 
-            using var doc = JsonDocument.Parse(File.ReadAllBytes(file));
+            using var doc = JsonDocument.Parse(JsonOptions.StripUtf8BomMemory(File.ReadAllBytes(file)));
             var root = doc.RootElement;
             var timeline = root;
             if (root.ValueKind == JsonValueKind.Object
@@ -118,10 +119,11 @@ public sealed class ProjectItemViewModel
             var parts = new List<string>(3);
             var seconds = 0d;
             if (width > 0 && height > 0) parts.Add($"{width} × {height}");
-            if (fps > 0) parts.Add($"{fps} fps");
+            var rate = FrameRate.FromStored(fps, ReadInt(timeline, "fpsNumerator"), ReadInt(timeline, "fpsDenominator"));
+            if (fps > 0) parts.Add($"{rate.Label} fps");
             if (fps > 0 && endFrame > 0)
             {
-                seconds = endFrame / (double)fps;
+                seconds = rate.SecondsForFrames(endFrame);
                 parts.Add(FormatDuration(seconds));
             }
             return (string.Join(" · ", parts), seconds);

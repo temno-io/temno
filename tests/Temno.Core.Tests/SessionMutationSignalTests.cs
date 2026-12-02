@@ -358,6 +358,8 @@ public sealed class SessionMutationSignalTests
         var raisesChanged = new HashSet<string>(StringComparer.Ordinal)
         {
             "MarkDirty", "Undo", "Redo", "RollbackLastRecord",
+            // WP-460: the agent's undo and redo run Undo and Redo; the undo tool case below covers them.
+            "UndoAgentEdit", "RedoAgentEdit",
             // WP-399: changes what resolves, not the project files; see
             // ExternalMediaAccessTests.AllowExternalMedia_SignalsARedraw_WithoutDirtyingTheProject.
             "AllowExternalMedia",
@@ -367,6 +369,7 @@ public sealed class SessionMutationSignalTests
             "Save",              // flips IsDirty only; see Save_DoesNotRaiseAndDoesNotBumpRevision
             "RecordBeforeEdit",  // pushes an undo snapshot; content is unchanged
             "CanUndo", "CanRedo",
+            "PeekUndo", "PeekRedo", // WP-460: read the top record's origin
             // Deliberately silent, and only for a gesture that signals when it ends:
             // see LiveGesture_DoesNotSignalPerValueChange.
             "MarkDirtyWithinGesture",
@@ -401,9 +404,14 @@ public sealed class SessionMutationSignalTests
         try
         {
             var session = ProjectSession.CreateNew();
-            // `undo` needs something on the stack, and add_clips needs somewhere to land.
-            session.RecordBeforeEdit();
-            Assert.True(EditCommands.AddClip(session, 0, Clip()).Ok);
+            // `undo` needs something on the stack, and add_clips needs somewhere to land. WP-460: the agent's undo
+            // reverts only the agent's records, and add_clips refuses a mediaRef the library does not hold.
+            session.Manifest.Entries.Add(new MediaManifestEntry { Id = "m1", Name = "m1", Type = ClipType.video, Duration = 10 });
+            using (ProjectSession.AgentEditScope("seed"))
+            {
+                session.RecordBeforeEdit();
+                Assert.True(EditCommands.AddClip(session, 0, Clip()).Ok);
+            }
             ProjectHub.ActiveSession = session;
 
             var before = session.Revision;

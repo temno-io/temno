@@ -121,14 +121,24 @@ public sealed partial class TimelineControl : UserControl
     private static readonly TimeSpan WaveformRevalidateInterval = TimeSpan.FromSeconds(2);
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _redrawTimer;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _viewportTimer;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _zoomSettleTimer;
     private double _viewLeft;
     private double _viewWidth = 400;
+    private double _lastNotifiedViewportWidth;
     private bool _rebuilding;
+    private bool _isZooming;
+    private bool _pendingInitialFit;
+    private double? _pendingRestoreScrollX;
+    private double? _pendingScrollX;
+    private long _scrollCommitVersion;
+    private ulong _lastWheelTimestamp;
+    private bool _pinningVerticalScroll;
 
     public event EventHandler<int>? PlayheadChanged;
     public event EventHandler<string?>? SelectionChanged;
     public event EventHandler? TimelineEdited;
     public event EventHandler<double>? ZoomChanged;
+    public event EventHandler<double>? ViewportWidthChanged;
     public event EventHandler? EmptyImportRequested;
     /// <summary>WP-184: a clip context-menu command chosen by the user; the page executes it.</summary>
     public event EventHandler<string>? ContextActionRequested;
@@ -159,6 +169,12 @@ public sealed partial class TimelineControl : UserControl
         InitializeComponent();
         SizeChanged += (_, e) =>
         {
+            if (_pendingInitialFit && _session is { } s && s.ActiveTimeline.TotalFrames > 0 && HasMeasuredViewportWidth())
+            {
+                FitToWindow();
+                NotifyViewportWidthIfChanged();
+                return;
+            }
             // Fullscreen / window chrome changes need a full geometry rebuild, not only the playhead pin.
             if (Math.Abs(e.NewSize.Width - e.PreviousSize.Width) > 0.5
                 || Math.Abs(e.NewSize.Height - e.PreviousSize.Height) > 0.5)
@@ -172,7 +188,11 @@ public sealed partial class TimelineControl : UserControl
         // convert a vertical notch into a time pan after that default handling.
         BodyScroll.AddHandler(PointerWheelChangedEvent, new PointerEventHandler(Timeline_PointerWheelChanged), true);
         HeaderScroll.AddHandler(PointerWheelChangedEvent, new PointerEventHandler(Timeline_PointerWheelChanged), true);
-        BodyScroll.SizeChanged += (_, _) => OnScrollViewportHeightChanged();
+        BodyScroll.SizeChanged += (_, _) =>
+        {
+            OnScrollViewportHeightChanged();
+            OnScrollViewportWidthChanged();
+        };
         HeaderScroll.SizeChanged += (_, _) => OnScrollViewportHeightChanged();
         BodyScroll.RegisterPropertyChangedCallback(ScrollViewer.ViewportHeightProperty, (_, _) => OnScrollViewportHeightChanged());
         BodyScroll.RegisterPropertyChangedCallback(ScrollViewer.ComputedHorizontalScrollBarVisibilityProperty, (_, _) => OnScrollViewportHeightChanged());
@@ -195,6 +215,8 @@ public sealed partial class TimelineControl : UserControl
         {
             _viewportTimer?.Stop();
             _redrawTimer?.Stop();
+            _zoomSettleTimer?.Stop();
+            _isZooming = false;
             StopTrimRendering();
             CancelStripRequests();
             CancelWaveformRequests();
@@ -238,17 +260,15 @@ public sealed partial class TimelineControl : UserControl
         }
     }
 
+    public double ViewportWidth => LiveViewportWidth();
+
+    public double MinPixelsPerFrame
+        => TimelineZoom.MinPixelsPerFrame(_session?.ActiveTimeline.TotalFrames ?? 0, LiveViewportWidth());
+
     public double PixelsPerFrame
     {
         get => _pixelsPerFrame;
-        set
-        {
-            var next = Math.Clamp(value, TimelineGeometry.MinPixelsPerFrame, TimelineGeometry.MaxPixelsPerFrame);
-            if (Math.Abs(next - _pixelsPerFrame) < 0.0001) return;
-            _pixelsPerFrame = next;
-            Rebuild();
-            ZoomChanged?.Invoke(this, _pixelsPerFrame);
-        }
+        set => ApplyZoom(value, anchorViewportX: null);
     }
 
     public string? SelectedClipId => _selectedClipId;
@@ -257,8 +277,20 @@ public sealed partial class TimelineControl : UserControl
     public void Bind(ProjectSession? session)
     {
         var sameSession = session is not null && ReferenceEquals(_session, session);
+        if (sameSession
+            && _boundTimelineId is not null
+            && !string.Equals(_boundTimelineId, session!.ActiveTimeline.Id, StringComparison.Ordinal))
+        {
+            PersistViewState(_boundTimelineId);
+        }
+
         _session = session;
         _boundTimelineId = session?.ActiveTimeline.Id;
+        _pendingScrollX = null;
+        _pendingRestoreScrollX = null;
+        _pendingInitialFit = false;
+        _isZooming = false;
+        _zoomSettleTimer?.Stop();
         CancelStripRequests();
         CancelWaveformRequests();
         _waveformGeneration++;
@@ -277,15 +309,43 @@ public sealed partial class TimelineControl : UserControl
             _stripRequested.Clear();
             _waveformCache.Clear();
         }
+
+        double restoreScrollX = 0;
         if (session?.ProjectFile.ViewStates is { } states
             && session.ProjectFile.ActiveTimelineId is { } id
             && states.TryGetValue(id, out var vs))
         {
             _playheadFrame = Math.Max(0, vs.PlayheadFrame);
-            if (vs.ZoomScale > 0)
-                _pixelsPerFrame = Math.Clamp(vs.ZoomScale, TimelineGeometry.MinPixelsPerFrame, TimelineGeometry.MaxPixelsPerFrame);
+            var minPpf = TimelineZoom.MinPixelsPerFrame(session.ActiveTimeline.TotalFrames, LiveViewportWidth());
+            _pixelsPerFrame = vs.ZoomScale > 0 && double.IsFinite(vs.ZoomScale)
+                ? Math.Clamp(vs.ZoomScale, minPpf, TimelineZoom.MaxPixelsPerFrame)
+                : TimelineZoom.DefaultPixelsPerFrame;
+            restoreScrollX = double.IsFinite(vs.ScrollOffsetX) ? Math.Max(0, vs.ScrollOffsetX) : 0;
+            if (restoreScrollX > 0.5 && !HasMeasuredViewportWidth())
+                _pendingRestoreScrollX = restoreScrollX;
         }
-        else _playheadFrame = 0;
+        else
+        {
+            _playheadFrame = 0;
+            var totalFrames = session?.ActiveTimeline.TotalFrames ?? 0;
+            if (totalFrames > 0)
+            {
+                if (HasMeasuredViewportWidth())
+                {
+                    _pixelsPerFrame = TimelineZoom.FitPixelsPerFrame(totalFrames, LiveViewportWidth());
+                }
+                else
+                {
+                    _pixelsPerFrame = TimelineZoom.DefaultPixelsPerFrame;
+                    _pendingInitialFit = true;
+                }
+            }
+            else
+            {
+                _pixelsPerFrame = TimelineZoom.DefaultPixelsPerFrame;
+            }
+            restoreScrollX = 0;
+        }
 
         var knownIds = session?.ActiveTimeline.Tracks
             .Where(track => !track.Locked)
@@ -295,7 +355,7 @@ public sealed partial class TimelineControl : UserControl
             ?? new HashSet<string>(StringComparer.Ordinal);
         var persistedSelection = EditorEditContext.Current.SelectedClipIds.Where(knownIds.Contains);
         ApplySelection(persistedSelection, EditorEditContext.Current.SelectedClipId, notify: false, rebuild: false);
-        Rebuild();
+        Rebuild(restoreScrollX);
         PlayheadChanged?.Invoke(this, _playheadFrame);
     }
 
@@ -502,7 +562,9 @@ public sealed partial class TimelineControl : UserControl
 
     private bool _rebuildDeferred;
 
-    public void Rebuild()
+    public void Rebuild() => Rebuild(restoreScrollX: null);
+
+    private void Rebuild(double? restoreScrollX)
     {
         // A Rebuild raised while one is running (SizeChanged during DrawLanes, or a layout-refresh tick
         // arriving mid-build) is deferred to the next dispatcher turn instead of nesting. The first
@@ -553,9 +615,13 @@ public sealed partial class TimelineControl : UserControl
 
         // Ruler lives in the fixed RulerHost row above BodyScroll; LaneCanvas and HeaderCanvas share track-local Y=0.
         _geo = TimelineGeometry.FromTimeline(timeline, _pixelsPerFrame, headerWidth: 0, rulerHeight: 0);
-        var totalFrames = Math.Max(timeline.TotalFrames, timeline.Fps * 5);
-        var contentW = Math.Max(BodyScroll.ActualWidth > 0 ? BodyScroll.ActualWidth : 400, _geo.ContentWidth(totalFrames) - _geo.HeaderWidth);
+        var viewportW = LiveViewportWidth();
+        var contentW = TimelineZoom.ContentWidth(timeline.TotalFrames, _pixelsPerFrame, viewportW);
         var contentH = Math.Max(120, _geo.ContentHeight);
+        var maxOffset = Math.Max(0, contentW - viewportW);
+        var targetScrollX = restoreScrollX.HasValue
+            ? Math.Clamp(restoreScrollX.Value, 0, maxOffset)
+            : (double?)null;
 
         _rebuilding = true;
         _viewportTimer?.Stop();
@@ -569,13 +635,23 @@ public sealed partial class TimelineControl : UserControl
             HeaderCanvas.Width = HeaderCol.Width.Value;
             headerHeightChanged = SyncHeaderCanvasHeight(contentH);
 
-            if (SyncViewportSurfaces(contentH))
+            if (targetScrollX.HasValue)
+            {
+                _pendingScrollX = targetScrollX.Value;
+                BodyScroll.UpdateLayout();
+            }
+
+            if (SyncViewportSurfaces(contentH, targetScrollX))
                 headerHeightChanged = true;
             DrawLanes(timeline);
             var rbT1 = System.Diagnostics.Stopwatch.GetTimestamp();
             DrawHeaders(timeline);
             TimelineTrace.Mark("rbh", rbT1 - rbT0, System.Diagnostics.Stopwatch.GetTimestamp() - rbT1);
-            UpdatePlayheadVisual();
+
+            if (targetScrollX.HasValue)
+                BodyScroll.ChangeView(targetScrollX.Value, 0, null, disableAnimation: true);
+
+            UpdatePlayheadVisual(targetScrollX);
             UpdateLabels();
             SyncModeUi();
             UpdateEmptyState();
@@ -590,8 +666,11 @@ public sealed partial class TimelineControl : UserControl
                 TimelineTrace.Mark("gcn", GC.CollectionCount(0), GC.CollectionCount(1));
             }
         }
+        if (targetScrollX is double restoredX)
+            ScheduleScrollCommitVerification(restoredX, targetY: 0, enforceY: true);
         if (headerHeightChanged)
             ScheduleHeaderVerticalSync();
+        NotifyViewportWidthIfChanged();
     }
 
     private bool ActiveTimelineHasNoClips()
@@ -607,14 +686,33 @@ public sealed partial class TimelineControl : UserControl
     private void EmptyImport_Click(object sender, RoutedEventArgs e)
         => EmptyImportRequested?.Invoke(this, EventArgs.Empty);
 
-    private bool SyncViewportSurfaces(double contentH)
+    private bool HasMeasuredViewportWidth()
+        => (double.IsFinite(BodyScroll.ViewportWidth) && BodyScroll.ViewportWidth > 1)
+            || (double.IsFinite(BodyScroll.ActualWidth) && BodyScroll.ActualWidth > 1);
+
+    private double LiveViewportWidth()
     {
-        _viewLeft = BodyScroll.HorizontalOffset;
-        RulerTransform.X = 0;
         var vw = BodyScroll.ViewportWidth;
-        if (vw <= 1)
-            vw = BodyScroll.ActualWidth;
-        _viewWidth = Math.Max(1, vw > 1 ? vw : 400);
+        if (double.IsFinite(vw) && vw > 1) return vw;
+        var aw = BodyScroll.ActualWidth;
+        if (double.IsFinite(aw) && aw > 1) return aw;
+        return _viewWidth > 1 ? _viewWidth : 400;
+    }
+
+    private void NotifyViewportWidthIfChanged()
+    {
+        if (!HasMeasuredViewportWidth()) return;
+        var vw = LiveViewportWidth();
+        if (Math.Abs(vw - _lastNotifiedViewportWidth) <= 0.5) return;
+        _lastNotifiedViewportWidth = vw;
+        ViewportWidthChanged?.Invoke(this, vw);
+    }
+
+    private bool SyncViewportSurfaces(double contentH, double? overrideViewLeft = null)
+    {
+        _viewLeft = overrideViewLeft ?? BodyScroll.HorizontalOffset;
+        RulerTransform.X = 0;
+        _viewWidth = Math.Max(1, LiveViewportWidth());
         var rulerH = Theme.Layout.RulerHeight;
         var rulerW = Math.Max(_viewWidth, RulerHost.ActualWidth);
         RulerCanvas.Width = rulerW;
@@ -718,6 +816,34 @@ public sealed partial class TimelineControl : UserControl
     {
         if (_rebuilding || _session is null) return;
         var vw = BodyScroll.ViewportWidth;
+        if (vw > 1 && _pendingInitialFit)
+        {
+            _pendingInitialFit = false;
+            if (_session.ActiveTimeline.TotalFrames > 0)
+            {
+                FitToWindow();
+                NotifyViewportWidthIfChanged();
+                return;
+            }
+        }
+        if (vw > 1 && _pendingRestoreScrollX is double restoreX)
+        {
+            _pendingRestoreScrollX = null;
+            var restoreMin = MinPixelsPerFrame;
+            if (_pixelsPerFrame < restoreMin && !TimelineZoom.AreEquivalent(_pixelsPerFrame, restoreMin))
+                _pixelsPerFrame = restoreMin;
+            Rebuild(restoreX);
+            ZoomChanged?.Invoke(this, _pixelsPerFrame);
+            return;
+        }
+        var minPpf = MinPixelsPerFrame;
+        if (vw > 1 && _pixelsPerFrame < minPpf && !TimelineZoom.AreEquivalent(_pixelsPerFrame, minPpf))
+        {
+            ApplyZoom(minPpf, anchorViewportX: null);
+            NotifyViewportWidthIfChanged();
+            return;
+        }
+        NotifyViewportWidthIfChanged();
         if (vw > 1 && Math.Abs(vw - _viewWidth) > 0.5)
             RequestViewportRedraw();
     }

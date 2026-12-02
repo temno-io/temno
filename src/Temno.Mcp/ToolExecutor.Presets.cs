@@ -50,6 +50,18 @@ public static partial class ToolExecutor
                     continue;
                 }
 
+                // WP-460: a nested sequence clip (or its linked audio) names a timeline, not a library asset.
+                if (clip.MediaType == ClipType.sequence || clip.SourceClipType == ClipType.sequence)
+                {
+                    var nested = session.ProjectFile.Timelines.FirstOrDefault(t => t.Id == clip.MediaRef);
+                    if (nested is null)
+                        issues.Add(Issue("error", clip.Id, $"Nested timeline not found: {clip.MediaRef}"));
+                    else if (nested.TotalFrames == 0)
+                        warnings.Add(Issue("warning", clip.Id,
+                            $"Nested timeline \"{nested.Name}\" is empty; this clip shows and plays nothing."));
+                    continue;
+                }
+
                 if (!entries.TryGetValue(clip.MediaRef, out var entry))
                 {
                     issues.Add(Issue("error", clip.Id, $"Media asset not found: {clip.MediaRef}"));
@@ -79,6 +91,9 @@ public static partial class ToolExecutor
             warnings,
             totalFrames = timeline.TotalFrames,
             fps = timeline.Fps,
+            fpsNumerator = timeline.Rate.Numerator,
+            fpsDenominator = timeline.Rate.Denominator,
+            dropFrame = timeline.UsesDropFrame,
             width = timeline.Width,
             height = timeline.Height,
         };
@@ -316,110 +331,315 @@ public static partial class ToolExecutor
         });
     }
 
-    // --- organize_media ---
+    // --- organize_media (WP-459: Mac ToolExecutor+Organize.swift parity) ---
+
+    private enum OrganizeItemKind { Asset, Timeline, Folder }
+
+    private readonly record struct OrganizeTarget(OrganizeItemKind Kind, string Id, string RawRef);
 
     private static object OrganizeMedia(JsonObject args)
     {
         var session = GetSession();
+        var createPaths = ParseStringArray(args["createFolders"]);
+
+        var movesNode = args["moves"];
+        var renamesNode = args["renames"];
+        var deletesNode = args["deletes"];
+        var deleteRefs = ParseStringArray(deletesNode);
+
+        if (movesNode is not null && movesNode is not JsonArray)
+            throw new InvalidOperationException("'moves' must be a non-empty array");
+        if (renamesNode is not null && renamesNode is not JsonArray)
+            throw new InvalidOperationException("'renames' must be a non-empty array");
+
+        var moveSpecs = new List<(List<OrganizeTarget> Items, string? IntoPath)>();
+        if (movesNode is JsonArray movesArr)
+        {
+            for (var idx = 0; idx < movesArr.Count; idx++)
+            {
+                if (movesArr[idx] is not JsonObject obj)
+                    throw new InvalidOperationException($"moves[{idx}] must be an object");
+                var refs = ParseStringArray(obj["items"]);
+                if (refs.Count == 0)
+                    throw new InvalidOperationException($"moves[{idx}]: items is required");
+                var targets = refs.Select(r => ResolveOrganizeItem(session, r, $"moves[{idx}]")).ToList();
+                var intoRaw = obj["into"]?.GetValue<string>();
+                var intoPath = string.IsNullOrWhiteSpace(intoRaw) ? null : intoRaw.Trim();
+
+                if (intoPath is not null)
+                {
+                    if (!MediaLibraryCommands.TryParseFolderSegments(intoPath, out var intoSegs, out var segErr))
+                        throw new InvalidOperationException(segErr ?? $"Invalid folder path '{intoPath}'");
+                    var intoLower = intoSegs.Select(s => s.ToLowerInvariant()).ToList();
+                    foreach (var t in targets.Where(x => x.Kind == OrganizeItemKind.Folder))
+                    {
+                        var curPath = MediaLibraryCommands.FolderPathString(session.Manifest, t.Id) ?? t.RawRef;
+                        var curLower = curPath.Split('/')
+                            .Select(s => s.Trim().ToLowerInvariant())
+                            .Where(s => s.Length > 0)
+                            .ToList();
+                        if (curLower.Count > 0 && intoLower.Count >= curLower.Count
+                            && curLower.SequenceEqual(intoLower.Take(curLower.Count)))
+                        {
+                            throw new InvalidOperationException(
+                                $"Can't move folder '{t.RawRef}' into itself or its own subfolder.");
+                        }
+                    }
+                }
+
+                moveSpecs.Add((targets, intoPath));
+            }
+        }
+
+        var renameSpecs = new List<(OrganizeTarget Item, string NewName)>();
+        if (renamesNode is JsonArray renamesArr)
+        {
+            for (var idx = 0; idx < renamesArr.Count; idx++)
+            {
+                if (renamesArr[idx] is not JsonObject obj)
+                    throw new InvalidOperationException($"renames[{idx}] must be an object");
+                var itemRef = obj["item"]?.GetValue<string>();
+                var newName = obj["name"]?.GetValue<string>();
+                if (string.IsNullOrWhiteSpace(itemRef))
+                    throw new InvalidOperationException($"renames[{idx}]: item is required");
+                if (string.IsNullOrWhiteSpace(newName))
+                    throw new InvalidOperationException($"renames[{idx}]: name is required");
+                renameSpecs.Add((ResolveOrganizeItem(session, itemRef, $"renames[{idx}]"), newName.Trim()));
+            }
+        }
+
+        var deleteTargets = deleteRefs.Select(r => ResolveOrganizeItem(session, r, "deletes")).ToList();
+
+        if (createPaths.Count == 0 && moveSpecs.Count == 0 && renameSpecs.Count == 0 && deleteTargets.Count == 0)
+            throw new InvalidOperationException("Nothing to do — pass at least one of createFolders, moves, renames, deletes.");
+
+        var assetDeleteIds = new HashSet<string>(StringComparer.Ordinal);
+        var timelineDeleteIds = new HashSet<string>(StringComparer.Ordinal);
+        var folderDeleteIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var d in deleteTargets)
+        {
+            switch (d.Kind)
+            {
+                case OrganizeItemKind.Asset: assetDeleteIds.Add(d.Id); break;
+                case OrganizeItemKind.Timeline: timelineDeleteIds.Add(d.Id); break;
+                case OrganizeItemKind.Folder: folderDeleteIds.Add(d.Id); break;
+            }
+        }
+        if (timelineDeleteIds.Count >= session.ProjectFile.Timelines.Count)
+            throw new InvalidOperationException("Can't delete every timeline — the project needs at least one.");
+
+        // Validate every folder path (syntax + ambiguity) before mutating anything.
+        foreach (var path in createPaths.Concat(moveSpecs.Where(m => m.IntoPath is not null).Select(m => m.IntoPath!)))
+        {
+            if (!MediaLibraryCommands.TryResolveFolderPath(session.Manifest, path, out _, out var err))
+                throw new InvalidOperationException(err ?? $"Invalid folder path '{path}'");
+        }
+
         var snapshot = TakeTimelineSnapshot(session.ActiveTimeline);
+        var activeBefore = session.ProjectFile.ActiveTimelineId;
         session.RecordBeforeEdit();
         try
         {
-            var created = new List<string>();
-            var moved = 0;
-            var renamed = 0;
-            var deleted = 0;
+            var createdFolders = new List<string>();
+            var movedCount = 0;
+            var renamedCount = 0;
+            var clipsRemoved = 0;
+            var warnings = new List<string>();
 
-            if (args["createFolders"] is JsonArray folders)
+            foreach (var path in createPaths)
             {
-                foreach (var n in folders)
+                if (!MediaLibraryCommands.TryResolveOrCreateFolderPath(
+                        session.Manifest, path, out _, out var created, out var err))
                 {
-                    var name = n?.GetValue<string>();
-                    if (string.IsNullOrWhiteSpace(name)) continue;
-                    var folder = new MediaFolder { Name = name.Trim() };
-                    session.Manifest.Folders.Add(folder);
-                    created.Add(folder.Id);
+                    throw new InvalidOperationException(err ?? $"Invalid folder path '{path}'");
                 }
+                createdFolders.AddRange(created);
             }
 
-            if (args["moves"] is JsonArray moves)
+            foreach (var (items, intoPath) in moveSpecs)
             {
-                foreach (var node in moves.OfType<JsonObject>())
+                string? destFolderId = null;
+                if (intoPath is not null)
                 {
-                    var into = node["into"]?.GetValue<string>();
-                    string? folderId = null;
-                    if (!string.IsNullOrWhiteSpace(into))
+                    if (!MediaLibraryCommands.TryResolveOrCreateFolderPath(
+                            session.Manifest, intoPath, out destFolderId, out var created, out var err))
                     {
-                        var folder = session.Manifest.Folders.FirstOrDefault(f =>
-                            f.Id == into || string.Equals(f.Name, into, StringComparison.OrdinalIgnoreCase));
-                        if (folder is null)
+                        throw new InvalidOperationException(err ?? $"Invalid folder path '{intoPath}'");
+                    }
+                    createdFolders.AddRange(created);
+                }
+
+                foreach (var item in items)
+                {
+                    switch (item.Kind)
+                    {
+                        case OrganizeItemKind.Asset:
                         {
-                            folder = new MediaFolder { Name = into.Trim() };
-                            session.Manifest.Folders.Add(folder);
-                            created.Add(folder.Id);
+                            var entry = session.Manifest.Entries.FirstOrDefault(e => e.Id == item.Id);
+                            if (entry is not null)
+                            {
+                                entry.FolderId = destFolderId;
+                                movedCount++;
+                            }
+                            break;
                         }
-                        folderId = folder.Id;
-                    }
-
-                    foreach (var item in ParseStringArray(node["items"]))
-                    {
-                        var entry = session.Manifest.Entries.FirstOrDefault(e => e.Id == item);
-                        if (entry is null) continue;
-                        entry.FolderId = folderId;
-                        moved++;
-                    }
-                }
-            }
-
-            if (args["renames"] is JsonArray renames)
-            {
-                foreach (var node in renames.OfType<JsonObject>())
-                {
-                    var item = node["item"]?.GetValue<string>();
-                    var name = node["name"]?.GetValue<string>();
-                    if (string.IsNullOrWhiteSpace(item) || string.IsNullOrWhiteSpace(name)) continue;
-                    var entry = session.Manifest.Entries.FirstOrDefault(e => e.Id == item);
-                    if (entry is not null)
-                    {
-                        entry.Name = name.Trim();
-                        renamed++;
-                        continue;
-                    }
-                    var folder = session.Manifest.Folders.FirstOrDefault(f => f.Id == item);
-                    if (folder is not null)
-                    {
-                        folder.Name = name.Trim();
-                        renamed++;
+                        case OrganizeItemKind.Timeline:
+                        {
+                            var tl = session.ProjectFile.Timelines.FirstOrDefault(t => t.Id == item.Id);
+                            if (tl is not null)
+                            {
+                                tl.FolderId = destFolderId;
+                                movedCount++;
+                            }
+                            break;
+                        }
+                        case OrganizeItemKind.Folder:
+                        {
+                            var folder = session.Manifest.Folders.FirstOrDefault(f => f.Id == item.Id);
+                            if (folder is null) break;
+                            if (destFolderId is not null)
+                            {
+                                var descendants = MediaLibraryCommands.CollectFolderIdsIncludingDescendants(
+                                    session.Manifest, [folder.Id]);
+                                if (descendants.Contains(destFolderId))
+                                    throw new InvalidOperationException(
+                                        $"Can't move folder '{item.RawRef}' into itself or its own subfolder.");
+                            }
+                            folder.ParentFolderId = destFolderId;
+                            movedCount++;
+                            break;
+                        }
                     }
                 }
             }
 
-            if (args["deletes"] is JsonArray deletes)
+            foreach (var (item, newName) in renameSpecs)
             {
-                foreach (var n in deletes)
+                switch (item.Kind)
                 {
-                    var id = n?.GetValue<string>();
-                    if (string.IsNullOrWhiteSpace(id)) continue;
-                    var removed = session.Manifest.Entries.RemoveAll(e => e.Id == id);
-                    if (removed > 0) { deleted += removed; continue; }
-                    deleted += session.Manifest.Folders.RemoveAll(f => f.Id == id);
+                    case OrganizeItemKind.Asset:
+                    {
+                        var entry = session.Manifest.Entries.FirstOrDefault(e => e.Id == item.Id);
+                        if (entry is not null) { entry.Name = newName; renamedCount++; }
+                        break;
+                    }
+                    case OrganizeItemKind.Timeline:
+                    {
+                        var tl = session.ProjectFile.Timelines.FirstOrDefault(t => t.Id == item.Id);
+                        if (tl is not null) { tl.Name = newName; renamedCount++; }
+                        break;
+                    }
+                    case OrganizeItemKind.Folder:
+                    {
+                        var folder = session.Manifest.Folders.FirstOrDefault(f => f.Id == item.Id);
+                        if (folder is not null) { folder.Name = newName; renamedCount++; }
+                        break;
+                    }
                 }
+            }
+
+            if (folderDeleteIds.Count > 0)
+            {
+                var allDeletedFolders = MediaLibraryCommands.CollectFolderIdsIncludingDescendants(
+                    session.Manifest, folderDeleteIds);
+                foreach (var tl in session.ProjectFile.Timelines)
+                {
+                    if (tl.FolderId is not null && allDeletedFolders.Contains(tl.FolderId))
+                        tl.FolderId = null;
+                }
+                foreach (var entry in session.Manifest.Entries)
+                {
+                    if (entry.FolderId is not null && allDeletedFolders.Contains(entry.FolderId))
+                        assetDeleteIds.Add(entry.Id);
+                }
+                session.Manifest.Folders.RemoveAll(f => allDeletedFolders.Contains(f.Id));
+            }
+
+            if (assetDeleteIds.Count > 0)
+            {
+                clipsRemoved += MediaLibraryCommands.RemoveClipsReferencingAssetsCore(session, assetDeleteIds);
+                session.Manifest.Entries.RemoveAll(e => assetDeleteIds.Contains(e.Id));
+            }
+
+            if (timelineDeleteIds.Count > 0)
+            {
+                session.ProjectFile.Timelines.RemoveAll(t => timelineDeleteIds.Contains(t.Id));
+                session.ProjectFile.OpenTimelineIds?.RemoveAll(id => timelineDeleteIds.Contains(id));
+                if (session.ProjectFile.ActiveTimelineId is { } activeId && timelineDeleteIds.Contains(activeId))
+                {
+                    var next = session.ProjectFile.Timelines[0].Id;
+                    session.ProjectFile.ActiveTimelineId = next;
+                    if (session.ProjectFile.OpenTimelineIds is { } open && !open.Contains(next))
+                        open.Add(next);
+                }
+                var nestRefs = session.ProjectFile.Timelines
+                    .SelectMany(t => t.Tracks)
+                    .SelectMany(tr => tr.Clips)
+                    .Count(c => timelineDeleteIds.Contains(c.MediaRef));
+                if (nestRefs > 0)
+                    warnings.Add($"{nestRefs} nest clip(s) still reference deleted timeline(s) and will render black.");
             }
 
             session.MarkDirty();
-            return GetMutationResult(session, snapshot, extra: new Dictionary<string, object>
+
+            var extra = new Dictionary<string, object>
             {
-                ["foldersCreated"] = created.Count,
-                ["itemsMoved"] = moved,
-                ["itemsRenamed"] = renamed,
-                ["itemsDeleted"] = deleted,
-            });
+                ["foldersCreated"] = createdFolders.Count,
+                ["itemsMoved"] = movedCount,
+                ["itemsRenamed"] = renamedCount,
+                ["itemsDeleted"] = assetDeleteIds.Count + folderDeleteIds.Count + timelineDeleteIds.Count,
+            };
+            if (createdFolders.Count > 0) extra["createdFolders"] = createdFolders;
+            if (movedCount > 0) extra["moved"] = movedCount;
+            if (renamedCount > 0) extra["renamed"] = renamedCount;
+            if (deleteTargets.Count > 0)
+            {
+                var deletedBreakdown = new Dictionary<string, object>();
+                if (assetDeleteIds.Count > 0) deletedBreakdown["assets"] = assetDeleteIds.Count;
+                if (folderDeleteIds.Count > 0) deletedBreakdown["folders"] = folderDeleteIds.Count;
+                if (timelineDeleteIds.Count > 0) deletedBreakdown["timelines"] = timelineDeleteIds.Count;
+                extra["deleted"] = deletedBreakdown;
+            }
+            if (clipsRemoved > 0) extra["clipsRemoved"] = clipsRemoved;
+            if (warnings.Count > 0) extra["warnings"] = warnings;
+
+            if (!string.Equals(session.ProjectFile.ActiveTimelineId, activeBefore, StringComparison.Ordinal))
+            {
+                extra["notes"] = new[] { "Active timeline changed — re-read get_timeline." };
+                return extra;
+            }
+
+            return GetMutationResult(session, snapshot, extra: extra);
         }
         catch
         {
             session.RollbackLastRecord();
             throw;
         }
+    }
+
+    private static OrganizeTarget ResolveOrganizeItem(ProjectSession session, string rawRef, string path)
+    {
+        if (session.Manifest.Entries.Any(e => string.Equals(e.Id, rawRef, StringComparison.Ordinal)))
+            return new OrganizeTarget(OrganizeItemKind.Asset, rawRef, rawRef);
+        if (session.ProjectFile.Timelines.Any(t => string.Equals(t.Id, rawRef, StringComparison.Ordinal)))
+            return new OrganizeTarget(OrganizeItemKind.Timeline, rawRef, rawRef);
+        if (session.Manifest.Folders.Any(f => string.Equals(f.Id, rawRef, StringComparison.Ordinal)))
+            return new OrganizeTarget(OrganizeItemKind.Folder, rawRef, rawRef);
+        if (MediaLibraryCommands.TryResolveFolderPath(session.Manifest, rawRef, out var folderId, out var resolveError))
+        {
+            if (folderId is not null)
+                return new OrganizeTarget(OrganizeItemKind.Folder, folderId, rawRef);
+        }
+        else if (!string.IsNullOrWhiteSpace(resolveError) && resolveError.Contains("ambiguous", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException(resolveError);
+        }
+
+        var known = MediaLibraryCommands.AllFolderPaths(session.Manifest);
+        var list = known.Count == 0 ? "(none yet)" : string.Join(", ", known);
+        throw new InvalidOperationException(
+            $"{path}: '{rawRef}' is not an asset id, timeline id, or folder path. Folders: {list}");
     }
 
     // --- text style presets ---
@@ -530,12 +750,64 @@ public static partial class ToolExecutor
                 id = p.Id,
                 name = p.Name,
                 codec = p.Codec.ToString(),
+                quality = ExportQualityParsing.ToWireValue(p.Quality),
+                proresProfile = ProResProfileParsing.ToWireValue(p.ProResProfile),
                 resolution = p.Resolution.ToString(),
+                customWidth = p.CustomWidth,
+                customHeight = p.CustomHeight,
+                audio = p.Audio,
                 bitrateMbps = p.BitrateMbps,
-                maxRenderQuality = p.MaxRenderQuality,
-                maxBitDepth = p.MaxBitDepth,
             }).ToList(),
         };
+    }
+
+    internal static (ExportQuality Quality, ProResProfile ProResProfile, double? BitrateMbps, string? DeprecationWarning)
+        ParseExportQualityOptions(JsonObject args, VideoCodec codec, string toolName)
+    {
+        var rawQuality = args["quality"]?.GetValue<string>();
+        var legacyMaxRenderQuality = args["maxRenderQuality"]?.GetValue<bool>() ?? false;
+        var legacyMaxBitDepth = args["maxBitDepth"]?.GetValue<bool>() ?? false;
+        var quality = !string.IsNullOrWhiteSpace(rawQuality)
+            ? ExportQualityParsing.Parse(rawQuality)
+            : legacyMaxRenderQuality ? ExportQuality.Maximum : ExportQuality.Standard;
+
+        var rawProfile = args["proresProfile"]?.GetValue<string>();
+        if (!string.IsNullOrWhiteSpace(rawProfile) && codec != VideoCodec.ProRes)
+            throw new InvalidOperationException($"{toolName}: proresProfile applies only when codec is ProRes.");
+        var proresProfile = ProResProfileParsing.Parse(rawProfile);
+
+        double? bitrate = null;
+        if (args["bitrateMbps"] is { } bitrateNode)
+        {
+            bitrate = Num(bitrateNode)
+                ?? throw new InvalidOperationException($"{toolName}: bitrateMbps must be a number.");
+            if (codec == VideoCodec.ProRes)
+                throw new InvalidOperationException($"{toolName}: bitrateMbps does not apply to ProRes; choose proresProfile instead.");
+            ExportPreset.ValidateBitrateMbps(bitrate);
+        }
+
+        string? warning = legacyMaxBitDepth && codec != VideoCodec.HevcHdr
+            ? "maxBitDepth is deprecated and no longer switches the codec; pass codec 'HEVC 10-bit HDR' explicitly for 10-bit HDR."
+            : null;
+        return (quality, proresProfile, bitrate, warning);
+    }
+
+    private static ExportAudioSettings ReadExportAudio(JsonObject args)
+    {
+        if (args["audio"] is null) return new();
+        if (args["audio"] is not JsonObject audio)
+            throw new ArgumentException("audio must be an object.");
+        var settings = new ExportAudioSettings
+        {
+            Codec = audio["codec"]?.GetValue<string>() ?? "aac",
+            BitrateKbps = audio["bitrateKbps"]?.GetValue<int>() ?? 256,
+            SampleRate = audio["sampleRate"]?.GetValue<int>() ?? 48000,
+            Channels = audio["channels"]?.GetValue<int>() ?? 2,
+            Limiter = audio["limiter"]?.GetValue<bool>() ?? true,
+            TargetLufs = audio["targetLufs"]?.Deserialize<double>(),
+        };
+        settings.Validate();
+        return settings;
     }
 
     private static object SaveExportPreset(JsonObject args)
@@ -544,11 +816,33 @@ public static partial class ToolExecutor
             ?? throw new InvalidOperationException("save_export_preset: name is required");
         var codec = ParseVideoCodec(args["codec"]?.GetValue<string>());
         var resolution = ParseExportResolution(args["resolution"]?.GetValue<string>());
-        var bitrate = args["bitrateMbps"]?.GetValue<double>();
-        var maxQ = args["maxRenderQuality"]?.GetValue<bool>() ?? false;
-        var maxBit = args["maxBitDepth"]?.GetValue<bool>() ?? false;
-        var preset = PresetStore.Shared.SaveExportPreset(name, codec, resolution, bitrate, maxQ, maxBit);
-        return new { status = "success", id = preset.Id, name = preset.Name };
+        var (customWidth, customHeight) = ParseCustomExportDimensions(args, "save_export_preset");
+        var (quality, proresProfile, bitrate, deprecationWarning) =
+            ParseExportQualityOptions(args, codec, "save_export_preset");
+        var preset = PresetStore.Shared.SaveExportPreset(
+            name, codec, resolution, bitrate,
+            maxRenderQuality: false, maxBitDepth: false,
+            customWidth: customWidth, customHeight: customHeight,
+            audio: ReadExportAudio(args), quality: quality, proresProfile: proresProfile);
+        var response = new Dictionary<string, object>
+        {
+            ["status"] = "success",
+            ["id"] = preset.Id,
+            ["name"] = preset.Name,
+            ["quality"] = ExportQualityParsing.ToWireValue(preset.Quality),
+        };
+        if (preset.Codec == VideoCodec.ProRes)
+            response["proresProfile"] = ProResProfileParsing.ToWireValue(preset.ProResProfile);
+        if (preset.BitrateMbps is double savedMbps)
+            response["bitrateMbps"] = savedMbps;
+        if (preset.CustomWidth is int cw && preset.CustomHeight is int ch)
+        {
+            response["customWidth"] = cw;
+            response["customHeight"] = ch;
+        }
+        if (deprecationWarning is not null)
+            response["warnings"] = new[] { deprecationWarning };
+        return response;
     }
 
     private static object RemoveExportPreset(JsonObject args)

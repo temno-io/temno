@@ -1,3 +1,4 @@
+using Temno.Core.Models;
 using System.Diagnostics;
 using Temno.Core.IO;
 using Temno.Core.Project;
@@ -68,7 +69,7 @@ public sealed class AppSession
         return Session;
     }
 
-    public ProjectSession CreateNew(string name, int fps = 30, int width = 1920, int height = 1080)
+    public ProjectSession CreateNew(string name, FrameRate? fps = null, int width = 1920, int height = 1080)
     {
         name = SanitizeProjectName(name);
         if (string.IsNullOrWhiteSpace(name))
@@ -83,7 +84,7 @@ public sealed class AppSession
         Directory.CreateDirectory(packagePath);
         Directory.CreateDirectory(Path.Combine(packagePath, ProjectConstants.MediaDirectoryName));
 
-        var session = ProjectSession.CreateNew(name: "Timeline 1", fps: fps, width: width, height: height);
+        var session = ProjectSession.CreateNew(name: "Timeline 1", width: width, height: height, frameRate: fps);
         session.Save(packagePath);
 
         Session = session;

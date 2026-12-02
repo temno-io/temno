@@ -164,7 +164,8 @@ public sealed class AgentToolGate
     public static AgentToolConsentRequest? ConsentFor(string name, string? inputJson)
     {
         ArgumentNullException.ThrowIfNull(name);
-        var needs = name is "export_project" or "import_media" or "apply_color" or "apply_effect" || SpendTools.Contains(name);
+        var needs = name is "export_project" or "import_media" or "relink_media" or "apply_color" or "apply_effect"
+            || SpendTools.Contains(name);
         if (!needs)
             return null;
         var args = Parse(inputJson);
@@ -174,6 +175,7 @@ public sealed class AgentToolGate
         {
             "export_project" => Export(name, normalized, args),
             "import_media" => Import(name, normalized, args),
+            "relink_media" => Relink(name, normalized, args),
             "apply_color" or "apply_effect" => OutsideFile(name, normalized, args),
             _ => Spend(name, normalized, args),
         };
@@ -246,6 +248,43 @@ public sealed class AgentToolGate
         return new AgentToolConsentRequest(name, normalized, AgentToolConsentKind.Download,
             "Download into the project?", "Download", $"downloading {url} into the project", details,
             "Temno downloads this address into the project's media folder.");
+    }
+
+    private static AgentToolConsentRequest Relink(string name, string normalized, JsonObject args)
+    {
+        var mediaRef = Text(args, "mediaRef");
+        var path = Text(args, "path");
+        var folderPath = Text(args, "folderPath");
+        var details = new List<KeyValuePair<string, string>>();
+        if (mediaRef is not null)
+            details.Add(new("Media", mediaRef));
+        if (path is not null)
+            AddLocation(details, path);
+        if (folderPath is not null)
+            details.Add(new("Folder", folderPath));
+        if (path is null && folderPath is null)
+            details.Add(new("Target", "A file or folder outside the project"));
+
+        if (folderPath is not null && path is null)
+        {
+            return new AgentToolConsentRequest(name, normalized, AgentToolConsentKind.OutsideFile,
+                "Relink media from a folder outside the project?", "Relink",
+                $"relinking media from the folder {folderPath}", details,
+                "The project will read matching files where they are, and Temno will allow them for this project.");
+        }
+
+        if (path is not null)
+        {
+            return new AgentToolConsentRequest(name, normalized, AgentToolConsentKind.OutsideFile,
+                "Relink media to a file outside the project?", "Relink",
+                $"relinking media to the file {path}", details,
+                "The project will read this file where it is, and Temno will allow it for this project.");
+        }
+
+        return new AgentToolConsentRequest(name, normalized, AgentToolConsentKind.OutsideFile,
+            "Relink media to a file outside the project?", "Relink",
+            "relinking project media to a path outside the project", details,
+            "The project will read the chosen file where it is, and Temno will allow it for this project.");
     }
 
     private static AgentToolConsentRequest? OutsideFile(string name, string normalized, JsonObject args)

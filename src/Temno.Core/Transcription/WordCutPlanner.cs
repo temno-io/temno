@@ -35,7 +35,7 @@ public static class WordCutPlanner
         _ => 150,
     };
 
-    public static int KeepGapFrames(CutAggressiveness aggressiveness, int fps)
+    public static int KeepGapFrames(CutAggressiveness aggressiveness, double fps)
     {
         // Mac msToFrames uses Swift .rounded() = midpoint away from zero.
         return (int)Math.Round(KeptGapMs(aggressiveness) / 1000.0 * fps, MidpointRounding.AwayFromZero);
@@ -94,7 +94,7 @@ public static class WordCutPlanner
     /// </summary>
     public static List<MappedWord> MapToTimeline(
         Clip clip,
-        int fps,
+        double fps,
         IReadOnlyList<TranscriptionWord> words)
     {
         var rate = (double)fps;
@@ -142,7 +142,7 @@ public static class WordCutPlanner
     public static WordCutPlan PlanRemoval(
         Clip clip,
         int trackIndex,
-        int fps,
+        double fps,
         IReadOnlyList<TranscriptionWord> transcriptWords,
         IReadOnlyList<(double Start, double End)> removeRanges,
         CutAggressiveness aggressiveness = CutAggressiveness.balanced)

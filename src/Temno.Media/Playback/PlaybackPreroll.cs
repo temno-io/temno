@@ -30,7 +30,7 @@ public static class PlaybackPreroll
     /// </summary>
     public const double LeadSeconds = 1.5;
 
-    public static int LeadFrames(int fps) => (int)Math.Ceiling(LeadSeconds * Math.Max(1, fps));
+    public static int LeadFrames(double fps) => (int)Math.Ceiling(LeadSeconds * Math.Max(1, fps));
 
     /// <summary>
     /// Targets needed after <paramref name="frame"/> and no later than
@@ -47,6 +47,7 @@ public static class PlaybackPreroll
         Dictionary<string, int>? transitionLead = null;
         foreach (var rt in timeline.ResolvedTransitions)
         {
+            if (!rt.ClipA.Enabled || !rt.ClipB.Enabled) continue;
             transitionLead ??= new Dictionary<string, int>(StringComparer.Ordinal);
             transitionLead[rt.ClipB.Id] = rt.Frames / 2;
         }
@@ -59,6 +60,7 @@ public static class PlaybackPreroll
             Clip? previous = null;
             foreach (var clip in track.Clips.OrderBy(c => c.StartFrame))
             {
+                if (!clip.Enabled) continue;
                 if (previous is not null && clip.StartFrame < previous.EndFrame) continue;
                 var before = previous;
                 previous = clip;
@@ -68,8 +70,8 @@ public static class PlaybackPreroll
                 var needed = clip.StartFrame - lead;
                 if (needed <= frame || needed > last) continue;
 
-                var seconds = TimelineFrameResolver.SourceSecondsAt(clip, clip.StartFrame, timeline.Fps);
-                if (lead == 0 && ContinuesSource(before, clip, seconds, timeline.Fps)) continue;
+                var seconds = TimelineFrameResolver.SourceSecondsAt(clip, clip.StartFrame, timeline.Rate);
+                if (lead == 0 && ContinuesSource(before, clip, seconds, timeline.Rate)) continue;
 
                 var path = mediaResolver?.ResolvePath(clip.MediaRef);
                 if (string.IsNullOrEmpty(path)) continue;
@@ -87,11 +89,11 @@ public static class PlaybackPreroll
     /// and ends exactly where this one starts in the source. The decoder playing that clip reads
     /// straight on into this one, so starting a second one would only cost a process.
     /// </summary>
-    private static bool ContinuesSource(Clip? before, Clip clip, double startSeconds, int fps)
+    private static bool ContinuesSource(Clip? before, Clip clip, double startSeconds, FrameRate fps)
         => before is not null
            && before.EndFrame == clip.StartFrame
            && before.MediaType == ClipType.video
            && string.Equals(before.MediaRef, clip.MediaRef, StringComparison.Ordinal)
            && before.Speed.Equals(clip.Speed)
-           && Math.Abs(TimelineFrameResolver.SourceSecondsAt(before, clip.StartFrame, fps) - startSeconds) < 0.5 / fps;
+           && Math.Abs(TimelineFrameResolver.SourceSecondsAt(before, clip.StartFrame, fps) - startSeconds) < fps.SecondsForFrames(0.5);
 }

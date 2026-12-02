@@ -238,6 +238,60 @@
                     x:Name="PlanList"
                     Spacing="{StaticResource AppTheme.Spacing.Sm}"
                     Visibility="Collapsed" />
+                <!-- WP-326: optional one-time two-button prompt shown once after first sign-in (nothing pre-checked).
+                     Ongoing preference lives in Settings -> Privacy (EmailUpdatesControl). -->
+                <Border
+                    x:Name="FirstSignInUpdatesCard"
+                    Background="{StaticResource AppTheme.Background.Raised}"
+                    BorderBrush="{StaticResource AppTheme.Border.Primary}"
+                    BorderThickness="1"
+                    CornerRadius="{StaticResource AppTheme.CornerRadius.Md}"
+                    Padding="{StaticResource AppTheme.Padding.MdLgMd}"
+                    Visibility="Collapsed">
+                    <StackPanel Spacing="{StaticResource AppTheme.Spacing.Sm}">
+                        <TextBlock
+                            FontSize="{StaticResource AppTheme.FontSize.MdLg}"
+                            FontWeight="SemiBold"
+                            Foreground="{StaticResource AppTheme.Text.Primary}"
+                            Text="Get Temno email updates?"
+                            TextWrapping="WrapWholeWords" />
+                        <TextBlock
+                            x:Name="FirstSignInUpdatesPurposeText"
+                            FontSize="{StaticResource AppTheme.FontSize.SmMd}"
+                            Foreground="{StaticResource AppTheme.Text.Secondary}"
+                            Text="Temno news and launch updates. Unsubscribe anytime."
+                            TextWrapping="WrapWholeWords" />
+                        <TextBlock
+                            x:Name="FirstSignInUpdatesNoteText"
+                            FontSize="{StaticResource AppTheme.FontSize.Sm}"
+                            Foreground="{StaticResource AppTheme.Text.Tertiary}"
+                            Text="Optional. Nothing is sent until you confirm by email. Manage anytime in Settings → Privacy. Account emails are not affected."
+                            TextWrapping="WrapWholeWords" />
+                        <StackPanel Orientation="Horizontal" Spacing="{StaticResource AppTheme.Spacing.Sm}">
+                            <Button
+                                x:Name="FirstSignInUpdatesJoinButton"
+                                Style="{StaticResource AccentButtonStyle}"
+                                AutomationProperties.Name="Email me Temno news and updates"
+                                Click="FirstSignInUpdatesJoin_Click"
+                                Content="Email me updates"
+                                FontSize="{StaticResource AppTheme.FontSize.SmMd}"
+                                ToolTipService.ToolTip="Send a confirmation email to join Temno news and updates" />
+                            <Button
+                                x:Name="FirstSignInUpdatesDismissButton"
+                                AutomationProperties.Name="Not now for email updates"
+                                Click="FirstSignInUpdatesDismiss_Click"
+                                Content="Not now"
+                                FontSize="{StaticResource AppTheme.FontSize.SmMd}"
+                                ToolTipService.ToolTip="Skip email updates for now" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+                <TextBlock
+                    x:Name="FirstSignInUpdatesNotice"
+                    FontSize="{StaticResource AppTheme.FontSize.SmMd}"
+                    Foreground="{StaticResource AppTheme.Text.Secondary}"
+                    TextWrapping="WrapWholeWords"
+                    Visibility="Collapsed" />
                 <StackPanel Orientation="Horizontal" Spacing="{StaticResource AppTheme.Spacing.Sm}">
                     <Button
                         x:Name="RefreshButton"

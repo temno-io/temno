@@ -15,6 +15,9 @@ public enum MediaLibraryEmptyReason
 
     /// <summary>The project holds media, but none of it is in view. Offer the way back.</summary>
     NothingInThisFolder,
+
+    /// <summary>WP-459: active filters or live text search matched no items.</summary>
+    NoFilterMatches,
 }
 
 /// <summary>
@@ -110,10 +113,18 @@ public static class MediaLibraryScope
         int projectMediaCount,
         int visibleItemCount,
         int visibleFolderCount)
+        => EmptyReason(projectMediaCount, visibleItemCount, visibleFolderCount, hasActiveFilters: false);
+
+    public static MediaLibraryEmptyReason EmptyReason(
+        int projectMediaCount,
+        int visibleItemCount,
+        int visibleFolderCount,
+        bool hasActiveFilters)
     {
         if (visibleItemCount > 0 || visibleFolderCount > 0) return MediaLibraryEmptyReason.None;
-        return projectMediaCount == 0
-            ? MediaLibraryEmptyReason.ProjectHasNoMedia
+        if (projectMediaCount == 0) return MediaLibraryEmptyReason.ProjectHasNoMedia;
+        return hasActiveFilters
+            ? MediaLibraryEmptyReason.NoFilterMatches
             : MediaLibraryEmptyReason.NothingInThisFolder;
     }
 

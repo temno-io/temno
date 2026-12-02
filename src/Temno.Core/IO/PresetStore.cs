@@ -147,8 +147,14 @@ public class PresetStore
 
     public ExportPreset SaveExportPreset(
         string name, VideoCodec codec, ExportResolution resolution, double? bitrateMbps,
-        bool maxRenderQuality, bool maxBitDepth = false)
+        bool maxRenderQuality = false, bool maxBitDepth = false,
+        int? customWidth = null, int? customHeight = null, ExportAudioSettings? audio = null,
+        ExportQuality? quality = null, ProResProfile proresProfile = ProResProfile.Hq)
     {
+        audio?.Validate();
+        ExportPreset.ValidateBitrateMbps(bitrateMbps);
+        var resolvedQuality = quality ?? (maxRenderQuality ? ExportQuality.Maximum : ExportQuality.Standard);
+        var effectiveBitrate = codec == VideoCodec.ProRes ? null : bitrateMbps;
         var existing = ExportPresets.FirstOrDefault(x => string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase));
         if (existing != null)
         {
@@ -158,9 +164,12 @@ public class PresetStore
                 Name = existing.Name,
                 Codec = codec,
                 Resolution = resolution,
-                BitrateMbps = bitrateMbps,
-                MaxRenderQuality = maxRenderQuality,
-                MaxBitDepth = maxBitDepth,
+                Quality = resolvedQuality,
+                ProResProfile = proresProfile,
+                BitrateMbps = effectiveBitrate,
+                Audio = audio ?? new(),
+                CustomWidth = customWidth,
+                CustomHeight = customHeight,
             };
             var candidate = ExportPresets.Select(item => ReferenceEquals(item, existing) ? replacement : item).ToList();
             Save(candidate, _exportPresetsPath);
@@ -168,7 +177,13 @@ public class PresetStore
             return replacement;
         }
 
-        var preset = new ExportPreset(name, codec, resolution, bitrateMbps, maxRenderQuality, maxBitDepth);
+        var preset = new ExportPreset(name, codec, resolution, effectiveBitrate,
+            quality: resolvedQuality, proresProfile: proresProfile)
+        {
+            Audio = audio ?? new(),
+            CustomWidth = customWidth,
+            CustomHeight = customHeight,
+        };
         var additions = ExportPresets.Append(preset).ToList();
         Save(additions, _exportPresetsPath);
         ExportPresets = additions;

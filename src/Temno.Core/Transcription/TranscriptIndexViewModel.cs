@@ -35,19 +35,22 @@ public sealed class TranscriptIndexViewModel
     private string _searchQuery = "";
     private int _searchCursor = -1;
 
-    public TranscriptIndexViewModel(TimelineTranscript transcript, int fps)
+    public TranscriptIndexViewModel(TimelineTranscript transcript, FrameRate fps, bool dropFrame = false)
     {
         ArgumentNullException.ThrowIfNull(transcript);
-        if (fps <= 0)
+        if (fps.Numerator <= 0)
             throw new ArgumentOutOfRangeException(nameof(fps), "Frame rate must be positive.");
 
         _transcript = transcript;
-        Fps = fps;
-        _rows = BuildRows(transcript, fps);
+        Rate = fps;
+        DropFrame = dropFrame;
+        _rows = BuildRows(transcript, fps.FramesPerSecond);
         _visibleRows = _rows;
     }
 
-    public int Fps { get; }
+    public int Fps => Rate.Nominal;
+    public FrameRate Rate { get; }
+    public bool DropFrame { get; }
 
     public IReadOnlyList<TimelineWord> Words => _transcript.Words;
 
@@ -69,11 +72,11 @@ public sealed class TranscriptIndexViewModel
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(session);
-        var fps = session.ActiveTimeline.Fps;
+        var timeline = session.ActiveTimeline;
         var transcript = await TimelineTranscriptBuilder
             .BuildAsync(session, provider, language, cancellationToken)
             .ConfigureAwait(false);
-        return new TranscriptIndexViewModel(transcript, fps);
+        return new TranscriptIndexViewModel(transcript, timeline.Rate, timeline.UsesDropFrame);
     }
 
     /// <summary>
@@ -168,7 +171,7 @@ public sealed class TranscriptIndexViewModel
             throw new InvalidOperationException(
                 "A transcript Index cut must stay on one track; use remove_words for linked multi-track validation.");
 
-        var keepGapFrames = WordCutPlanner.KeepGapFrames(aggressiveness, Fps);
+        var keepGapFrames = WordCutPlanner.KeepGapFrames(aggressiveness, Rate.FramesPerSecond);
         var ranges = new List<FrameRange>();
         foreach (var group in selectedGroups)
         {
@@ -203,7 +206,7 @@ public sealed class TranscriptIndexViewModel
 
     private static IReadOnlyList<TranscriptIndexRow> BuildRows(
         TimelineTranscript transcript,
-        int fps)
+        double fps)
     {
         var rows = new List<TranscriptIndexRow>();
         foreach (var group in transcript.Groups())

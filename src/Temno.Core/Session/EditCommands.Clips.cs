@@ -99,11 +99,15 @@ public static partial class EditCommands
     private static int ResolveLinkedAudioTrackIndex(
         Timeline timeline,
         int videoTrackIndex,
-        (int Start, int End)? freeRange)
+        (int Start, int End)? freeRange,
+        int? noClipAcross = null)
     {
         bool Qualifies(Track track)
         {
             if (track.Type != ClipType.audio || track.Locked) return false;
+            // WP-460 T1: an insert pushes only clips that start at or after the point, so a clip running across it
+            // would stay and overlap the new partner, and the decoder would drop the partner's sound.
+            if (noClipAcross is { } at && track.Clips.Any(c => c.StartFrame < at && c.EndFrame > at)) return false;
             if (freeRange is not { } range) return true;
             return !track.Clips.Any(c => c.EndFrame > range.Start && c.StartFrame < range.End);
         }
@@ -137,13 +141,16 @@ public static partial class EditCommands
         {
             MediaRef = videoClip.MediaRef,
             MediaType = ClipType.audio,
-            SourceClipType = ClipType.video,
+            // WP-460, Mac placeClip: the partner's source is the placed asset's type, so a nested timeline's audio
+            // half decodes that timeline's mix.
+            SourceClipType = videoClip.MediaType == ClipType.sequence ? ClipType.sequence : ClipType.video,
             StartFrame = videoClip.StartFrame,
             DurationFrames = videoClip.DurationFrames,
             LinkGroupId = linkId,
             TrimStartFrame = videoClip.TrimStartFrame,
             TrimEndFrame = videoClip.TrimEndFrame,
             Speed = videoClip.Speed,
+            Enabled = videoClip.Enabled,
         };
     }
 
@@ -152,8 +159,21 @@ public static partial class EditCommands
     /// clip that decodes to nothing, so the manifest is the gate, not the clip.
     /// </summary>
     private static bool SourceHasAudio(ProjectSession session, Clip clip)
-        => clip.MediaType == ClipType.video
-            && session.Manifest.Entries.FirstOrDefault(e => e.Id == clip.MediaRef)?.HasAudio == true;
+        => clip.MediaType switch
+        {
+            ClipType.video => session.Manifest.Entries.FirstOrDefault(e => e.Id == clip.MediaRef)?.HasAudio == true,
+            // WP-460, Mac Timeline.hasAudioClips: a nested timeline has audio when any of its audio tracks has a clip.
+            ClipType.sequence => session.ProjectFile.Timelines.FirstOrDefault(t => t.Id == clip.MediaRef) is { } child
+                && TimelineHasAudio(child),
+            _ => false,
+        };
+
+    /// <summary>Mac <c>Timeline.hasAudioClips</c>: any audio track holds a clip.</summary>
+    public static bool TimelineHasAudio(Timeline timeline)
+    {
+        ArgumentNullException.ThrowIfNull(timeline);
+        return timeline.Tracks.Any(t => t.Type == ClipType.audio && t.Clips.Count > 0);
+    }
 
     public static EditResult RemoveClips(
         ProjectSession session,
@@ -448,6 +468,32 @@ public static partial class EditCommands
     /// </summary>
     public static EditResult TrimClipEdge(ProjectSession session, string clipId, bool leftEdge, int edgeFrame)
     {
+        var preTimeline = session.ActiveTimeline;
+        Track? preTrack = null;
+        Clip? preClip = null;
+        foreach (var track in preTimeline.Tracks)
+        {
+            preClip = track.Clips.FirstOrDefault(c => c.Id == clipId);
+            if (preClip is not null)
+            {
+                preTrack = track;
+                break;
+            }
+        }
+        if (preClip is null || preTrack is null)
+            return EditResult.Fail($"clip not found: {clipId}");
+        if (preTrack.Locked)
+            return EditResult.Fail(TrackLockedError);
+
+        var (projStart, projEnd) = ProjectTrimSpan(preClip, leftEdge, edgeFrame);
+        if (FindProjectedTrimOverlapError(preTrack, new Dictionary<string, (int Start, int End)>(StringComparer.Ordinal)
+            {
+                [preClip.Id] = (projStart, projEnd),
+            }) is { } preOverlap)
+        {
+            return EditResult.Fail(preOverlap);
+        }
+
         return ExecuteWithUndo(session, () =>
         {
             var timeline = session.ActiveTimeline;
@@ -496,6 +542,31 @@ public static partial class EditCommands
         if (trims.Select(trim => trim.ClipId).Distinct(StringComparer.Ordinal).Count() != trims.Count)
             return EditResult.Fail("each clip can appear only once in a grouped trim");
 
+        var preTimeline = session.ActiveTimeline;
+        var projectedByTrack = new Dictionary<Track, Dictionary<string, (int Start, int End)>>();
+        foreach (var trim in trims)
+        {
+            var track = preTimeline.Tracks.FirstOrDefault(candidate => candidate.Clips.Any(clip => clip.Id == trim.ClipId));
+            var clip = track?.Clips.FirstOrDefault(candidate => candidate.Id == trim.ClipId);
+            if (track is null || clip is null)
+                return EditResult.Fail($"clip not found: {trim.ClipId}");
+            if (track.Locked)
+                return EditResult.Fail(TrackLockedError);
+
+            if (!projectedByTrack.TryGetValue(track, out var map))
+            {
+                map = new Dictionary<string, (int Start, int End)>(StringComparer.Ordinal);
+                projectedByTrack[track] = map;
+            }
+            map[clip.Id] = ProjectTrimSpan(clip, trim.LeftEdge, trim.EdgeFrame);
+        }
+
+        foreach (var (track, projected) in projectedByTrack)
+        {
+            if (FindProjectedTrimOverlapError(track, projected) is { } overlapError)
+                return EditResult.Fail(overlapError);
+        }
+
         return ExecuteWithUndo(session, () =>
         {
             var timeline = session.ActiveTimeline;
@@ -541,54 +612,142 @@ public static partial class EditCommands
         });
     }
 
+    private static (int Start, int End) ProjectTrimSpan(Clip clip, bool leftEdge, int edgeFrame)
+    {
+        if (leftEdge)
+        {
+            var newStart = Math.Clamp(edgeFrame, 0, clip.EndFrame - 1);
+            var delta = newStart - clip.StartFrame;
+            var newDuration = Math.Max(1, clip.DurationFrames - delta);
+            return (newStart, newStart + newDuration);
+        }
+
+        var newEnd = Math.Max(clip.StartFrame + 1, edgeFrame);
+        return (clip.StartFrame, clip.StartFrame + Math.Max(1, newEnd - clip.StartFrame));
+    }
+
+    private static string? FindProjectedTrimOverlapError(Track track, Dictionary<string, (int Start, int End)> projectedByClipId)
+    {
+        var spans = new List<(string Id, int Start, int End, bool Trimmed)>(track.Clips.Count);
+        foreach (var clip in track.Clips)
+        {
+            if (projectedByClipId.TryGetValue(clip.Id, out var proj))
+                spans.Add((clip.Id, proj.Start, proj.End, true));
+            else
+                spans.Add((clip.Id, clip.StartFrame, clip.EndFrame, false));
+        }
+
+        spans.Sort((a, b) =>
+        {
+            var cmp = a.Start.CompareTo(b.Start);
+            return cmp != 0 ? cmp : a.End.CompareTo(b.End);
+        });
+
+        for (var i = 0; i < spans.Count; i++)
+        {
+            var a = spans[i];
+            for (var j = i + 1; j < spans.Count && spans[j].Start < a.End; j++)
+            {
+                var b = spans[j];
+                if (a.Trimmed || b.Trimmed)
+                    return $"trim would overlap clips {a.Id} [{a.Start}..{a.End}) and {b.Id} [{b.Start}..{b.End}) on the same track";
+            }
+        }
+        return null;
+    }
+
     public static EditResult AddClips(
         ProjectSession session,
         IReadOnlyList<(int TrackIndex, Clip Clip)> clips,
         bool overwrite = false)
+        => ExecuteWithUndo(session, () => AddClipsInPlace(session, clips, overwrite));
+
+    /// <summary>
+    /// WP-460, Mac <c>add_clips</c> with <c>trackIndex</c> omitted on every entry: one new video track above the
+    /// visual stack for the visual clips and one new audio track at the top of the audio stack for the audio clips,
+    /// created in the same undo step as the clips. Linked audio partners still go to a free audio track.
+    /// </summary>
+    public static EditResult AddClipsOnNewTracks(
+        ProjectSession session,
+        IReadOnlyList<Clip> clips,
+        out int? videoTrackIndex,
+        out int? audioTrackIndex)
     {
-        return ExecuteWithUndo(session, () =>
+        int? video = null, audio = null;
+        var result = ExecuteWithUndo(session, () =>
         {
+            if (clips.Count == 0)
+                return EditResult.Fail("No clips to add");
             var timeline = session.ActiveTimeline;
-            foreach (var item in clips)
+            if (clips.Any(c => c.MediaType != ClipType.audio))
             {
-                if (item.TrackIndex < 0 || item.TrackIndex >= timeline.Tracks.Count)
-                    return EditResult.Fail($"trackIndex {item.TrackIndex} out of range");
-
-                var track = timeline.Tracks[item.TrackIndex];
-                if (track.Locked)
-                    return EditResult.Fail(TrackLockedError);
-                if (!TrackAccepts(track, item.Clip.MediaType))
-                    return EditResult.Fail($"clip type {item.Clip.MediaType} does not belong on a {track.Type} track");
-
-                if (overwrite)
-                {
-                    var spans = track.Clips
-                        .Select(c => new OverwriteEngine.ClipSpan(
-                            c.Id, c.StartFrame, c.EndFrame, c.TrimStartFrame, c.Speed))
-                        .ToList();
-                    var actions = OverwriteEngine.ComputeOverwrite(
-                        spans, item.Clip.StartFrame, item.Clip.EndFrame);
-                    ApplyOverwriteActions(track, actions);
-                }
-
-                track.Clips.Add(item.Clip);
-                track.Clips.Sort((a, b) => a.StartFrame.CompareTo(b.StartFrame));
-
-                // Mac add_clips: "When a video asset with audio is placed on a video track, a linked
-                // audio clip is automatically created on an audio track" (ToolDefinitions.swift:287).
-                // Inside this same ExecuteWithUndo, so one undo removes the pair (WP-157).
-                if (!SourceHasAudio(session, item.Clip)) continue;
-                var partner = CreateLinkedAudioPartner(item.Clip);
-                // The partner goes somewhere it fits, and is placed with overwrite OFF. Carrying the
-                // caller's overwrite here is what let a partner delete the user's music: the resolver
-                // is occupancy-aware now, so there is nothing to overwrite.
-                var audioTrackIndex = ResolveLinkedAudioTrackIndex(
-                    timeline, item.TrackIndex, (partner.StartFrame, partner.EndFrame));
-                PlaceClip(timeline.Tracks[audioTrackIndex], partner, overwrite: false, ripple: false);
+                video = PartitionedInsertionIndex(timeline, ClipType.video, 0);
+                timeline.Tracks.Insert(video.Value, new Track { Type = ClipType.video });
             }
-            session.MarkDirty();
-            return EditResult.Success();
+            if (clips.Any(c => c.MediaType == ClipType.audio))
+            {
+                audio = PartitionedInsertionIndex(timeline, ClipType.audio, 0);
+                timeline.Tracks.Insert(audio.Value, new Track { Type = ClipType.audio });
+            }
+            // Audio entries first: a visual entry's linked partner then looks for room around them, and a later
+            // audio entry cannot overwrite a partner placed on the new audio track. The sort is stable, so entries
+            // in one zone keep their order (a later one overwrites an earlier one it overlaps, as on the Mac).
+            var items = clips
+                .Select(c => (c.MediaType == ClipType.audio ? audio!.Value : video!.Value, c))
+                .OrderBy(item => item.c.MediaType == ClipType.audio ? 0 : 1)
+                .ToList();
+            return AddClipsInPlace(session, items, overwrite: true);
         });
+        videoTrackIndex = result.Ok ? video : null;
+        audioTrackIndex = result.Ok ? audio : null;
+        return result;
+    }
+
+    private static EditResult AddClipsInPlace(
+        ProjectSession session,
+        IReadOnlyList<(int TrackIndex, Clip Clip)> clips,
+        bool overwrite)
+    {
+        var timeline = session.ActiveTimeline;
+        foreach (var item in clips)
+        {
+            if (item.TrackIndex < 0 || item.TrackIndex >= timeline.Tracks.Count)
+                return EditResult.Fail($"trackIndex {item.TrackIndex} out of range");
+
+            var track = timeline.Tracks[item.TrackIndex];
+            if (track.Locked)
+                return EditResult.Fail(TrackLockedError);
+            if (!TrackAccepts(track, item.Clip.MediaType))
+                return EditResult.Fail($"clip type {item.Clip.MediaType} does not belong on a {track.Type} track");
+
+            if (overwrite)
+            {
+                var spans = track.Clips
+                    .Select(c => new OverwriteEngine.ClipSpan(
+                        c.Id, c.StartFrame, c.EndFrame, c.TrimStartFrame, c.Speed))
+                    .ToList();
+                var actions = OverwriteEngine.ComputeOverwrite(
+                    spans, item.Clip.StartFrame, item.Clip.EndFrame);
+                ApplyOverwriteActions(track, actions);
+            }
+
+            track.Clips.Add(item.Clip);
+            track.Clips.Sort((a, b) => a.StartFrame.CompareTo(b.StartFrame));
+
+            // Mac add_clips: "When a video asset with audio is placed on a video track, a linked
+            // audio clip is automatically created on an audio track" (ToolDefinitions.swift:287).
+            // Inside this same ExecuteWithUndo, so one undo removes the pair (WP-157).
+            if (!SourceHasAudio(session, item.Clip)) continue;
+            var partner = CreateLinkedAudioPartner(item.Clip);
+            // The partner goes somewhere it fits, and is placed with overwrite OFF. Carrying the
+            // caller's overwrite here is what let a partner delete the user's music: the resolver
+            // is occupancy-aware now, so there is nothing to overwrite.
+            var audioTrackIndex = ResolveLinkedAudioTrackIndex(
+                timeline, item.TrackIndex, (partner.StartFrame, partner.EndFrame));
+            PlaceClip(timeline.Tracks[audioTrackIndex], partner, overwrite: false, ripple: false);
+        }
+        session.MarkDirty();
+        return EditResult.Success();
     }
 
     public static EditResult InsertClips(
@@ -640,7 +799,7 @@ public static partial class EditCommands
                 // null: the push below opens the range on whichever track is chosen, so an
                 // occupancy check here would send every insert to a fresh track.
                 var audioTrack = timeline.Tracks[
-                    ResolveLinkedAudioTrackIndex(timeline, trackIndex, freeRange: null)];
+                    ResolveLinkedAudioTrackIndex(timeline, trackIndex, freeRange: null, noClipAcross: atFrame)];
                 foreach (var existing in audioTrack.Clips)
                 {
                     if (existing.StartFrame >= atFrame)
@@ -756,12 +915,16 @@ public static partial class EditCommands
         string? blendMode,
         Crop? crop = null,
         int? fadeInFrames = null,
-        int? fadeOutFrames = null)
+        int? fadeOutFrames = null,
+        Interpolation? fadeInInterpolation = null,
+        Interpolation? fadeOutInterpolation = null,
+        bool? enabled = null)
     {
         return ExecuteWithUndo(session, () =>
             ApplyClipPropertiesInPlace(
                 session, clipIds, durationFrames, trimStartFrame, trimEndFrame,
-                speed, volume, opacity, transform, blendMode, crop, fadeInFrames, fadeOutFrames));
+                speed, volume, opacity, transform, blendMode, crop, fadeInFrames, fadeOutFrames,
+                fadeInInterpolation, fadeOutInterpolation, enabled));
     }
 
     /// <summary>
@@ -780,12 +943,16 @@ public static partial class EditCommands
         string? blendMode,
         Crop? crop = null,
         int? fadeInFrames = null,
-        int? fadeOutFrames = null)
+        int? fadeOutFrames = null,
+        Interpolation? fadeInInterpolation = null,
+        Interpolation? fadeOutInterpolation = null,
+        bool? enabled = null)
     {
         var timeline = session.ActiveTimeline;
         var idSet = clipIds.ToHashSet();
         var foundAny = false;
         var matchedLocked = false;
+        TransitionIndex? transitionIndex = null;
 
         foreach (var track in timeline.Tracks)
         {
@@ -807,8 +974,16 @@ public static partial class EditCommands
                 if (transform != null) clip.Transform = transform.Clone();
                 if (blendMode != null) clip.BlendMode = blendMode is "normal" or "" ? null : blendMode;
                 if (crop != null) clip.Crop = crop.Clone();
-                if (fadeInFrames != null) clip.FadeInFrames = Math.Max(0, fadeInFrames.Value);
-                if (fadeOutFrames != null) clip.FadeOutFrames = Math.Max(0, fadeOutFrames.Value);
+                if (fadeInFrames != null || fadeOutFrames != null)
+                {
+                    var index = durationFrames != null
+                        ? new TransitionIndex(timeline)
+                        : (transitionIndex ??= new TransitionIndex(timeline));
+                    ApplyClipFades(index, clip, fadeInFrames, fadeOutFrames);
+                }
+                if (fadeInInterpolation != null) clip.FadeInInterpolation = fadeInInterpolation.Value;
+                if (fadeOutInterpolation != null) clip.FadeOutInterpolation = fadeOutInterpolation.Value;
+                if (enabled != null) clip.Enabled = enabled.Value;
             }
         }
 
@@ -818,4 +993,858 @@ public static partial class EditCommands
         session.MarkDirty();
         return EditResult.Success();
     }
+
+    /// <summary>
+    /// WP-461: sets <see cref="Clip.Enabled"/> on the listed clips (and optionally their link-group
+    /// partners) in a single undo step. Refuses locked tracks and missing clips cleanly; a no-op
+    /// records no undo step.
+    /// </summary>
+    public static EditResult SetClipsEnabled(
+        ProjectSession session,
+        IReadOnlyList<string> clipIds,
+        bool enabled,
+        bool expandLinks = false)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        var resolved = ResolveEnableTargets(session.ActiveTimeline, clipIds, expandLinks, out var targets);
+        if (!resolved.Ok)
+            return resolved;
+
+        if (targets.All(c => c.Enabled == enabled))
+            return EditResult.Success();
+
+        var ids = targets.Select(c => c.Id).ToHashSet(StringComparer.Ordinal);
+        return ExecuteWithUndo(session, () =>
+        {
+            foreach (var track in session.ActiveTimeline.Tracks)
+            {
+                foreach (var clip in track.Clips)
+                {
+                    if (ids.Contains(clip.Id))
+                        clip.Enabled = enabled;
+                }
+            }
+            session.MarkDirty();
+            return EditResult.Success();
+        });
+    }
+
+    /// <summary>
+    /// WP-461: toggles <see cref="Clip.Enabled"/> for UI <c>Shift+E</c> / clip menu in a single undo
+    /// step. If any resolved target is currently enabled, disables all of them; if all are disabled,
+    /// re-enables all of them. Refuses locked tracks and missing clips cleanly.
+    /// </summary>
+    public static EditResult ToggleClipsEnabled(
+        ProjectSession session,
+        IReadOnlyList<string> clipIds,
+        out bool resultingEnabled,
+        bool expandLinks = true)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        resultingEnabled = true;
+        var resolved = ResolveEnableTargets(session.ActiveTimeline, clipIds, expandLinks, out var targets);
+        if (!resolved.Ok)
+            return resolved;
+
+        var nextEnabled = targets.All(c => !c.Enabled);
+        var ids = targets.Select(c => c.Id).ToHashSet(StringComparer.Ordinal);
+        var outcome = ExecuteWithUndo(session, () =>
+        {
+            foreach (var track in session.ActiveTimeline.Tracks)
+            {
+                foreach (var clip in track.Clips)
+                {
+                    if (ids.Contains(clip.Id))
+                        clip.Enabled = nextEnabled;
+                }
+            }
+            session.MarkDirty();
+            return EditResult.Success();
+        });
+        if (outcome.Ok)
+            resultingEnabled = nextEnabled;
+        return outcome;
+    }
+
+    /// <inheritdoc cref="ToggleClipsEnabled(ProjectSession, IReadOnlyList{string}, out bool, bool)"/>
+    public static EditResult ToggleClipsEnabled(
+        ProjectSession session,
+        IReadOnlyList<string> clipIds,
+        bool expandLinks = true)
+        => ToggleClipsEnabled(session, clipIds, out _, expandLinks);
+
+    private static EditResult ResolveEnableTargets(
+        Timeline timeline,
+        IReadOnlyList<string>? clipIds,
+        bool expandLinks,
+        out List<Clip> targets)
+    {
+        targets = [];
+        if (clipIds is null || clipIds.Count == 0)
+            return EditResult.Fail("Provide a non-empty 'clipIds' array");
+
+        var seed = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var id in clipIds)
+        {
+            if (string.IsNullOrWhiteSpace(id) || !seed.Add(id))
+                continue;
+            var track = TrackOfClip(timeline, id);
+            if (track is null)
+                return EditResult.Fail($"Clip not found: {id}");
+        }
+        if (seed.Count == 0)
+            return EditResult.Fail("Provide a non-empty 'clipIds' array");
+
+        var expanded = expandLinks ? LinkGroup.Expand(timeline, seed) : seed;
+        foreach (var track in timeline.Tracks)
+        {
+            foreach (var clip in track.Clips)
+            {
+                if (!expanded.Contains(clip.Id)) continue;
+                if (track.Locked)
+                    return EditResult.Fail(TrackLockedError);
+                targets.Add(clip);
+            }
+        }
+        return targets.Count > 0 ? EditResult.Success() : EditResult.Fail("No clips found with the specified IDs");
+    }
+
+    private static void ApplyClipFades(TransitionIndex index, Clip clip, int? fadeInFrames, int? fadeOutFrames)
+    {
+        if (fadeInFrames is { } fi && fadeOutFrames is { } fo)
+        {
+            // Clear both edges before applying so shrinking one side frees room for the other,
+            // while TransitionIndex still preserves room against cut transitions on either edge.
+            clip.FadeInFrames = 0;
+            clip.FadeOutFrames = 0;
+            FadeCommands.ApplyEdge(index, clip, FadeEdge.In, fi);
+            FadeCommands.ApplyEdge(index, clip, FadeEdge.Out, fo);
+            return;
+        }
+        if (fadeInFrames is { } onlyIn)
+            FadeCommands.ApplyEdge(index, clip, FadeEdge.In, onlyIn);
+        if (fadeOutFrames is { } onlyOut)
+            FadeCommands.ApplyEdge(index, clip, FadeEdge.Out, onlyOut);
+    }
+
+    /// <summary>
+    /// WP-460 / WP-461: the agent's <c>set_clip_properties</c>, with the Mac executor's semantics
+    /// (<c>ToolExecutor+Clips.swift</c> <c>setClipProperties</c>) plus WP-461 partial crop, fades/curves,
+    /// rotation, and enabled. Transform and crop merge field by field, timing carries to linked partners,
+    /// a speed change keeps the same source content, a static volume/opacity/crop/rotation clears that
+    /// property's keyframes, and timing never moves a multicam clip. One undo step; nothing changes on refusal.
+    /// </summary>
+    public static ClipPropertyEditResult SetClipPropertiesForAgent(
+        ProjectSession session, IReadOnlyList<string> clipIds, ClipPropertyEdit edit)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(edit);
+        if (clipIds is null || clipIds.Count == 0)
+            return ClipPropertyEditResult.Fail("Provide a non-empty 'clipIds' array");
+        if (!edit.HasAnyProperty)
+            return ClipPropertyEditResult.Fail("set_clip_properties needs at least one property to apply");
+        if (edit.DurationFrames is { } df && df < 1)
+            return ClipPropertyEditResult.Fail($"durationFrames must be >= 1 (got {df})");
+        if (edit.Speed is { } s && (!double.IsFinite(s) || s < MinAgentSpeed || s > MaxAgentSpeed))
+            return ClipPropertyEditResult.Fail(FormattableString.Invariant(
+                $"speed must be between {MinAgentSpeed} and {MaxAgentSpeed} (got {s})"));
+        if (edit.Volume is { } v && !(v >= 0 && v <= 1))
+            return ClipPropertyEditResult.Fail(FormattableString.Invariant($"volume must be between 0 and 1 (got {v})"));
+        if (edit.Opacity is { } o && !(o >= 0 && o <= 1))
+            return ClipPropertyEditResult.Fail(FormattableString.Invariant($"opacity must be between 0 and 1 (got {o})"));
+        if (edit.TrimStartFrame is { } ts && ts < 0)
+            return ClipPropertyEditResult.Fail($"trimStartFrame must be >= 0 (got {ts})");
+        if (edit.TrimEndFrame is { } te && te < 0)
+            return ClipPropertyEditResult.Fail($"trimEndFrame must be >= 0 (got {te})");
+        if (edit.BlendMode is { } blend && !BlendModes.Contains(blend))
+            return ClipPropertyEditResult.Fail($"invalid blendMode '{blend}'. Valid: {string.Join(", ", BlendModes)}");
+        if (edit.Transform is { } tr)
+        {
+            if (!tr.HasAny)
+                return ClipPropertyEditResult.Fail("transform needs at least one field to set");
+            if (tr.CenterX is { } cx && !double.IsFinite(cx))
+                return ClipPropertyEditResult.Fail("transform.centerX must be a finite number");
+            if (tr.CenterY is { } cy && !double.IsFinite(cy))
+                return ClipPropertyEditResult.Fail("transform.centerY must be a finite number");
+            if (tr.Width is { } w && !double.IsFinite(w))
+                return ClipPropertyEditResult.Fail("transform.width must be a finite number");
+            if (tr.Height is { } h && !double.IsFinite(h))
+                return ClipPropertyEditResult.Fail("transform.height must be a finite number");
+            if (tr.Rotation is { } rot && !double.IsFinite(rot))
+                return ClipPropertyEditResult.Fail("transform.rotation must be a finite number");
+        }
+        if (edit.Crop is { } cr)
+        {
+            if (!cr.HasAny)
+                return ClipPropertyEditResult.Fail("crop needs at least one side (top, right, bottom, left)");
+            if (cr.Top is { } ct && !(ct >= 0 && ct <= 1))
+                return ClipPropertyEditResult.Fail(FormattableString.Invariant($"crop.top must be between 0 and 1 (got {ct})"));
+            if (cr.Right is { } cg && !(cg >= 0 && cg <= 1))
+                return ClipPropertyEditResult.Fail(FormattableString.Invariant($"crop.right must be between 0 and 1 (got {cg})"));
+            if (cr.Bottom is { } cb && !(cb >= 0 && cb <= 1))
+                return ClipPropertyEditResult.Fail(FormattableString.Invariant($"crop.bottom must be between 0 and 1 (got {cb})"));
+            if (cr.Left is { } cl && !(cl >= 0 && cl <= 1))
+                return ClipPropertyEditResult.Fail(FormattableString.Invariant($"crop.left must be between 0 and 1 (got {cl})"));
+        }
+        if (edit.FadeInFrames is { } fi && fi < 0)
+            return ClipPropertyEditResult.Fail($"fadeInFrames must be >= 0 (got {fi})");
+        if (edit.FadeOutFrames is { } fo && fo < 0)
+            return ClipPropertyEditResult.Fail($"fadeOutFrames must be >= 0 (got {fo})");
+        if (edit.FadeInCurve is { } fic && !Enum.IsDefined(fic))
+            return ClipPropertyEditResult.Fail($"invalid fadeInCurve '{fic}'. Valid: linear, smooth, hold");
+        if (edit.FadeOutCurve is { } foc && !Enum.IsDefined(foc))
+            return ClipPropertyEditResult.Fail($"invalid fadeOutCurve '{foc}'. Valid: linear, smooth, hold");
+
+        var timeline = session.ActiveTimeline;
+        var named = new List<(Clip Clip, Track Track)>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var id in clipIds)
+        {
+            if (string.IsNullOrWhiteSpace(id) || !seen.Add(id))
+                continue;
+            var track = TrackOfClip(timeline, id);
+            var clip = track?.Clips.FirstOrDefault(c => c.Id == id);
+            if (track is null || clip is null)
+                return ClipPropertyEditResult.Fail($"Clip not found: {id}");
+            named.Add((clip, track));
+        }
+        if (named.Count == 0)
+            return ClipPropertyEditResult.Fail("Provide a non-empty 'clipIds' array");
+
+        if (edit.HasTiming && named.Any(n => !string.IsNullOrEmpty(n.Clip.MulticamGroupId)))
+            return ClipPropertyEditResult.Fail(
+                "Timing fields would slip a multicam clip out of sync — switch angles with change_cam; split/delete and property fields (volume, opacity, transform) stay editable.");
+
+        if (edit.BlendMode is not null)
+        {
+            var nonVisual = named.Where(n => n.Clip.MediaType is ClipType.text or ClipType.audio)
+                .Select(n => n.Clip.Id).Order(StringComparer.Ordinal).ToList();
+            if (nonVisual.Count > 0)
+                return ClipPropertyEditResult.Fail($"blendMode only applies to video/image clips: {string.Join(", ", nonVisual)}");
+        }
+
+        if (edit.Crop is { } cropPatch)
+        {
+            var audioClips = named.Where(n => n.Clip.MediaType == ClipType.audio)
+                .Select(n => n.Clip.Id).Order(StringComparer.Ordinal).ToList();
+            if (audioClips.Count > 0)
+                return ClipPropertyEditResult.Fail($"crop does not apply to audio clips: {string.Join(", ", audioClips)}");
+
+            foreach (var (clip, _) in named)
+            {
+                var merged = cropPatch.ApplyTo(clip.Crop);
+                if (merged.Left + merged.Right >= 1.0)
+                    return ClipPropertyEditResult.Fail(
+                        $"crop on {clip.Id}: left + right must be < 1 (got {merged.Left:0.###} + {merged.Right:0.###})");
+                if (merged.Top + merged.Bottom >= 1.0)
+                    return ClipPropertyEditResult.Fail(
+                        $"crop on {clip.Id}: top + bottom must be < 1 (got {merged.Top:0.###} + {merged.Bottom:0.###})");
+            }
+        }
+
+        var partners = new List<(Clip Clip, Track Track)>();
+        if (edit.HasTiming)
+        {
+            var expanded = LinkGroup.Expand(timeline, seen);
+            foreach (var track in timeline.Tracks)
+            {
+                foreach (var clip in track.Clips)
+                {
+                    if (!expanded.Contains(clip.Id) || seen.Contains(clip.Id)) continue;
+                    // A partner that is itself in a multicam group would slip the same way the named clip would.
+                    if (!string.IsNullOrEmpty(clip.MulticamGroupId))
+                        return ClipPropertyEditResult.Fail(
+                            $"Timing fields would slip multicam clip {clip.Id}, a linked partner, out of sync — switch angles with change_cam instead.");
+                    partners.Add((clip, track));
+                }
+            }
+        }
+
+        if (named.Concat(partners).Any(n => n.Track.Locked))
+            return ClipPropertyEditResult.Fail(TrackLockedError);
+
+        var notes = new List<string>();
+        var cleared = named
+            .Where(n => (edit.Volume is not null && n.Clip.VolumeTrack is not null)
+                || (edit.Opacity is not null && n.Clip.OpacityTrack is not null)
+                || (edit.Crop is not null && n.Clip.CropTrack is not null)
+                || (edit.Transform?.Rotation is not null && n.Clip.RotationTrack is not null))
+            .Select(n => n.Clip.Id).ToList();
+        if (cleared.Count > 0)
+            notes.Add($"Setting a scalar cleared existing keyframes on: {string.Join(", ", cleared)}.");
+
+        var result = ExecuteWithUndo(session, () =>
+        {
+            var activeTimeline = session.ActiveTimeline;
+            foreach (var (clip, _) in named)
+            {
+                foreach (var skipped in ApplyAgentClipEdit(activeTimeline, clip, edit))
+                    notes.Add($"{clip.Id}: {skipped}");
+            }
+
+            foreach (var (clip, _) in partners)
+            {
+                var partnerIsText = clip.MediaType == ClipType.text;
+                ApplyAgentClipEdit(activeTimeline, clip, new ClipPropertyEdit
+                {
+                    DurationFrames = edit.DurationFrames,
+                    TrimStartFrame = partnerIsText ? null : edit.TrimStartFrame,
+                    TrimEndFrame = partnerIsText ? null : edit.TrimEndFrame,
+                    Speed = partnerIsText ? null : edit.Speed,
+                });
+            }
+
+            foreach (var track in named.Concat(partners).Select(n => n.Track).Distinct())
+                track.Clips.Sort((a, b) => a.StartFrame.CompareTo(b.StartFrame));
+            session.MarkDirty();
+            return EditResult.Success();
+        });
+        if (!result.Ok)
+            return ClipPropertyEditResult.Fail(result.Error ?? "Failed to set clip properties");
+
+        return new ClipPropertyEditResult(
+            result,
+            named.Select(n => n.Clip.Id).Concat(partners.Select(p => p.Clip.Id)).ToList(),
+            notes);
+    }
+
+    /// <summary>The playback speeds the editor renders (the Inspector clamps to the same range).</summary>
+    public const double MinAgentSpeed = 0.05;
+    public const double MaxAgentSpeed = 8;
+
+    /// <summary>The blend modes the compositor implements; <c>normal</c> clears the clip's mode.</summary>
+    public static readonly IReadOnlyList<string> BlendModes =
+    [
+        "normal", "multiply", "screen", "overlay", "darken", "lighten",
+        "colorDodge", "colorBurn", "hardLight", "softLight", "difference",
+        "exclusion", "hue", "saturation", "color", "luminosity",
+    ];
+
+    /// <summary>Valid attribute domain names for <see cref="CopyClipAttributes(ProjectSession, string, IReadOnlyList{string}, IReadOnlyList{string})"/>.</summary>
+    public static readonly IReadOnlyList<string> ClipAttributeDomains =
+    [
+        "color", "effects", "transform", "crop", "fades", "audio",
+    ];
+
+    public static bool TryParseClipAttributeDomain(string? name, out ClipAttributeDomain domain)
+    {
+        switch (name?.Trim().ToLowerInvariant())
+        {
+            case "color": domain = ClipAttributeDomain.Color; return true;
+            case "effects": domain = ClipAttributeDomain.Effects; return true;
+            case "transform": domain = ClipAttributeDomain.Transform; return true;
+            case "crop": domain = ClipAttributeDomain.Crop; return true;
+            case "fades": domain = ClipAttributeDomain.Fades; return true;
+            case "audio": domain = ClipAttributeDomain.Audio; return true;
+            default: domain = default; return false;
+        }
+    }
+
+    /// <summary>
+    /// WP-461: copies selected attribute domains (<c>color</c>, <c>effects</c>, <c>transform</c>,
+    /// <c>crop</c>, <c>fades</c>, <c>audio</c>) from <paramref name="fromClipId"/> to every clip in
+    /// <paramref name="toClipIds"/> atomically in one undo step. Deep-clones all mutable state so
+    /// targets never alias the source or each other, and refuses locked target tracks cleanly.
+    /// </summary>
+    public static ClipAttributeCopyResult CopyClipAttributes(
+        ProjectSession session,
+        string fromClipId,
+        IReadOnlyList<string> toClipIds,
+        IReadOnlyList<string> domainNames)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        if (domainNames is null || domainNames.Count == 0)
+            return ClipAttributeCopyResult.Fail(
+                $"Provide a non-empty 'domains' array. Valid: {string.Join(", ", ClipAttributeDomains)}");
+
+        var parsed = new List<ClipAttributeDomain>(domainNames.Count);
+        foreach (var raw in domainNames)
+        {
+            if (!TryParseClipAttributeDomain(raw, out var domain))
+                return ClipAttributeCopyResult.Fail(
+                    $"unknown domain '{raw}'. Valid: {string.Join(", ", ClipAttributeDomains)}");
+            if (!parsed.Contains(domain))
+                parsed.Add(domain);
+        }
+
+        return CopyClipAttributes(session, fromClipId, toClipIds, parsed);
+    }
+
+    /// <inheritdoc cref="CopyClipAttributes(ProjectSession, string, IReadOnlyList{string}, IReadOnlyList{string})"/>
+    public static ClipAttributeCopyResult CopyClipAttributes(
+        ProjectSession session,
+        string fromClipId,
+        IReadOnlyList<string> toClipIds,
+        IReadOnlyList<ClipAttributeDomain> domains)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        if (string.IsNullOrWhiteSpace(fromClipId))
+            return ClipAttributeCopyResult.Fail("fromClipId is required");
+        if (toClipIds is null || toClipIds.Count == 0)
+            return ClipAttributeCopyResult.Fail("Provide a non-empty 'toClipIds' array");
+        if (domains is null || domains.Count == 0)
+            return ClipAttributeCopyResult.Fail(
+                $"Provide a non-empty 'domains' array. Valid: {string.Join(", ", ClipAttributeDomains)}");
+
+        var distinctDomains = new List<ClipAttributeDomain>(domains.Count);
+        foreach (var d in domains)
+        {
+            if (!Enum.IsDefined(d))
+                return ClipAttributeCopyResult.Fail(
+                    $"unknown domain '{d}'. Valid: {string.Join(", ", ClipAttributeDomains)}");
+            if (!distinctDomains.Contains(d))
+                distinctDomains.Add(d);
+        }
+
+        var timeline = session.ActiveTimeline;
+        var sourceTrack = TrackOfClip(timeline, fromClipId);
+        var source = sourceTrack?.Clips.FirstOrDefault(c => string.Equals(c.Id, fromClipId, StringComparison.Ordinal));
+        if (sourceTrack is null || source is null)
+            return ClipAttributeCopyResult.Fail($"Source clip not found: {fromClipId}");
+
+        var targets = new List<(Clip Clip, Track Track)>();
+        var seenTargets = new HashSet<string>(StringComparer.Ordinal);
+        var skippedSelf = false;
+        foreach (var id in toClipIds)
+        {
+            if (string.IsNullOrWhiteSpace(id) || !seenTargets.Add(id))
+                continue;
+            if (string.Equals(id, source.Id, StringComparison.Ordinal))
+            {
+                skippedSelf = true;
+                continue;
+            }
+            var track = TrackOfClip(timeline, id);
+            var clip = track?.Clips.FirstOrDefault(c => string.Equals(c.Id, id, StringComparison.Ordinal));
+            if (track is null || clip is null)
+                return ClipAttributeCopyResult.Fail($"Clip not found: {id}");
+            if (track.Locked)
+                return ClipAttributeCopyResult.Fail(TrackLockedError);
+            targets.Add((clip, track));
+        }
+
+        if (targets.Count == 0)
+            return ClipAttributeCopyResult.Fail(skippedSelf
+                ? "toClipIds must include at least one clip other than fromClipId"
+                : "Provide a non-empty 'toClipIds' array");
+
+        var notes = new List<string>();
+        if (skippedSelf)
+            notes.Add($"{source.Id}: skipped (source clip)");
+
+        var sourceDomains = new List<ClipAttributeDomain>(distinctDomains.Count);
+        foreach (var domain in distinctDomains)
+        {
+            if (ClipSupportsDomain(source.MediaType, domain))
+                sourceDomains.Add(domain);
+            else
+                notes.Add($"{DomainName(domain)} skipped (source clip {source.Id} is {source.MediaType})");
+        }
+
+        if (sourceDomains.Count == 0)
+            return ClipAttributeCopyResult.Fail(
+                $"None of the requested domains apply to source clip {source.Id} ({source.MediaType}).");
+
+        var plan = new List<(Clip Target, List<ClipAttributeDomain> Applicable)>(targets.Count);
+        foreach (var (target, _) in targets)
+        {
+            var applicable = new List<ClipAttributeDomain>(sourceDomains.Count);
+            var skippedForTarget = new List<string>();
+            foreach (var domain in sourceDomains)
+            {
+                if (ClipSupportsDomain(target.MediaType, domain))
+                    applicable.Add(domain);
+                else
+                    skippedForTarget.Add(DomainName(domain));
+            }
+            if (skippedForTarget.Count > 0)
+                notes.Add($"{target.Id}: skipped {string.Join(", ", skippedForTarget)} ({target.MediaType} clip)");
+            if (applicable.Count > 0)
+                plan.Add((target, applicable));
+        }
+
+        if (plan.Count == 0)
+            return ClipAttributeCopyResult.Fail("None of the requested domains apply to the target clip(s).");
+
+        var result = ExecuteWithUndo(session, () =>
+        {
+            var transitionIndex = sourceDomains.Contains(ClipAttributeDomain.Fades)
+                ? new TransitionIndex(session.ActiveTimeline)
+                : null;
+            var sourceEffects = source.Effects ?? [];
+
+            foreach (var (target, applicable) in plan)
+            {
+                var copyColor = applicable.Contains(ClipAttributeDomain.Color);
+                var copyEffects = applicable.Contains(ClipAttributeDomain.Effects);
+                var copyAudio = applicable.Contains(ClipAttributeDomain.Audio);
+
+                if (copyColor || copyEffects || copyAudio)
+                {
+                    List<Effect> stack;
+                    if (copyColor && copyEffects && copyAudio)
+                    {
+                        stack = sourceEffects.Select(CloneEffectWithNewId).ToList();
+                    }
+                    else if (copyColor && copyEffects)
+                    {
+                        // Preserve source's exact interleaved visual stack order, keeping target's audio effects.
+                        var preservedAudio = (target.Effects ?? []).Where(IsAudioEffect).ToList();
+                        stack = sourceEffects
+                            .Where(e => !IsAudioEffect(e))
+                            .Select(CloneEffectWithNewId)
+                            .ToList();
+                        stack.AddRange(preservedAudio);
+                    }
+                    else
+                    {
+                        stack = (target.Effects ?? []).ToList();
+                        if (copyColor)
+                        {
+                            var insertAt = stack.FindIndex(IsColorEffect);
+                            if (insertAt < 0) insertAt = 0;
+                            stack.RemoveAll(IsColorEffect);
+                            stack.InsertRange(
+                                Math.Clamp(insertAt, 0, stack.Count),
+                                sourceEffects.Where(IsColorEffect).Select(CloneEffectWithNewId));
+                        }
+                        if (copyEffects)
+                        {
+                            var insertAt = stack.FindIndex(IsVisualNonColorEffect);
+                            if (insertAt < 0)
+                            {
+                                insertAt = stack.FindIndex(IsAudioEffect);
+                                if (insertAt < 0) insertAt = stack.Count;
+                            }
+                            stack.RemoveAll(IsVisualNonColorEffect);
+                            stack.InsertRange(
+                                Math.Clamp(insertAt, 0, stack.Count),
+                                sourceEffects.Where(IsVisualNonColorEffect).Select(CloneEffectWithNewId));
+                        }
+                        if (copyAudio)
+                        {
+                            stack.RemoveAll(IsAudioEffect);
+                            stack.AddRange(sourceEffects.Where(IsAudioEffect).Select(CloneEffectWithNewId));
+                        }
+                    }
+                    target.Effects = stack.Count == 0 ? null : stack;
+                }
+
+                if (applicable.Contains(ClipAttributeDomain.Transform))
+                {
+                    target.Transform = source.Transform.Clone();
+                    target.PositionTrack = source.PositionTrack?.Clone(p => p.Clone());
+                    target.ScaleTrack = source.ScaleTrack?.Clone(p => p.Clone());
+                    target.RotationTrack = source.RotationTrack?.Clone();
+                }
+
+                if (applicable.Contains(ClipAttributeDomain.Crop))
+                {
+                    target.Crop = source.Crop.Clone();
+                    target.CropTrack = source.CropTrack?.Clone(c => c.Clone());
+                }
+
+                if (applicable.Contains(ClipAttributeDomain.Fades))
+                {
+                    ApplyClipFades(transitionIndex!, target, source.FadeInFrames, source.FadeOutFrames);
+                    target.FadeInInterpolation = source.FadeInInterpolation;
+                    target.FadeOutInterpolation = source.FadeOutInterpolation;
+                }
+
+                if (copyAudio)
+                {
+                    target.Volume = source.Volume;
+                    target.VolumeTrack = source.VolumeTrack?.Clone();
+                }
+            }
+
+            session.MarkDirty();
+            return EditResult.Success();
+        });
+
+        if (!result.Ok)
+            return ClipAttributeCopyResult.Fail(result.Error ?? "Failed to copy clip attributes");
+
+        return new ClipAttributeCopyResult(
+            result,
+            plan.Select(p => p.Target.Id).ToList(),
+            notes);
+    }
+
+    private static bool ClipSupportsDomain(ClipType mediaType, ClipAttributeDomain domain) => domain switch
+    {
+        ClipAttributeDomain.Color or ClipAttributeDomain.Effects =>
+            mediaType is ClipType.video or ClipType.image or ClipType.sequence or ClipType.lottie,
+        ClipAttributeDomain.Transform or ClipAttributeDomain.Crop =>
+            mediaType is ClipType.video or ClipType.image or ClipType.sequence or ClipType.lottie or ClipType.text,
+        ClipAttributeDomain.Fades => TransitionBlocks.SupportsFade(mediaType),
+        ClipAttributeDomain.Audio => mediaType is ClipType.audio or ClipType.video or ClipType.sequence,
+        _ => false,
+    };
+
+    private static string DomainName(ClipAttributeDomain domain) => domain switch
+    {
+        ClipAttributeDomain.Color => "color",
+        ClipAttributeDomain.Effects => "effects",
+        ClipAttributeDomain.Transform => "transform",
+        ClipAttributeDomain.Crop => "crop",
+        ClipAttributeDomain.Fades => "fades",
+        ClipAttributeDomain.Audio => "audio",
+        _ => domain.ToString(),
+    };
+
+    private static bool IsColorEffect(Effect e) => e.Type.StartsWith("color.", StringComparison.Ordinal);
+
+    private static bool IsAudioEffect(Effect e) => e.Type.StartsWith("audio.", StringComparison.Ordinal);
+
+    private static bool IsVisualNonColorEffect(Effect e) => !IsColorEffect(e) && !IsAudioEffect(e);
+
+    private static Effect CloneEffectWithNewId(Effect effect)
+    {
+        var copy = effect.Clone();
+        copy.Id = Timeline.NewId();
+        return copy;
+    }
+
+    // Mac applyPropertyChanges: returns the "skipped" / clamping notes for this clip.
+    private static List<string> ApplyAgentClipEdit(Timeline timeline, Clip clip, ClipPropertyEdit edit)
+    {
+        var skipped = new List<string>();
+        if (edit.DurationFrames is { } duration)
+            SetDuration(clip, duration);
+        if (edit.TrimStartFrame is { } trimStart)
+            clip.TrimStartFrame = trimStart;
+        if (edit.TrimEndFrame is { } trimEnd)
+            clip.TrimEndFrame = trimEnd;
+        if (edit.Speed is { } speed)
+        {
+            if (!clip.SupportsRetiming)
+                skipped.Add("speed skipped (nested timelines don't support retiming)");
+            else
+            {
+                // The same source content at the new speed: 2x speed, half the frames. An explicit duration wins.
+                if (edit.DurationFrames is null)
+                {
+                    var sourceConsumed = clip.DurationFrames * clip.Speed;
+                    var rescaled = sourceConsumed / speed;
+                    SetDuration(clip, double.IsFinite(rescaled)
+                        ? Math.Max(1, (int)Math.Clamp(Math.Round(rescaled, MidpointRounding.AwayFromZero), 1, int.MaxValue))
+                        : clip.DurationFrames);
+                }
+                clip.Speed = speed;
+            }
+        }
+        if (edit.Volume is { } volume)
+        {
+            clip.Volume = volume;
+            clip.VolumeTrack = null;
+        }
+        if (edit.Opacity is { } opacity)
+        {
+            clip.Opacity = opacity;
+            clip.OpacityTrack = null;
+        }
+        if (edit.BlendMode is { } blendMode)
+            clip.BlendMode = blendMode is "normal" ? null : blendMode;
+        if (edit.Transform is { } transform)
+        {
+            clip.Transform = transform.ApplyTo(clip.Transform);
+            if (transform.Rotation is not null)
+                clip.RotationTrack = null;
+        }
+        if (edit.Crop is { } crop)
+        {
+            clip.Crop = crop.ApplyTo(clip.Crop);
+            clip.CropTrack = null;
+        }
+        if (edit.FadeInFrames is not null || edit.FadeOutFrames is not null)
+        {
+            var index = new TransitionIndex(timeline);
+            ApplyClipFades(index, clip, edit.FadeInFrames, edit.FadeOutFrames);
+            if (edit.FadeInFrames is { } reqIn && clip.FadeInFrames != reqIn)
+                skipped.Add($"fadeInFrames clamped from {reqIn} to {clip.FadeInFrames}");
+            if (edit.FadeOutFrames is { } reqOut && clip.FadeOutFrames != reqOut)
+                skipped.Add($"fadeOutFrames clamped from {reqOut} to {clip.FadeOutFrames}");
+        }
+        if (edit.FadeInCurve is { } fadeInCurve)
+            clip.FadeInInterpolation = fadeInCurve;
+        if (edit.FadeOutCurve is { } fadeOutCurve)
+            clip.FadeOutInterpolation = fadeOutCurve;
+        if (edit.Enabled is { } enabled)
+            clip.Enabled = enabled;
+        return skipped;
+    }
+
+    /// <summary>
+    /// Mac <c>Clip.setDuration</c>: sets the duration and keeps what depends on it inside the clip — caption word
+    /// timings scale with it, keyframes past the new end are dropped, and fades are clamped.
+    /// </summary>
+    internal static void SetDuration(Clip clip, int newDuration)
+    {
+        var oldDuration = clip.DurationFrames;
+        clip.DurationFrames = Math.Max(1, newDuration);
+        RescaleWordTimings(clip, oldDuration);
+        clip.OpacityTrack = ClampedTrack(clip.OpacityTrack, clip.DurationFrames);
+        clip.PositionTrack = ClampedTrack(clip.PositionTrack, clip.DurationFrames);
+        clip.ScaleTrack = ClampedTrack(clip.ScaleTrack, clip.DurationFrames);
+        clip.RotationTrack = ClampedTrack(clip.RotationTrack, clip.DurationFrames);
+        clip.CropTrack = ClampedTrack(clip.CropTrack, clip.DurationFrames);
+        clip.VolumeTrack = ClampedTrack(clip.VolumeTrack, clip.DurationFrames);
+        clip.ClampFadesToDuration();
+    }
+
+    private static void RescaleWordTimings(Clip clip, int oldDuration)
+    {
+        if (clip.MediaType != ClipType.text || clip.WordTimings is not { } timings || oldDuration <= 0 || clip.DurationFrames <= 0)
+            return;
+        var scale = (double)clip.DurationFrames / oldDuration;
+        clip.WordTimings = timings.Select(timing =>
+        {
+            var start = Math.Min(Math.Max(0, (int)Math.Round(timing.StartFrame * scale, MidpointRounding.AwayFromZero)),
+                Math.Max(0, clip.DurationFrames - 1));
+            var end = Math.Min(Math.Max(start + 1, (int)Math.Round(timing.EndFrame * scale, MidpointRounding.AwayFromZero)),
+                clip.DurationFrames);
+            return new WordTiming { Text = timing.Text, StartFrame = start, EndFrame = end };
+        }).ToList();
+    }
+
+    private static KeyframeTrack<T>? ClampedTrack<T>(KeyframeTrack<T>? track, int duration)
+    {
+        if (track is null)
+            return null;
+        var kept = new KeyframeTrack<T>();
+        foreach (var keyframe in track.Keyframes)
+        {
+            if (keyframe.Frame >= 0 && keyframe.Frame <= duration)
+                kept.Upsert(keyframe);
+        }
+        track.Keyframes = kept.Keyframes;
+        return track.Keyframes.Count == 0 ? null : track;
+    }
+}
+
+/// <summary>
+/// WP-460 / WP-461: one agent <c>set_clip_properties</c> call. A null field is left as it is. Timing is
+/// <see cref="DurationFrames"/>, the trims and <see cref="Speed"/>; those carry to linked partners.
+/// </summary>
+public sealed record ClipPropertyEdit
+{
+    public int? DurationFrames { get; init; }
+    public int? TrimStartFrame { get; init; }
+    public int? TrimEndFrame { get; init; }
+    public double? Speed { get; init; }
+    public double? Volume { get; init; }
+    public double? Opacity { get; init; }
+    public TransformEdit? Transform { get; init; }
+
+    /// <summary>A blend mode name; <c>normal</c> clears the clip's mode.</summary>
+    public string? BlendMode { get; init; }
+
+    public CropEdit? Crop { get; init; }
+    public int? FadeInFrames { get; init; }
+    public int? FadeOutFrames { get; init; }
+    public Interpolation? FadeInCurve { get; init; }
+    public Interpolation? FadeOutCurve { get; init; }
+    public bool? Enabled { get; init; }
+
+    public bool HasTiming => DurationFrames is not null || TrimStartFrame is not null || TrimEndFrame is not null || Speed is not null;
+
+    public bool HasAnyProperty =>
+        HasTiming
+        || Volume is not null
+        || Opacity is not null
+        || Transform is not null
+        || BlendMode is not null
+        || Crop is not null
+        || FadeInFrames is not null
+        || FadeOutFrames is not null
+        || FadeInCurve is not null
+        || FadeOutCurve is not null
+        || Enabled is not null;
+}
+
+/// <summary>
+/// WP-460 / WP-461: a partial transform. Omitted fields keep the clip's current value (including
+/// <see cref="Rotation"/> when omitted).
+/// </summary>
+public sealed record TransformEdit(
+    double? CenterX = null,
+    double? CenterY = null,
+    double? Width = null,
+    double? Height = null,
+    bool? FlipHorizontal = null,
+    bool? FlipVertical = null,
+    double? Rotation = null)
+{
+    public bool HasAny =>
+        CenterX is not null
+        || CenterY is not null
+        || Width is not null
+        || Height is not null
+        || FlipHorizontal is not null
+        || FlipVertical is not null
+        || Rotation is not null;
+
+    public Transform ApplyTo(Transform current)
+    {
+        ArgumentNullException.ThrowIfNull(current);
+        return new Transform
+        {
+            CenterX = CenterX ?? current.CenterX,
+            CenterY = CenterY ?? current.CenterY,
+            Width = Width ?? current.Width,
+            Height = Height ?? current.Height,
+            Rotation = Rotation ?? current.Rotation,
+            FlipHorizontal = FlipHorizontal ?? current.FlipHorizontal,
+            FlipVertical = FlipVertical ?? current.FlipVertical,
+        };
+    }
+}
+
+/// <summary>
+/// WP-461: a partial crop. Omitted sides keep the clip's current inset; values are normalized
+/// fractions of the source frame in <c>[0, 1]</c>.
+/// </summary>
+public sealed record CropEdit(
+    double? Top = null,
+    double? Right = null,
+    double? Bottom = null,
+    double? Left = null)
+{
+    public bool HasAny => Top is not null || Right is not null || Bottom is not null || Left is not null;
+
+    public Crop ApplyTo(Crop current)
+    {
+        ArgumentNullException.ThrowIfNull(current);
+        return new Crop
+        {
+            Top = Top ?? current.Top,
+            Right = Right ?? current.Right,
+            Bottom = Bottom ?? current.Bottom,
+            Left = Left ?? current.Left,
+        };
+    }
+}
+
+/// <summary>Attribute domains copyable by <see cref="EditCommands.CopyClipAttributes(ProjectSession, string, IReadOnlyList{string}, IReadOnlyList{ClipAttributeDomain})"/> (WP-461).</summary>
+public enum ClipAttributeDomain
+{
+    Color,
+    Effects,
+    Transform,
+    Crop,
+    Fades,
+    Audio,
+}
+
+/// <summary>The outcome of <see cref="EditCommands.SetClipPropertiesForAgent"/>: the clips it changed and its notes.</summary>
+public sealed record ClipPropertyEditResult(EditResult Outcome, IReadOnlyList<string> TouchedClipIds, IReadOnlyList<string> Notes)
+{
+    public static ClipPropertyEditResult Fail(string error) => new(EditResult.Fail(error), [], []);
+}
+
+/// <summary>The outcome of <see cref="EditCommands.CopyClipAttributes(ProjectSession, string, IReadOnlyList{string}, IReadOnlyList{ClipAttributeDomain})"/>.</summary>
+public sealed record ClipAttributeCopyResult(EditResult Outcome, IReadOnlyList<string> TouchedClipIds, IReadOnlyList<string> Notes)
+{
+    public static ClipAttributeCopyResult Fail(string error) => new(EditResult.Fail(error), [], []);
 }

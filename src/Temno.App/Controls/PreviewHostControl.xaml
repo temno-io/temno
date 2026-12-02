@@ -124,7 +124,17 @@
         <Border
             Grid.Row="1"
             Background="{StaticResource AppTheme.Background.PreviewCanvas}">
-            <Grid x:Name="PreviewCanvasGrid" SizeChanged="GuideOverlay_SizeChanged">
+            <Grid
+                x:Name="PreviewCanvasGrid"
+                Background="Transparent"
+                DoubleTapped="PreviewCanvasGrid_DoubleTapped"
+                PointerCanceled="PreviewCanvasGrid_PointerCanceled"
+                PointerCaptureLost="PreviewCanvasGrid_PointerCaptureLost"
+                PointerExited="PreviewCanvasGrid_PointerExited"
+                PointerMoved="PreviewCanvasGrid_PointerMoved"
+                PointerPressed="PreviewCanvasGrid_PointerPressed"
+                PointerReleased="PreviewCanvasGrid_PointerReleased"
+                SizeChanged="PreviewCanvasGrid_SizeChanged">
                 <MediaPlayerElement
                     x:Name="SourceVideoPlayer"
                     HorizontalAlignment="Stretch"
@@ -147,10 +157,20 @@
                     VerticalAlignment="Stretch"
                     AutomationProperties.Name="Preview guides overlay"
                     IsHitTestVisible="False" />
+                <!-- WP-456: direct-placement selection box and snap hairlines. Sibling of
+                     PreviewImage (never captured or exported) and below WP-130 caption sample (Z=1). -->
+                <Canvas
+                    x:Name="TransformOverlay"
+                    HorizontalAlignment="Stretch"
+                    VerticalAlignment="Stretch"
+                    AutomationProperties.Name="Preview transform overlay"
+                    IsHitTestVisible="False"
+                    Visibility="Collapsed" />
                 <StackPanel
                     x:Name="Placeholder"
                     HorizontalAlignment="Center"
                     VerticalAlignment="Center"
+                    IsHitTestVisible="False"
                     Spacing="{StaticResource AppTheme.Spacing.Sm}">
                     <TextBlock
                         x:Name="PlaceholderText"

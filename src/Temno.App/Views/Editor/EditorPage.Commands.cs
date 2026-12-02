@@ -168,6 +168,12 @@ public sealed partial class EditorPage : Page
         Timeline.SyncEditModeUi();
     }
 
+    private void MenuZoomIn_Click(object sender, RoutedEventArgs e)
+        => Timeline.ZoomIn();
+
+    private void MenuZoomOut_Click(object sender, RoutedEventArgs e)
+        => Timeline.ZoomOut();
+
     private void ToolFit_Click(object sender, RoutedEventArgs e)
     {
         Timeline.FitToWindow();

@@ -28,11 +28,33 @@ public sealed partial class InspectorControl : UserControl
     private void FillClipFields(ClipModel clip, bool multi)
     {
         _suppress = true;
+        var clips = multi
+            ? _clipIds.Select(FindClip).OfType<ClipModel>().ToList()
+            : [clip];
+        if (clips.Count == 0) clips = [clip];
+
+        var enabledTargets = EnabledTargetClipIds()
+            .Select(FindClip)
+            .OfType<ClipModel>()
+            .ToList();
+        if (enabledTargets.Count == 0) enabledTargets = clips;
+        var allEnabled = enabledTargets.All(c => c.Enabled);
+        var anyEnabled = enabledTargets.Any(c => c.Enabled);
+        var mixedEnabled = anyEnabled && !allEnabled;
+
         ClipTitle.Text = multi ? $"{_clipIds.Count} clips" : ClipPresentation.Title(clip, _session?.Manifest);
-        ClipTypeLabel.Text = multi
+        var disabledSuffix = !anyEnabled ? " · disabled" : mixedEnabled ? " · partially disabled" : "";
+        ClipTypeLabel.Text = (multi
             ? $"batch · focused {clip.MediaType}"
-            : _pairAudioId is not null ? $"{clip.MediaType} · A/V linked" : clip.MediaType.ToString();
+            : _pairAudioId is not null ? $"{clip.MediaType} · A/V linked" : clip.MediaType.ToString())
+            + disabledSuffix;
         ToolTipService.SetToolTip(ClipTypeLabel, $"Clip id {clip.Id}"); // WP-183: the id is for tools, not the header
+
+        ClipEnabledSwitch.IsOn = clip.Enabled;
+        ClipEnabledRow.CanReset = !allEnabled;
+        ToolTipService.SetToolTip(ClipEnabledSwitch, mixedEnabled
+            ? "Enabled state differs across the selection. Toggle to apply to all (Shift+E)."
+            : "Enable or disable clip (Shift+E)");
 
         StartBox.IsEnabled = !multi;
         DurationBox.IsEnabled = !multi;
@@ -44,11 +66,6 @@ public sealed partial class InspectorControl : UserControl
         RotationKfRow.Visibility = multi ? Visibility.Collapsed : Visibility.Visible;
         CropKfRow.Visibility = multi ? Visibility.Collapsed : Visibility.Visible;
         KeyframeLaneHost.Visibility = multi ? Visibility.Collapsed : Visibility.Visible;
-
-        var clips = multi
-            ? _clipIds.Select(FindClip).OfType<ClipModel>().ToList()
-            : [clip];
-        if (clips.Count == 0) clips = [clip];
 
         var canvasW = Math.Max(1, _session?.ActiveTimeline.Width ?? 1920);
         var canvasH = Math.Max(1, _session?.ActiveTimeline.Height ?? 1080);
@@ -66,19 +83,21 @@ public sealed partial class InspectorControl : UserControl
         else
             SelectBlend(clip.BlendMode);
 
-        var fps = Math.Max(1, _session?.ActiveTimeline.Fps ?? 30);
+        var timeline = _session?.ActiveTimeline;
+        var rate = timeline?.Rate ?? new FrameRate(30);
+        var dropFrame = timeline?.UsesDropFrame == true;
         TimingTimecodeText.Text = multi ? "" :
-            $"{TimelineGeometry.FormatTimecodeFull(clip.StartFrame, fps)} → {TimelineGeometry.FormatTimecodeFull(clip.StartFrame + clip.DurationFrames, fps)}";
+            $"{TimelineGeometry.FormatTimecodeFull(clip.StartFrame, rate.Nominal, dropFrame)} → {TimelineGeometry.FormatTimecodeFull(clip.EndFrame, rate.Nominal, dropFrame)}";
 
         // WP-183: for a linked pair the Levels rows read and edit the audio partner.
         var levels = _pairAudioId is { } partnerId && FindClip(partnerId) is { } partner ? partner : clip;
         var volumeClips = multi ? clips : [levels];
-        BindNumeric(FadeInBox, levels.FadeInFrames / (double)fps, volumeClips, c => c.FadeInFrames / (double)fps);
-        BindNumeric(FadeOutBox, levels.FadeOutFrames / (double)fps, volumeClips, c => c.FadeOutFrames / (double)fps);
+        BindNumeric(FadeInBox, rate.SecondsForFrames(levels.FadeInFrames), volumeClips, c => rate.SecondsForFrames(c.FadeInFrames));
+        BindNumeric(FadeOutBox, rate.SecondsForFrames(levels.FadeOutFrames), volumeClips, c => rate.SecondsForFrames(c.FadeOutFrames));
         var visual = clips.Where(c => InspectorClipTabs.HasVideoTab(c.MediaType)).ToList();
         if (visual.Count == 0) visual = [clip];
-        BindNumeric(VideoFadeInBox, clip.FadeInFrames / (double)fps, visual, c => c.FadeInFrames / (double)fps);
-        BindNumeric(VideoFadeOutBox, clip.FadeOutFrames / (double)fps, visual, c => c.FadeOutFrames / (double)fps);
+        BindNumeric(VideoFadeInBox, rate.SecondsForFrames(clip.FadeInFrames), visual, c => rate.SecondsForFrames(c.FadeInFrames));
+        BindNumeric(VideoFadeOutBox, rate.SecondsForFrames(clip.FadeOutFrames), visual, c => rate.SecondsForFrames(c.FadeOutFrames));
         DenoiseSwitch.IsOn = levels.Effects?.Any(e => e.Type == ClipModel.DenoiseEffectType && e.Enabled) == true;
 
         LoadTextFields(clip, clips);
@@ -123,6 +142,52 @@ public sealed partial class InspectorControl : UserControl
         BindNumeric(VolumeDbBox, VolumeDisplayDb(levels), volumeClips, VolumeDisplayDb);
         UpdateVolumeLinearLabel(levels, VolumeDbBox.IsMixed, frame);
     }
+
+    /// <summary>
+    /// WP-456: refreshes Pos X / Pos Y / Scale (and transform keyframe state) live during a direct
+    /// preview drag or handle resize without rebuilding the Inspector or opening a competing live edit.
+    /// </summary>
+    public void RefreshLiveTransformReadout(string clipId)
+    {
+        if (_suppress || _session is null || string.IsNullOrEmpty(_clipId) || _clipIds.Count == 0)
+            return;
+        if (!string.Equals(_clipId, clipId, StringComparison.Ordinal) && !_clipIds.Contains(clipId))
+            return;
+        if (FindClip(_clipId) is not { } focused)
+            return;
+
+        var multi = _clipIds.Count > 1;
+        var clips = multi
+            ? _clipIds.Select(FindClip).OfType<ClipModel>().ToList()
+            : [focused];
+        if (clips.Count == 0) clips = [focused];
+
+        var frame = PlayheadFrame;
+        var canvasW = Math.Max(1, _session.ActiveTimeline.Width);
+        var canvasH = Math.Max(1, _session.ActiveTimeline.Height);
+        var sampledTransform = focused.TransformAt(frame);
+
+        _suppress = true;
+        try
+        {
+            BindNumeric(ScaleBox, ScalePercentAt(focused, frame), clips, c => ScalePercentAt(c, frame));
+            BindNumeric(PosXBox, sampledTransform.CenterX * canvasW, clips, c => c.TransformAt(frame).CenterX * canvasW);
+            BindNumeric(PosYBox, sampledTransform.CenterY * canvasH, clips, c => c.TransformAt(frame).CenterY * canvasH);
+        }
+        finally
+        {
+            _suppress = false;
+        }
+
+        if (!multi && (focused.PositionTrack is { IsActive: true } || focused.ScaleTrack is { IsActive: true }))
+        {
+            RefreshKeyframeStatus(focused);
+            KeyframeGraph?.Refresh();
+        }
+    }
+
+    /// <summary>Legacy alias retained for callers expecting the WP-456 position-only name.</summary>
+    public void RefreshLivePositionReadout(string clipId) => RefreshLiveTransformReadout(clipId);
 
     private void UpdateVolumeLinearLabel(ClipModel levels, bool isMixed, int frame)
     {
@@ -279,5 +344,34 @@ public sealed partial class InspectorControl : UserControl
         if (_suppress) return;
         if (TextAnimationBox.SelectedIndex < 0) return;
         CommitTextPatch(includeContent: false, includeAnimation: true);
+    }
+
+    private IReadOnlyList<string> EnabledTargetClipIds()
+        => _pairAudioId is { } pairId && !string.IsNullOrEmpty(_clipId)
+            ? [_clipId, pairId]
+            : _clipIds;
+
+    private void ClipEnabled_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_suppress || _session is null || _clipIds.Count == 0) return;
+        ApplyClipEnabled(ClipEnabledSwitch.IsOn);
+    }
+
+    private void ClipEnabledRow_ResetRequested(object? sender, EventArgs e)
+    {
+        if (_suppress || _session is null || _clipIds.Count == 0) return;
+        ApplyClipEnabled(true);
+    }
+
+    private void ApplyClipEnabled(bool enabled)
+    {
+        if (_session is null) return;
+        var targets = EnabledTargetClipIds();
+        if (targets.Count == 0) return;
+        EndLiveEdit(commit: true);
+        var result = EditCommands.SetClipsEnabled(_session, targets, enabled, expandLinks: false);
+        if (result.Ok)
+            ClipEdited?.Invoke(this, EventArgs.Empty);
+        RefreshFieldsPreservingSelection();
     }
 }

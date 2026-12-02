@@ -13,6 +13,8 @@ public partial class App : Application
 {
     private Window? _window;
     private McpServer? _mcp;
+    // WP-460: one prompt host for every listener this process builds, so prompts stay one at a time.
+    private readonly ExternalAgentConsent _externalConsent = new();
 
     public App()
     {
@@ -183,7 +185,7 @@ public partial class App : Application
         McpStartError = null;
         try
         {
-            _mcp = new McpServer(authToken: authToken);
+            _mcp = new McpServer(authToken: authToken) { ExternalConsent = _externalConsent };
             _mcp.Start();
             McpHttpRunning = true;
             McpEndpoint = McpDefaults.Endpoint;

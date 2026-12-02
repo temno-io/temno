@@ -10,7 +10,7 @@ using Xunit;
 
 namespace Temno.Core.Tests;
 
-public sealed class ExportAudioTests
+public sealed partial class ExportAudioTests(Xunit.Abstractions.ITestOutputHelper output)
 {
     [Fact]
     public void MixAudioChunk_PreservesTimelineOffsetAndFades()
@@ -637,7 +637,7 @@ public sealed class ExportAudioTests
         return peak;
     }
 
-    private static bool IsFfmpegAvailable()
+    internal static bool IsFfmpegAvailable()
     {
         try
         {

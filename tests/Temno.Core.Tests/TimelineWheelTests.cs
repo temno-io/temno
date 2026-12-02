@@ -69,4 +69,24 @@ public sealed class TimelineWheelTests
             contentX * (zoomed / oldPpf), zoomed, oldPpf, inOffset);
         Assert.Equal(offset, back, 8);
     }
+
+    [Fact]
+    public void ZoomFactorForDelta_ScalesProportionallyAndIgnoresZero()
+    {
+        Assert.Equal(1.0, TimelineWheel.ZoomFactorForDelta(0), 8);
+        Assert.Equal(TimelineWheel.WheelZoomFactor, TimelineWheel.ZoomFactorForDelta(120), 8);
+        Assert.Equal(1.0 / TimelineWheel.WheelZoomFactor, TimelineWheel.ZoomFactorForDelta(-120), 8);
+
+        // Fractional touchpad pinch increments scale smoothly rather than jumping a full 1.15x notch.
+        var pinch = TimelineWheel.ZoomFactorForDelta(12);
+        Assert.Equal(Math.Pow(TimelineWheel.WheelZoomFactor, 0.1), pinch, 8);
+        Assert.True(pinch > 1.0 && pinch < 1.02);
+
+        // Coalesced double-notch spin scales quadratically; extreme deltas clamp at MaxWheelNotchesPerEvent.
+        Assert.Equal(Math.Pow(TimelineWheel.WheelZoomFactor, 2), TimelineWheel.ZoomFactorForDelta(240), 8);
+        Assert.Equal(
+            Math.Pow(TimelineWheel.WheelZoomFactor, TimelineWheel.MaxWheelNotchesPerEvent),
+            TimelineWheel.ZoomFactorForDelta(2400),
+            8);
+    }
 }

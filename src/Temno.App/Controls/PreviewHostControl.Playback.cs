@@ -78,7 +78,7 @@ public sealed partial class PreviewHostControl : UserControl
 
     private void EnsureClock(bool reset = false)
     {
-        var fps = MonitorFps;
+        var fps = MonitorRate;
         var dur = MonitorDurationFrames;
         _playbackFrames.OutputFps = fps;
         if (_clock is null || reset)
@@ -131,7 +131,7 @@ public sealed partial class PreviewHostControl : UserControl
         var timeline = session.ActiveTimeline;
         var prerollToken = _prerollCts.Token;
         var targets = PlaybackPreroll.Plan(
-            timeline, frame, PlaybackPreroll.LeadFrames(timeline.Fps), session.Resolver);
+            timeline, frame, PlaybackPreroll.LeadFrames(timeline.Rate.FramesPerSecond), session.Resolver);
         foreach (var target in targets)
         {
             var frames = _playbackFrames;
@@ -462,7 +462,7 @@ public sealed partial class PreviewHostControl : UserControl
         _timer = DispatcherQueue.CreateTimer();
         // Sample the clock more often than frames are due; dispatcher jitter must not skip frames.
         // PlaybackClock only emits FrameChanged when the logical frame actually advances.
-        _timer.Interval = TimeSpan.FromMilliseconds(1000.0 / (2 * Math.Max(30, MonitorFps)));
+        _timer.Interval = TimeSpan.FromMilliseconds(1000.0 / (2 * Math.Max(30, MonitorRate.FramesPerSecond)));
         _timer.Tick += (_, _) => TickTransport();
         _timer.Start();
     }
@@ -768,7 +768,7 @@ public sealed partial class PreviewHostControl : UserControl
 
         var type = tab.MediaType ?? ClipType.video;
         var path = _session?.Resolver.ResolvePath(mediaRef);
-        var fps = MonitorFps;
+        var fps = MonitorRate.FramesPerSecond;
 
         if (type is ClipType.audio)
         {

@@ -233,5 +233,6 @@ public static partial class EditCommands
         VolumeTrack = c.VolumeTrack?.Clone(),
         Effects = c.Effects?.Select(e => e.Clone()).ToList(),
         BlendMode = c.BlendMode,
+        Enabled = c.Enabled,
     };
 }

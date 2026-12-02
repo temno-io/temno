@@ -55,7 +55,7 @@ public static class TimelineFrameResolver
             // Still images ignore trim/speed for decoding: any timestamp shows the same picture.
             var sourceSeconds = clip.MediaType == ClipType.image
                 ? 0.0
-                : SourceSecondsAt(clip, frame, timeline.Fps);
+                : SourceSecondsAt(clip, frame, timeline.Rate);
 
             layers.Add(new ResolvedFrameClip(
                 ClipId: clip.Id,
@@ -79,24 +79,24 @@ public static class TimelineFrameResolver
     /// Maps an absolute timeline frame inside the clip to source-media seconds:
     /// (trimStart + (frame - start) × speed) / fps. Inverse of Mac Clip.timelineFrame(sourceSeconds:fps:).
     /// </summary>
-    public static double SourceSecondsAt(Clip clip, int timelineFrame, int fps)
+    public static double SourceSecondsAt(Clip clip, int timelineFrame, FrameRate fps)
     {
         ArgumentNullException.ThrowIfNull(clip);
-        if (fps <= 0) throw new ArgumentOutOfRangeException(nameof(fps), "Fps must be positive.");
+        if (fps.Numerator <= 0) throw new ArgumentOutOfRangeException(nameof(fps), "Fps must be positive.");
         var sourceFrame = clip.TrimStartFrame + (timelineFrame - clip.StartFrame) * clip.Speed;
-        return sourceFrame / fps;
+        return fps.SecondsForFrames(sourceFrame);
     }
 
     /// <summary>
     /// Inverse of <see cref="SourceSecondsAt"/>: source-media seconds → absolute timeline frame,
     /// clamped to the clip's half-open interval.
     /// </summary>
-    public static int TimelineFrameAt(Clip clip, double sourceSeconds, int fps)
+    public static int TimelineFrameAt(Clip clip, double sourceSeconds, FrameRate fps)
     {
         ArgumentNullException.ThrowIfNull(clip);
-        if (fps <= 0) throw new ArgumentOutOfRangeException(nameof(fps), "Fps must be positive.");
+        if (fps.Numerator <= 0) throw new ArgumentOutOfRangeException(nameof(fps), "Fps must be positive.");
         var speed = clip.Speed == 0 ? 1.0 : clip.Speed;
-        var local = (sourceSeconds * fps - clip.TrimStartFrame) / speed;
+        var local = (fps.FramesForSeconds(sourceSeconds) - clip.TrimStartFrame) / speed;
         var frame = clip.StartFrame + (int)Math.Round(local, MidpointRounding.AwayFromZero);
         var last = Math.Max(clip.StartFrame, clip.EndFrame - 1);
         return Math.Clamp(frame, clip.StartFrame, last);
@@ -107,6 +107,7 @@ public static class TimelineFrameResolver
         var previousEnd = int.MinValue;
         foreach (var clip in track.Clips.OrderBy(c => c.StartFrame))
         {
+            if (!clip.Enabled) continue;
             // Mac overlap rule: a clip starting before the previous accepted clip ends is skipped entirely.
             if (clip.StartFrame < previousEnd) continue;
             previousEnd = clip.EndFrame;

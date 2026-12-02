@@ -89,6 +89,9 @@ public sealed class TextPatch
         HasContent || Style.HasAnyField || HasTransform || SetAnimation || HighlightOnly != null;
 }
 
+/// <summary>One clip's edit in an atomic batch <c>update_text</c> call (WP-461).</summary>
+public sealed record TextUpdateEntry(string ClipId, TextPatch Patch);
+
 /// <summary>
 /// Creation and editing of text clips (titles, lower-thirds, captions authored by the agent).
 /// Mac: ToolExecutor+Texts.swift + EditorViewModel.placeTextClips.
@@ -264,7 +267,6 @@ public static class TextClipCommands
                 notes.Add($"Content change cleared word timings on {cleared} clip{(cleared == 1 ? "" : "s")} — karaoke highlighting falls back to plain text there.");
         }
 
-        var fitToContent = !patch.HasTransform && (patch.HasContent || patch.Style.AffectsLayout);
         var canvasW = Math.Max(1, timeline.Width);
         var canvasH = Math.Max(1, timeline.Height);
 
@@ -273,111 +275,7 @@ public static class TextClipCommands
         {
             foreach (var clip in clips)
             {
-                if (patch.HasContent)
-                {
-                    if (clip.TextContent != patch.Content)
-                        clip.WordTimings = null;
-                    clip.TextContent = patch.Content;
-                }
-
-                TextStyle? style = null;
-                if (patch.Style.HasAnyField || fitToContent)
-                {
-                    style = DeserializeStyle(clip) ?? new TextStyle();
-                    if (patch.Style.HasAnyField)
-                    {
-                        patch.Style.ApplyTo(style);
-                        clip.TextStyle = JsonSerializer.SerializeToElement(style, JsonOptions.ForProject);
-                    }
-                }
-
-                if (patch.HasTransform)
-                {
-                    var current = clip.Transform;
-                    clip.Transform = new Transform
-                    {
-                        CenterX = patch.CenterX ?? current.CenterX,
-                        CenterY = patch.CenterY ?? current.CenterY,
-                        Width = patch.Width ?? current.Width,
-                        Height = patch.Height ?? current.Height,
-                        Rotation = current.Rotation,
-                        FlipHorizontal = current.FlipHorizontal,
-                        FlipVertical = current.FlipVertical,
-                    };
-                }
-
-                if (patch.SetAnimation)
-                {
-                    if (patch.Animation is { } animation)
-                    {
-                        var current = DeserializeAnimation(clip) ?? new TextAnimation();
-                        current.Preset = animation.Preset;
-                        if (animation.PerWordFrames > 0)
-                            current.PerWordFrames = animation.PerWordFrames;
-                        if (animation.Highlight is not null)
-                            current.Highlight = animation.Highlight;
-                        clip.TextAnimation = JsonSerializer.SerializeToElement(current, JsonOptions.ForProject);
-                    }
-                    else
-                    {
-                        clip.TextAnimation = null;
-                    }
-                }
-
-                if (patch.HighlightOnly is not null)
-                {
-                    var current = DeserializeAnimation(clip) ?? new TextAnimation();
-                    current.Highlight = patch.HighlightOnly;
-                    clip.TextAnimation = JsonSerializer.SerializeToElement(current, JsonOptions.ForProject);
-                }
-
-                if (fitToContent)
-                {
-                    var oldWidth = clip.Transform.Width;
-                    var oldHeight = clip.Transform.Height;
-                    // Capture visual centers of any PositionTrack keys before refitting box / ScaleTrack
-                    // so editing text copy or font size keeps keyframed positions visually anchored.
-                    List<(int Frame, double Cx, double Cy)>? positionCenters = null;
-                    if (clip.PositionTrack is { IsActive: true } posTrackBefore)
-                    {
-                        positionCenters = new List<(int, double, double)>(posTrackBefore.Keyframes.Count);
-                        foreach (var kf in posTrackBefore.Keyframes)
-                        {
-                            var sz = clip.SizeAt(clip.StartFrame + kf.Frame);
-                            positionCenters.Add((kf.Frame, kf.Value.A + sz.X / 2.0, kf.Value.B + sz.Y / 2.0));
-                        }
-                    }
-
-                    var fitted = FitTransform(
-                        clip.TextContent ?? "", style ?? new TextStyle(),
-                        canvasW, canvasH,
-                        clip.Transform.CenterX, clip.Transform.CenterY);
-                    fitted.Rotation = clip.Transform.Rotation;
-                    fitted.FlipHorizontal = clip.Transform.FlipHorizontal;
-                    fitted.FlipVertical = clip.Transform.FlipVertical;
-                    clip.Transform = fitted;
-
-                    // Preserve relative ScaleTrack ratios when the base text box refits to new copy/font.
-                    if (clip.ScaleTrack is { IsActive: true } && oldWidth > 1e-6 && oldHeight > 1e-6)
-                    {
-                        var rx = fitted.Width / oldWidth;
-                        var ry = fitted.Height / oldHeight;
-                        foreach (var kf in clip.ScaleTrack.Keyframes)
-                            kf.Value = new AnimPair(kf.Value.A * rx, kf.Value.B * ry);
-                    }
-
-                    if (positionCenters is not null && clip.PositionTrack is { IsActive: true } posTrackAfter)
-                    {
-                        for (var i = 0; i < posTrackAfter.Keyframes.Count && i < positionCenters.Count; i++)
-                        {
-                            var kf = posTrackAfter.Keyframes[i];
-                            var (_, cx, cy) = positionCenters[i];
-                            var newSz = clip.SizeAt(clip.StartFrame + kf.Frame);
-                            kf.Value = new AnimPair(cx - newSz.X / 2.0, cy - newSz.Y / 2.0);
-                        }
-                    }
-                }
-
+                ApplyPatchInPlace(clip, patch, canvasW, canvasH);
                 touchedClipIds.Add(clip.Id);
             }
 
@@ -388,6 +286,220 @@ public static class TextClipCommands
         {
             session.RollbackLastRecord();
             throw;
+        }
+    }
+
+    /// <summary>
+    /// WP-461: applies distinct per-clip text patches (for example translating or restyling 120–200+
+    /// caption clips) atomically in a single undo step. Validates every entry upfront before mutating
+    /// any clip so partial corruption never occurs and no undo step is recorded on failure.
+    /// </summary>
+    public static EditResult UpdateTextEntries(
+        ProjectSession session,
+        IReadOnlyList<TextUpdateEntry> entries,
+        out List<string> touchedClipIds,
+        out List<string> notes)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        touchedClipIds = [];
+        notes = [];
+
+        if (entries is not { Count: > 0 })
+            return EditResult.Fail("Missing or empty 'entries' array");
+
+        var timeline = session.ActiveTimeline;
+        var clipLookup = new Dictionary<string, (Clip Clip, Track Track)>(StringComparer.Ordinal);
+        foreach (var track in timeline.Tracks)
+        {
+            foreach (var clip in track.Clips)
+                clipLookup.TryAdd(clip.Id, (clip, track));
+        }
+
+        var resolved = new List<(Clip Clip, TextPatch Patch)>(entries.Count);
+        var seenIds = new HashSet<string>(StringComparer.Ordinal);
+        var clearedWordTimings = 0;
+
+        for (var i = 0; i < entries.Count; i++)
+        {
+            var entry = entries[i];
+            if (entry is null || entry.Patch is null)
+                return EditResult.Fail($"entries[{i}]: entry and patch are required");
+            if (string.IsNullOrWhiteSpace(entry.ClipId))
+                return EditResult.Fail($"entries[{i}]: clipId is required");
+            if (!seenIds.Add(entry.ClipId))
+                return EditResult.Fail($"entries[{i}]: duplicate clipId '{entry.ClipId}'");
+            if (!entry.Patch.HasAny)
+                return EditResult.Fail($"entries[{i}]: needs at least one text property to apply");
+
+            if (ValidatePatchNumbers(entry.Patch, $"entries[{i}]") is { } numberError)
+                return EditResult.Fail(numberError);
+
+            if (!clipLookup.TryGetValue(entry.ClipId, out var found))
+                return EditResult.Fail($"entries[{i}]: Clip not found: {entry.ClipId}");
+            if (found.Track.Locked)
+                return EditResult.Fail(EditCommands.TrackLockedError);
+            if (found.Clip.MediaType != ClipType.text)
+                return EditResult.Fail($"entries[{i}]: update_text only applies to text clips: {entry.ClipId} is {found.Clip.MediaType}");
+
+            if (entry.Patch.HasContent && found.Clip.WordTimings != null && found.Clip.TextContent != entry.Patch.Content)
+                clearedWordTimings++;
+
+            resolved.Add((found.Clip, entry.Patch));
+        }
+
+        if (clearedWordTimings > 0)
+            notes.Add($"Content change cleared word timings on {clearedWordTimings} clip{(clearedWordTimings == 1 ? "" : "s")} — karaoke highlighting falls back to plain text there.");
+
+        var canvasW = Math.Max(1, timeline.Width);
+        var canvasH = Math.Max(1, timeline.Height);
+
+        session.RecordBeforeEdit();
+        try
+        {
+            foreach (var (clip, patch) in resolved)
+            {
+                ApplyPatchInPlace(clip, patch, canvasW, canvasH);
+                touchedClipIds.Add(clip.Id);
+            }
+
+            session.MarkDirty();
+            return EditResult.Success();
+        }
+        catch
+        {
+            session.RollbackLastRecord();
+            throw;
+        }
+    }
+
+    private static string? ValidatePatchNumbers(TextPatch patch, string path)
+    {
+        if (patch.CenterX is { } cx && !double.IsFinite(cx))
+            return $"{path}.transform.centerX must be a finite number";
+        if (patch.CenterY is { } cy && !double.IsFinite(cy))
+            return $"{path}.transform.centerY must be a finite number";
+        if (patch.Width is { } w && (!double.IsFinite(w) || w <= 0))
+            return $"{path}.transform.width must be a positive finite number";
+        if (patch.Height is { } h && (!double.IsFinite(h) || h <= 0))
+            return $"{path}.transform.height must be a positive finite number";
+        if (patch.Style.FontSize is { } fs && (!double.IsFinite(fs) || fs <= 0))
+            return $"{path}.fontSize must be a positive finite number";
+        if (patch.Style.ShadowBlur is { } sb && (!double.IsFinite(sb) || sb < 0))
+            return $"{path}.shadowBlur must be >= 0";
+        if (patch.Style.ShadowOffsetX is { } sx && !double.IsFinite(sx))
+            return $"{path}.shadowOffsetX must be a finite number";
+        if (patch.Style.ShadowOffsetY is { } sy && !double.IsFinite(sy))
+            return $"{path}.shadowOffsetY must be a finite number";
+        return null;
+    }
+
+    private static void ApplyPatchInPlace(Clip clip, TextPatch patch, int canvasW, int canvasH)
+    {
+        var fitToContent = !patch.HasTransform && (patch.HasContent || patch.Style.AffectsLayout);
+
+        if (patch.HasContent)
+        {
+            if (clip.TextContent != patch.Content)
+                clip.WordTimings = null;
+            clip.TextContent = patch.Content;
+        }
+
+        TextStyle? style = null;
+        if (patch.Style.HasAnyField || fitToContent)
+        {
+            style = DeserializeStyle(clip) ?? new TextStyle();
+            if (patch.Style.HasAnyField)
+            {
+                patch.Style.ApplyTo(style);
+                clip.TextStyle = JsonSerializer.SerializeToElement(style, JsonOptions.ForProject);
+            }
+        }
+
+        if (patch.HasTransform)
+        {
+            var current = clip.Transform;
+            clip.Transform = new Transform
+            {
+                CenterX = patch.CenterX ?? current.CenterX,
+                CenterY = patch.CenterY ?? current.CenterY,
+                Width = patch.Width ?? current.Width,
+                Height = patch.Height ?? current.Height,
+                Rotation = current.Rotation,
+                FlipHorizontal = current.FlipHorizontal,
+                FlipVertical = current.FlipVertical,
+            };
+        }
+
+        if (patch.SetAnimation)
+        {
+            if (patch.Animation is { } animation)
+            {
+                var current = DeserializeAnimation(clip) ?? new TextAnimation();
+                current.Preset = animation.Preset;
+                if (animation.PerWordFrames > 0)
+                    current.PerWordFrames = animation.PerWordFrames;
+                if (animation.Highlight is not null)
+                    current.Highlight = animation.Highlight;
+                clip.TextAnimation = JsonSerializer.SerializeToElement(current, JsonOptions.ForProject);
+            }
+            else
+            {
+                clip.TextAnimation = null;
+            }
+        }
+
+        if (patch.HighlightOnly is not null)
+        {
+            var current = DeserializeAnimation(clip) ?? new TextAnimation();
+            current.Highlight = patch.HighlightOnly;
+            clip.TextAnimation = JsonSerializer.SerializeToElement(current, JsonOptions.ForProject);
+        }
+
+        if (fitToContent)
+        {
+            var oldWidth = clip.Transform.Width;
+            var oldHeight = clip.Transform.Height;
+            // Capture visual centers of any PositionTrack keys before refitting box / ScaleTrack
+            // so editing text copy or font size keeps keyframed positions visually anchored.
+            List<(int Frame, double Cx, double Cy)>? positionCenters = null;
+            if (clip.PositionTrack is { IsActive: true } posTrackBefore)
+            {
+                positionCenters = new List<(int, double, double)>(posTrackBefore.Keyframes.Count);
+                foreach (var kf in posTrackBefore.Keyframes)
+                {
+                    var sz = clip.SizeAt(clip.StartFrame + kf.Frame);
+                    positionCenters.Add((kf.Frame, kf.Value.A + sz.X / 2.0, kf.Value.B + sz.Y / 2.0));
+                }
+            }
+
+            var fitted = FitTransform(
+                clip.TextContent ?? "", style ?? new TextStyle(),
+                canvasW, canvasH,
+                clip.Transform.CenterX, clip.Transform.CenterY);
+            fitted.Rotation = clip.Transform.Rotation;
+            fitted.FlipHorizontal = clip.Transform.FlipHorizontal;
+            fitted.FlipVertical = clip.Transform.FlipVertical;
+            clip.Transform = fitted;
+
+            // Preserve relative ScaleTrack ratios when the base text box refits to new copy/font.
+            if (clip.ScaleTrack is { IsActive: true } && oldWidth > 1e-6 && oldHeight > 1e-6)
+            {
+                var rx = fitted.Width / oldWidth;
+                var ry = fitted.Height / oldHeight;
+                foreach (var kf in clip.ScaleTrack.Keyframes)
+                    kf.Value = new AnimPair(kf.Value.A * rx, kf.Value.B * ry);
+            }
+
+            if (positionCenters is not null && clip.PositionTrack is { IsActive: true } posTrackAfter)
+            {
+                for (var i = 0; i < posTrackAfter.Keyframes.Count && i < positionCenters.Count; i++)
+                {
+                    var kf = posTrackAfter.Keyframes[i];
+                    var (_, cx, cy) = positionCenters[i];
+                    var newSz = clip.SizeAt(clip.StartFrame + kf.Frame);
+                    kf.Value = new AnimPair(cx - newSz.X / 2.0, cy - newSz.Y / 2.0);
+                }
+            }
         }
     }
 

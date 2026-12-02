@@ -60,21 +60,21 @@ public sealed class ExportOutputFpsTests : IDisposable
     public void BuildVideoPassArguments_EmitsFpsFilterAndAdjustedGopOnlyWhenResampling()
     {
         var matching = ExportEncodeArguments.BuildVideoPassArguments(
-            "libx264", 1920, 1080, fps: 30, VideoCodec.H264, 12, 23,
+            "libx264", 1920, 1080, fps: 30, VideoCodec.H264, 12, ExportQuality.Standard,
             explicitBitrate: false, writeFaststart: true, "out.mp4", outputFps: 30);
         Assert.DoesNotContain("fps=", matching);
         Assert.Contains("-r 30 -i pipe:0", matching);
         Assert.Contains("-g 60", matching);
 
         var ntsc = ExportEncodeArguments.BuildVideoPassArguments(
-            "libx264", 1920, 1080, fps: 30, VideoCodec.H264, 12, 23,
+            "libx264", 1920, 1080, fps: 30, VideoCodec.H264, 12, ExportQuality.Standard,
             explicitBitrate: false, writeFaststart: true, "out.mp4", outputFps: 24000.0 / 1001.0);
         Assert.Contains("-r 30 -i pipe:0", ntsc);
         Assert.Contains("fps=24000/1001", ntsc);
         Assert.Contains("-g 48", ntsc);
 
         var paddedAndResampled = ExportEncodeArguments.BuildVideoPassArguments(
-            "libx264", 1280, 720, fps: 30, VideoCodec.H264, 12, 23,
+            "libx264", 1280, 720, fps: 30, VideoCodec.H264, 12, ExportQuality.Standard,
             explicitBitrate: false, writeFaststart: true, "out.mp4",
             codedWidth: 1280, codedHeight: 1280, outputFps: 60);
         Assert.Contains("fps=60,pad=1280:1280:0:280:color=black", paddedAndResampled);

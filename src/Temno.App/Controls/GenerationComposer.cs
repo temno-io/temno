@@ -37,6 +37,8 @@ public sealed partial class GenerationComposer : UserControl
     private readonly Button _operationButton = new();
     private readonly Button _referencesButton = new();
     private readonly Button _cost = new();
+    private readonly ProgressRing _costSpinner = new();
+    private readonly TextBlock _costLabel = new();
     private readonly Button _submit = new();
     private readonly Button _balance = new();
     private readonly Button _retry = new();
@@ -61,10 +63,14 @@ public sealed partial class GenerationComposer : UserControl
     private bool _suppress;
     private bool _ready;
     private int _loadVersion;
+    private CancellationTokenSource? _quoteCts;
+    private Task? _inFlightQuoteTask;
+    private string _lastTrimmedPrompt = "";
     private Flyout? _activity;
     private StackPanel? _activityContent;
     private bool _activityOpen;
     private string? _activitySignature;
+    private bool _messageIsError;
     private TextBlock? _cancelNote;
 
     public event EventHandler? Submitted;
@@ -98,6 +104,8 @@ public sealed partial class GenerationComposer : UserControl
             AccountSessionService.Current.Changed -= AccountChanged;
             _debounce.Stop();
             _statusTimer.Stop();
+            CancelInFlightQuote();
+            _costSpinner.IsActive = false;
             ClosePopovers();
             _loadVersion++;
         };
@@ -143,10 +151,12 @@ public sealed partial class GenerationComposer : UserControl
         var refsRow = new Grid();
         refsRow.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         refsRow.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
-        ConfigureButton(_operationButton, "Generate ▾", "Generation operation");
+        ConfigureButton(_operationButton, "Generate", "Generation operation");
+        SetTrigger(_operationButton, "Generate");
         _operationButton.Click += (_, _) => ShowOperations();
         refsRow.Children.Add(_operationButton);
         ConfigureButton(_referencesButton, "+ References", "Choose generation references");
+        SetTrigger(_referencesButton, "+ References", chevron: false);
         _referencesButton.HorizontalAlignment = HorizontalAlignment.Right;
         _referencesButton.Click += (_, _) => ShowReferences();
         Grid.SetColumn(_referencesButton, 1);
@@ -166,7 +176,7 @@ public sealed partial class GenerationComposer : UserControl
         _prompt.FontSize = AppTheme.FontSize.Md;
         _prompt.PlaceholderText = "Describe the image";
         AutomationProperties.SetName(_prompt, "Generation prompt");
-        _prompt.TextChanged += (_, _) => InvalidateQuote();
+        _prompt.TextChanged += (_, _) => OnPromptTextChanged();
         _prompt.KeyDown += (_, e) =>
         {
             // Keep typing/edit shortcuts inside the composer, away from the timeline.
@@ -178,11 +188,14 @@ public sealed partial class GenerationComposer : UserControl
         modelRow.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
         modelRow.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         ConfigureButton(_models, "Loading models…", "Choose generation model");
+        // The model picker fills its row like a dropdown: the name at the left, the chevron at the right edge.
+        TemnoMenu.SetTrigger(_models, "Loading models…", AppTheme.FontSize.SmMd, double.PositiveInfinity);
         _models.HorizontalAlignment = HorizontalAlignment.Stretch;
-        _models.HorizontalContentAlignment = HorizontalAlignment.Left;
+        _models.HorizontalContentAlignment = HorizontalAlignment.Stretch;
         _models.Click += (_, _) => ShowModels();
         modelRow.Children.Add(_models);
-        ConfigureButton(_settings, "Options ▾", "Generation settings");
+        ConfigureButton(_settings, "Options", "Generation settings");
+        SetTrigger(_settings, "Options");
         _settings.Click += (_, _) => ShowSettings();
         Grid.SetColumn(_settings, 1);
         modelRow.Children.Add(_settings);
@@ -190,8 +203,9 @@ public sealed partial class GenerationComposer : UserControl
         var submitRow = new Grid { Padding = AppTheme.Padding.Xs, ColumnSpacing = AppTheme.Spacing.Xs };
         submitRow.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
         submitRow.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-        ConfigureButton(_cost, "— credits", "Check generation price");
+        ConfigureCostButton();
         _cost.HorizontalAlignment = HorizontalAlignment.Right;
+        _cost.VerticalAlignment = VerticalAlignment.Center;
         _cost.Click += async (_, _) => await RequestQuoteAsync();
         submitRow.Children.Add(_cost);
         ConfigureButton(_submit, "↑", "Generate image");
@@ -242,6 +256,7 @@ public sealed partial class GenerationComposer : UserControl
     {
         if (ReferenceEquals(project, _project) && _packagePath == project?.PackagePath) return;
         Hide();
+        CancelInFlightQuote();
         _loadVersion++;
         _project = project;
         _packagePath = project?.PackagePath;
@@ -250,6 +265,7 @@ public sealed partial class GenerationComposer : UserControl
         _loading = false;
         _quote.SetContext(project, AccountSessionService.Current.UserId);
         _prompt.Text = "";
+        _lastTrimmedPrompt = "";
         _references.Clear();
         _sourceImages.Clear();
         _mask = null;
@@ -279,7 +295,11 @@ public sealed partial class GenerationComposer : UserControl
             _operation = request.Operation ?? HostedImageOperations.Generate;
             if (request.MediaRef is not null) { _references.Clear(); _references.Add(request.MediaRef); }
             _pendingMediaSource = request.Kind == GenerationKind.Image ? null : request.MediaRef;
-            if (request.Prompt is not null) _prompt.Text = request.Prompt;
+            if (request.Prompt is not null)
+            {
+                _prompt.Text = request.Prompt;
+                _lastTrimmedPrompt = _prompt.Text.Trim();
+            }
             if (_operation == HostedImageOperations.Edit && _imageCatalog is { } images
                 && (ImageModel is not { } selected || !images.IsAvailable(selected, _operation)))
                 _modelId = images.Models.FirstOrDefault(m => images.IsAvailable(m, _operation))?.Id;
@@ -287,6 +307,11 @@ public sealed partial class GenerationComposer : UserControl
         if (_project?.PackagePath is null) { Message("Save this project before generating.", true); SetBusy(false); return; }
         if (!_ready || _owner != AccountSessionService.Current.UserId) await LoadCatalogAsync();
         else if (request is not null) SelectKind(_kind, clearReferences: false);
+        else
+        {
+            ScheduleQuoteIfNeeded();
+            UpdateCreditDisplay();
+        }
         _prompt.Focus(FocusState.Programmatic);
     }
 
@@ -299,13 +324,16 @@ public sealed partial class GenerationComposer : UserControl
     private void Hide()
     {
         ClosePopovers();
+        CancelInFlightQuote();
         Visibility = Visibility.Collapsed;
         _debounce?.Stop();
         _statusTimer?.Stop();
+        UpdateCreditDisplay();
     }
 
     private async Task LoadCatalogAsync()
     {
+        CancelInFlightQuote();
         var version = ++_loadVersion;
         _ready = false;
         _loading = true;
@@ -373,14 +401,15 @@ public sealed partial class GenerationComposer : UserControl
 
     private HostedImageProfile? ImageModel => _kind == GenerationKind.Image ? _imageCatalog?.Get(_modelId ?? "") : null;
     private CatalogEntry? LegacyModel => _catalog.FirstOrDefault(m => m.Id == _modelId && m.Kind == _kind);
-    private List<(string Id, string Name)> ModelsForKind()
+    private List<GenerationModelChoice> ModelsForKind()
         => _kind == GenerationKind.Image && _imageCatalog is not null
             ? _imageCatalog.Models.Where(m => m.Operations.Any(o => _imageCatalog.IsAvailable(m, o.Operation)))
-                .Select(m => (m.Id, m.DisplayName)).ToList()
+                .Select(m => new GenerationModelChoice(m.Id, m.DisplayName, GenerationModelGrouping.RequiresReferences(_imageCatalog, m))).ToList()
             : _kind != GenerationKind.Image && _mediaCatalog is not null
                 ? _mediaCatalog.Models.Where(m => m.Category == _kind.ToString().ToLowerInvariant())
-                    .Select(m => (m.Id, m.DisplayName)).ToList()
-            : _catalog.Where(m => m.Kind == _kind && m.ImageProfile is null).Select(m => (m.Id, m.DisplayName)).ToList();
+                    .Select(m => new GenerationModelChoice(m.Id, m.DisplayName, GenerationModelGrouping.RequiresReferences(_mediaCatalog, m))).ToList()
+            : _catalog.Where(m => m.Kind == _kind && m.ImageProfile is null)
+                .Select(m => new GenerationModelChoice(m.Id, m.DisplayName, GenerationModelGrouping.RequiresReferences(m))).ToList();
 
     private void SelectKind(GenerationKind kind, bool clearReferences = true)
     {
@@ -391,96 +420,90 @@ public sealed partial class GenerationComposer : UserControl
         if (changed && clearReferences) { _references.Clear(); _mediaReferences.Clear(); _mask = null; _operation = HostedImageOperations.Generate; }
         foreach (var tab in _tabs) tab.Value.IsChecked = tab.Key == kind;
         var models = ModelsForKind();
-        if (!models.Any(m => m.Id == _modelId)) _modelId = _mediaCatalog?.Models
-            .FirstOrDefault(m => m.Category == kind.ToString().ToLowerInvariant()
-                && m.Operations.Any(o => _mediaCatalog.IsAvailable(m, o.Operation)))?.Id ?? models.FirstOrDefault().Id;
+        if (!models.Any(m => m.Id == _modelId))
+            _modelId = kind != GenerationKind.Image && _mediaCatalog is not null
+                ? GenerationModelGrouping.PreferredDefaultModelId(_mediaCatalog, kind)
+                : models.FirstOrDefault()?.Id;
         if (kind == GenerationKind.Image && _operation == HostedImageOperations.Edit && _imageCatalog is { } images
             && (ImageModel is not { } selected || !images.IsAvailable(selected, _operation)))
             _modelId = images.Models.FirstOrDefault(m => images.IsAvailable(m, _operation))?.Id;
         _prompt.PlaceholderText = kind == GenerationKind.Upscale ? "No prompt needed for upscaling" : "Describe the " + kind.ToString().ToLowerInvariant();
         SeedMediaSource();
-        RebuildModelState();
+        RebuildModelState(preserveOperation: false);
         if (models.Count == 0 && _ready) Message($"No {kind.ToString().ToLowerInvariant()} models are available on this connection.");
     }
 
     private void ShowModels()
     {
-        var body = new StackPanel { Spacing = AppTheme.Spacing.Xs };
-        body.Children.Add(Label("Choose " + _kind.ToString().ToLowerInvariant() + " model", AppTheme.FontSize.Md));
-        var search = new TextBox { PlaceholderText = "Search models", FontSize = AppTheme.FontSize.SmMd };
-        AutomationProperties.SetName(search, "Search generation models");
+        // A pick list built from the shared parts (TemnoMenu, WP-470): title, search, section labels and dense rows.
+        var body = new StackPanel();
+        body.Children.Add(TemnoMenu.Title("Choose " + _kind.ToString().ToLowerInvariant() + " model"));
+        var search = TemnoMenu.SearchBox("Search models", "Search generation models");
         body.Children.Add(search);
-        var rows = new StackPanel { Spacing = AppTheme.Spacing.Xxs };
+        var rows = new StackPanel();
         body.Children.Add(rows);
         Flyout? flyout = null;
         void Populate()
         {
             rows.Children.Clear();
-            foreach (var model in ModelsForKind().Where(m => m.Name.Contains(search.Text, StringComparison.OrdinalIgnoreCase)))
+            var sections = GenerationModelGrouping.Partition(ModelsForKind(), search.Text);
+            for (var sectionIndex = 0; sectionIndex < sections.Count; sectionIndex++)
             {
-                var row = TextButton((_modelId == model.Id ? "✓  " : "") + model.Name, "Select " + model.Name);
-                row.HorizontalAlignment = HorizontalAlignment.Stretch;
-                row.HorizontalContentAlignment = HorizontalAlignment.Left;
-                row.Click += (_, _) => { _modelId = model.Id; RebuildModelState(); flyout?.Hide(); };
-                rows.Children.Add(row);
+                var section = sections[sectionIndex];
+                if (sectionIndex > 0)
+                    rows.Children.Add(TemnoMenu.Separator());
+                if (!string.IsNullOrEmpty(section.Title))
+                    rows.Children.Add(TemnoMenu.Heading(section.Title));
+                foreach (var model in section.Models)
+                {
+                    var row = TemnoMenu.SelectRow(model.Name, _modelId == model.Id, "Select " + model.Name, dense: true);
+                    ToolTipService.SetToolTip(row, "Select " + model.Name + (model.RequiresReferences ? " (requires references)" : ""));
+                    row.Click += (_, _) => { _modelId = model.Id; RebuildModelState(preserveOperation: false); flyout?.Hide(); };
+                    rows.Children.Add(row);
+                }
             }
-            if (rows.Children.Count == 0) rows.Children.Add(Label("No available models match.", AppTheme.FontSize.SmMd));
+            if (rows.Children.Count == 0)
+            {
+                var none = Label("No available models match.", AppTheme.FontSize.SmMd);
+                none.Margin = AppTheme.Menu.TitleMargin;
+                rows.Children.Add(none);
+            }
         }
         search.TextChanged += (_, _) => Populate();
         Populate();
-        flyout = ShowPopover(_models, body);
+        flyout = ShowPopover(_models, body, list: true);
     }
 
     private void ShowOperations()
     {
         if (MediaModel is not null) { ShowMediaOperations(); return; }
         if (ImageModel is not { } model) return;
-        var body = new StackPanel { Spacing = AppTheme.Spacing.Xs };
+        var body = new StackPanel();
         Flyout? flyout = null;
         foreach (var operation in model.Operations.Where(o => _imageCatalog!.IsAvailable(model, o.Operation)))
         {
-            var row = TextButton(operation.Operation == HostedImageOperations.Edit ? "Edit image" : "Generate image", operation.Operation);
-            row.Click += (_, _) => { _operation = operation.Operation; RebuildModelState(); flyout?.Hide(); };
+            // The row is named by what it says: its old name and tooltip were the operation's wire id.
+            var label = operation.Operation == HostedImageOperations.Edit ? "Edit image" : "Generate image";
+            var row = TemnoMenu.SelectRow(label, operation.Operation == _operation, label);
+            ToolTipService.SetToolTip(row, label);
+            row.Click += (_, _) => { _operation = operation.Operation; RebuildModelState(preserveOperation: true); flyout?.Hide(); };
             body.Children.Add(row);
         }
-        flyout = ShowPopover(_operationButton, body);
+        flyout = ShowPopover(_operationButton, body, list: true);
     }
 
     private void ShowSettings() => ShowPopover(_settings, _settingsContent);
 
-    private Flyout ShowPopover(FrameworkElement anchor, FrameworkElement body)
+    // Every popover of the composer is the app's one popover (TemnoMenu, WP-470). A list of rows takes the
+    // tighter padding a menu has; a sheet of controls takes the wider one.
+    private Flyout ShowPopover(FrameworkElement anchor, FrameworkElement body, bool list = false)
     {
         ClosePopovers();
         if (body.Parent is ScrollViewer prior) prior.Content = null;
-        var scroll = new ScrollViewer
-        {
-            Content = body,
-            Width = AppTheme.GenerationPanel.PopoverWidth,
-            MaxHeight = AppTheme.GenerationPanel.PopoverHeight,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-        };
-        var flyout = new Flyout
-        {
-            Content = scroll,
-            FlyoutPresenterStyle = new Style(typeof(FlyoutPresenter))
-            {
-                Setters = { new Setter(PaddingProperty, AppTheme.Padding.SmMd),
-                    new Setter(BackgroundProperty, AppTheme.Background.SurfaceBrush),
-                    new Setter(BorderBrushProperty, AppTheme.Border.PrimaryBrush),
-                    new Setter(CornerRadiusProperty, AppTheme.CornerRadius.Md) }
-            }
-        };
+        var flyout = TemnoMenu.Popover(body, out var scroll, list);
         _popovers.Add(flyout);
         flyout.Closed += (_, _) => { if (flyout.Content is ScrollViewer s) s.Content = null; _popovers.Remove(flyout); };
-        WindowPopout.ShowFlyoutAt(
-            flyout,
-            anchor,
-            scroll,
-            PopoutSide.Top,
-            PopoutAlignment.Left,
-            maxHeightCap: AppTheme.GenerationPanel.PopoverHeight,
-            preferredWidth: AppTheme.GenerationPanel.PopoverWidth);
+        TemnoMenu.ShowPopover(flyout, anchor, scroll, PopoutSide.Top, PopoutAlignment.Left);
         return flyout;
     }
 
@@ -491,8 +514,14 @@ public sealed partial class GenerationComposer : UserControl
         Text = text, FontSize = size, Foreground = AppTheme.Text.SecondaryBrush,
         TextWrapping = TextWrapping.WrapWholeWords
     };
+    // A button that opens a popover shows its label and the shared chevron, never a "▾" typed into the label.
+    private static void SetTrigger(Button button, string text, bool chevron = true)
+        => TemnoMenu.SetTrigger(button, text, AppTheme.FontSize.SmMd, AppTheme.GenerationPanel.CompactLabelWidth, chevron);
+
     private static void SetButtonText(Button button, string text)
     {
+        // A popover trigger keeps its chevron when only its label changes.
+        if (button.Content is Grid { Tag: TextBlock face }) { if (face.Text != text) face.Text = text; return; }
         if (button.Content is TextBlock label) { if (label.Text != text) label.Text = text; return; }
         button.Content = new TextBlock { Text = text, FontSize = AppTheme.FontSize.SmMd,
             TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = AppTheme.GenerationPanel.CompactLabelWidth };
@@ -515,12 +544,82 @@ public sealed partial class GenerationComposer : UserControl
         b.Content = new FluentIcon { Icon = icon, Width = AppTheme.IconSize.Xs, Height = AppTheme.IconSize.Xs, Fill = AppTheme.Text.SecondaryBrush };
         return b;
     }
+    private void ConfigureCostButton()
+    {
+        var transparent = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        _costSpinner.Width = AppTheme.IconSize.Xs;
+        _costSpinner.Height = AppTheme.IconSize.Xs;
+        _costSpinner.MinWidth = 0;
+        _costSpinner.MinHeight = 0;
+        _costSpinner.VerticalAlignment = VerticalAlignment.Center;
+        _costSpinner.Foreground = AppTheme.Accent.ReadableBrush;
+        _costSpinner.Background = AppTheme.Border.PrimaryBrush;
+        _costSpinner.IsActive = false;
+        _costSpinner.Visibility = Visibility.Collapsed;
+        AutomationProperties.SetAccessibilityView(_costSpinner, AccessibilityView.Raw);
+
+        _costLabel.Text = "— credits";
+        _costLabel.FontSize = AppTheme.FontSize.SmMd;
+        _costLabel.Foreground = AppTheme.Text.TertiaryBrush;
+        _costLabel.VerticalAlignment = VerticalAlignment.Center;
+        _costLabel.TextTrimming = TextTrimming.CharacterEllipsis;
+        _costLabel.MaxWidth = AppTheme.GenerationPanel.CompactLabelWidth;
+
+        _cost.Content = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = AppTheme.Spacing.Xs,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children = { _costSpinner, _costLabel },
+        };
+        _cost.MinWidth = 0;
+        _cost.MinHeight = AppTheme.GenerationPanel.ToolbarHeight;
+        _cost.Padding = AppTheme.Padding.SmXxs;
+        _cost.CornerRadius = AppTheme.CornerRadius.Capsule;
+        _cost.Background = transparent;
+        _cost.BorderThickness = new Thickness(0);
+        // Keep the estimate clean across disabled states so in-flight estimation never flashes a grey fill box.
+        _cost.Resources["ButtonBackground"] = transparent;
+        _cost.Resources["ButtonBackgroundDisabled"] = transparent;
+        _cost.Resources["ButtonBackgroundPointerOver"] = AppTheme.Background.ProminentBrush;
+        _cost.Resources["ButtonBackgroundPressed"] = AppTheme.Accent.SelectedBrush;
+        _cost.Resources["ButtonBorderBrush"] = transparent;
+        _cost.Resources["ButtonBorderBrushDisabled"] = transparent;
+        _cost.Resources["ButtonBorderBrushPointerOver"] = transparent;
+        _cost.Resources["ButtonBorderBrushPressed"] = transparent;
+        _cost.Resources["ButtonForegroundDisabled"] = AppTheme.Text.SecondaryBrush;
+        AutomationProperties.SetName(_cost, "Check generation price");
+        ToolTipService.SetToolTip(_cost, "Check generation price");
+    }
+
     private void Message(string? message, bool error = false)
     {
+        _messageIsError = error && !string.IsNullOrWhiteSpace(message);
         _message.Text = message ?? "";
         _message.Foreground = error ? AppTheme.Status.ErrorBrush : AppTheme.Text.SecondaryBrush;
         _message.Visibility = string.IsNullOrWhiteSpace(message) ? Visibility.Collapsed : Visibility.Visible;
     }
+
+    private void ClearStaleQuoteMessage()
+    {
+        if (_messageIsError
+            || _message.Text is "Price expired. Check the price again before generating."
+                or "Enter a prompt to check its price."
+                or "Choose the required sources and enter any required text before checking the price.")
+            Message(null);
+    }
+
+    private void CancelInFlightQuote()
+    {
+        var prior = _quoteCts;
+        _quoteCts = null;
+        _inFlightQuoteTask = null;
+        if (prior is not null)
+        {
+            try { prior.Cancel(); } catch (ObjectDisposedException) { }
+        }
+    }
+
     private void SetBusy(bool busy)
     {
         _busy = busy;

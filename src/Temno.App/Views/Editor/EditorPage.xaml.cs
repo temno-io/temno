@@ -61,8 +61,8 @@ public sealed partial class EditorPage : Page
     private double _timelineHeight = EditorLayoutPreferences.DefaultTimelineHeight;
     private bool _syncingPlayhead;
     private int _mediaSearchGeneration;
-    private bool _mediaSearchActive;
     private bool _syncingZoomSlider;
+    private bool _applyingSliderZoom;
     private bool _layoutLoaded;
     // WP-185 responsive shell state. None of it is persisted as a preference.
     private bool _responsiveFitActive;
@@ -84,9 +84,25 @@ public sealed partial class EditorPage : Page
     private MediaLibraryViewState _mediaViewState = MediaLibraryViewStore.Load();
     /// <summary>WP-158: the empty-state button offers the library root, not an import.</summary>
     private bool _mediaEmptyOffersLibraryRoot;
-    // Held deliberately: ItemsSource = cvs.View does not keep the CollectionViewSource alive, and
-    // IsSourceGrouped lives on the CVS. Letting it collect drops the grouping and the headers.
-    private Microsoft.UI.Xaml.Data.CollectionViewSource? _mediaGroupedSource;
+    /// <summary>WP-459: active library filters, live search, multi-select, expanded folder previews, and inline rename state.</summary>
+    private MediaLibraryFilter _mediaFilter = MediaLibraryFilter.Empty;
+    private string _mediaLiveSearchText = "";
+    private IReadOnlyList<string>? _mediaDeepSearchRefs;
+    private string? _mediaDeepSearchQuery;
+    private IReadOnlyDictionary<string, IReadOnlyList<string>> _mediaMatchedTags = new Dictionary<string, IReadOnlyList<string>>();
+    private readonly HashSet<string> _selectedMediaIds = new(StringComparer.Ordinal);
+    private string? _selectionAnchorMediaId;
+    private string? _selectedFolderId;
+    private readonly HashSet<string> _expandedFolderIds = new(StringComparer.Ordinal);
+    private string? _renamingMediaId;
+    private string? _renamingFolderId;
+    private bool _syncingThumbSlider;
+    private double _lastMediaGridWidth;
+    private readonly HashSet<string> _draggingMediaIds = new(StringComparer.Ordinal);
+    private string? _draggingFolderId;
+    private IReadOnlyList<MediaFolderItem> _visibleSubfolders = [];
+    private const string MediaIdsDragKey = "Temno.MediaIds";
+    private const string MediaFolderDragKey = "Temno.MediaFolderId";
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _autosaveTimer;
     private bool _syncingToolbar;
     private UnitNumberField _minimumPauseField = null!;
@@ -153,10 +169,10 @@ public sealed partial class EditorPage : Page
         }
         InitializeSilenceSettings();
         InitializeHeaderKeyboard();
-        WindowPopout.AttachMenu(MediaViewOptionsFlyout, MediaViewOptionsBtn, PopoutSide.Bottom, PopoutAlignment.Right);
         Timeline.TransitionPreviewing += Timeline_TransitionPreviewing;
         Timeline.TransitionPreviewEnded += Timeline_TransitionPreviewEnded;
         UpperGrid.SizeChanged += (_, _) => FitVerticalPanels();
+        MediaWorkspaceScroll.SizeChanged += MediaWorkspaceScroll_SizeChanged;
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
     }
@@ -176,6 +192,11 @@ public sealed partial class EditorPage : Page
         Preview.PlaybackStateChanged += Preview_PlaybackStateChanged;
         Preview.CaptionOverlayPositionChanged += Preview_CaptionOverlayPositionChanged;
         Preview.FrameCaptured += Preview_FrameCaptured;
+        Preview.ClipTransformActivated += Preview_ClipTransformActivated;
+        Preview.ClipTransformDragStarting += Preview_ClipTransformDragStarting;
+        Preview.ClipTransformPreviewing += Preview_ClipTransformPreviewing;
+        Preview.ClipTransformCommitted += Preview_ClipTransformCommitted;
+        Preview.ClipTransformCanceled += Preview_ClipTransformCanceled;
 
         // PreviewKeyDown: steal Left/Right from MediaPlayer / media ListView before they mark Handled.
         // Bubble KeyDown (handledEventsToo): Space/JKL and the rest still reach the page when a child has focus.
@@ -195,17 +216,11 @@ public sealed partial class EditorPage : Page
             appWindow.Changed += AppWindow_Changed;
 
         SyncMediaViewOptions();
-        MediaSearchBox.PlaceholderText = "Search files and spoken words";
-        // WP-144 (N4): whatever changes the displayed items, the count follows. This is the
-        // invariant; the explicit SyncMediaCountLabel() calls are just the fast path.
-        // Defence in depth, not the fix. A discriminating test (2026-08-30) disabled this line and
-        // the label still read correctly, so the explicit SyncMediaCountLabel() calls are what
-        // repair the measured case. Whether ItemCollection raises VectorChanged on an ItemsSource
-        // *replace* was not established; this catches in-place mutation if it happens.
-        // SyncMediaCountLabel no-ops when the text would not change, so a per-item burst on a
-        // large library is a string compare, not a layout pass.
-        MediaList.Items.VectorChanged += (_, _) => SyncMediaCountLabel();
-        ToolTipService.SetToolTip(MediaSearchBox, VisualSearchQueryParser.SupportedGrammar);
+        MediaSearchBox.PlaceholderText = "Search files, tags, spoken";
+        ToolTipService.SetToolTip(MediaSearchBox, "Type to filter by name or tag. Press Enter for spoken words & visual search.\n" + VisualSearchQueryParser.SupportedGrammar);
+        Inspector.RelinkRequested += Inspector_RelinkRequested;
+        Inspector.ShowOfflineInMediaRequested += Inspector_ShowOfflineInMediaRequested;
+        Inspector.RevealClipInTimelineRequested += Inspector_RevealClipInTimelineRequested;
         RefreshMenuCheckmarks();
         RootGrid.Focus(FocusState.Programmatic);
         AccountSessionService.Current.Changed += OnAccountSessionChanged;
@@ -227,6 +242,8 @@ public sealed partial class EditorPage : Page
         }
 
         ToolExecutor.ExportQueue.JobChanged += OnExportJobChanged;
+        Timeline.ViewportWidthChanged += Timeline_ViewportWidthChanged;
+        TimelineZoomSlider.PointerCaptureLost += TimelineZoomSlider_PointerCaptureLost;
         RefreshExportQueueChrome();
         ConfigureZoomSliderRange();
         SyncZoomSliderFromTimeline();
@@ -245,21 +262,21 @@ public sealed partial class EditorPage : Page
     }
 
     /// <summary>
-    /// Configure Slider range in code. XAML cannot set Minimum &gt; 0 while default Value is 0
-    /// (RangeBase assignment throws — surfaces as "Could not create project" on EditorPage load).
+    /// Configure normalized logarithmic Slider range [0, 1] in code so travel is uniform per zoom
+    /// factor across both short and multi-hour timelines without mutating Minimum/Maximum mid-drag.
     /// </summary>
     private void ConfigureZoomSliderRange()
     {
         _syncingZoomSlider = true;
         try
         {
-            // Order: raise Maximum first, set Value into range, then raise Minimum last.
-            TimelineZoomSlider.Maximum = TimelineGeometry.MaxPixelsPerFrame;
-            TimelineZoomSlider.Value = TimelineGeometry.DefaultPixelsPerFrame;
-            TimelineZoomSlider.Minimum = TimelineGeometry.MinPixelsPerFrame;
-            TimelineZoomSlider.StepFrequency = 0.05;
-            TimelineZoomSlider.SmallChange = 0.05;
-            TimelineZoomSlider.LargeChange = 1.0;
+            TimelineZoomSlider.Maximum = 1.0;
+            TimelineZoomSlider.Minimum = 0.0;
+            TimelineZoomSlider.StepFrequency = 0.005;
+            TimelineZoomSlider.SmallChange = 0.02;
+            TimelineZoomSlider.LargeChange = 0.1;
+            TimelineZoomSlider.Value = TimelineZoom.NormalizedFromPixelsPerFrame(
+                Timeline.PixelsPerFrame, Timeline.MinPixelsPerFrame);
         }
         finally
         {
@@ -273,6 +290,8 @@ public sealed partial class EditorPage : Page
         GenerationPanel.Submitted -= GenerationPanel_Submitted;
         AccountSessionService.Current.Changed -= OnAccountSessionChanged;
         ToolExecutor.ExportQueue.JobChanged -= OnExportJobChanged;
+        Timeline.ViewportWidthChanged -= Timeline_ViewportWidthChanged;
+        TimelineZoomSlider.PointerCaptureLost -= TimelineZoomSlider_PointerCaptureLost;
         AgentSplitter.ResizeCompleted -= LayoutSplitter_ResizeCompleted;
         MediaSplitter.ResizeCompleted -= LayoutSplitter_ResizeCompleted;
         InspectorSplitter.ResizeCompleted -= LayoutSplitter_ResizeCompleted;
@@ -281,6 +300,14 @@ public sealed partial class EditorPage : Page
         Preview.PlaybackStateChanged -= Preview_PlaybackStateChanged;
         Preview.CaptionOverlayPositionChanged -= Preview_CaptionOverlayPositionChanged;
         Preview.FrameCaptured -= Preview_FrameCaptured;
+        Preview.ClipTransformActivated -= Preview_ClipTransformActivated;
+        Preview.ClipTransformDragStarting -= Preview_ClipTransformDragStarting;
+        Preview.ClipTransformPreviewing -= Preview_ClipTransformPreviewing;
+        Preview.ClipTransformCommitted -= Preview_ClipTransformCommitted;
+        Preview.ClipTransformCanceled -= Preview_ClipTransformCanceled;
+        Inspector.RelinkRequested -= Inspector_RelinkRequested;
+        Inspector.ShowOfflineInMediaRequested -= Inspector_ShowOfflineInMediaRequested;
+        Inspector.RevealClipInTimelineRequested -= Inspector_RevealClipInTimelineRequested;
         RootGrid.RemoveHandler(UIElement.PreviewKeyDownEvent, _rootPreviewKeyDownHandler);
         RootGrid.RemoveHandler(UIElement.KeyDownEvent, _rootKeyDownHandler);
         RootGrid.CharacterReceived -= RootGrid_CharacterReceived;
@@ -377,7 +404,7 @@ public sealed partial class EditorPage : Page
             && Math.Abs(e.NewSize.Height - e.PreviousSize.Height) < 0.5)
             return;
         ApplyResponsiveShell(e.NewSize.Width, e.NewSize.Height);
-        RefreshZoomReadout(Timeline.PixelsPerFrame);
+        SyncZoomSliderFromTimeline();
         ScheduleTimelineLayoutRefresh();
     }
 
@@ -460,6 +487,7 @@ public sealed partial class EditorPage : Page
         {
             Timeline.Rebuild();
             Timeline.EnsurePlayheadVisible();
+            SyncZoomSliderFromTimeline();
         }
         catch { /* control may be mid-unload */ }
     }
@@ -598,7 +626,7 @@ public sealed partial class EditorPage : Page
         // gesture is flushed — joined or committed — by the next gesture, discrete commit, undo,
         // tab switch or selection change. An external edit that lands mid-gesture is drawn by the
         // gesture's own commit, which raises ClipEdited and refreshes synchronously.
-        if (Inspector.IsLiveEditActive)
+        if (Inspector.IsLiveEditActive || Preview.IsTransformDragActive)
         {
             _sessionRefreshTimer?.Stop();
             _sessionRefreshTimer?.Start();

@@ -89,7 +89,7 @@ public static class MulticamCommands
                 MasterMemberId = master.Id,
             };
 
-            var fps = Math.Max(1, session.ActiveTimeline.Fps);
+            var fps = session.ActiveTimeline.Rate.FramesPerSecond;
             var angleRanges = new List<(MulticamMember Member, int Start, int End)>();
             foreach (var angle in group.Angles)
             {
@@ -281,7 +281,7 @@ public static class MulticamCommands
         try
         {
             var timeline = session.ActiveTimeline;
-            var fps = Math.Max(1, timeline.Fps);
+            var fps = timeline.Rate.FramesPerSecond;
             var canvasW = Math.Max(1, timeline.Width);
             var canvasH = Math.Max(1, timeline.Height);
             var programTrackIdx = FindProgramTrackIndex(session, groupId, rangeStart, rangeEnd);
@@ -497,7 +497,7 @@ public static class MulticamCommands
         ClipType mediaType,
         string groupId,
         int groupOrigin,
-        int fps,
+        double fps,
         double? sourceDuration,
         ClipType sourceClipType)
     {
@@ -533,7 +533,7 @@ public static class MulticamCommands
         MulticamMember current,
         MulticamMember target,
         IReadOnlyDictionary<string, double> sourceDurations,
-        int fps)
+        double fps)
     {
         // Group frame at frag start from current anchor.
         var groupFrame = frag.TrimStartFrame + current.OffsetFrames(fps);
@@ -551,7 +551,7 @@ public static class MulticamCommands
         MulticamMember current,
         MulticamMember target,
         double targetSourceDuration,
-        int fps)
+        double fps)
     {
         var groupStartSec = fragment.TrimStartFrame / (double)fps + current.Sync.OffsetSeconds;
         int Project(double groupSeconds)
@@ -601,7 +601,7 @@ public static class MulticamCommands
     /// <summary>
     /// Mac MulticamSource.Member.anchorFrame — timeline origin of group frame 0 for this clip/member.
     /// </summary>
-    private static int AnchorFrame(Clip clip, MulticamMember member, int fps)
+    private static int AnchorFrame(Clip clip, MulticamMember member, double fps)
         => clip.StartFrame - clip.TrimStartFrame - member.OffsetFrames(fps);
 
     /// <summary>
@@ -643,7 +643,7 @@ public static class MulticamCommands
         MulticamSource group,
         IReadOnlyDictionary<string, double> sourceDurations,
         IReadOnlyDictionary<string, (double W, double H)>? sourceSizes,
-        int fps,
+        double fps,
         int canvasW,
         int canvasH,
         LayoutKind layout,

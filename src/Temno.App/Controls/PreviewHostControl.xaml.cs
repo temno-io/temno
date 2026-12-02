@@ -48,6 +48,12 @@ public sealed partial class PreviewHostControl : UserControl
     private static readonly bool ProxiesDisabled =
         !string.IsNullOrEmpty(EnvCompat.Get("TEMNO_DISABLE_PROXIES"));
 
+    /// <summary>
+    /// WP-456 verification seam, matching <c>TEMNO_TIMELINE_TRACE</c> (WP-320) and
+    /// <c>TEMNO_PLAYBACK_TRACE</c>: unset in normal use (zero timer, zero I/O).
+    /// </summary>
+    private static readonly string? PreviewProbePrefix = EnvCompat.Get("TEMNO_PREVIEW_PROBE");
+
     // Loaded at field initialization, before _proxies/_playbackFrames are built (same rule as _guides).
     private PreviewResolution _previewResolution = UserPreferences.Load().ResolvePreviewResolution();
 
@@ -104,6 +110,36 @@ public sealed partial class PreviewHostControl : UserControl
     private Windows.Foundation.Point _captionDragStart;
     private double _captionDragOriginX = 0.5;
     private double _captionDragOriginY = 0.9;
+    private readonly ClipLiveEdit _transformDragLive = new();
+    private string? _armedTransformClipId;
+    private bool _transformDragging;
+    private PreviewTransformHandle _transformDragHandle;
+    private PreviewTransformHandle _hoveredTransformHandle;
+    private uint _transformDragPointerId;
+    private Windows.Foundation.Point _transformDragStartPoint;
+    private double _transformDragStartCenterX;
+    private double _transformDragStartCenterY;
+    private double _transformDragStartBaseWidth;
+    private double _transformDragStartBaseHeight;
+    private double _transformDragEffectiveWidth;
+    private double _transformDragEffectiveHeight;
+    private double _transformDragRotation;
+    private double _transformDragVisualOffsetX;
+    private double _transformDragVisualOffsetY;
+    private double _transformDragMinScaleFactor = PreviewTransformResize.DefaultMinScale;
+    private double _transformDragMaxScaleFactor = PreviewTransformResize.DefaultMaxScale;
+    private bool _transformDragUsesTextFontScale;
+    private double _transformDragStartFontScale = 1.0;
+    private TextStyle? _transformDragStartTextStyle;
+    private PreviewRect _transformDragLetterbox;
+    private int _transformDragPictureFrame;
+    private double? _transformSnapGuideX;
+    private double? _transformSnapGuideY;
+    private Microsoft.UI.Input.InputSystemCursorShape _previewCursorShape = Microsoft.UI.Input.InputSystemCursorShape.Arrow;
+    private readonly Dictionary<Microsoft.UI.Input.InputSystemCursorShape, Microsoft.UI.Input.InputSystemCursor> _previewCursors = new();
+    private DispatcherQueueTimer? _transformDragRefreshTimer;
+    private bool _transformDragFrameDirty;
+    private DispatcherQueueTimer? _previewProbeTimer;
     private bool _followPlayhead = true;
     private bool _preparingAudio;
     private int _playbackStartId;
@@ -122,6 +158,11 @@ public sealed partial class PreviewHostControl : UserControl
     public event EventHandler? MonitorChanged;
     public event EventHandler<CaptionOverlayPositionEventArgs>? CaptionOverlayPositionChanged;
     public event EventHandler? ProjectSettingsChanged;
+    public event EventHandler<string>? ClipTransformActivated;
+    public event EventHandler? ClipTransformDragStarting;
+    public event EventHandler<string>? ClipTransformPreviewing;
+    public event EventHandler<string>? ClipTransformCommitted;
+    public event EventHandler<string>? ClipTransformCanceled;
 
     public PreviewHostControl()
     {
@@ -160,6 +201,11 @@ public sealed partial class PreviewHostControl : UserControl
         AutomationProperties.SetHelpText(
             GuideOverlay,
             "Composition guides. Not included in export or capture.");
+        AutomationProperties.SetHelpText(
+            TransformOverlay,
+            "Direct clip placement overlay. Not included in export or capture.");
+        MonitorChanged += (_, _) => OnTransformMonitorChanged();
+        StartPreviewProbePoll();
         RedrawGuides();
         _sourcePlayer.AutoPlay = false;
         _sourcePlayer.CommandManager.IsEnabled = false;
@@ -252,6 +298,11 @@ public sealed partial class PreviewHostControl : UserControl
     {
         if (_resourcesDisposed) return;
         _resourcesDisposed = true;
+        EndPendingTransformDrag(commit: false);
+        DisarmTransformOverlay();
+        DisposePreviewCursors();
+        StopTransformDragRefreshTimer();
+        StopPreviewProbePoll();
         StopTimer();
         if (_clock is not null)
         {
@@ -298,6 +349,7 @@ public sealed partial class PreviewHostControl : UserControl
             SeekNativeToMonitorFrame(PlayheadFrame);
         else
             RequestFrame(PlayheadFrame, force: true);
+        SyncTransformOverlay();
     }
 
     /// <param name="resetMonitor">
@@ -349,6 +401,13 @@ public sealed partial class PreviewHostControl : UserControl
         {
             _provider!.Invalidate();
             SyncPreviewResolutionPipeline();
+        }
+
+        if (timelineChanged || !sameProject || session is null || resetMonitor)
+        {
+            EndPendingTransformDrag(commit: false);
+            DisarmTransformOverlay();
+            StopTransformDragRefreshTimer();
         }
 
         // Switching timelines or closing/switching projects immediately stops outgoing ffmpeg
@@ -420,6 +479,7 @@ public sealed partial class PreviewHostControl : UserControl
 
         if (stayOnSource)
         {
+            DisarmTransformOverlay();
             SyncSourceFromActiveTab();
             SyncPreviewResolutionPipeline();
             EnsureClock(reset: false);

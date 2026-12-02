@@ -55,6 +55,7 @@ public static class ClipSplitPreservation
         VolumeTrack = source.VolumeTrack?.Clone(),
         Effects = source.Effects?.Select(e => e.Clone()).ToList(),
         BlendMode = source.BlendMode,
+        Enabled = source.Enabled,
     };
 
     /// <summary>

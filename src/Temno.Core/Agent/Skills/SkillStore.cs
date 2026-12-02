@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Temno.Core.IO;
+using Temno.Core.Models;
 using Temno.Core.Project;
 
 namespace Temno.Core.Agent.Skills;
@@ -753,7 +754,7 @@ public sealed class SkillStore
             var info = new FileInfo(StatePath);
             if (info.Length > 4 * 1024 * 1024)
                 return new State();
-            var file = JsonSerializer.Deserialize<StateFile>(File.ReadAllBytes(StatePath), StateJson) ?? new StateFile();
+            var file = JsonSerializer.Deserialize<StateFile>(JsonOptions.StripUtf8Bom(File.ReadAllBytes(StatePath)), StateJson) ?? new StateFile();
             var state = new State();
             foreach (var (name, sha) in file.Approved ?? [])
                 if (SkillDocument.IsValidName(name) && sha is { Length: 64 } && sha.All(char.IsAsciiHexDigitLower))

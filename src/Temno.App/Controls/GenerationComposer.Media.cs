@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Temno.App.Controls.Shared;
 using Temno.App.Services;
 using Temno.App.Theme;
 using Temno.Core.Models;
@@ -63,22 +64,21 @@ public sealed partial class GenerationComposer
         _pendingMediaSource = null;
     }
 
-    private void RebuildMediaState()
+    private void RebuildMediaState(bool preserveOperation = false)
     {
         var model = MediaModel!;
         _suppress = true;
         _settingsContent.Children.Clear();
         _settingReaders.Clear();
         _mediaSettingGroups.Clear();
-        var operation = model.Operations.FirstOrDefault(o => o.Operation == _operation)
-            ?? model.Operations.FirstOrDefault(o => _mediaCatalog!.IsAvailable(model, o.Operation))
-            ?? model.Operations.FirstOrDefault();
+        var operation = GenerationModelGrouping.PreferredOperation(
+            _mediaCatalog!, model, _operation, _mediaReferences.Count > 0, preserveOperation);
         _operation = operation?.Operation ?? "";
         _operationButton.Visibility = Visibility.Visible;
-        SetButtonText(_operationButton, MediaOperationLabel(_operation) + " ▾");
+        SetTrigger(_operationButton, MediaOperationLabel(_operation));
         SetButtonText(_models, model.DisplayName);
         ToolTipService.SetToolTip(_models, model.DisplayName);
-        _settingsContent.Children.Add(Label(model.DisplayName, AppTheme.FontSize.Md));
+        _settingsContent.Children.Add(TemnoMenu.Title(model.DisplayName, inset: false));
         var settings = model.Settings.Where(s => s.Operations is null || s.Operations.Contains(_operation)).ToList();
         foreach (var option in settings)
         {
@@ -124,24 +124,29 @@ public sealed partial class GenerationComposer
         RefreshMediaSources();
         UpdateSettingsSummary();
         InvalidateQuote();
-        Message(operation is null || !_mediaCatalog!.IsAvailable(model, _operation)
-            ? "This model operation is not available yet." : null);
+        if (operation is null || !_mediaCatalog!.IsAvailable(model, _operation))
+            Message("This model operation is not available yet.");
+        else
+            Message(MissingMediaInputsMessage(operation));
         AutomationProperties.SetName(_submit, MediaOperationLabel(_operation));
     }
 
     private void ShowMediaOperations()
     {
         var model = MediaModel!;
-        var body = new StackPanel { Spacing = AppTheme.Spacing.Xs };
+        var body = new StackPanel();
         Flyout? flyout = null;
         foreach (var op in model.Operations)
         {
-            var row = TextButton(MediaOperationLabel(op.Operation)
-                + (_mediaCatalog!.IsAvailable(model, op.Operation) ? "" : " · unavailable"), "Select " + MediaOperationLabel(op.Operation));
-            row.Click += (_, _) => { _operation = op.Operation; RebuildMediaState(); flyout?.Hide(); };
+            var row = TemnoMenu.SelectRow(
+                MediaOperationLabel(op.Operation) + (_mediaCatalog!.IsAvailable(model, op.Operation) ? "" : " · unavailable"),
+                op.Operation == _operation,
+                "Select " + MediaOperationLabel(op.Operation));
+            ToolTipService.SetToolTip(row, "Select " + MediaOperationLabel(op.Operation));
+            row.Click += (_, _) => { _operation = op.Operation; RebuildMediaState(preserveOperation: true); flyout?.Hide(); };
             body.Children.Add(row);
         }
-        flyout = ShowPopover(_operationButton, body);
+        flyout = ShowPopover(_operationButton, body, list: true);
     }
 
     private void ShowMediaReferences()
@@ -154,7 +159,7 @@ public sealed partial class GenerationComposer
             body.Children.Add(Label("Choose at least one image or video reference.", AppTheme.FontSize.SmMd));
         if (_operation is "dubbing" or "audio_isolation")
         {
-            body.Children.Add(Label("Source audio or video", AppTheme.FontSize.Md));
+            body.Children.Add(TemnoMenu.Title("Source audio or video", inset: false));
             var source = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
             source.Items.Add(new ComboBoxItem { Content = "Choose source…", Tag = "" });
             foreach (var asset in _project.Manifest.Entries.Where(e => string.IsNullOrEmpty(e.GenerationStatus)
@@ -234,7 +239,32 @@ public sealed partial class GenerationComposer
                 Children = { SourceThumbnail(asset), remove } });
         }
         _sourceStrip.Visibility = _sourceStrip.Children.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
-        SetButtonText(_referencesButton, _mediaReferences.Count == 0 ? "+ Sources" : $"{_mediaReferences.Count} sources ▾");
+        SetTrigger(_referencesButton, _mediaReferences.Count == 0 ? "+ Sources" : $"{_mediaReferences.Count} sources", chevron: _mediaReferences.Count > 0);
+        if (MediaModel is { } model && MediaOperation is { } op && _mediaCatalog?.IsAvailable(model, _operation) == true)
+        {
+            var hint = MissingMediaInputsMessage(op);
+            if (hint is not null) Message(hint);
+            else if (_message.Text.EndsWith("in + Sources to check price and generate.", StringComparison.Ordinal)) Message(null);
+        }
+    }
+
+    private string? MissingMediaInputsMessage(HostedMediaOperationProfile op)
+    {
+        if (_operation == HostedMediaOperations.ReferenceToVideo)
+        {
+            if (_mediaReferences.Count == 0)
+                return "Add at least one reference in + Sources to check price and generate.";
+            if (_modelId is "seedance-2.5" or "seedance-2.5-flash" && !_mediaReferences.Any(r => r.Role != HostedMediaRoles.SourceAudio))
+                return "Add at least one image or video reference in + Sources to check price and generate.";
+            return null;
+        }
+        if (_operation is HostedMediaOperations.Dubbing or HostedMediaOperations.AudioIsolation)
+            return _mediaReferences.Count == 1 ? null : "Add a source audio or video in + Sources to check price and generate.";
+        var missing = op.Inputs
+            .Where(s => _mediaReferences.Count(r => r.Role == s.Role) < s.Min)
+            .Select(s => MediaRoleLabel(s.Role))
+            .ToList();
+        return missing.Count == 0 ? null : $"Add {string.Join(" and ", missing)} in + Sources to check price and generate.";
     }
 
     private bool MediaInputsReady()
@@ -246,7 +276,7 @@ public sealed partial class GenerationComposer
         if (_operation is "dubbing" or "audio_isolation" && _mediaReferences.Count != 1) return false;
         if (_mediaReferences.Count > 8) return false;
         if (_operation == "reference_to_video" && _mediaReferences.Count == 0) return false;
-        if (_modelId == "seedance-2.5" && _operation == "reference_to_video"
+        if (_modelId is "seedance-2.5" or "seedance-2.5-flash" && _operation == "reference_to_video"
             && !_mediaReferences.Any(r => r.Role != "source_audio")) return false;
         return op.Inputs.All(s => _mediaReferences.Count(r => r.Role == s.Role) >= s.Min
             && _mediaReferences.Count(r => r.Role == s.Role) <= s.Max);
@@ -293,22 +323,29 @@ public sealed partial class GenerationComposer
             factor.Visibility = mode == "target" ? Visibility.Collapsed : Visibility.Visible;
     }
 
-    private async Task RequestMediaQuoteAsync()
+    private async Task RunMediaQuoteAsync()
     {
         if (_busy || !_ready || MediaModel is not { } model || _project is null) return;
         if (!MediaInputsReady()) { Message("Choose the required sources and enter any required text before checking the price."); return; }
+        JsonObject settings;
+        try { settings = ReadMediaSettings(); }
+        catch (Exception ex) { Message(ex.Message, true); return; }
+
+        CancelInFlightQuote();
         var revision = _quote.BeginQuote();
         var project = _project;
         var owner = AccountSessionService.Current.UserId;
         var version = _loadVersion;
+        var cts = new CancellationTokenSource();
+        _quoteCts = cts;
+        var args = new JsonObject { ["model"] = model.Id, ["operation"] = _operation, ["prompt"] = MediaPrompt,
+            ["settings"] = settings, ["inputs"] = new JsonArray(_mediaReferences.Select(r => (JsonNode)new JsonObject
+                { ["role"] = r.Role, ["mediaRef"] = r.MediaRef }).ToArray()) };
+        ClearStaleQuoteMessage();
+        UpdateCreditDisplay();
         try
         {
-            var args = new JsonObject { ["model"] = model.Id, ["operation"] = _operation, ["prompt"] = MediaPrompt,
-                ["settings"] = ReadMediaSettings(), ["inputs"] = new JsonArray(_mediaReferences.Select(r => (JsonNode)new JsonObject
-                    { ["role"] = r.Role, ["mediaRef"] = r.MediaRef }).ToArray()) };
-            SetBusy(true);
-            Message("Checking price…");
-            var result = await Task.Run(() => ToolExecutor.ExecuteGenerationForProject(project, "quote_media", args, owner));
+            var result = await Task.Run(() => ToolExecutor.ExecuteGenerationForProject(project, "quote_media", args, owner, cts.Token), cts.Token);
             if (version != _loadVersion || !ContextMatches(project, owner) || revision != _quote.Revision) return;
             if (result.IsError) throw new InvalidOperationException(ResultText(result));
             var quote = JsonNode.Parse(result.Content.FirstOrDefault()?.Text ?? "{}");
@@ -319,7 +356,22 @@ public sealed partial class GenerationComposer
             Message((string.IsNullOrWhiteSpace(outputNote) ? "" : outputNote + " ")
                 + "Credits are reserved on submit and charged on delivery." + (_mediaCatalog?.DevelopmentPrices == true ? " Development prices." : ""));
         }
-        catch (Exception ex) { if (version == _loadVersion && ContextMatches(project, owner)) Message(ex.Message, true); }
-        finally { if (version == _loadVersion) SetBusy(false); }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            if (version == _loadVersion && ContextMatches(project, owner) && revision == _quote.Revision)
+                Message(ex.Message, true);
+        }
+        finally
+        {
+            _quote.EndQuote(revision);
+            if (ReferenceEquals(_quoteCts, cts))
+            {
+                _quoteCts = null;
+                _inFlightQuoteTask = null;
+            }
+            cts.Dispose();
+            if (version == _loadVersion) UpdateCreditDisplay();
+        }
     }
 }

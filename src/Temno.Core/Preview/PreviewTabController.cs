@@ -48,6 +48,43 @@ public sealed class PreviewTabController
             _tabs[index] = PreviewMonitorTab.Timeline(name);
     }
 
+    /// <summary>Updates the title of an open source tab when its manifest entry is renamed.</summary>
+    public bool RenameMedia(string mediaRef, string name)
+    {
+        if (string.IsNullOrWhiteSpace(mediaRef))
+            return false;
+        var index = _tabs.FindIndex(t => t.Kind == PreviewMonitorKind.MediaAsset && string.Equals(t.MediaRef, mediaRef, StringComparison.Ordinal));
+        if (index < 0)
+            return false;
+        var existing = _tabs[index];
+        var nextTitle = string.IsNullOrWhiteSpace(name) ? mediaRef : name;
+        if (string.Equals(existing.Title, nextTitle, StringComparison.Ordinal))
+            return false;
+        _tabs[index] = PreviewMonitorTab.ForMedia(mediaRef, nextTitle, existing.MediaType ?? ClipType.video);
+        return true;
+    }
+
+    /// <summary>Syncs every open source tab's title from the current manifest display names.</summary>
+    public bool SyncMediaNames(IReadOnlyDictionary<string, string> namesById)
+    {
+        ArgumentNullException.ThrowIfNull(namesById);
+        var changed = false;
+        for (var i = 0; i < _tabs.Count; i++)
+        {
+            var tab = _tabs[i];
+            if (tab.Kind != PreviewMonitorKind.MediaAsset || tab.MediaRef is null)
+                continue;
+            if (!namesById.TryGetValue(tab.MediaRef, out var rawName))
+                continue;
+            var nextTitle = string.IsNullOrWhiteSpace(rawName) ? tab.MediaRef : rawName;
+            if (string.Equals(tab.Title, nextTitle, StringComparison.Ordinal))
+                continue;
+            _tabs[i] = PreviewMonitorTab.ForMedia(tab.MediaRef, nextTitle, tab.MediaType ?? ClipType.video);
+            changed = true;
+        }
+        return changed;
+    }
+
     /// <summary>Opens or focuses a source tab. Always activates it (Mac <c>openPreviewTab</c>).</summary>
     public PreviewMonitorTab OpenMedia(string mediaRef, string name, ClipType type)
     {

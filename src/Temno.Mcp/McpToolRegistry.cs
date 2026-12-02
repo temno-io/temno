@@ -1,5 +1,7 @@
 ﻿using System.Collections.Generic;
+using System.Globalization;
 using System.Text.Json.Nodes;
+using Temno.Core.Editing;
 
 namespace Temno.Mcp;
 
@@ -82,6 +84,14 @@ public static class McpToolRegistry
         return schema;
     }
 
+    private static JsonObject ExportAudioSchema() => ObjectSchema(Obj(
+        ("codec", Prop("string", "Audio codec. PCM requires MOV.", ["aac", "pcm_s24le"])),
+        ("bitrateKbps", Prop("integer", "AAC bitrate: 128, 192, 256 (default), or 320 kbps (stereo only).")),
+        ("sampleRate", Prop("integer", "Output sample rate: 44100 or 48000 Hz (default).")),
+        ("channels", Prop("integer", "Output channels: 1 (mono) or 2 (stereo, default).")),
+        ("limiter", Prop("boolean", "Limit true peak to -1 dBTP. Default true.")),
+        ("targetLufs", Prop("number", "Integrated loudness target from -70 to -5 LUFS. Omit to leave normalization off."))));
+
     private static JsonObject TextBoxTransformProperties()
     {
         return Obj(
@@ -140,6 +150,27 @@ public static class McpToolRegistry
         ))
     );
 
+    private static string Number(double value) => value.ToString("0.###", CultureInfo.InvariantCulture);
+
+    /// <summary>A registry param's range as "min..max", so a knob's description follows <see cref="EffectRegistry"/>.</summary>
+    private static string EffectRange(string effectId, string key)
+    {
+        var spec = EffectRegistry.GetDescriptor(effectId)?.Params.Find(p => p.Key == key)
+            ?? throw new InvalidOperationException($"EffectRegistry has no {effectId}.{key}.");
+        return $"{Number(spec.Min)}..{Number(spec.Max)}";
+    }
+
+    /// <summary>
+    /// The apply_effect catalog from <see cref="EffectRegistry"/>, color.* excluded (Mac ToolDefinitions.effectCatalog).
+    /// Only ids, ranges and defaults that are the same on every machine, since approved-tools.json is this text.
+    /// </summary>
+    private static string EffectCatalog() => string.Join("; ", EffectRegistry.CanonicalOrder
+        .Where(id => !id.StartsWith("color.", StringComparison.Ordinal))
+        .Select(id => (Id: id, Descriptor: EffectRegistry.GetDescriptor(id)))
+        .Where(e => e.Descriptor is not null)
+        .Select(e => $"{e.Id} ({EffectRegistry.GetDisplayName(e.Id)}): " + string.Join(", ", e.Descriptor!.Params
+            .Select(p => $"{p.Key} {Number(p.Min)}..{Number(p.Max)} ({Number(p.DefaultValue)})"))));
+
     private static void InitializeTools()
     {
         // --- Projects ---
@@ -160,7 +191,10 @@ public static class McpToolRegistry
             ObjectSchema(Obj(
                 ("name", Prop("string", "Project name. Defaults to 'Untitled Project'.")),
                 ("template", Prop("string", "Optional saved project template name. A name that is not a saved template fails without creating a project.")),
-                ("fps", Prop("integer", "Optional timeline frame rate (1-120).")),
+                ("fps", Prop("number", "Whole rate (1-120) or 23.976, 29.97, 59.94. With an exact pair, fps may be the rounded integer.")),
+                ("fpsNumerator", Prop("integer", "Exact project frame rate numerator. Supply with fpsDenominator.")),
+                ("fpsDenominator", Prop("integer", "Exact project frame rate denominator. Use 1001 for NTSC.")),
+                ("dropFrame", Prop("boolean", "Use drop-frame timecode at 29.97 or 59.94 (default true for these rates).")),
                 ("aspectRatio", Prop("string", "Optional canvas aspect ratio.", ["16:9", "9:16", "1:1", "4:3", "2.4:1", "9:14"])),
                 ("quality", Prop("string", "Optional resolution preset.", ["720p", "1080p", "2K", "4K"]))
             )));
@@ -180,7 +214,10 @@ public static class McpToolRegistry
                 ("name", Prop("string", "Project name. For open/close, matched case-insensitively; for create, defaults to 'Untitled Project'.")),
                 ("id", Prop("string", "Project id returned by action='list'. Used by open or close.")),
                 ("path", Prop("string", "Filesystem path to a .temno or .palmier package. Used by open or close.")),
-                ("fps", Prop("integer", "Create only. Optional timeline frame rate (1-120).")),
+                ("fps", Prop("number", "Whole rate (1-120) or 23.976, 29.97, 59.94. With an exact pair, fps may be the rounded integer.")),
+                ("fpsNumerator", Prop("integer", "Exact project frame rate numerator. Supply with fpsDenominator.")),
+                ("fpsDenominator", Prop("integer", "Exact project frame rate denominator. Use 1001 for NTSC.")),
+                ("dropFrame", Prop("boolean", "Use drop-frame timecode at 29.97 or 59.94 (default true for these rates).")),
                 ("aspectRatio", Prop("string", "Create only. Optional canvas aspect ratio.", ["16:9", "9:16", "1:1", "4:3", "2.4:1", "9:14"])),
                 ("quality", Prop("string", "Create only. Optional resolution preset applied to the aspect ratio.", ["720p", "1080p", "2K", "4K"])),
                 ("template", Prop("string", "Create only. Optional saved project template name. A name that is not a saved template fails without creating a project."))
@@ -225,7 +262,10 @@ public static class McpToolRegistry
         Register("set_project_settings",
             "Change the project's frame rate, resolution, or aspect ratio.",
             ObjectSchema(Obj(
-                ("fps", Prop("integer", "Frame rate in frames per second.")),
+                ("fps", Prop("number", "Whole rate (1-120) or 23.976, 29.97, 59.94. With an exact pair, fps may be the rounded integer.")),
+                ("fpsNumerator", Prop("integer", "Exact project frame rate numerator. Supply with fpsDenominator.")),
+                ("fpsDenominator", Prop("integer", "Exact project frame rate denominator. Use 1001 for NTSC.")),
+                ("dropFrame", Prop("boolean", "Use drop-frame timecode at 29.97 or 59.94 (default true for these rates).")),
                 ("width", Prop("integer", "Canvas width in pixels.")),
                 ("height", Prop("integer", "Canvas height in pixels.")),
                 ("aspectRatio", Prop("string", "Preset aspect ratio.", ["16:9", "9:16", "1:1", "4:3", "2.4:1", "9:14"])),
@@ -236,15 +276,21 @@ public static class McpToolRegistry
             "Exports from the current project: video (H.264/H.265/ProRes/HEVC HDR), FCPXML, XMEML (xml), or self-contained temno package (mode name `palmier` reads both, writes .temno).",
             ObjectSchema(Obj(
                 ("mode", Prop("string", "Export mode.", ["video", "xml", "fcpxml", "palmier"])),
+                ("audio", ExportAudioSchema()),
                 ("codec", Prop("string", "video mode codec.", ["H.264", "H.265", "ProRes", "HEVC 10-bit HDR"])),
+                ("quality", Prop("string", "video mode only. Target visual quality across all non-ProRes encoders (x264, x265, NVENC, AMF, QSV, OpenH264). Default 'standard'. Ignored when bitrateMbps is set; for ProRes use proresProfile.", ["standard", "high", "maximum"])),
+                ("proresProfile", Prop("string", "video mode with ProRes codec only. ProRes profile ('proxy', 'lt', '422', 'hq', '4444'). Default 'hq'. ProRes determines bitrate from the profile.", ["proxy", "lt", "422", "hq", "4444"])),
+                ("bitrateMbps", Prop("number", "video mode only (non-ProRes). Optional target average video bitrate in Mbps (0.1-1000). Overrides quality.")),
                 ("resolution", Prop("string", "Resolution.", ["720p", "1080p", "2K", "4K", "Match Timeline"])),
+                ("customWidth", Prop("integer", "video mode only. Custom output width in pixels (even, 2-7680). Supply together with customHeight; overrides resolution and fits the timeline inside the box.")),
+                ("customHeight", Prop("integer", "video mode only. Custom output height in pixels (even, 2-7680). Supply together with customWidth; overrides resolution and fits the timeline inside the box.")),
                 ("outputPath", Prop("string", "Optional destination. When omitted, a name not yet taken in ~/Downloads (<project>.<ext>, then <project> 2.<ext>, …). palmier mode adds .temno to a new package's path (a .palmier suffix becomes .temno) and replaces only an existing .temno or .palmier package that holds project.json: any other folder, a file or a link is refused. The other modes refuse a folder or a link. No mode writes inside a .temno or .palmier folder or the open project.")),
                 ("overwrite", Prop("boolean", "Default true. false refuses when the destination already exists, judged after palmier mode adds .temno.")),
                 ("fcpxmlTarget", Prop("string", "fcpxml mode only.", ["resolve", "fcp"])),
                 ("timelineId", Prop("string", "Timeline to export (video/xml/fcpxml).")),
                 ("preset", Prop("string", "Export preset id or name.")),
-                ("maxRenderQuality", Prop("boolean", "video mode only. true sets a higher quality target on the software H.264 and H.265 encoders (x264, x265): CRF 18 instead of 23. No effect on hardware encoders (NVENC, QSV, AMF), OpenH264 or ProRes. By default a hardware encoder is used where one exists; pass preferHardware false for this to apply.")),
-                ("maxBitDepth", Prop("boolean", "video mode only. true exports HEVC 10-bit tagged HLG, whatever codec says. The picture is rendered in 8-bit SDR and converted, not processed at higher precision.")),
+                ("maxRenderQuality", Prop("boolean", "video mode only. Deprecated alias for quality='maximum'; ignored when quality is specified. Prefer quality ('standard', 'high', 'maximum').")),
+                ("maxBitDepth", Prop("boolean", "video mode only. Deprecated compatibility flag; no longer switches the codec. Pass codec='HEVC 10-bit HDR' explicitly for 10-bit HLG output (converted from the 8-bit SDR render).")),
                 ("preferHardware", Prop("boolean", "video mode only. Overrides the saved prefer-hardware-encode preference; NVENC/QSV/AMF when true, software encoders when false.")),
                 ("background", Prop("boolean", "video mode only. When true, queues the render and returns a jobId immediately; poll with manage_exports.")),
                 ("allowOfflineMedia", Prop("boolean", "video mode only. Default false: a timeline whose picture would be missing clips because their media is offline is refused, and the error names them. true exports anyway, like the editor's Export anyway: those parts of the picture are left blank, offlineMedia lists each offline file with the frame ranges (end exclusive) that use it, and missingPicture lists the clips the render dropped. A timeline with no picture left is still refused."))
@@ -304,6 +350,17 @@ public static class McpToolRegistry
             "Lists every transition on the active timeline.",
             ObjectSchema());
 
+        Register("update_transition",
+            "Updates the type and/or duration of an existing cut transition on the active timeline in one undoable action. Refuses locked tracks.",
+            ObjectSchema(Obj(
+                ("transitionId", Prop("string", "Transition id from list_transitions.")),
+                ("type", Prop("string", "Optional new transition type.", [
+                    "crossDissolve", "fadeToBlack", "fadeToWhite",
+                    "slideLeft", "slideRight", "slideUp", "slideDown", "wipe"
+                ])),
+                ("durationFrames", Prop("integer", "Optional new length of the transition in project frames (> 0; clamped to available room)."))
+            ), ["transitionId"]));
+
         Register("remove_transition",
             "Deletes a transition from the active timeline.",
             ObjectSchema(Obj(
@@ -312,23 +369,31 @@ public static class McpToolRegistry
 
         // --- Media library ---
         Register("get_media",
-            "The library inventory: media assets, folders, and timelines.",
+            "The library inventory: media assets (with folder path, colorLabel, tags, offline state), folders, and timelines.",
             ObjectSchema(Obj(
                 ("ids", Obj(("type", (JsonNode)"array"), ("items", Obj(("type", (JsonNode)"string"))), ("description", (JsonNode)"Optional asset ids filter."))),
-                ("folder", Prop("string", "Optional folder path filter.")),
+                ("folder", Prop("string", "Optional folder path filter (e.g. 'B-roll/Aerials'); includes descendants.")),
                 ("pending", Prop("boolean", "Optional. True returns only pending assets."))
             )));
 
         Register("inspect_media",
-            "Look at a media asset before referencing or editing it.",
+            "Look at a media asset before referencing or editing it: metadata, sample frames of video "
+            + "and images, and a transcript of spoken audio (sentence segments; subtitle assets return "
+            + "their cues). startSeconds/endSeconds scope the frames, the overview and the transcript; "
+            + "clipId also scopes the transcript to what that clip shows. A scoped call on a file not "
+            + "yet transcribed whole transcribes only that span, so spot-checks of long recordings take "
+            + "seconds. overview=true on a video returns one storyboard PNG of distinct moments instead "
+            + "of sample frames.",
             ObjectSchema(Obj(
                 ("mediaRef", Prop("string", "Asset ID.")),
-                ("clipId", Prop("string", "Optional clip ID.")),
-                ("maxFrames", Prop("integer", "Sample frame count.")),
+                ("clipId", Prop("string", "Optional clip ID; scopes the transcript to what the clip shows and reports its times in project frames.")),
+                ("maxFrames", Prop("integer", "Sample frame count, 1-8 (default 3). Ignored with overview.")),
                 ("startSeconds", Prop("number", "Source-time window start.")),
                 ("endSeconds", Prop("number", "Window end.")),
                 ("wordTimestamps", Prop("boolean", "Add word-level timestamps.")),
-                ("overview", Prop("boolean", "One storyboard grid of distinct moments.")),
+                ("overview", Prop("boolean", "Video only: one storyboard PNG grid (up to 36 tiles, 6 per row) of visually "
+                    + "distinct moments across the window, each tile labelled with its time. The result's overview "
+                    + "object gives tileTimestamps (source seconds, row-major), columns, rows, tileWidth and tileHeight.")),
                 ("language", Prop("string", "Optional language tag."))
             ), ["mediaRef"]));
 
@@ -357,7 +422,7 @@ public static class McpToolRegistry
                         ("url", Prop("string",
                             "HTTPS URL. The type comes from mimeType when set, else from the URL path's "
                             + "extension; with neither, the download runs inside the call.")),
-                        ("path", Prop("string", "Absolute local path.")),
+                        ("path", Prop("string", "Absolute local file or directory path. Directories mirror their folder structure into the library.")),
                         ("bytes", Prop("string", "Base64 encoded bytes.")),
                         ("matte", Obj(
                             ("type", (JsonNode)"object"),
@@ -384,8 +449,15 @@ public static class McpToolRegistry
                 ("folderId", Prop("string", "Legacy destination folder id. Prefer folder."))
             )));
 
+        Register("relink_media",
+            "Relinks an existing library asset to a replacement local file path in one undoable action. Files inside the project's media/ folder stay portable (project-relative); files outside use an external reference. Re-probes metadata and rejects incompatible media types or non-existent/non-absolute paths. Requires user approval in In-App Chat and external MCP Ask mode.",
+            ObjectSchema(Obj(
+                ("mediaRef", Prop("string", "Library asset ID to relink.")),
+                ("path", Prop("string", "Absolute local path to the replacement media file."))
+            ), ["mediaRef", "path"]));
+
         Register("organize_media",
-            "Reorganizes the library in one undoable action.",
+            "Reorganizes the library in one undoable action: create nested folder paths ('A/B'), move assets/timelines/folders (with cycle checks), rename, or delete (timelines inside deleted folders reparent to root).",
             ObjectSchema(Obj(
                 ("createFolders", Obj(("type", (JsonNode)"array"), ("items", Obj(("type", (JsonNode)"string"))))),
                 ("moves", Obj(
@@ -438,19 +510,23 @@ public static class McpToolRegistry
                             ("trackId", Prop("string", "Stable track id from get_timeline.")),
                             ("muted", Prop("boolean", "Mute/unmute.")),
                             ("hidden", Prop("boolean", "Hide/unhide.")),
-                            ("syncLocked", Prop("boolean", "Sync lock."))
+                            ("syncLocked", Prop("boolean", "Sync lock.")),
+                            ("locked", Prop("boolean", "Lock/unlock track against clip edits and track removal."))
                         ))
                     ))
                 )),
                 ("remove", Obj(
                     ("type", (JsonNode)"array"),
-                    ("items", Obj(
-                        ("type", (JsonNode)"object"),
-                        ("properties", Obj(
-                            ("index", Prop("integer", "Track index to remove.")),
-                            ("trackId", Prop("string", "Stable track id from get_timeline."))
-                        ))
-                    ))
+                    ("description", (JsonNode)"Tracks to remove with their clips: a current track index, or {trackId} or {index}."),
+                    ("items", Obj(("anyOf", new JsonArray(
+                        Prop("integer", "Track index to remove."),
+                        Obj(
+                            ("type", (JsonNode)"object"),
+                            ("properties", Obj(
+                                ("index", Prop("integer", "Track index to remove.")),
+                                ("trackId", Prop("string", "Stable track id from get_timeline."))
+                            ))
+                        )))))
                 )),
                 ("action", Prop("string", "Legacy operation. Prefer reorder, set, and remove.", ["add", "remove"])),
                 ("type", Prop("string", "Legacy track type for action=add.")),
@@ -458,18 +534,23 @@ public static class McpToolRegistry
             )));
 
         Register("add_clips",
-            "Places one or more media assets on the timeline as a single undoable action. "
+            "Places one or more media assets on the timeline as a single undoable action; a clip overwrites what it covers on its track. "
             + "When a video asset with audio is placed on a video track, a linked audio clip is "
             + "automatically created on an audio track (an existing one if available, otherwise a "
-            + "new one); the pair shares a link group and one undo removes both.",
+            + "new one); the pair shares a link group and one undo removes both. "
+            + "Set trackIndex on every entry, or omit it on every entry to auto-create one shared new video track (above the others) for visual entries "
+            + "and one shared new audio track for audio entries; mixing the two is refused. "
+            + "NESTING: mediaRef may also be a timelineId from get_timeline, which places that timeline as a nested clip (mediaType 'sequence') "
+            + "spanning the whole child, with a linked audio clip when the child has audio. A timeline that would contain itself, an empty timeline "
+            + "and an unknown id are refused.",
             ObjectSchema(Obj(
                 ("entries", Obj(
                     ("type", (JsonNode)"array"),
                     ("items", Obj(
                         ("type", (JsonNode)"object"),
                         ("properties", Obj(
-                            ("mediaRef", Prop("string", "ID of media asset.")),
-                            ("trackIndex", Prop("integer", "Optional track index.")),
+                            ("mediaRef", Prop("string", "ID of a media asset, or a timelineId to nest that timeline.")),
+                            ("trackIndex", Prop("integer", "Track index. Omit on every entry to place on new tracks.")),
                             ("startFrame", Prop("integer", "Timeline frame position.")),
                             ("endFrame", Prop("integer", "Optional end frame.")),
                             ("source", Obj(("type", (JsonNode)"array"), ("items", Obj(("type", (JsonNode)"number")))))
@@ -482,7 +563,8 @@ public static class McpToolRegistry
         Register("insert_clips",
             "Inserts one or more media assets at a single point and RIPPLES. As in add_clips, a video "
             + "asset with audio spawns a linked audio clip, and the push is applied to the audio "
-            + "track that clip lands on so the pair stays aligned.",
+            + "track that clip lands on so the pair stays aligned. mediaRef may be a timelineId to nest "
+            + "that timeline, as in add_clips; an unknown id is refused. trackIndex is required: ripple needs an existing track.",
             ObjectSchema(Obj(
                 ("trackIndex", Prop("integer", "Track to insert into.")),
                 ("atFrame", Prop("integer", "Timeline frame where insertion begins.")),
@@ -491,7 +573,7 @@ public static class McpToolRegistry
                     ("items", Obj(
                         ("type", (JsonNode)"object"),
                         ("properties", Obj(
-                            ("mediaRef", Prop("string", "ID of media asset.")),
+                            ("mediaRef", Prop("string", "ID of a media asset, or a timelineId to nest that timeline.")),
                             ("source", Obj(("type", (JsonNode)"array"), ("items", Obj(("type", (JsonNode)"number"))))),
                             ("durationFrames", Prop("integer", "Duration in frames."))
                         )),
@@ -531,6 +613,32 @@ public static class McpToolRegistry
             ObjectSchema(Obj(
                 ("clipIds", Obj(("type", (JsonNode)"array"), ("items", Obj(("type", (JsonNode)"string")))))
             ), ["clipIds"]));
+
+        Register("link_clips",
+            "Links two or more clips into a shared link group in one undoable action (merges any prior groups). Refuses locked tracks.",
+            ObjectSchema(Obj(
+                ("clipIds", Obj(("type", (JsonNode)"array"), ("items", Obj(("type", (JsonNode)"string"))), ("description", (JsonNode)"At least two clip IDs to link.")))
+            ), ["clipIds"]));
+
+        Register("unlink_clips",
+            "Unlinks the listed clips (and every unlocked clip sharing their link group) in one undoable action. Refuses locked tracks.",
+            ObjectSchema(Obj(
+                ("clipIds", Obj(("type", (JsonNode)"array"), ("items", Obj(("type", (JsonNode)"string"))), ("description", (JsonNode)"One or more clip IDs to unlink.")))
+            ), ["clipIds"]));
+
+        Register("trim_clips",
+            "Trims the start or end edge of one or more clips to an absolute timeline frame in one undoable action. Refuses locked tracks and duplicate clipIds.",
+            ObjectSchema(Obj(
+                ("trims", Obj(
+                    ("type", (JsonNode)"array"),
+                    ("description", (JsonNode)"Edge trims to apply atomically."),
+                    ("items", ObjectSchema(Obj(
+                        ("clipId", Prop("string", "Clip ID to trim.")),
+                        ("edge", Prop("string", "Which edge to move: start adjusts startFrame, durationFrames, and trimStartFrame; end adjusts durationFrames.", ["start", "end"])),
+                        ("toFrame", Prop("integer", "Target absolute timeline frame for that edge."))
+                    ), ["clipId", "edge", "toFrame"]))
+                ))
+            ), ["trims"]));
 
         Register("split_clips",
             "Splits clips into two at one or more cut points.",
@@ -576,26 +684,48 @@ public static class McpToolRegistry
             ), ["ranges"]));
 
         Register("set_clip_properties",
-            "Apply the same generic clip property values to one or more clips.",
+            "Apply the same property values to one or more clips in one undoable action. Omitted fields keep their current value. "
+            + "Timing changes (durationFrames, trimStartFrame, trimEndFrame, speed) on a linked clip carry over to its linked partner, so a video clip and its audio stay in sync; "
+            + "per-clip fields (volume, opacity, transform, crop, fades, enabled, blendMode) don't propagate, and trim and speed are skipped for text partners. "
+            + "Timing fields are refused on multicam clips (switch angles with change_cam). Setting static volume, opacity, crop, or transform.rotation clears any keyframe track on that property. "
+            + "transform merges field by field in 0-1 normalized canvas coordinates (rotation in degrees clockwise); crop merges side by side in 0-1 source insets. "
+            + "Clips on a locked track are refused. Answers the changed clips and notes.",
             ObjectSchema(Obj(
                 ("clipIds", Obj(("type", (JsonNode)"array"), ("items", Obj(("type", (JsonNode)"string"))))),
-                ("durationFrames", Prop("integer", "New duration.")),
-                ("trimStartFrame", Prop("integer", "Trim start frame.")),
-                ("trimEndFrame", Prop("integer", "Trim end frame.")),
-                ("speed", Prop("number", "Playback speed multiplier.")),
-                ("volume", Prop("number", "Volume 0-1.")),
-                ("opacity", Prop("number", "Opacity 0-1.")),
+                ("durationFrames", Prop("integer", "New timeline length in frames (>= 1).")),
+                ("trimStartFrame", Prop("integer", "Source frames trimmed from the start (>= 0).")),
+                ("trimEndFrame", Prop("integer", "Source frames trimmed from the end (>= 0).")),
+                ("speed", Prop("number", "Playback speed multiplier, 0.05 to 8. The timeline length is rescaled to keep the same source content (2x speed, half the frames), unless you also pass durationFrames. Nested timelines don't support retiming.")),
+                ("volume", Prop("number", "Volume 0-1. Clears the clip's volume keyframes.")),
+                ("opacity", Prop("number", "Opacity 0-1. Clears the clip's opacity keyframes.")),
                 ("transform", Obj(
                     ("type", (JsonNode)"object"),
+                    ("description", (JsonNode)"Partial transform; omitted fields keep their current value."),
                     ("properties", Obj(
-                        ("centerX", Prop("number", "centerX")),
-                        ("centerY", Prop("number", "centerY")),
-                        ("width", Prop("number", "width")),
-                        ("height", Prop("number", "height")),
-                        ("flipHorizontal", Prop("boolean", "flipHorizontal")),
-                        ("flipVertical", Prop("boolean", "flipVertical"))
+                        ("centerX", Prop("number", "0-1 horizontal center of the clip box.")),
+                        ("centerY", Prop("number", "0-1 vertical center of the clip box.")),
+                        ("width", Prop("number", "0-1 width as a fraction of the canvas.")),
+                        ("height", Prop("number", "0-1 height as a fraction of the canvas.")),
+                        ("rotation", Prop("number", "Rotation in degrees, clockwise. Clears the clip's rotation keyframes.")),
+                        ("flipHorizontal", Prop("boolean", "Mirror left to right.")),
+                        ("flipVertical", Prop("boolean", "Mirror top to bottom."))
                     ))
                 )),
+                ("crop", Obj(
+                    ("type", (JsonNode)"object"),
+                    ("description", (JsonNode)"Partial edge crop insets (0-1 fractions of source; left+right < 1, top+bottom < 1). Omitted sides keep their current value; clears crop keyframes. Video/image/text clips only."),
+                    ("properties", Obj(
+                        ("top", Prop("number", "Top inset (0-1).")),
+                        ("right", Prop("number", "Right inset (0-1).")),
+                        ("bottom", Prop("number", "Bottom inset (0-1).")),
+                        ("left", Prop("number", "Left inset (0-1)."))
+                    ))
+                )),
+                ("fadeInFrames", Prop("integer", "Fade-in length in frames (>= 0; 0 clears). Clamped to available clip/transition room.")),
+                ("fadeOutFrames", Prop("integer", "Fade-out length in frames (>= 0; 0 clears). Clamped to available clip/transition room.")),
+                ("fadeInCurve", Prop("string", "Fade-in curve.", ["linear", "smooth", "hold"])),
+                ("fadeOutCurve", Prop("string", "Fade-out curve.", ["linear", "smooth", "hold"])),
+                ("enabled", Prop("boolean", "Enable or disable the clip (false skips its picture and audio without deleting it or changing opacity/volume).")),
                 ("blendMode", Prop("string", "Blend mode.", [
                     "normal", "multiply", "screen", "overlay", "darken", "lighten",
                     "colorDodge", "colorBurn", "hardLight", "softLight", "difference",
@@ -603,14 +733,35 @@ public static class McpToolRegistry
                 ]))
             ), ["clipIds"]));
 
+        Register("copy_clip_attributes",
+            "Copies selected attribute domains (color, effects, transform, crop, fades, audio) from one source clip onto one or more target clips atomically in one undoable action. Deep-clones all mutable state and refuses locked target tracks.",
+            ObjectSchema(Obj(
+                ("fromClipId", Prop("string", "Source clip ID to copy attributes from.")),
+                ("toClipIds", Obj(("type", (JsonNode)"array"), ("items", Obj(("type", (JsonNode)"string"))), ("description", (JsonNode)"Target clip IDs to apply copied attributes onto."))),
+                ("domains", Obj(
+                    ("type", (JsonNode)"array"),
+                    ("description", (JsonNode)"Attribute domains to copy."),
+                    ("items", Prop("string", "Attribute domain.", ["color", "effects", "transform", "crop", "fades", "audio"]))
+                ))
+            ), ["fromClipId", "toClipIds", "domains"]));
+
         Register("set_keyframes",
-            "Set animated keyframes on one property of one clip.",
+            "Set animated keyframes on one property of one clip, replacing that property's whole track. "
+            + "Frames are clip-relative (0 = the clip's first frame), so keyframes move with the clip. "
+            + "Each row is [frame, ...values, interpolation?]; interpolation, toward the next keyframe, is linear, hold or smooth (default smooth). "
+            + "A row with too few values is skipped; a later row for the same frame wins. "
+            + "Rows by property: volume [frame, dB], a gain multiplying the static volume (0 = unchanged); "
+            + "opacity [frame, 0-1], replacing the static opacity; rotation [frame, degrees clockwise]; "
+            + "position [frame, x, y], the TOP-LEFT corner of the clip box in 0-1 canvas units (set_clip_properties' transform is center-based); "
+            + "scale [frame, width, height], the box size as 0-1 canvas fractions, not a multiplier; "
+            + "crop [frame, top, right, bottom, left], edge insets as 0-1 fractions of the source. "
+            + "Active position, scale and rotation keyframes override the static transform.",
             ObjectSchema(Obj(
                 ("clipId", Prop("string", "Clip ID.")),
                 ("property", Prop("string", "Property.", ["volume", "opacity", "rotation", "position", "scale", "crop"])),
                 ("keyframes", Obj(
                     ("type", (JsonNode)"array"),
-                    ("description", (JsonNode)"Rows of [frame, ...values, interpolation?]; interpolation is linear, hold or smooth. An empty array clears the track."),
+                    ("description", (JsonNode)"Rows of [frame, ...values, interpolation?] in the property's shape above. An empty array clears the track."),
                     ("items", Obj(
                         ("type", (JsonNode)"array"),
                         ("items", Obj(("anyOf", new JsonArray(
@@ -738,11 +889,13 @@ public static class McpToolRegistry
             )));
 
         Register("undo",
-            "Reverts the assistant's most recent timeline edit.",
+            "Undoes only edits the assistant made, most recent first: one call reverts everything the latest tool call changed. "
+            + "It never touches the user's own edits in the editor, and refuses if the latest change wasn't the assistant's. "
+            + "Answers undoneAction, the tool whose edit was reverted; re-read with get_timeline before editing again.",
             ObjectSchema());
 
         Register("redo",
-            "Re-applies the assistant's most recently undone timeline edit.",
+            "Re-applies the assistant's most recently undone tool call. Refuses if the most recently undone change was the user's.",
             ObjectSchema());
 
         // --- Transcript ---
@@ -760,15 +913,32 @@ public static class McpToolRegistry
         Register("remove_words",
             "Cut speech by the word, Descript-style.",
             ObjectSchema(Obj(
-                ("words", Obj(("type", (JsonNode)"array"), ("items", Obj(("type", (JsonNode)"integer"))))),
+                ("words", Obj(
+                    ("type", (JsonNode)"array"),
+                    ("description", (JsonNode)"Words to remove by get_transcript index: a single index (42) or an inclusive [start, end] span ([12, 18]). Use words or matches, not both."),
+                    ("items", Obj(("anyOf", new JsonArray(
+                        Obj(("type", (JsonNode)"integer")),
+                        Obj(
+                            ("type", (JsonNode)"array"),
+                            ("items", Obj(("type", (JsonNode)"integer"))),
+                            ("minItems", (JsonNode)2),
+                            ("maxItems", (JsonNode)2)
+                        )))))
+                )),
                 ("matches", Obj(("type", (JsonNode)"array"), ("items", Obj(("type", (JsonNode)"string"))))),
                 ("cutAggressiveness", Prop("string", "Cut aggressiveness.", ["tight", "balanced", "loose"])),
                 ("language", Prop("string", "Language tag."))
             )));
 
         Register("remove_silence",
-            "Remove dead air - quiet, speech-free sections - from the timeline's audio.",
-            ObjectSchema());
+            "Remove dead air - quiet, speech-free sections - from the timeline's audio. All arguments are optional; pass dryRun: true to preview detected silence ranges and totalRemovedFrames without cutting.",
+            ObjectSchema(Obj(
+                ("minPauseMs", Prop("number", "Minimum quiet pause length in milliseconds (default 500, >= 0). Shorter pauses are preserved.")),
+                ("paddingMs", Prop("number", "Speech-side padding kept on each side of a cut in milliseconds (default 150, >= 0).")),
+                ("thresholdDb", Prop("number", "Silence threshold in dBFS (default -28).")),
+                ("trackIndex", Prop("integer", "Optional track index to cut (plus its linked partners). Omit to auto-select the track with the most silence.")),
+                ("dryRun", Prop("boolean", "When true, returns {ranges, totalRemovedFrames, sectionsFound, trackIndex} without modifying the timeline or undo stack."))
+            )));
 
         Register("detect_beats",
             "Detect musical beats and downbeats in a media asset's audio, on-device.",
@@ -808,10 +978,35 @@ public static class McpToolRegistry
             ), ["entries"]));
 
         Register("update_text",
-            "Updates text clips or a captionGroupId.",
+            "Updates text clips or a captionGroupId in one undoable action. "
+            + "BATCH MODE (use this whenever translating, rewriting, fixing spelling, or restyling multiple caption/text clips): "
+            + "call get_timeline with captionDetail:true, then pass entries: [{clipId, content?, transform?, ...style, animation?, highlightColor?}] in ONE update_text call so 60-200+ caption clips update atomically in a single undo step instead of calling update_text per clip. "
+            + "Use either entries OR (clipIds / captionGroupId with top-level patch fields), not both.",
             ObjectSchema(
                 Merge(
                     Obj(
+                        ("entries", Obj(
+                            ("type", (JsonNode)"array"),
+                            ("description", (JsonNode)"Batch per-clip updates applied atomically in one undo step (handles 200+ caption clips in a single call). Cannot be combined with clipIds, captionGroupId, or top-level text fields."),
+                            ("items", ObjectSchema(
+                                Merge(
+                                    Obj(
+                                        ("clipId", Prop("string", "Text clip ID to update.")),
+                                        ("content", Prop("string", "Replacement text.")),
+                                        ("transform", Obj(
+                                            ("type", (JsonNode)"object"),
+                                            ("properties", TextBoxTransformProperties())
+                                        ))
+                                    ),
+                                    TextStyleProperties(),
+                                    Obj(
+                                        ("animation", Prop("string", "Animation preset; off clears.", ["off", "fadeIn", "popIn", "slideUp", "typewriter", "wordReveal", "wordSlide", "wordPop", "wordCycle", "highlightPop", "highlightBlock"])),
+                                        ("highlightColor", Prop("string", "Highlight color hex."))
+                                    )
+                                ),
+                                ["clipId"]
+                            ))
+                        )),
                         ("clipIds", Obj(("type", (JsonNode)"array"), ("items", Obj(("type", (JsonNode)"string"))))),
                         ("captionGroupId", Prop("string", "Caption group ID.")),
                         ("content", Prop("string", "Replacement text.")),
@@ -858,6 +1053,10 @@ public static class McpToolRegistry
                 )
             ));
 
+        Register("list_fonts",
+            "Lists installed DirectWrite system font family names available for text clips and captions (fontName). Read-only.",
+            ObjectSchema());
+
         // --- Color & effects ---
         Register("apply_color",
             "Author/refine a color grade on video/image clips with named controls.",
@@ -865,39 +1064,40 @@ public static class McpToolRegistry
                 ("clipIds", Obj(("type", (JsonNode)"array"), ("items", Obj(("type", (JsonNode)"string"))))),
                 ("reset", Prop("boolean", "Reset.")),
                 ("color", Obj(("type", (JsonNode)"object"))),
-                ("exposure", Prop("number", "exposure")),
-                ("contrast", Prop("number", "contrast")),
-                ("saturation", Prop("number", "saturation")),
-                ("vibrance", Prop("number", "vibrance")),
-                ("temperature", Prop("number", "temperature")),
-                ("tint", Prop("number", "tint")),
-                ("highlights", Prop("number", "highlights")),
-                ("shadows", Prop("number", "shadows")),
-                ("blacks", Prop("number", "blacks")),
-                ("whites", Prop("number", "whites")),
-                ("shadowsHue", Prop("number", "shadowsHue")),
-                ("shadowsAmount", Prop("number", "shadowsAmount")),
-                ("shadowsLum", Prop("number", "shadowsLum")),
-                ("midsHue", Prop("number", "midsHue")),
-                ("midsAmount", Prop("number", "midsAmount")),
-                ("midsGamma", Prop("number", "midsGamma")),
-                ("highsHue", Prop("number", "highsHue")),
-                ("highsAmount", Prop("number", "highsAmount")),
-                ("highsGain", Prop("number", "highsGain")),
-                ("masterCurve", CurvePoints()),
-                ("redCurve", CurvePoints()),
-                ("greenCurve", CurvePoints()),
-                ("blueCurve", CurvePoints()),
+                ("exposure", Prop("number", $"EV, {EffectRange("color.exposure", "ev")} (0 = neutral).")),
+                ("contrast", Prop("number", $"{EffectRange("color.contrast", "amount")} (1 = neutral).")),
+                ("saturation", Prop("number", $"{EffectRange("color.saturation", "amount")} (1 = neutral, 0 = grey).")),
+                ("vibrance", Prop("number", $"{EffectRange("color.vibrance", "amount")} (0 = neutral).")),
+                ("temperature", Prop("number", $"Kelvin, {EffectRange("color.temperature", "temperature")}; higher is warmer, 6500 (D65) is no shift.")),
+                ("tint", Prop("number", $"{EffectRange("color.temperature", "tint")}; positive is greener, negative more magenta.")),
+                ("highlights", Prop("number", $"{EffectRange("color.highlightsShadows", "highlights")} (0 = neutral).")),
+                ("shadows", Prop("number", $"{EffectRange("color.highlightsShadows", "shadows")} (0 = neutral).")),
+                ("blacks", Prop("number", $"Black point, {EffectRange("color.blacksWhites", "blacks")} (0 = neutral).")),
+                ("whites", Prop("number", $"White point, {EffectRange("color.blacksWhites", "whites")} (0 = neutral).")),
+                ("shadowsHue", Prop("number", "Shadow color push hue, degrees 0-360 (0 red, 120 green, 240 blue). Use with shadowsAmount.")),
+                ("shadowsAmount", Prop("number", "Shadow color push strength, 0-1 (0 = none).")),
+                ("shadowsLum", Prop("number", $"Shadow lift, {EffectRange("color.wheels", "lift_m")} (0 = neutral).")),
+                ("midsHue", Prop("number", "Midtone color push hue, degrees 0-360. Use with midsAmount.")),
+                ("midsAmount", Prop("number", "Midtone color push strength, 0-1 (0 = none).")),
+                ("midsGamma", Prop("number", $"Midtone gamma, {EffectRange("color.wheels", "gamma_m")} (1 = neutral).")),
+                ("highsHue", Prop("number", "Highlight color push hue, degrees 0-360. Use with highsAmount.")),
+                ("highsAmount", Prop("number", "Highlight color push strength, 0-1 (0 = none).")),
+                ("highsGain", Prop("number", $"Highlight gain, {EffectRange("color.wheels", "gain_m")} (1 = neutral).")),
+                ("masterCurve", Merge(CurvePoints(), Obj(("description", (JsonNode)"Luma tone curve: [x, y] points, input to output, 0-1.")))),
+                ("redCurve", Merge(CurvePoints(), Obj(("description", (JsonNode)"Red channel curve: [x, y] points 0-1.")))),
+                ("greenCurve", Merge(CurvePoints(), Obj(("description", (JsonNode)"Green channel curve: [x, y] points 0-1.")))),
+                ("blueCurve", Merge(CurvePoints(), Obj(("description", (JsonNode)"Blue channel curve: [x, y] points 0-1.")))),
                 ("hueCurves", Obj(
                     ("type", (JsonNode)"object"),
+                    ("description", (JsonNode)"Secondary correction by source hue; replaces any existing hue curves."),
                     ("properties", Obj(
                         ("targets", Obj(
                             ("type", (JsonNode)"array"),
                             ("items", ObjectSchema(Obj(
-                                ("targetHue", Prop("number", "targetHue")),
-                                ("hueShift", Prop("number", "hueShift")),
-                                ("satScale", Prop("number", "satScale")),
-                                ("lumShift", Prop("number", "lumShift"))
+                                ("targetHue", Prop("number", "Source hue to act on, degrees 0-360.")),
+                                ("hueShift", Prop("number", "Hue rotation, -30..30 degrees.")),
+                                ("satScale", Prop("number", "Saturation multiplier, 0..2 (1 = neutral).")),
+                                ("lumShift", Prop("number", "Lightness shift, -0.5..0.5."))
                             ), ["targetHue"]))
                         ))
                     ))
@@ -905,27 +1105,34 @@ public static class McpToolRegistry
                 ("lut", Obj(
                     ("type", (JsonNode)"object"),
                     ("properties", Obj(
-                        ("path", Prop("string", "LUT path.")),
-                        ("strength", Prop("number", "Strength."))
+                        ("path", Prop("string", "Path to a .cube LUT file.")),
+                        ("strength", Prop("number", $"Mix, {EffectRange("color.lut", "intensity")} (default 1)."))
                     ))
                 ))
             ), ["clipIds"]));
 
         Register("apply_effect",
-            "Apply non-color effects to video/image clips. Optional effect position sets the final stack index; omitting it does not reorder an effect already on the clip.",
+            "Apply non-color effects to video/image clips. Optional effect position sets the final stack index; omitting it does not reorder an effect already on the clip. "
+            + "Merges by type: each effect you pass is added or updated, others stay. Params are clamped to their range; omitted ones keep their current value, "
+            + "or the default on a new effect. An unknown param, or a color.* type (use apply_color), is refused. "
+            + "Effects, type (name): param min..max (default): " + EffectCatalog() + ".",
             ObjectSchema(Obj(
                 ("clipIds", Obj(("type", (JsonNode)"array"), ("items", Obj(("type", (JsonNode)"string"))))),
                 ("effects", Obj(
                     ("type", (JsonNode)"array"),
                     ("items", ObjectSchema(Obj(
-                        ("type", Prop("string", "Effect type ID.")),
-                        ("params", Obj(("type", (JsonNode)"object"))),
-                        ("enabled", Prop("boolean", "Enabled.")),
+                        ("type", Prop("string", "Effect type ID from the list above.")),
+                        ("params", Obj(("type", (JsonNode)"object"), ("description", (JsonNode)"Param values keyed by name."))),
+                        ("enabled", Prop("boolean", "Default true; false bypasses the effect without removing it.")),
                         ("position", Prop("integer", "Optional zero-based final index. Omit to keep an existing effect where it is, or to insert a new effect at its catalog position."))
                     ), ["type"]))
                 )),
-                ("remove", Obj(("type", (JsonNode)"array"), ("items", Obj(("type", (JsonNode)"string")))))
+                ("remove", Obj(("type", (JsonNode)"array"), ("items", Obj(("type", (JsonNode)"string"))), ("description", (JsonNode)"Effect type IDs to delete from the clips.")))
             ), ["clipIds"]));
+
+        Register("list_effects",
+            "Lists every built-in effect with its ID, display name, category, target tool (apply_effect or apply_color), and parameter schemas (key, min, max, default) from EffectRegistry. Read-only.",
+            ObjectSchema());
 
         Register("inspect_color",
             "Measure color scopes of a timeline clip's current graded look.",
@@ -952,7 +1159,7 @@ public static class McpToolRegistry
                 ("reductionDb", Prop("number", "Reduction in dB.")),
                 ("attack", Prop("number", "Attack time in seconds (default 0.12).")),
                 ("release", Prop("number", "Release time in seconds (default 0.30).")),
-                ("source", Prop("string", "Only auto (voice-clip coverage) is currently supported.", ["auto", "transcript", "vad"]))
+                ("source", Prop("string", "What counts as voice: auto, the audible voice-clip coverage (the only source on Windows).", ["auto"]))
             ), ["voiceTrack", "bgTrack", "reductionDb"]));
 
         // --- Generation ---
@@ -961,6 +1168,10 @@ public static class McpToolRegistry
             ObjectSchema(Obj(
                 ("type", Prop("string", "Model type.", ["video", "image", "audio", "upscale"]))
             )));
+
+        Register("get_credit_balance",
+            "Returns whether the user is signed in to a Temno hosted account and their available hosted credits (read-only; spends nothing).",
+            ObjectSchema());
 
         Register("generate_video",
             "Starts an async AI video generation. " + SpendsMoney + " Hosted generation is quote-only: call quote_media first, show its credits in the proposal, and pass its quoteId; the quote binds prompt, settings and inputs. BYOK and demo take the direct arguments.",
@@ -975,7 +1186,6 @@ public static class McpToolRegistry
                 ("startFrameMediaRef", Prop("string", "Start frame mediaRef.")),
                 ("endFrameMediaRef", Prop("string", "End frame mediaRef.")),
                 ("sourceVideoMediaRef", Prop("string", "Source video mediaRef.")),
-                ("sourceClipId", Prop("string", "Source clip ID.")),
                 ("referenceImageMediaRefs", Obj(("type", (JsonNode)"array"), ("items", Obj(("type", (JsonNode)"string"))))),
                 ("referenceVideoMediaRefs", Obj(("type", (JsonNode)"array"), ("items", Obj(("type", (JsonNode)"string"))))),
                 ("referenceAudioMediaRefs", Obj(("type", (JsonNode)"array"), ("items", Obj(("type", (JsonNode)"string"))))),
@@ -1047,6 +1257,12 @@ public static class McpToolRegistry
                 ("mediaRef", Prop("string", "Placeholder asset id. Omit to resume every unfinished hosted generation."))
             )));
 
+        Register("cancel_generation",
+            "Cancels an in-flight AI generation job by its placeholder mediaRef. Hosted jobs are free to cancel while pending; jobs that are already rendering, recovering, or landed are reported honestly without pretending cancellation was free.",
+            ObjectSchema(Obj(
+                ("mediaRef", Prop("string", "Placeholder asset id of the generation job to cancel."))
+            ), ["mediaRef"]));
+
         Register("generate_audio",
             "Starts an async AI audio generation: text-to-speech, text-to-music, or video-to-music. " + SpendsMoney + " Hosted generation is quote-only: call quote_media first, show its credits in the proposal, and pass its quoteId; the quote binds prompt, settings and inputs. BYOK and demo take the direct arguments.",
             ObjectSchema(Obj(
@@ -1059,8 +1275,6 @@ public static class McpToolRegistry
                 ("styleInstructions", Prop("string", "Gemini TTS only delivery instructions.")),
                 ("instrumental", Prop("boolean", "Music models only.")),
                 ("duration", Prop("integer", "Length in seconds (BYOK and demo; hosted lengths are quote_media settings).")),
-                ("videoSourceStartFrame", Prop("integer", "Start frame.")),
-                ("videoSourceEndFrame", Prop("integer", "End frame.")),
                 ("videoSourceMediaRef", Prop("string", "Score this video asset.")),
                 ("quoteId", Prop("string", "Accepted quote_media id. Required for hosted generation.")),
                 ("maxCredits", Prop("integer", "Optional accepted spend cap; the submit fails when the quote exceeds it.")),
@@ -1078,8 +1292,7 @@ public static class McpToolRegistry
                 ("quoteId", Prop("string", "Accepted quote_media id. Required for hosted generation.")),
                 ("maxCredits", Prop("integer", "Optional accepted spend cap; the submit fails when the quote exceeds it.")),
                 ("settings", Obj(("type", (JsonNode)"object"), ("description", (JsonNode)"Must match the quoted settings when given."))),
-                ("inputs", MediaInputs("Must match the quoted inputs when given.")),
-                ("sourceClipId", Prop("string", "Source clip ID."))
+                ("inputs", MediaInputs("Must match the quoted inputs when given."))
             )));
 
         Register("generate_google",
@@ -1131,11 +1344,16 @@ public static class McpToolRegistry
             "Saves a named, reusable export configuration.",
             ObjectSchema(Obj(
                 ("name", Prop("string", "Preset name.")),
-                ("codec", Prop("string", "Codec.", ["H.264", "H.265", "ProRes"])),
+                ("audio", ExportAudioSchema()),
+                ("codec", Prop("string", "Codec.", ["H.264", "H.265", "ProRes", "HEVC 10-bit HDR"])),
+                ("quality", Prop("string", "Target visual quality across all non-ProRes encoders (x264, x265, NVENC, AMF, QSV, OpenH264). Default 'standard'. Ignored when bitrateMbps is set; for ProRes use proresProfile.", ["standard", "high", "maximum"])),
+                ("proresProfile", Prop("string", "ProRes profile ('proxy', 'lt', '422', 'hq', '4444'). Default 'hq'. Used when codec is ProRes.", ["proxy", "lt", "422", "hq", "4444"])),
                 ("resolution", Prop("string", "Resolution.", ["720p", "1080p", "2K", "4K", "Match Timeline"])),
-                ("maxRenderQuality", Prop("boolean", "Higher quality target on the software H.264 and H.265 encoders (x264, x265) when bitrateMbps is not set: CRF 18 instead of 23. No effect on hardware encoders (NVENC, QSV, AMF), OpenH264 or ProRes.")),
-                ("maxBitDepth", Prop("boolean", "Exports HEVC 10-bit tagged HLG, whatever codec says. The picture is rendered in 8-bit SDR and converted, not processed at higher precision.")),
-                ("bitrateMbps", Prop("number", "Bitrate in Mbps."))
+                ("customWidth", Prop("integer", "Optional custom output width in pixels (even, 2-7680). Supply together with customHeight.")),
+                ("customHeight", Prop("integer", "Optional custom output height in pixels (even, 2-7680). Supply together with customWidth.")),
+                ("maxRenderQuality", Prop("boolean", "Deprecated alias for quality='maximum'; ignored when quality is specified. Prefer quality ('standard', 'high', 'maximum').")),
+                ("maxBitDepth", Prop("boolean", "Deprecated compatibility flag; no longer switches the codec. Pass codec='HEVC 10-bit HDR' explicitly for 10-bit HLG output (converted from the 8-bit SDR render).")),
+                ("bitrateMbps", Prop("number", "Optional target average video bitrate in Mbps (0.1-1000) for non-ProRes codecs. Overrides quality."))
             ), ["name"]));
 
         Register("list_export_presets",

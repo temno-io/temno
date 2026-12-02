@@ -56,6 +56,8 @@ public sealed class TimelineAudioDecoder
             foreach (var clip in track.Clips.OrderBy(clip => clip.StartFrame))
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                if (!clip.Enabled)
+                    continue;
                 if (clip.DurationFrames <= 0)
                 {
                     if (track.Type == ClipType.audio || IsSequenceClip(clip))
@@ -121,8 +123,8 @@ public sealed class TimelineAudioDecoder
                 var sourceFrames = clip.Speed == 1.0
                     ? clip.DurationFrames
                     : Math.Max(1, (int)(clip.DurationFrames * clip.Speed));
-                var sourceStartSeconds = Math.Max(0, clip.TrimStartFrame) / (double)timeline.Fps;
-                var sourceDurationSeconds = sourceFrames / (double)timeline.Fps;
+                var sourceStartSeconds = timeline.Rate.SecondsForFrames(Math.Max(0, clip.TrimStartFrame));
+                var sourceDurationSeconds = timeline.Rate.SecondsForFrames(sourceFrames);
 
                 try
                 {
@@ -133,7 +135,7 @@ public sealed class TimelineAudioDecoder
                         sourceStartSeconds,
                         sourceDurationSeconds,
                         cancellationToken).ConfigureAwait(false);
-                    var targetSampleFrames = SampleFramesForClip(clip, timeline.Fps, sampleRate);
+                    var targetSampleFrames = SampleFramesForClip(clip, timeline.Rate, sampleRate);
                     // WP-336: the nested-sequence rule. The source window is padded with silence, or
                     // trimmed, to the length the clip's trim and speed expect, and only then does the
                     // resample apply the speed. Stretching whatever the stream held across the clip
@@ -222,7 +224,7 @@ public sealed class TimelineAudioDecoder
         if (program is null)
             return;
 
-        var samples = SliceProgramToClip(program, clip, parentTimeline.Fps, sampleRate, channelCount);
+        var samples = SliceProgramToClip(program, clip, parentTimeline.Rate, sampleRate, channelCount);
         ReportUnappliedCarrierEffects(clip, effects);
         segments.Add(new AudioClipSegment(CopyForNestedPlacement(clip), samples));
     }
@@ -266,9 +268,11 @@ public sealed class TimelineAudioDecoder
     ///
     /// Key is (link group, media ref): linking is a general grouping operation, so a group holding
     /// carriers of two different nests still mixes both. Zero-duration carriers are not candidates
-    /// - the walk drops them - so one cannot win a group and silence it.
+    /// - the walk drops them - so one cannot win a group and silence it. Disabled carriers stay
+    /// candidates (like muted lanes) so disabling an audio-lane carrier silences its nested group
+    /// rather than letting a linked video-lane carrier take over.
     /// </summary>
-    private static Dictionary<(string Group, string MediaRef), string> LinkedCarrierOwners(Timeline timeline)
+    internal static Dictionary<(string Group, string MediaRef), string> LinkedCarrierOwners(Timeline timeline)
     {
         var held = new Dictionary<(string Group, string MediaRef), (string Id, bool OnAudioLane)>();
         foreach (var track in timeline.Tracks)
@@ -311,7 +315,7 @@ public sealed class TimelineAudioDecoder
     /// TimelineFrameRenderer does with their picture. The placement key this replaced
     /// ((mediaRef, start, duration, trim)) called them a linked pair and dropped one.
     /// </summary>
-    private static bool SpeaksForItsLinkGroup(
+    internal static bool SpeaksForItsLinkGroup(
         Clip clip, IReadOnlyDictionary<(string Group, string MediaRef), string> owners)
     {
         if (string.IsNullOrEmpty(clip.LinkGroupId))
@@ -338,6 +342,7 @@ public sealed class TimelineAudioDecoder
         FadeOutFrames = clip.FadeOutFrames,
         FadeInInterpolation = clip.FadeInInterpolation,
         FadeOutInterpolation = clip.FadeOutInterpolation,
+        Enabled = clip.Enabled,
     };
 
     /// <summary>
@@ -354,15 +359,15 @@ public sealed class TimelineAudioDecoder
     private static float[] SliceProgramToClip(
         TimelineAudioProgram program,
         Clip clip,
-        int parentFps,
+        FrameRate parentFps,
         int sampleRate,
         int channelCount)
     {
         var sourceFrames = clip.Speed == 1.0
             ? clip.DurationFrames
             : Math.Max(1, (int)(clip.DurationFrames * clip.Speed));
-        var sourceStartSeconds = Math.Max(0, clip.TrimStartFrame) / (double)parentFps;
-        var sourceDurationSeconds = sourceFrames / (double)parentFps;
+        var sourceStartSeconds = parentFps.SecondsForFrames(Math.Max(0, clip.TrimStartFrame));
+        var sourceDurationSeconds = parentFps.SecondsForFrames(sourceFrames);
 
         var startSample = (long)Math.Round(
             Math.Max(0, sourceStartSeconds) * sampleRate, MidpointRounding.AwayFromZero);
@@ -448,7 +453,7 @@ public sealed class TimelineAudioDecoder
         }
     }
 
-    internal static int SampleFramesForClip(Clip clip, int fps, int sampleRate)
+    internal static int SampleFramesForClip(Clip clip, FrameRate fps, int sampleRate)
     {
         var frames = AudioMixer.SampleOffsetForFrame(clip.EndFrame, fps, sampleRate)
             - AudioMixer.SampleOffsetForFrame(clip.StartFrame, fps, sampleRate);
@@ -568,24 +573,25 @@ public sealed class TimelineAudioDecodeResult
 /// <summary>One fully mixed PCM program whose positions are always derived from timeline frames.</summary>
 public sealed class TimelineAudioProgram
 {
-    private TimelineAudioProgram(float[] samples, int sampleRate, int channelCount, int fps, int durationFrames)
+    private TimelineAudioProgram(float[] samples, int sampleRate, int channelCount, FrameRate fps, int durationFrames)
     {
         Samples = samples;
         SampleRate = sampleRate;
         ChannelCount = channelCount;
-        Fps = fps;
+        Rate = fps;
         DurationFrames = durationFrames;
     }
 
     public float[] Samples { get; }
     public int SampleRate { get; }
     public int ChannelCount { get; }
-    public int Fps { get; }
+    public FrameRate Rate { get; }
+    public int Fps => Rate.Nominal;
     public int DurationFrames { get; }
 
     public int InterleavedSampleOffsetForFrame(int frame)
     {
-        var sampleFrames = AudioMixer.SampleOffsetForFrame(Math.Clamp(frame, 0, DurationFrames), Fps, SampleRate);
+        var sampleFrames = AudioMixer.SampleOffsetForFrame(Math.Clamp(frame, 0, DurationFrames), Rate, SampleRate);
         return checked((int)(sampleFrames * ChannelCount));
     }
 
@@ -600,7 +606,7 @@ public sealed class TimelineAudioProgram
         ArgumentNullException.ThrowIfNull(segments);
         var durationFrames = Math.Max(timeline.TotalFrames, timeline.Fps);
         var samples = AudioMixer.Mix(
-            segments, 0, durationFrames, timeline.Fps, sampleRate, channelCount, clampOutput);
-        return new TimelineAudioProgram(samples, sampleRate, channelCount, timeline.Fps, durationFrames);
+            segments, 0, durationFrames, timeline.Rate, sampleRate, channelCount, clampOutput);
+        return new TimelineAudioProgram(samples, sampleRate, channelCount, timeline.Rate, durationFrames);
     }
 }

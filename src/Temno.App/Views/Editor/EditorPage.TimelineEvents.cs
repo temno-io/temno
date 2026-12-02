@@ -89,11 +89,64 @@ public sealed partial class EditorPage : Page
         if (clipId is not null || Timeline.SelectedTransition is not null)
             Preview.ActivateTimelineTab();
         ShowInspectorForTimelineSelection();
+        if (Preview.ArmedTransformClipId is { } armedId
+            && (Timeline.SelectedTransition is not null || !Timeline.SelectedClipIds.Contains(armedId)))
+        {
+            Preview.DisarmTransformOverlay();
+        }
         if (!_suppressTimelineFocusOnSelectionChange)
         {
             SetFocusedPanel(ShellPanel.Timeline);
             RestoreEditorKeyboardFocus();
         }
+    }
+
+    private void Preview_ClipTransformActivated(object? sender, string clipId)
+    {
+        var session = AppSession.Current.Session;
+        if (session is null || string.IsNullOrWhiteSpace(clipId)) return;
+
+        // Flush any open Inspector edit before selecting/arming so two live edits never overlap.
+        Inspector.EndPendingEdit();
+
+        var expanded = LinkGroup.Expand(session.ActiveTimeline, [clipId]);
+        var alreadySelected = Timeline.SelectedTransition is null
+            && Timeline.SelectedClipIds.SetEquals(expanded)
+            && string.Equals(Timeline.SelectedClipId, clipId, StringComparison.Ordinal);
+
+        _suppressTimelineFocusOnSelectionChange = true;
+        try
+        {
+            Timeline.SetSelectedClips(expanded, focusedClipId: clipId);
+            if (alreadySelected)
+                ShowInspectorForTimelineSelection();
+        }
+        finally
+        {
+            _suppressTimelineFocusOnSelectionChange = false;
+        }
+        SetFocusedPanel(ShellPanel.Preview);
+    }
+
+    private void Preview_ClipTransformDragStarting(object? sender, EventArgs e)
+        => Inspector.EndPendingEdit();
+
+    private void Preview_ClipTransformPreviewing(object? sender, string clipId)
+    {
+        _lastLivePreview = Environment.TickCount64;
+        Inspector.RefreshLiveTransformReadout(clipId);
+    }
+
+    private void Preview_ClipTransformCommitted(object? sender, string clipId)
+    {
+        _lastLivePreview = 0;
+        RefreshAfterEdit();
+    }
+
+    private void Preview_ClipTransformCanceled(object? sender, string clipId)
+    {
+        _lastLivePreview = 0;
+        RefreshAfterEdit();
     }
 
     /// <summary>WP-252: a selected transition block has its own Inspector panel; otherwise the clips.</summary>
@@ -146,6 +199,7 @@ public sealed partial class EditorPage : Page
                 break;
             case "delete": if (Timeline.TryDeleteSelection()) RefreshAfterEdit(); break;
             case "ripple-delete": MenuRippleDelete_Click(this, new RoutedEventArgs()); break;
+            case "toggle-enabled": ToggleEnableSelection(); break;
             case "link": if (Timeline.TryLinkSelection()) RefreshAfterEdit(); break;
             case "unlink": if (Timeline.TryUnlinkSelection()) RefreshAfterEdit(); break;
             case "restore-audio": if (Timeline.TryRestoreLinkedAudioSelection()) RefreshAfterEdit(); break;

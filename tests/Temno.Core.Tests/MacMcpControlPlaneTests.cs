@@ -43,6 +43,34 @@ public sealed class MacMcpControlPlaneTests : IDisposable
         catch { /* ignore */ }
     }
 
+    [Theory]
+    [InlineData("new_project")]
+    [InlineData("manage_project")]
+    public void ProjectToolsRoundTripExactRateAndTimecodeOption(string tool)
+    {
+        var args = new JsonObject { ["name"] = "Clock", ["fps"] = 29.97 };
+        if (tool == "manage_project") args["action"] = "create";
+        var created = ToolExecutor.Execute(tool, args);
+        Assert.False(created.IsError, created.Content[0].Text);
+        var read = ToolExecutor.Execute("get_timeline", []);
+        var json = JsonNode.Parse(read.Content[0].Text!)!;
+        Assert.Equal(30, (int)json["fps"]!);
+        Assert.Equal(30000, (int)json["fpsNumerator"]!);
+        Assert.Equal(1001, (int)json["fpsDenominator"]!);
+        Assert.True((bool)json["dropFrame"]!);
+        var changed = ToolExecutor.Execute("set_project_settings", new JsonObject
+        {
+            ["fps"] = 60, ["fpsNumerator"] = 60000, ["fpsDenominator"] = 1001, ["dropFrame"] = false,
+        });
+        Assert.False(changed.IsError, changed.Content[0].Text);
+        Assert.Equal(new FrameRate(60000, 1001), ProjectHub.ActiveSession!.ActiveTimeline.Rate);
+        Assert.False(ProjectHub.ActiveSession.ActiveTimeline.UsesDropFrame);
+        foreach (var invalid in new[] { """{"fps":30,"fpsNumerator":60000,"fpsDenominator":1001}""",
+            """{"fpsDenominator":1001}""", """{"fps":29.5}""", """{"fps":24,"dropFrame":true}""" })
+            Assert.True(ToolExecutor.Execute("set_project_settings", JsonNode.Parse(invalid)!.AsObject()).IsError);
+        Assert.Equal(new FrameRate(60000, 1001), ProjectHub.ActiveSession.ActiveTimeline.Rate);
+    }
+
     [Fact]
     public void GetTimeline_EmitsTrackId()
     {

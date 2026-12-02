@@ -196,6 +196,8 @@ public static class ExportMediaPreflight
 
                 foreach (var clip in track.Clips)
                 {
+                    if (!clip.Enabled)
+                        continue;
                     if (string.IsNullOrEmpty(clip.MediaRef))
                         continue;
 

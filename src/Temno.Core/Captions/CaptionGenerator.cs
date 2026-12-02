@@ -95,7 +95,7 @@ public static class CaptionGenerator
 
         var result = new CaptionGenerationResult { TranscriptionSource = provider.Provider.ToString() };
         var timeline = session.ActiveTimeline;
-        var fps = Math.Max(1, timeline.Fps);
+        var fps = timeline.Rate.FramesPerSecond;
 
         var targets = ResolveTargets(session, result.Skipped);
         if (request.TrackIndex is { } wanted)
@@ -324,7 +324,7 @@ public static class CaptionGenerator
     }
 
     /// <summary>Mac CaptionTranscriptMapper.spokenWordCount.</summary>
-    internal static int SpokenWordCount(Clip clip, TranscriptionResult transcription, int fps)
+    internal static int SpokenWordCount(Clip clip, TranscriptionResult transcription, double fps)
     {
         var visible = SourceSpan(clip);
         var count = 0;
@@ -340,7 +340,7 @@ public static class CaptionGenerator
 
     /// <summary>Mac CaptionTranscriptMapper.phrases: word-timing path preferred, segment fallback.</summary>
     internal static List<CaptionPhraseBuilder.Phrase> PhrasesForClip(
-        Clip clip, TranscriptionResult transcription, int fps, int? maxWords, Func<string, bool> fits,
+        Clip clip, TranscriptionResult transcription, double fps, int? maxWords, Func<string, bool> fits,
         int? maxCharacters = null)
     {
         var source = SourceSpan(clip);
@@ -424,7 +424,7 @@ public static class CaptionGenerator
         Clip sourceClip,
         CaptionPhraseBuilder.Phrase phrase,
         string casedText,
-        int fps,
+        double fps,
         JsonElement styleElement,
         JsonElement? animationElement,
         string groupId,

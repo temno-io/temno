@@ -22,7 +22,7 @@ Temno is built on WinUI 3, .NET 10, Direct3D 11 and FFmpeg 9.1. There is no Elec
 
 ### Hand it to an agent
 
-Connect Claude Code, Cursor, Codex or another coding agent over MCP. Over MCP an agent has 77 tools. It can look at preview frames, read transcripts, cut on the beat, remove silences, grade, caption and export.
+Connect Claude, Codex, Antigravity, Grok Build or another coding agent over MCP. Over MCP an agent has 87 tools. It can look at preview frames, read transcripts, cut on the beat, remove silences, grade, caption and export.
 
 The chat panel inside the app does the same work, on Temno's hosted models or your own Anthropic API key.
 
@@ -32,28 +32,12 @@ Generate video, images, music and voice inside the editor. Temno shows the exact
 
 ## MCP server
 
-While Temno is open it runs an MCP server at `http://127.0.0.1:19789/mcp`. Every request needs a token. **Settings → MCP** shows your token and a ready-made configuration for Claude Code, Cursor, Codex, Claude Desktop, Grok CLI and Gemini CLI.
+While Temno is open it runs an MCP server at `http://127.0.0.1:19789/mcp`. Every request needs a token. **Settings → MCP** shows your token and a ready-made configuration for Claude, Codex, Antigravity, Grok Build or a Custom client.
 
-**Claude Code**
+**Claude**
 
 ```powershell
-claude mcp add --transport http temno http://127.0.0.1:19789/mcp --header "X-Temno-Mcp-Token: <token>"
-```
-
-**Cursor** (`~/.cursor/mcp.json`)
-
-```json
-{
-  "mcpServers": {
-    "temno": {
-      "type": "http",
-      "url": "http://127.0.0.1:19789/mcp",
-      "headers": {
-        "X-Temno-Mcp-Token": "<token>"
-      }
-    }
-  }
-}
+claude mcp add --scope user --transport http temno http://127.0.0.1:19789/mcp --header "X-Temno-Mcp-Token: <token>"
 ```
 
 **Codex** (`~/.codex/config.toml`)
@@ -62,6 +46,18 @@ claude mcp add --transport http temno http://127.0.0.1:19789/mcp --header "X-Tem
 [mcp_servers.temno]
 url = "http://127.0.0.1:19789/mcp"
 http_headers = { "X-Temno-Mcp-Token" = "<token>" }
+```
+
+**Antigravity**
+
+```powershell
+agy mcp add --header "X-Temno-Mcp-Token: <token>" temno http://127.0.0.1:19789/mcp
+```
+
+**Grok Build**
+
+```powershell
+grok mcp add --transport http temno http://127.0.0.1:19789/mcp --header "X-Temno-Mcp-Token: <token>"
 ```
 
 The server answers only on this PC, so don't tunnel or expose the port. The token is not an AI provider key, as external agents bring their own model.
@@ -102,7 +98,7 @@ Windows 11, 64-bit, where Temno has been tested. Windows 10 is untested, and the
 
 **What leaves my PC?**
 
-Editing, preview, export, local transcription and search stay on your PC, and the app sends no telemetry or crash reports. Hosted chat, generation and cloud transcription send what you submit to Temno's service and the model's provider. Signing in uses Google, and update checks contact Temno. The [Privacy Policy](https://temno.io/privacy) has the details.
+Editing, preview, export, local transcription and search stay on your PC, and the app sends no telemetry or crash reports. Hosted chat, generation and cloud transcription send what you submit to Temno's service and the model's provider. Signing in uses Google, and update checks contact Temno. The [Privacy Policy](https://temno.io/privacy/) has the details.
 
 **How does Temno update?**
 

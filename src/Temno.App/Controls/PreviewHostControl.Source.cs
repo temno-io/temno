@@ -42,6 +42,33 @@ public sealed partial class PreviewHostControl : UserControl
         ApplyActiveMonitor();
     }
 
+    /// <summary>WP-459: keeps open Source monitor tab titles in sync after an inline/dialog/MCP media rename.</summary>
+    public void SyncMediaSourceTabs()
+    {
+        if (_session is null) return;
+        var names = new Dictionary<string, string>(_session.Manifest.Entries.Count, StringComparer.Ordinal);
+        foreach (var entry in _session.Manifest.Entries)
+            names[entry.Id] = string.IsNullOrWhiteSpace(entry.Name) ? entry.Id : entry.Name;
+        if (_tabs.SyncMediaNames(names))
+            RebuildTabStrip();
+    }
+
+    /// <summary>WP-459: drops cached preview frames and refreshes active source/timeline monitor after relink.</summary>
+    public void InvalidateRelinkedMedia(IReadOnlyCollection<string> mediaRefs)
+    {
+        if (mediaRefs.Count == 0) return;
+        _provider?.Invalidate();
+        _playbackFrames.Reset();
+        _displayFrame = -1;
+        _lastPresentedSize = null;
+        if (!_tabs.IsTimeline && _tabs.Active.MediaRef is { } activeRef && mediaRefs.Contains(activeRef))
+        {
+            ApplyActiveMonitor();
+            return;
+        }
+        InvalidateCurrentFrame();
+    }
+
     public void ActivateTimelineTab(int? playhead = null)
     {
         if (playhead is int frame)
@@ -141,7 +168,8 @@ public sealed partial class PreviewHostControl : UserControl
             _ = StartPlaybackAsync();
     }
 
-    private int MonitorFps => Math.Max(1, _session?.ActiveTimeline.Fps ?? 30);
+    private FrameRate MonitorRate => _session?.ActiveTimeline.Rate ?? new FrameRate(30);
+    private int MonitorFps => MonitorRate.Nominal;
 
     private bool UsesNativeSourceVideo => !_tabs.IsTimeline
         && _tabs.Active.MediaType == ClipType.video
@@ -236,13 +264,13 @@ public sealed partial class PreviewHostControl : UserControl
 
     private void ConfigureSource(string mediaRef, ClipType type, double durationSeconds)
     {
-        var fps = MonitorFps;
+        var fps = MonitorRate.FramesPerSecond;
         _sourceDurationFrames = type is ClipType.image or ClipType.text
             ? 1
             : Math.Max(1, CaptionImporter.FrameFromSeconds(Math.Max(0, durationSeconds), fps));
         if (SourceMonitorPlayback.BuildsSourceAudioTimeline(type))
         {
-            _sourceAudioTimeline = BuildSourceAudioTimeline(mediaRef, type, fps, _sourceDurationFrames);
+            _sourceAudioTimeline = BuildSourceAudioTimeline(mediaRef, type, MonitorRate, _sourceDurationFrames);
             return;
         }
 
@@ -492,7 +520,7 @@ public sealed partial class PreviewHostControl : UserControl
             if (_clock?.IsPlaying == true && !_scrubbing)
             {
                 var pos = session.Position.TotalSeconds;
-                if (Math.Abs(pos - seconds) < 0.75 / MonitorFps)
+                if (Math.Abs(pos - seconds) < MonitorRate.SecondsForFrames(0.75))
                 {
                     _pendingNativeSeekFrame = null;
                     return;
@@ -558,8 +586,8 @@ public sealed partial class PreviewHostControl : UserControl
     private double NativeSecondsForMonitorFrame(int frame)
     {
         if (UsesNativeTimelineVideo && _nativeTimelineClip is { } clip)
-            return Math.Max(0, TimelineFrameResolver.SourceSecondsAt(clip, frame, MonitorFps));
-        return CaptionImporter.SecondsFromFrame(frame, MonitorFps);
+            return Math.Max(0, TimelineFrameResolver.SourceSecondsAt(clip, frame, MonitorRate));
+        return MonitorRate.SecondsForFrames(frame);
     }
 
     private int NativeMonitorFrame()
@@ -579,11 +607,11 @@ public sealed partial class PreviewHostControl : UserControl
 
         if (UsesNativeTimelineVideo && _nativeTimelineClip is { } clip)
         {
-            var frame = TimelineFrameResolver.TimelineFrameAt(clip, seconds, MonitorFps);
+            var frame = TimelineFrameResolver.TimelineFrameAt(clip, seconds, MonitorRate);
             return Math.Clamp(frame, 0, Math.Max(0, MonitorDurationFrames - 1));
         }
 
-        var sourceFrame = CaptionImporter.FrameFromSeconds(seconds, MonitorFps);
+        var sourceFrame = CaptionImporter.FrameFromSeconds(seconds, MonitorRate.FramesPerSecond);
         return Math.Clamp(sourceFrame, 0, Math.Max(0, MonitorDurationFrames - 1));
     }
 
@@ -596,7 +624,7 @@ public sealed partial class PreviewHostControl : UserControl
             var session = _sourcePlayer.PlaybackSession;
             var duration = session.NaturalDuration;
             if (duration <= TimeSpan.Zero) return false;
-            var fps = MonitorFps;
+            var fps = MonitorRate.FramesPerSecond;
             var speed = clip.Speed == 0 ? 1.0 : clip.Speed;
             var sourceOut = (clip.TrimStartFrame + clip.DurationFrames * speed) / fps;
             return session.Position.TotalSeconds >= sourceOut - (0.5 / fps);
@@ -770,12 +798,12 @@ public sealed partial class PreviewHostControl : UserControl
             RequestFrame(end, force: true);
     }
 
-    private static Timeline BuildSourceAudioTimeline(string mediaRef, ClipType type, int fps, int duration)
+    private static Timeline BuildSourceAudioTimeline(string mediaRef, ClipType type, FrameRate fps, int duration)
         => new()
         {
             Id = "__source_monitor__",
             Name = "Source",
-            Fps = fps,
+            Rate = fps,
             Width = 16,
             Height = 9,
             Tracks =

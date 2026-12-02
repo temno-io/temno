@@ -97,6 +97,7 @@ public sealed partial class InspectorControl : UserControl
             if (SettingsFpsBox.SelectedItem is not ComboBoxItem { Tag: string fpsTag }) return;
             if (fpsTag == "custom")
             {
+                SettingsTimecodeLabel.Visibility = SettingsTimecodeBox.Visibility = Visibility.Collapsed;
                 SettingsCustomFpsLabel.Visibility = Visibility.Visible;
                 SettingsCustomFpsBox.Visibility = Visibility.Visible;
                 SettingsCustomFpsBox.Value = Math.Clamp(
@@ -105,9 +106,14 @@ public sealed partial class InspectorControl : UserControl
                     CanvasSizePresets.MaxProjectFps);
                 return;
             }
-            if (!int.TryParse(fpsTag, out var fps)) return;
+            var fps = FrameRate.ProjectPresets.First(rate => rate.Label == fpsTag);
             result = EditCommands.SetProjectSettings(
-                _session, fps: fps, width: null, height: null, aspectRatio: null, quality: null);
+                _session, null, null, null, null, null, frameRate: fps);
+        }
+        else if (ReferenceEquals(sender, SettingsTimecodeBox))
+        {
+            if (SettingsTimecodeBox.SelectedItem is not ComboBoxItem { Tag: string mode }) return;
+            result = EditCommands.SetProjectSettings(_session, null, null, null, null, null, dropFrame: mode == "DF");
         }
         else if (ReferenceEquals(sender, SettingsQualityBox))
         {

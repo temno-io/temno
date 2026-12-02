@@ -1,3 +1,4 @@
+using Temno.Core.Editing;
 using Temno.Core.Models;
 
 namespace Temno.Core.Session;
@@ -50,6 +51,76 @@ public static partial class EditCommands
         });
     }
 
+    /// <summary>
+    /// WP-461: updates an existing cut transition's type and/or duration atomically in a single undo
+    /// step. Duration clamps to <see cref="TransitionBlocks.MaxCut"/>; locked tracks and unknown
+    /// transition IDs or types are refused cleanly, and a no-op leaves no undo record.
+    /// </summary>
+    public static EditResult UpdateTransition(
+        ProjectSession session,
+        string transitionId,
+        string? type,
+        int? durationFrames)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        if (string.IsNullOrWhiteSpace(transitionId))
+            return EditResult.Fail("update_transition: transitionId is required");
+        if (type is null && durationFrames is null)
+            return EditResult.Fail("update_transition: provide at least one of type or durationFrames");
+
+        TransitionType? nextType = null;
+        if (type is not null)
+        {
+            if (!TryParseTransitionTypeName(type, out var parsed))
+            {
+                var allowed = string.Join(", ", Enum.GetNames<TransitionType>()
+                    .Select(n => char.ToLowerInvariant(n[0]) + n[1..]));
+                return EditResult.Fail($"update_transition: unknown type '{type}'. Use one of: {allowed}");
+            }
+            nextType = parsed;
+        }
+
+        if (durationFrames is { } reqDuration && reqDuration <= 0)
+            return EditResult.Fail("update_transition: durationFrames must be > 0");
+
+        var timeline = session.ActiveTimeline;
+        var transition = timeline.Transitions.FirstOrDefault(t => string.Equals(t.Id, transitionId, StringComparison.Ordinal));
+        if (transition is null)
+            return EditResult.Fail($"update_transition: transition not found: {transitionId}");
+        if (IsClipOnLockedTrack(timeline, transition.ClipIdA) || IsClipOnLockedTrack(timeline, transition.ClipIdB))
+            return EditResult.Fail(TrackLockedError);
+
+        int? clampedDuration = null;
+        if (durationFrames is { } requested)
+        {
+            var index = new TransitionIndex(timeline);
+            if (TransitionBlocks.Find(index, TransitionBlockRef.Cut(transitionId)) is not { ClipB: { } clipB } block)
+                return EditResult.Fail("update_transition: transition clips are no longer adjacent on the timeline.");
+            var maxCut = TransitionBlocks.MaxCut(index, block.Clip, clipB);
+            var clamped = TransitionBlocks.Clamp(requested, TransitionBlocks.MinCutFrames, maxCut);
+            if (clamped < TransitionBlocks.MinCutFrames)
+                return EditResult.Fail("update_transition: there is no room for a transition at that cut.");
+            clampedDuration = clamped;
+        }
+
+        var typeChanged = nextType is { } tVal && transition.Type != tVal;
+        var durationChanged = clampedDuration is { } dVal && transition.DurationFrames != dVal;
+        if (!typeChanged && !durationChanged)
+            return EditResult.Success();
+
+        return ExecuteWithUndo(session, () =>
+        {
+            var target = session.ActiveTimeline.Transitions
+                .FirstOrDefault(t => string.Equals(t.Id, transitionId, StringComparison.Ordinal));
+            if (target is null)
+                return EditResult.Fail($"update_transition: transition not found: {transitionId}");
+            if (nextType is { } resolvedType) target.Type = resolvedType;
+            if (clampedDuration is { } resolvedDuration) target.DurationFrames = resolvedDuration;
+            session.MarkDirty();
+            return EditResult.Success();
+        });
+    }
+
     public static EditResult RemoveTransition(ProjectSession session, string transitionId)
     {
         return ExecuteWithUndo(session, () =>
@@ -83,8 +154,22 @@ public static partial class EditCommands
         if (string.IsNullOrWhiteSpace(type))
             return TransitionType.CrossDissolve;
 
-        return Enum.TryParse<TransitionType>(type, ignoreCase: true, out var parsed)
+        return TryParseTransitionTypeName(type, out var parsed)
             ? parsed
             : null;
+    }
+
+    private static bool TryParseTransitionTypeName(string type, out TransitionType parsed)
+    {
+        var trimmed = type.Trim();
+        if (trimmed.Length > 0
+            && char.IsLetter(trimmed[0])
+            && Enum.TryParse(trimmed, ignoreCase: true, out parsed)
+            && Enum.IsDefined(parsed))
+        {
+            return true;
+        }
+        parsed = default;
+        return false;
     }
 }

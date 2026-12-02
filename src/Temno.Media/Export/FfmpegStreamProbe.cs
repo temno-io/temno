@@ -1,3 +1,4 @@
+using Temno.Core.Models;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -104,7 +105,10 @@ public sealed class FfmpegStreamProbe : IVideoStreamProbe
             KeyframeSeconds: keyframes.AsReadOnly(),
             Packets: packets.AsReadOnly(),
             ContainerFormat: output?.Format?.FormatName,
-            Reshaped: IsReshaped(videoStream));
+            Reshaped: IsReshaped(videoStream))
+        {
+            ProbedRate = ParseRatio(videoStream.AvgFrameRate),
+        };
 
         lock (_lock)
         {
@@ -157,6 +161,14 @@ public sealed class FfmpegStreamProbe : IVideoStreamProbe
         }
 
         return stdout;
+    }
+
+    private static FrameRate? ParseRatio(string? text)
+    {
+        var parts = text?.Split('/');
+        return parts is [var n, var d] && int.TryParse(n, out var numerator)
+            && int.TryParse(d, out var denominator) && numerator > 0 && denominator > 0
+            ? new FrameRate(numerator, denominator) : null;
     }
 
     private static double ParseFps(string? fpsStr)

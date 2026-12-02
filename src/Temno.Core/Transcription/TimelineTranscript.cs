@@ -178,7 +178,7 @@ public static class TimelineTranscriptBuilder
             }
             if (!transcripts.TryGetValue(frag.Path, out var transcript)) continue;
 
-            foreach (var mapped in WordCutPlanner.MapToTimeline(frag.Clip, timeline.Fps, transcript.Words))
+            foreach (var mapped in WordCutPlanner.MapToTimeline(frag.Clip, timeline.Rate.FramesPerSecond, transcript.Words))
             {
                 words.Add(new TimelineWord(
                     words.Count,

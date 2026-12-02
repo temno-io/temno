@@ -16,8 +16,8 @@ namespace Temno.Media.Audio;
 ///   each frame block — a strictly finer subdivision than the Mac's 8-way
 ///   smooth-segment split, exact at frame boundaries.
 /// - Overlapping segments SUM linearly (float accumulation, as AVFoundation
-///   does), then the mix is hard-clamped to [-1, 1] — matching the clipping
-///   AVFoundation applies at the fixed-point output stage. No soft limiter.
+///   does). Preview clamps to [-1, 1] at its output. Export preserves headroom
+///   for its continuous master gain and limiter.
 /// - WP-165: that clamp belongs to the OUTPUT stage only. A nested sequence is
 ///   mixed once to build its submix and then gained again by its carrier clip,
 ///   so clamping the submix would flat-top it before the carrier's fader ever
@@ -34,20 +34,8 @@ public static class AudioMixer
     /// midpoint away from zero. Rounding absolute positions (not block widths) avoids drift
     /// when sampleRate is not divisible by fps.
     /// </summary>
-    public static long SampleOffsetForFrame(int frame, int fps, int sampleRate)
-    {
-        if (fps <= 0)
-        {
-            throw new ArgumentOutOfRangeException(nameof(fps), "Fps must be positive.");
-        }
-
-        if (sampleRate <= 0)
-        {
-            throw new ArgumentOutOfRangeException(nameof(sampleRate), "Sample rate must be positive.");
-        }
-
-        return (long)Math.Round(frame * (double)sampleRate / fps, MidpointRounding.AwayFromZero);
-    }
+    public static long SampleOffsetForFrame(int frame, FrameRate fps, int sampleRate)
+        => fps.SampleOffset(frame, sampleRate);
 
     /// <summary>
     /// Mixes all segments over the timeline frame range [startFrame, startFrame + frameCount).
@@ -57,13 +45,13 @@ public static class AudioMixer
     /// </summary>
     /// <param name="clampOutput">
     /// False for an intermediate bus (a nested-sequence submix) whose result is gained again
-    /// downstream. The final, audible mix always clamps.
+    /// downstream. Export also passes false to preserve headroom for the master limiter; preview clamps here.
     /// </param>
     public static float[] Mix(
         IReadOnlyList<AudioClipSegment> segments,
         int startFrame,
         int frameCount,
-        int fps,
+        FrameRate fps,
         int sampleRate,
         int channelCount,
         bool clampOutput = true)
@@ -108,12 +96,12 @@ public static class AudioMixer
         float[] output,
         long rangeStart,
         long rangeEnd,
-        int fps,
+        FrameRate fps,
         int sampleRate,
         int channelCount)
     {
         var clip = segment.Clip;
-        if (clip.DurationFrames <= 0)
+        if (!clip.Enabled || clip.DurationFrames <= 0)
         {
             return;
         }

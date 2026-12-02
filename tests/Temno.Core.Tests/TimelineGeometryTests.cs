@@ -225,4 +225,38 @@ public sealed class TimelineGeometryTests
         // Overflowing viewport (ScrollableHeight > 1): bottom lip activates.
         Assert.Equal(332, TimelineGeometry.BottomNewAudioTrackThreshold(contentHeight: 336, viewportHeight: 200, scrollableHeight: 136, bottomDropLip: lip));
     }
+
+    [Fact]
+    public void MajorTickIntervalFrames_CoversSubSecondAndMultiHourZoomRanges()
+    {
+        // High zoom (40 px/f): sub-second intervals that divide fps cleanly (~80 px spacing).
+        Assert.Equal(2, TimelineGeometry.MajorTickIntervalFrames(40.0, fps: 30));
+        Assert.Equal(5, TimelineGeometry.MajorTickIntervalFrames(20.0, fps: 30));
+        Assert.Equal(10, TimelineGeometry.MajorTickIntervalFrames(10.0, fps: 30));
+        Assert.Equal(12, TimelineGeometry.MajorTickIntervalFrames(8.0, fps: 24));
+        Assert.Equal(30, TimelineGeometry.MajorTickIntervalFrames(4.0, fps: 30));
+
+        // Extreme low zoom (0.0001 px/f): expands past 1h so ticks stay >= 80 px apart and keep labels.
+        var majorLow = TimelineGeometry.MajorTickIntervalFrames(0.0001, fps: 30);
+        Assert.True(majorLow * 0.0001 >= 80.0);
+    }
+
+    [Theory]
+    [InlineData(30, 4.0)]
+    [InlineData(30, 2.0)]
+    [InlineData(24, 40.0)]
+    [InlineData(24, 3.0)]
+    [InlineData(25, 40.0)]
+    [InlineData(2, 40.0)]
+    [InlineData(5, 20.0)]
+    public void MinorSubdivisions_AlwaysDividesMajorIntervalEvenly(int major, double ppf)
+    {
+        var minors = TimelineGeometry.MinorSubdivisions(major, ppf);
+        Assert.True(minors >= 0);
+        if (minors > 0)
+        {
+            Assert.Equal(0, major % minors);
+            Assert.True(major * ppf / minors >= 12.0);
+        }
+    }
 }

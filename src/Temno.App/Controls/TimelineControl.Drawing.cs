@@ -23,6 +23,7 @@ using Windows.Foundation;
 using Windows.System;
 using Windows.UI;
 using Windows.UI.Core;
+using Windows.UI.Text;
 using Colors = Microsoft.UI.Colors;
 
 namespace Temno.App.Controls;
@@ -103,10 +104,7 @@ public sealed partial class TimelineControl : UserControl
 
     private void GrowContentExtent(Timeline timeline)
     {
-        var totalFrames = Math.Max(timeline.TotalFrames, timeline.Fps * 5);
-        var contentW = Math.Max(
-            BodyScroll.ActualWidth > 0 ? BodyScroll.ActualWidth : 400,
-            _geo.ContentWidth(totalFrames) - _geo.HeaderWidth);
+        var contentW = TimelineZoom.ContentWidth(timeline.TotalFrames, _pixelsPerFrame, LiveViewportWidth());
         if (contentW > BodyContent.Width + 0.5)
             BodyContent.Width = contentW;
     }
@@ -178,30 +176,50 @@ public sealed partial class TimelineControl : UserControl
                 if (vis is null) continue;
                 var (vx, vw) = vis.Value;
                 var selected = !track.Locked && _selectedClipIds.Contains(clip.Id);
+                var disabled = !clip.Enabled;
 
                 var laneOpacity = track.Hidden ? 0.4 : track.Locked ? 0.62 : 0.92;
+                var clipOpacity = disabled ? Math.Min(laneOpacity, AppTheme.Opacity.Medium) : laneOpacity;
                 // WP-159: the strip goes down first and `body` sits on top of it, transparent, so the
                 // border, corner radius and selection ring still belong to one element and the clip
                 // keeps a single hit target. A Transparent brush is hit-testable in WinUI; null is not.
                 var fT0 = System.Diagnostics.Stopwatch.GetTimestamp();
-                var hasStrip = AddClipFilmstrip(clip, cx, cw, cy, ch, vx, vw, laneOpacity);
+                var hasStrip = AddClipFilmstrip(clip, cx, cw, cy, ch, vx, vw, clipOpacity);
                 filmTicks += System.Diagnostics.Stopwatch.GetTimestamp() - fT0;
-                Brush background = hasStrip
-                    ? new SolidColorBrush(Colors.Transparent)
-                    : selected ? AppTheme.Accent.SelectedBrush : new SolidColorBrush(color);
+                Brush background;
+                if (hasStrip)
+                {
+                    background = new SolidColorBrush(Colors.Transparent);
+                }
+                else if (disabled)
+                {
+                    var fillColor = selected ? AppTheme.Accent.Selected : color;
+                    background = new SolidColorBrush(Color.FromArgb(
+                        (byte)Math.Round(clipOpacity * 255), fillColor.R, fillColor.G, fillColor.B));
+                }
+                else
+                {
+                    background = selected ? AppTheme.Accent.SelectedBrush : new SolidColorBrush(color);
+                }
 
+                var clipLabelText = ClipLabel(clip);
                 var body = new Border
                 {
                     Width = Math.Max(2, vw),
                     Height = Math.Max(4, ch),
                     Background = background,
                     BorderBrush = selected ? AppTheme.Accent.BrandBrush : AppTheme.Border.SubtleBrush,
-                    BorderThickness = new Thickness(selected ? 2 : 1),
+                    BorderThickness = new Thickness(selected ? AppTheme.BorderWidth.Thick : AppTheme.BorderWidth.Thin),
                     CornerRadius = new CornerRadius(AppTheme.Radius.XsSm),
-                    Opacity = laneOpacity,
+                    Opacity = disabled
+                        ? (selected ? AppTheme.Opacity.High : AppTheme.Opacity.Opaque)
+                        : laneOpacity,
                     IsHitTestVisible = !track.Locked,
                     Tag = new ClipTag(clip.Id, ti),
                 };
+                AutomationProperties.SetName(body, disabled ? $"{clipLabelText} (disabled)" : clipLabelText);
+                if (disabled)
+                    ToolTipService.SetToolTip(body, $"{clipLabelText} — disabled (Shift+E to enable)");
                 if (!track.Locked)
                     body.PointerPressed += Clip_PointerPressed;
                 Canvas.SetLeft(body, LocalX(vx));
@@ -210,26 +228,34 @@ public sealed partial class TimelineControl : UserControl
 
                 if (clip.MediaType == ClipType.audio)
                 {
+                    var waveStart = bucket.Count;
                     var wT0 = System.Diagnostics.Stopwatch.GetTimestamp();
-                    AddClipWaveform(clip, timeline.Fps, vx, cy, vw, ch);
+                    AddClipWaveform(clip, timeline.Rate.FramesPerSecond, vx, cy, vw, ch);
                     waveTicks += System.Diagnostics.Stopwatch.GetTimestamp() - wT0;
+                    if (disabled)
+                    {
+                        for (var wi = waveStart; wi < bucket.Count; wi++)
+                            bucket[wi].Opacity = clipOpacity;
+                    }
                 }
 
                 var label = new Border
                 {
                     Background = new SolidColorBrush(Color.FromArgb(120, 0, 0, 0)),
-                    CornerRadius = new CornerRadius(2),
+                    CornerRadius = AppTheme.CornerRadius.Xxs,
                     Padding = AppTheme.Padding.HXs,
-                    Height = 14,
+                    Height = AppTheme.Spacing.Lg,
                     HorizontalAlignment = HorizontalAlignment.Left,
                     VerticalAlignment = VerticalAlignment.Top,
-                    MaxWidth = Math.Max(2, vw - 4),
+                    MaxWidth = Math.Max(2, vw - AppTheme.Spacing.Xs),
+                    Opacity = disabled ? AppTheme.Opacity.Strong : AppTheme.Opacity.Opaque,
                     IsHitTestVisible = false,
                     Child = new TextBlock
                     {
-                        Text = ClipLabel(clip),
+                        Text = clipLabelText,
                         FontSize = AppTheme.FontSize.Xs,
-                        Foreground = AppTheme.Text.PrimaryBrush,
+                        Foreground = disabled ? AppTheme.Text.TertiaryBrush : AppTheme.Text.PrimaryBrush,
+                        TextDecorations = disabled ? TextDecorations.Strikethrough : TextDecorations.None,
                         VerticalAlignment = VerticalAlignment.Center,
                         TextTrimming = TextTrimming.CharacterEllipsis,
                     },
@@ -347,7 +373,7 @@ public sealed partial class TimelineControl : UserControl
             // viewport edge — instead of overlapping or dropping labels. Empty means tick only.
             var availablePx = Math.Min(majorPx, _viewWidth - x)
                 - (TimelineGeometry.RulerLabelOffsetPx + TimelineGeometry.RulerLabelGapPx);
-            var text = TimelineGeometry.RulerLabel(f, fps, availablePx);
+            var text = TimelineGeometry.RulerLabel(f, fps, availablePx, timeline?.UsesDropFrame == true);
             if (text.Length == 0) continue;
             var label = new TextBlock
             {
@@ -405,7 +431,7 @@ public sealed partial class TimelineControl : UserControl
             Canvas.SetLeft(stem, x - MarkerPalette.StemPx / 2);
             Canvas.SetTop(stem, stemTop);
             var name = string.IsNullOrWhiteSpace(marker.Name) ? "Marker" : marker.Name;
-            var timecode = FormatRulerMarkerTime(marker.Frame, fps);
+            var timecode = TimelineGeometry.FormatTimecode(marker.Frame, fps, timeline.UsesDropFrame);
             // A generous transparent hit target: the head is 11 px wide and hard to click.
             var hit = new Rectangle
             {
@@ -445,7 +471,7 @@ public sealed partial class TimelineControl : UserControl
         var timeline = _session?.ActiveTimeline;
         var marker = timeline?.Markers.FirstOrDefault(m => m.Id == id);
         if (marker is null || timeline is null) return;
-        _ = EditRulerMarkerAsync(marker.Id, marker.Name, marker.Color, marker.Note, marker.Frame, timeline.Fps);
+        _ = EditRulerMarkerAsync(marker.Id, marker.Name, marker.Color, marker.Note, marker.Frame, timeline.Fps, timeline.UsesDropFrame);
         e.Handled = true;
     }
 
@@ -453,25 +479,14 @@ public sealed partial class TimelineControl : UserControl
     /// WP-205 (Premiere pass): the ruler's Edit Marker path. One <see cref="EditCommands.UpdateMarker"/>
     /// commit, then <see cref="NotifyEdited"/> redraws the ruler and refreshes the Index list.
     /// </summary>
-    private async Task EditRulerMarkerAsync(string id, string? name, string? color, string? note, int frame, int fps)
+    private async Task EditRulerMarkerAsync(string id, string? name, string? color, string? note, int frame, int fps, bool dropFrame)
     {
         if (_session is null) return;
-        var edit = await MarkerPalette.ShowEditDialogAsync(XamlRoot, name, color, note, frame, fps);
+        var edit = await MarkerPalette.ShowEditDialogAsync(XamlRoot, name, color, note, frame, fps, dropFrame);
         if (edit is null) return;
         var result = EditCommands.UpdateMarker(_session, id, frame: null, edit.Name, edit.ColorHex, edit.Note);
         if (!result.Ok) return;
         NotifyEdited();
     }
 
-    private static string FormatRulerMarkerTime(int frame, int fps)
-    {
-        if (fps <= 0) fps = 30;
-        frame = Math.Max(0, frame);
-        var ff = frame % fps;
-        var totalSeconds = frame / fps;
-        var ss = totalSeconds % 60;
-        var mm = (totalSeconds / 60) % 60;
-        var hh = totalSeconds / 3600;
-        return hh > 0 ? $"{hh}:{mm:00}:{ss:00}:{ff:00}" : $"{mm:00}:{ss:00}:{ff:00}";
-    }
 }

@@ -40,14 +40,14 @@ public static class ThumbnailStripPolicy
     public const double QuantumSeconds = 0.5;
 
     /// <summary>First source second the clip actually shows.</summary>
-    public static double VisibleStartSeconds(int trimStartFrame, int fps)
+    public static double VisibleStartSeconds(int trimStartFrame, double fps)
         => fps <= 0 ? 0 : Math.Max(0, trimStartFrame / (double)fps);
 
     /// <summary>
     /// How much source the clip consumes, honouring speed — the same arithmetic
     /// `PreviewHostControl.TimelineNativeReachedClipEnd` uses for the native out-point.
     /// </summary>
-    public static double VisibleDurationSeconds(int durationFrames, double speed, int fps)
+    public static double VisibleDurationSeconds(int durationFrames, double speed, double fps)
     {
         if (fps <= 0 || durationFrames <= 0) return 0;
         var rate = speed == 0 ? 1.0 : Math.Abs(speed);

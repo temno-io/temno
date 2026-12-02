@@ -178,12 +178,9 @@ public static class WindowPopout
 
     private static void ApplyMenuMaxHeight(MenuFlyout menu, double maxHeight)
     {
-        var style = new Style(typeof(MenuFlyoutPresenter));
-        if (Application.Current.Resources.TryGetValue("DefaultMenuFlyoutPresenterStyle", out var found)
-            && found is Style basis)
-        {
-            style.BasedOn = basis;
-        }
+        // The cap rides on Temno's own menu surface (WP-470), so a height-bounded menu and its submenus
+        // keep the standard panel, border, padding and corner instead of falling back to WinUI's.
+        var style = new Style(typeof(MenuFlyoutPresenter)) { BasedOn = TemnoMenu.MenuPresenterStyle };
         style.Setters.Add(new Setter(FrameworkElement.MaxHeightProperty, maxHeight));
         menu.MenuFlyoutPresenterStyle = style;
     }
@@ -243,6 +240,7 @@ public static class WindowPopout
             box.LayoutUpdated -= KeepOpen;
             box.LayoutUpdated += KeepOpen;
             KeepOpenComboBoxInWindow(box);
+            RoundDropDown(box);
         };
         box.DropDownClosed += (_, _) => box.LayoutUpdated -= KeepOpen;
         box.Unloaded += (_, _) => box.LayoutUpdated -= KeepOpen;
@@ -323,18 +321,83 @@ public static class WindowPopout
 
     private static void KeepOpenComboBoxInWindow(ComboBox box)
     {
-        if (!box.IsDropDownOpen || box.XamlRoot is not { Content: not null } root || root.Size.Height <= 0)
+        RoundDropDown(box);
+        if (box.XamlRoot is { Content: not null } root)
+            KeepOpenListInside(box, root.Content, root.Size.Height);
+    }
+
+    // WP-470: every floating panel has the standard 6-DIP corner. A ComboBox's list is the one WinUI leaves
+    // square here: its border's CornerRadius reads 0 when the list opens, whatever OverlayCornerRadius says
+    // (measured in builds before and after the package). Every ComboBox already passes through this class, so
+    // the corner is set where the list is kept in the window, on each layout pass while it is open.
+    private static void RoundDropDown(ComboBox box)
+    {
+        if (FindPopup(box)?.Child is not { } child || FindNamed(child, "PopupBorder") is not Border border)
+            return;
+        var corner = AppTheme.CornerRadius.Sm;
+        if (border.CornerRadius != corner)
+            border.CornerRadius = corner;
+    }
+
+    private static FrameworkElement? FindNamed(DependencyObject root, string name)
+    {
+        if (root is FrameworkElement element && element.Name == name)
+            return element;
+        var count = VisualTreeHelper.GetChildrenCount(root);
+        for (var i = 0; i < count; i++)
+        {
+            if (FindNamed(VisualTreeHelper.GetChild(root, i), name) is { } found)
+                return found;
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Keeps a <see cref="ComboBox"/>'s list inside <paramref name="bounds"/>, a panel smaller than the
+    /// window: the list is no taller than the panel less its margins (never under
+    /// <paramref name="minHeight"/>, so it scrolls in a short panel), and once WinUI has placed it, it
+    /// slides back in if it crosses the panel's top or bottom. The popup itself stays in the window
+    /// through <see cref="KeepInWindowProperty"/>, which every ComboBox carries.
+    /// </summary>
+    public static void KeepDropDownWithin(ComboBox box, FrameworkElement bounds, double minHeight)
+    {
+        SetKeepInWindow(box, true);
+
+        void Fit()
+        {
+            if (bounds.ActualHeight > 0 && !box.IsDropDownOpen)
+                box.MaxDropDownHeight = Math.Max(minHeight, bounds.ActualHeight - 2 * AppTheme.Spacing.Md);
+        }
+
+        // WinUI sets the list's offset whenever the picker arranges; this runs after each layout pass while it
+        // is open and moves the list only when it crosses the panel's edges, so a second pass finds nothing to do.
+        void KeepOpen(object? _, object __) => KeepOpenListInside(box, bounds, bounds.ActualHeight);
+        bounds.SizeChanged += (_, _) => Fit();
+        box.Loaded += (_, _) => Fit();
+        box.DropDownOpened += (_, _) =>
+        {
+            box.LayoutUpdated -= KeepOpen;
+            box.LayoutUpdated += KeepOpen;
+        };
+        box.DropDownClosed += (_, _) => box.LayoutUpdated -= KeepOpen;
+        box.Unloaded += (_, _) => box.LayoutUpdated -= KeepOpen;
+        Fit();
+    }
+
+    private static void KeepOpenListInside(ComboBox box, UIElement area, double areaHeight)
+    {
+        if (!box.IsDropDownOpen || areaHeight <= 0)
             return;
         if (FindPopup(box) is not { Child: FrameworkElement list } popup || list.ActualHeight <= 0)
             return;
 
         try
         {
-            var top = list.TransformToVisual(root.Content).TransformPoint(default).Y;
+            var top = list.TransformToVisual(area).TransformPoint(default).Y;
             var bottom = top + list.ActualHeight;
             double edge = AppTheme.Spacing.Md, shift = 0;
-            if (bottom > root.Size.Height - edge)
-                shift = root.Size.Height - edge - bottom;
+            if (bottom > areaHeight - edge)
+                shift = areaHeight - edge - bottom;
             if (top + shift < edge)
                 shift = edge - top;
             if (Math.Abs(shift) >= 1)

@@ -204,4 +204,342 @@ public sealed class GenerationComposerStateTests
             GenerationComposerSubmission.BuildHostedMediaSubmit(
                 GenerationKind.Image, "q-1", 10, "flux-schnell", "generate_image", "a cat", acceptsPrompt: true));
     }
+
+    [Fact]
+    public void In_flight_quote_clears_when_draft_changes_and_stale_completion_does_not_clobber_newer_quote()
+    {
+        var draft = new GenerationDraftQuote();
+        draft.SetContext(new object(), "owner");
+        var first = draft.BeginQuote();
+        Assert.True(draft.IsQuoting);
+        Assert.Equal(first, draft.InFlightRevision);
+
+        // Resuming typing invalidates the draft immediately without waiting for the old quote.
+        draft.Invalidate();
+        Assert.False(draft.IsQuoting);
+        Assert.Null(draft.InFlightRevision);
+
+        // A new quote starts after the user pauses again.
+        var second = draft.BeginQuote();
+        Assert.True(draft.IsQuoting);
+        Assert.Equal(second, draft.InFlightRevision);
+
+        // Stale quote unwinding or returning late must not disturb the active quote.
+        draft.EndQuote(first);
+        Assert.True(draft.IsQuoting);
+        Assert.False(draft.Accept(first, "stale-quote", 16, Now.AddMinutes(2), Now));
+        Assert.True(draft.IsQuoting);
+        Assert.Null(draft.QuoteId);
+
+        // Active quote lands cleanly.
+        Assert.True(draft.Accept(second, "fresh-quote", 16, Now.AddMinutes(2), Now));
+        Assert.False(draft.IsQuoting);
+        Assert.Equal("fresh-quote", draft.QuoteId);
+        Assert.Equal(16, draft.Credits);
+    }
+
+    [Fact]
+    public void Failed_in_flight_quote_clears_quoting_state_via_end_quote()
+    {
+        var draft = new GenerationDraftQuote();
+        var revision = draft.BeginQuote();
+        Assert.True(draft.IsQuoting);
+        draft.EndQuote(revision);
+        Assert.False(draft.IsQuoting);
+        Assert.Null(draft.QuoteId);
+    }
+
+    [Fact]
+    public void Composer_quote_requests_never_lock_controls_with_set_busy()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !Directory.Exists(Path.Combine(dir.FullName, "src", "Temno.App")))
+            dir = dir.Parent;
+        Assert.NotNull(dir);
+        var controls = Path.Combine(dir!.FullName, "src", "Temno.App", "Controls");
+        var images = File.ReadAllText(Path.Combine(controls, "GenerationComposer.Images.cs"));
+        var media = File.ReadAllText(Path.Combine(controls, "GenerationComposer.Media.cs"));
+
+        static string MethodSlice(string source, string startMarker, string? endMarker)
+        {
+            var start = source.IndexOf(startMarker, StringComparison.Ordinal);
+            Assert.True(start >= 0, $"Missing method marker '{startMarker}'");
+            var end = endMarker is null ? source.Length : source.IndexOf(endMarker, start, StringComparison.Ordinal);
+            Assert.True(end > start, $"Missing end marker '{endMarker}'");
+            return source[start..end];
+        }
+
+        Assert.DoesNotContain("SetBusy(", MethodSlice(images, "private async Task RunImageQuoteAsync()", "private async Task SubmitAsync()"), StringComparison.Ordinal);
+        Assert.DoesNotContain("SetBusy(", MethodSlice(media, "private async Task RunMediaQuoteAsync()", null), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void GenerationModelGrouping_separates_video_and_audio_models_by_reference_requirement()
+    {
+        var catalog = new HostedMediaCatalog
+        {
+            Configured = true,
+            AcceptJobs = true,
+            QualificationOwner = true,
+            Models =
+            [
+                new HostedMediaProfile
+                {
+                    Id = "seedance-2.5", DisplayName = "Seedance 2.5", Category = "video",
+                    Operations =
+                    [
+                        new HostedMediaOperationProfile { Operation = HostedMediaOperations.TextToVideo, Available = true, Inputs = [] },
+                        new HostedMediaOperationProfile { Operation = HostedMediaOperations.ImageToVideo, Available = true,
+                            Inputs = [new HostedMediaInputSlot { Role = HostedMediaRoles.FirstFrame, Kinds = ["image"], Min = 0, Max = 1 }] },
+                        new HostedMediaOperationProfile { Operation = HostedMediaOperations.ReferenceToVideo, Available = true,
+                            Inputs = [new HostedMediaInputSlot { Role = HostedMediaRoles.ReferenceImage, Kinds = ["image"], Min = 0, Max = 4 }] },
+                    ],
+                },
+                new HostedMediaProfile
+                {
+                    Id = "kling-o3", DisplayName = "Kling O3", Category = "video",
+                    Operations =
+                    [
+                        new HostedMediaOperationProfile { Operation = HostedMediaOperations.ImageToVideo, Available = true,
+                            Inputs = [new HostedMediaInputSlot { Role = HostedMediaRoles.FirstFrame, Kinds = ["image"], Min = 1, Max = 1 }] },
+                    ],
+                },
+                new HostedMediaProfile
+                {
+                    Id = "veed-lipsync", DisplayName = "VEED Lip Sync v2", Category = "video",
+                    Operations =
+                    [
+                        new HostedMediaOperationProfile { Operation = HostedMediaOperations.LipSync, Available = true,
+                            Inputs =
+                            [
+                                new HostedMediaInputSlot { Role = HostedMediaRoles.SourceVideo, Kinds = ["video"], Min = 1, Max = 1 },
+                                new HostedMediaInputSlot { Role = HostedMediaRoles.SourceAudio, Kinds = ["audio"], Min = 1, Max = 1 },
+                            ] },
+                    ],
+                },
+                new HostedMediaProfile
+                {
+                    Id = "elevenlabs-dubbing", DisplayName = "ElevenLabs Dubbing", Category = "audio",
+                    Operations =
+                    [
+                        new HostedMediaOperationProfile { Operation = HostedMediaOperations.Dubbing, Available = true,
+                            Inputs =
+                            [
+                                new HostedMediaInputSlot { Role = HostedMediaRoles.SourceAudio, Kinds = ["audio"], Min = 0, Max = 1 },
+                                new HostedMediaInputSlot { Role = HostedMediaRoles.SourceVideo, Kinds = ["video"], Min = 0, Max = 1 },
+                            ] },
+                    ],
+                },
+                new HostedMediaProfile
+                {
+                    Id = "lyria-3-pro", DisplayName = "Lyria 3 Pro", Category = "audio",
+                    Operations =
+                    [
+                        new HostedMediaOperationProfile { Operation = HostedMediaOperations.TextToMusic, Available = true,
+                            Inputs = [new HostedMediaInputSlot { Role = HostedMediaRoles.ReferenceImage, Kinds = ["image"], Min = 0, Max = 1 }] },
+                    ],
+                },
+                new HostedMediaProfile
+                {
+                    Id = "elevenlabs-isolation", DisplayName = "ElevenLabs Voice Isolator", Category = "audio",
+                    Operations =
+                    [
+                        new HostedMediaOperationProfile { Operation = HostedMediaOperations.AudioIsolation, Available = true,
+                            Inputs =
+                            [
+                                new HostedMediaInputSlot { Role = HostedMediaRoles.SourceAudio, Kinds = ["audio"], Min = 0, Max = 1 },
+                                new HostedMediaInputSlot { Role = HostedMediaRoles.SourceVideo, Kinds = ["video"], Min = 0, Max = 1 },
+                            ] },
+                    ],
+                },
+                new HostedMediaProfile
+                {
+                    Id = "topaz-upscale", DisplayName = "Topaz Upscale", Category = "upscale",
+                    Operations =
+                    [
+                        new HostedMediaOperationProfile { Operation = HostedMediaOperations.UpscaleVideo, Available = true,
+                            Inputs = [new HostedMediaInputSlot { Role = HostedMediaRoles.SourceVideo, Kinds = ["video"], Min = 1, Max = 1 }] },
+                    ],
+                },
+            ],
+        };
+
+        var videoChoices = catalog.Models.Where(m => m.Category == "video")
+            .Select(m => new GenerationModelChoice(m.Id, m.DisplayName, GenerationModelGrouping.RequiresReferences(catalog, m)))
+            .ToList();
+        var videoSections = GenerationModelGrouping.Partition(videoChoices);
+        Assert.Equal(2, videoSections.Count);
+        Assert.Equal(GenerationModelGrouping.NoReferencesTitle, videoSections[0].Title);
+        Assert.Equal(["seedance-2.5"], videoSections[0].Models.Select(m => m.Id));
+        Assert.Equal(GenerationModelGrouping.RequiresReferencesTitle, videoSections[1].Title);
+        Assert.Equal(["kling-o3", "veed-lipsync"], videoSections[1].Models.Select(m => m.Id));
+
+        // Search preserves the section label so the user still sees reference requirements.
+        var klingSearch = GenerationModelGrouping.Partition(videoChoices, "kling");
+        Assert.Single(klingSearch);
+        Assert.Equal(GenerationModelGrouping.RequiresReferencesTitle, klingSearch[0].Title);
+        Assert.Equal(["kling-o3"], klingSearch[0].Models.Select(m => m.Id));
+
+        // Audio separates optional-reference/text models from dubbing & voice isolation.
+        var audioChoices = catalog.Models.Where(m => m.Category == "audio")
+            .Select(m => new GenerationModelChoice(m.Id, m.DisplayName, GenerationModelGrouping.RequiresReferences(catalog, m)))
+            .ToList();
+        var audioSections = GenerationModelGrouping.Partition(audioChoices);
+        Assert.Equal(2, audioSections.Count);
+        Assert.Equal(["lyria-3-pro"], audioSections[0].Models.Select(m => m.Id));
+        Assert.Equal(["elevenlabs-dubbing", "elevenlabs-isolation"], audioSections[1].Models.Select(m => m.Id));
+        Assert.Equal("lyria-3-pro", GenerationModelGrouping.PreferredDefaultModelId(catalog, GenerationKind.Audio));
+
+        // Single-group categories (all require references, e.g. Upscale) stay untitled.
+        var upscaleChoices = catalog.Models.Where(m => m.Category == "upscale")
+            .Select(m => new GenerationModelChoice(m.Id, m.DisplayName, GenerationModelGrouping.RequiresReferences(catalog, m)))
+            .ToList();
+        var upscaleSections = GenerationModelGrouping.Partition(upscaleChoices);
+        Assert.Single(upscaleSections);
+        Assert.Null(upscaleSections[0].Title);
+    }
+
+    [Fact]
+    public void GenerationModelGrouping_preferred_operation_switches_to_text_to_video_when_no_references_attached()
+    {
+        var veo = new HostedMediaProfile
+        {
+            Id = "veo-3.1", DisplayName = "Veo 3.1", Category = "video",
+            Operations =
+            [
+                new HostedMediaOperationProfile { Operation = HostedMediaOperations.TextToVideo, Available = true, Inputs = [] },
+                new HostedMediaOperationProfile { Operation = HostedMediaOperations.ImageToVideo, Available = true,
+                    Inputs = [new HostedMediaInputSlot { Role = HostedMediaRoles.FirstFrame, Kinds = ["image"], Min = 1, Max = 1 }] },
+            ],
+        };
+        var catalog = new HostedMediaCatalog { Configured = true, AcceptJobs = true, QualificationOwner = true, Models = [veo] };
+
+        // Coming from Kling O3 (image_to_video) with no sources attached lands on text_to_video.
+        Assert.Equal(HostedMediaOperations.TextToVideo,
+            GenerationModelGrouping.PreferredOperation(catalog, veo, HostedMediaOperations.ImageToVideo, hasAttachedReferences: false)?.Operation);
+
+        // Coming from Kling O3 with a source attached keeps image_to_video.
+        Assert.Equal(HostedMediaOperations.ImageToVideo,
+            GenerationModelGrouping.PreferredOperation(catalog, veo, HostedMediaOperations.ImageToVideo, hasAttachedReferences: true)?.Operation);
+
+        // Explicitly choosing Animate frames via the operation menu is honored even with no sources attached.
+        Assert.Equal(HostedMediaOperations.ImageToVideo,
+            GenerationModelGrouping.PreferredOperation(catalog, veo, HostedMediaOperations.ImageToVideo, hasAttachedReferences: false, preserveOperation: true)?.Operation);
+    }
+
+    [Theory]
+    [InlineData("quote_image")]
+    [InlineData("quote_media")]
+    public void Bound_generation_quote_honors_cancellation_before_work(string tool)
+    {
+        var previousProject = ProjectHub.ActiveSession;
+        var previousAccount = HostedRuntime.Session;
+        var project = new ProjectSession(new ProjectFile());
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        try
+        {
+            ProjectHub.ActiveSession = project;
+            HostedRuntime.Session = null;
+            Assert.Throws<OperationCanceledException>(() =>
+                ToolExecutor.ExecuteGenerationForProject(project, tool, new JsonObject(), null, cts.Token));
+        }
+        finally { ProjectHub.ActiveSession = previousProject; HostedRuntime.Session = previousAccount; }
+    }
+
+    [Fact]
+    public void Credit_estimate_shows_spinner_during_debounce_and_in_flight_quote_without_flashing_placeholder()
+    {
+        var pending = GenerationCreditEstimate.Resolve(
+            loading: false, busy: false, hasModel: true, hasHostedQuote: true,
+            quoting: false, pendingQuote: true, quotedCredits: null, canCheckPrice: true, canCover: true);
+        Assert.Equal(GenerationCreditEstimatePhase.Estimating, pending.Phase);
+        Assert.True(pending.ShowSpinner);
+        Assert.Equal("credits", pending.Label);
+        Assert.False(pending.IsError);
+        Assert.True(pending.IsInteractive);
+        Assert.Contains("Click to check now", pending.ToolTip);
+
+        var quoting = GenerationCreditEstimate.Resolve(
+            loading: false, busy: false, hasModel: true, hasHostedQuote: true,
+            quoting: true, pendingQuote: false, quotedCredits: null, canCheckPrice: true, canCover: true);
+        Assert.Equal(GenerationCreditEstimatePhase.Estimating, quoting.Phase);
+        Assert.True(quoting.ShowSpinner);
+        Assert.Equal("credits", quoting.Label);
+        Assert.False(quoting.IsError);
+        Assert.False(quoting.IsInteractive);
+        Assert.DoesNotContain("Checking", quoting.Label);
+    }
+
+    [Fact]
+    public void Credit_estimate_resolves_quoted_insufficient_idle_submitting_and_provider_states()
+    {
+        var quoted = GenerationCreditEstimate.Resolve(
+            loading: false, busy: false, hasModel: true, hasHostedQuote: true,
+            quoting: false, pendingQuote: false, quotedCredits: 11, canCheckPrice: true, canCover: true);
+        Assert.Equal(GenerationCreditEstimatePhase.Quoted, quoted.Phase);
+        Assert.False(quoted.ShowSpinner);
+        Assert.Equal("11 credits", quoted.Label);
+        Assert.False(quoted.IsError);
+        Assert.True(quoted.IsInteractive);
+
+        var singular = GenerationCreditEstimate.Resolve(
+            loading: false, busy: false, hasModel: true, hasHostedQuote: true,
+            quoting: false, pendingQuote: false, quotedCredits: 1, canCheckPrice: true, canCover: true);
+        Assert.Equal("1 credit", singular.Label);
+
+        var insufficient = GenerationCreditEstimate.Resolve(
+            loading: false, busy: false, hasModel: true, hasHostedQuote: true,
+            quoting: false, pendingQuote: false, quotedCredits: 16, canCheckPrice: true, canCover: false, availableCredits: 4);
+        Assert.Equal(GenerationCreditEstimatePhase.Quoted, insufficient.Phase);
+        Assert.False(insufficient.ShowSpinner);
+        Assert.True(insufficient.IsError);
+        Assert.Contains("Needs 16 credits; 4 available", insufficient.ToolTip);
+
+        var submitting = GenerationCreditEstimate.Resolve(
+            loading: false, busy: true, hasModel: true, hasHostedQuote: true,
+            quoting: false, pendingQuote: false, quotedCredits: 11, canCheckPrice: true, canCover: true);
+        Assert.Equal(GenerationCreditEstimatePhase.Submitting, submitting.Phase);
+        Assert.True(submitting.ShowSpinner);
+        Assert.Equal("11 credits", submitting.Label);
+        Assert.False(submitting.IsInteractive);
+
+        var idle = GenerationCreditEstimate.Resolve(
+            loading: false, busy: false, hasModel: true, hasHostedQuote: true,
+            quoting: false, pendingQuote: false, quotedCredits: null, canCheckPrice: false, canCover: true);
+        Assert.Equal(GenerationCreditEstimatePhase.Idle, idle.Phase);
+        Assert.False(idle.ShowSpinner);
+        Assert.Equal("— credits", idle.Label);
+        Assert.True(idle.IsSubtle);
+        Assert.False(idle.IsInteractive);
+
+        var provider = GenerationCreditEstimate.Resolve(
+            loading: false, busy: false, hasModel: true, hasHostedQuote: false,
+            quoting: false, pendingQuote: false, quotedCredits: null, canCheckPrice: true, canCover: true);
+        Assert.Equal(GenerationCreditEstimatePhase.ProviderBilling, provider.Phase);
+        Assert.False(provider.ShowSpinner);
+        Assert.Equal("Provider billing", provider.Label);
+        Assert.False(provider.IsInteractive);
+
+        var loading = GenerationCreditEstimate.Resolve(
+            loading: true, busy: true, hasModel: false, hasHostedQuote: false,
+            quoting: false, pendingQuote: false, quotedCredits: null, canCheckPrice: false, canCover: true);
+        Assert.Equal(GenerationCreditEstimatePhase.Loading, loading.Phase);
+        Assert.False(loading.ShowSpinner);
+        Assert.Equal("—", loading.Label);
+    }
+
+    [Fact]
+    public void Composer_uses_inline_spinner_for_credit_estimates_instead_of_checking_text_banner()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !Directory.Exists(Path.Combine(dir.FullName, "src", "Temno.App")))
+            dir = dir.Parent;
+        Assert.NotNull(dir);
+        var controls = Path.Combine(dir!.FullName, "src", "Temno.App", "Controls");
+        var source = string.Concat(Directory.GetFiles(controls, "GenerationComposer*.cs").Select(File.ReadAllText));
+        Assert.DoesNotContain("Checking price…", source, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"Checking…\"", source, StringComparison.Ordinal);
+        Assert.Contains("GenerationCreditEstimate.Resolve(", source, StringComparison.Ordinal);
+    }
 }

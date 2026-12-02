@@ -228,7 +228,7 @@ public static class ExportMediaRanges
 
             foreach (var clip in track.Clips)
             {
-                if (clip.DurationFrames <= 0 || string.IsNullOrEmpty(clip.MediaRef)) continue;
+                if (!clip.Enabled || clip.DurationFrames <= 0 || string.IsNullOrEmpty(clip.MediaRef)) continue;
                 var reachedByVideo = track.Type != ClipType.audio
                     && clip.MediaType is not (ClipType.text or ClipType.audio);
                 var reachedByAudio = track.Type is ClipType.audio or ClipType.video
@@ -254,7 +254,7 @@ public static class ExportMediaRanges
                     memo[(nested.Id, depth + 1)] = inner;
                 }
                 if (inner.Count > 0)
-                    ranges.AddRange(ThroughCarrier(clip, timeline.Fps, nested.Fps, inner));
+                    ranges.AddRange(ThroughCarrier(clip, timeline.Rate, nested.Rate, inner));
             }
         }
 
@@ -273,12 +273,10 @@ public static class ExportMediaRanges
     /// frame, times the nested frame rate, rounded.
     /// </summary>
     private static List<ExportFrameRange> ThroughCarrier(
-        Clip carrier, int parentFps, int nestedFps, List<ExportFrameRange> inner)
+        Clip carrier, FrameRate parentFps, FrameRate nestedFps, List<ExportFrameRange> inner)
     {
-        parentFps = Math.Max(1, parentFps);
-        nestedFps = Math.Max(1, nestedFps);
         int NestedFrameAt(int frame) => Math.Max(0, (int)Math.Round(
-            TimelineFrameResolver.SourceSecondsAt(carrier, frame, parentFps) * nestedFps));
+            nestedFps.FramesForSeconds(TimelineFrameResolver.SourceSecondsAt(carrier, frame, parentFps))));
 
         var runs = new List<ExportFrameRange>();
         if (carrier.Speed > 0)

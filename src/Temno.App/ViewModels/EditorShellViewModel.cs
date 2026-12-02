@@ -2,9 +2,12 @@ using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Media;
 using Temno.App.Services;
 using Temno.Core.Models;
 using Temno.Core.Session;
+using Temno.Core.Ui;
+using Windows.UI;
 using Windows.UI.Text;
 
 namespace Temno.App.ViewModels;
@@ -107,7 +110,7 @@ public sealed class EditorShellViewModel : INotifyPropertyChanged
         IsDirty = session.IsDirty;
 
         var active = session.ActiveTimeline;
-        TimelineSummary = $"{active.Name}  ·  {active.Width}×{active.Height}  ·  {active.Fps} fps  ·  {active.TotalFrames} frames";
+        TimelineSummary = $"{active.Name}  ·  {active.Width}×{active.Height}  ·  {active.Rate.Label} fps  ·  {active.TotalFrames} frames";
 
         TimelineCommands.EnsureOpenTimelineIds(session);
         var openIds = session.ProjectFile.OpenTimelineIds ?? session.ProjectFile.Timelines.Select(t => t.Id).ToList();
@@ -122,20 +125,38 @@ public sealed class EditorShellViewModel : INotifyPropertyChanged
                 showClose: openCount > 1))
             .ToList<TimelineTabItem>();
 
+        var usageMap = MediaLibraryQuery.BuildTimelineUsageMap(session);
         MediaItems = session.Manifest.Entries
-            .Select(e => new MediaEntryItem(
-                e.Id,
-                string.IsNullOrWhiteSpace(e.Name) ? e.Id : e.Name,
-                e.Type.ToString(),
-                FormatDuration(e),
-                session.Resolver.ResolvePath(e),
-                e.Type is ClipType.video or ClipType.image,
-                e.Duration,
-                e.FolderId,
-                e.Source is MediaSource.ExternalSource,
-                e.ImportInput is not null ? "import_media" : e.GenerationInput?.Operation,
-                e.GenerationStatus,
-                isBlocked: session.Resolver.IsBlocked(e)))
+            .Select(e =>
+            {
+                var isOffline = MediaLibraryQuery.IsEntryOffline(session, e, out var resolved, out var isBlocked);
+                var usages = usageMap.TryGetValue(e.Id, out var list) ? list : (IReadOnlyList<MediaClipUsage>)[];
+                var folderPath = MediaLibraryCommands.FolderPathString(session.Manifest, e.FolderId);
+                var dateAdded = MediaLibraryQuery.DeriveDateAdded(e, resolved);
+                return new MediaEntryItem(
+                    e.Id,
+                    string.IsNullOrWhiteSpace(e.Name) ? e.Id : e.Name,
+                    e.Type.ToString(),
+                    FormatDuration(e),
+                    resolved,
+                    e.Type is ClipType.video or ClipType.image,
+                    e.Duration,
+                    e.FolderId,
+                    e.Source is MediaSource.ExternalSource,
+                    e.ImportInput is not null ? "import_media" : e.GenerationInput?.Operation,
+                    e.GenerationStatus,
+                    isBlocked: isBlocked,
+                    isOffline: isOffline,
+                    colorLabel: e.ColorLabel,
+                    tags: e.Tags is { Count: > 0 } ? e.Tags.ToArray() : [],
+                    usages: usages,
+                    folderPath: folderPath,
+                    dateAdded: dateAdded,
+                    sourceWidth: e.SourceWidth,
+                    sourceHeight: e.SourceHeight,
+                    isAiGenerated: e.GenerationInput is not null,
+                    referencePath: session.Resolver.ReferencePath(e));
+            })
             .ToList();
 
         TrackRows = active.Tracks
@@ -183,20 +204,54 @@ public sealed class EditorShellViewModel : INotifyPropertyChanged
 
 public sealed class MediaEntryItem : INotifyPropertyChanged
 {
-    public MediaEntryItem(string id, string name, string kind, string durationLabel, string? sourcePath, bool isVisual, double durationSeconds, string? folderId, bool isLinked = false, string? generationOperation = null, string? generationStatus = null, bool isBlocked = false)
+    public MediaEntryItem(
+        string id,
+        string name,
+        string kind,
+        string durationLabel,
+        string? sourcePath,
+        bool isVisual,
+        double durationSeconds,
+        string? folderId,
+        bool isLinked = false,
+        string? generationOperation = null,
+        string? generationStatus = null,
+        bool isBlocked = false,
+        bool isOffline = false,
+        string? colorLabel = null,
+        IReadOnlyList<string>? tags = null,
+        IReadOnlyList<MediaClipUsage>? usages = null,
+        string? folderPath = null,
+        DateTimeOffset? dateAdded = null,
+        int? sourceWidth = null,
+        int? sourceHeight = null,
+        bool isAiGenerated = false,
+        string? referencePath = null)
     {
         IsLinked = isLinked;
         IsBlocked = isBlocked;
+        IsOffline = isOffline;
         Id = id;
         Name = name;
         Kind = kind;
         DurationLabel = durationLabel;
         SourcePath = sourcePath;
+        ReferencePath = referencePath ?? sourcePath;
         IsVisual = isVisual;
         DurationSeconds = durationSeconds;
         FolderId = folderId;
+        FolderPath = folderPath ?? "";
         _generationOperation = generationOperation;
         _generationStatus = generationStatus;
+        ColorLabel = MediaLabelPalette.Find(colorLabel)?.Id;
+        ColorLabelHex = MediaLabelPalette.HexFor(ColorLabel);
+        ColorLabelBrush = MediaLabelBrushHelper.BrushFor(ColorLabel);
+        Tags = tags ?? [];
+        Usages = usages ?? [];
+        DateAdded = dateAdded;
+        SourceWidth = sourceWidth;
+        SourceHeight = sourceHeight;
+        IsAiGenerated = isAiGenerated;
     }
 
     public string Id { get; }
@@ -204,28 +259,44 @@ public sealed class MediaEntryItem : INotifyPropertyChanged
     public string Kind { get; }
     public string DurationLabel { get; }
     public string? SourcePath { get; }
+    public string? ReferencePath { get; }
     public bool IsVisual { get; }
     public double DurationSeconds { get; }
     public string? FolderId { get; }
+    public string FolderPath { get; }
 
     /// <summary>
     /// WP-160: true when the manifest points at the file where it already lives
-    /// (<c>external.absolutePath</c>) rather than at a copy inside the package. The distinction is
-    /// worth showing: a linked asset goes offline if the original moves, and the project is no
-    /// longer self-contained.
+    /// (<c>external.absolutePath</c>) rather than at a copy inside the package.
     /// </summary>
     public bool IsLinked { get; }
+    public bool IsProjectSource => !IsLinked;
 
     /// <summary>
-    /// WP-399: a linked file outside the project that the user has not allowed this project to use. It
-    /// reads as offline everywhere until the media panel's Review allows it.
+    /// WP-399: a linked file outside the project that the user has not allowed this project to use.
     /// </summary>
     public bool IsBlocked { get; }
 
-    /// <summary>The kind line under the name, plus the link marker when there is one.</summary>
+    /// <summary>WP-459: true when the backing file is missing on disk or blocked.</summary>
+    public bool IsOffline { get; }
+    public bool IsAiGenerated { get; }
+    public string? ColorLabel { get; }
+    public string? ColorLabelHex { get; }
+    public SolidColorBrush? ColorLabelBrush { get; }
+    public IReadOnlyList<string> Tags { get; }
+    public IReadOnlyList<MediaClipUsage> Usages { get; }
+    public int UsageCount => Usages.Count;
+    public bool IsInTimeline => Usages.Count > 0;
+    public DateTimeOffset? DateAdded { get; }
+    public int? SourceWidth { get; }
+    public int? SourceHeight { get; }
+    public string? ResolutionLabel => SourceWidth is > 0 && SourceHeight is > 0 ? $"{SourceWidth} × {SourceHeight}" : null;
+
+    /// <summary>The kind line under the name, plus the link/offline marker when there is one.</summary>
     private readonly string? _generationOperation;
     private readonly string? _generationStatus;
-    public string KindLabel => Temno.Core.Ui.ImageGenerationStatusLabel.Format(Kind, IsLinked, _generationOperation, _generationStatus, IsBlocked);
+    public string? GenerationStatus => _generationStatus;
+    public string KindLabel => Temno.Core.Ui.ImageGenerationStatusLabel.Format(Kind, IsLinked, _generationOperation, _generationStatus, IsBlocked, IsOffline);
 
     /// <summary>Segoe MDL2 glyph for the media kind, shown until (or when no) thumbnail loads.</summary>
     public string TypeGlyph => Kind?.ToLowerInvariant() switch
@@ -270,7 +341,36 @@ public sealed class MediaEntryItem : INotifyPropertyChanged
     public event PropertyChangedEventHandler? PropertyChanged;
 }
 
-public sealed record MediaFolderItem(string Id, string Name);
+public sealed record MediaFolderItem(
+    string Id,
+    string Name,
+    string? ParentFolderId = null,
+    string? ColorLabel = null,
+    int ChildCount = 0,
+    string FullPath = "")
+{
+    public SolidColorBrush? ColorLabelBrush => MediaLabelBrushHelper.BrushFor(ColorLabel);
+}
+
+public static class MediaLabelBrushHelper
+{
+    private static readonly Dictionary<string, SolidColorBrush> Cache = new(StringComparer.OrdinalIgnoreCase);
+
+    public static SolidColorBrush? BrushFor(string? label)
+    {
+        var key = MediaLabelPalette.Find(label)?.Id;
+        if (key is null) return null;
+        if (Cache.TryGetValue(key, out var cached)) return cached;
+        var hex = MediaLabelPalette.HexFor(key);
+        if (hex is null || hex.Length != 7 || hex[0] != '#') return null;
+        var r = Convert.ToByte(hex.Substring(1, 2), 16);
+        var g = Convert.ToByte(hex.Substring(3, 2), 16);
+        var b = Convert.ToByte(hex.Substring(5, 2), 16);
+        var brush = new SolidColorBrush(Color.FromArgb(255, r, g, b));
+        Cache[key] = brush;
+        return brush;
+    }
+}
 
 public sealed record MediaFolderDestination(string? Id, string Label)
 {

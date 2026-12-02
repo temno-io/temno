@@ -104,6 +104,8 @@
                         <MenuFlyoutItem Click="MenuDelete_Click" Text="Delete" KeyboardAcceleratorTextOverride="Delete" />
                         <MenuFlyoutItem Click="MenuRippleDelete_Click" Text="Ripple Delete" />
                         <MenuFlyoutSeparator />
+                        <MenuFlyoutItem Click="MenuToggleClipEnabled_Click" Text="Enable / Disable Clip" KeyboardAcceleratorTextOverride="Shift+E" />
+                        <MenuFlyoutSeparator />
                         <MenuFlyoutItem Click="MenuLink_Click" Text="Link Selection" KeyboardAcceleratorTextOverride="Ctrl+L" />
                         <MenuFlyoutItem Click="MenuUnlink_Click" Text="Unlink Selection" KeyboardAcceleratorTextOverride="Ctrl+Shift+L" />
                         <MenuFlyoutItem Click="MenuRestoreLinkedAudio_Click" Text="Restore Linked Audio" />
@@ -143,6 +145,10 @@
                         <MenuFlyoutItem Click="MenuLayoutMedia_Click" Text="Layout: Media" />
                         <MenuFlyoutItem Click="MenuLayoutVertical_Click" Text="Layout: Vertical" />
                         <MenuFlyoutItem Click="MenuLayoutPreview_Click" Text="Layout: Preview" />
+                        <MenuFlyoutSeparator />
+                        <MenuFlyoutItem Click="MenuZoomIn_Click" Text="Zoom In" KeyboardAcceleratorTextOverride="Ctrl+=" />
+                        <MenuFlyoutItem Click="MenuZoomOut_Click" Text="Zoom Out" KeyboardAcceleratorTextOverride="Ctrl+-" />
+                        <MenuFlyoutItem Click="ToolFit_Click" Text="Fit Timeline" KeyboardAcceleratorTextOverride="Ctrl+0" />
                         <MenuFlyoutSeparator />
                         <MenuFlyoutItem Click="MenuFullScreen_Click" Text="Enter Full Screen" />
                     </MenuBarItem>
@@ -396,7 +402,7 @@
                                 </ToggleButton>
                             </Grid>
 
-                            <!-- MEDIA TAB -->
+                            <!-- MEDIA TAB (WP-459: Figma 01/02a/02b/04c media library + relink) -->
                             <Grid
                                 x:Name="MediaTabPane"
                                 Grid.Row="1"
@@ -404,73 +410,15 @@
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
-                                <RowDefinition Height="Auto" />
                                 <RowDefinition Height="*" />
                                 <RowDefinition Height="Auto" />
                             </Grid.RowDefinitions>
-                            <!-- Mac MediaTab: Import row + search + Library context -->
-                            <Border Grid.Row="1"
-                                Height="{StaticResource Layout.PanelHeaderHeight}"
-                                Background="{StaticResource AppTheme.Background.Raised}"
-                                BorderBrush="{StaticResource AppTheme.Border.Primary}"
-                                BorderThickness="0,0,0,1"
-                                Padding="{StaticResource AppTheme.Padding.HSmMd}">
-                                <StackPanel
-                                    VerticalAlignment="Center"
-                                    Orientation="Horizontal"
-                                    Spacing="{StaticResource AppTheme.Spacing.Sm}">
-                                    <Button
-                                        Padding="{StaticResource AppTheme.Padding.MdXxs}"
-                                        Click="ImportMedia_Click"
-                                        FontSize="{StaticResource AppTheme.FontSize.Sm}"
-                                        ToolTipService.ToolTip="Import video, image, or audio files">
-                                        <StackPanel Orientation="Horizontal" Spacing="{StaticResource AppTheme.Spacing.Xxs}">
-                                            <shared:FluentIcon Width="{StaticResource AppTheme.IconSize.Xs}" Height="{StaticResource AppTheme.IconSize.Xs}" Fill="{StaticResource AppTheme.Text.Primary}" Icon="{x:Bind shared:Icons.Add}" />
-                                            <TextBlock Text="Import" />
-                                        </StackPanel>
-                                    </Button>
-                                    <Button
-                                        Padding="{StaticResource AppTheme.Padding.SmXs}"
-                                        Click="LinkMedia_Click"
-                                        FontSize="{StaticResource AppTheme.FontSize.Sm}"
-                                        AutomationProperties.Name="Link media in place"
-                                        ToolTipService.ToolTip="Add media without copying it into the project. Faster and smaller, but the project is no longer self-contained: if the original moves, the asset goes offline.">
-                                        <shared:FluentIcon Width="{StaticResource AppTheme.IconSize.Xs}" Height="{StaticResource AppTheme.IconSize.Xs}" Fill="{StaticResource AppTheme.Text.Primary}" Icon="{x:Bind shared:Icons.Link}" />
-                                    </Button>
-                                    <Button
-                                        Padding="{StaticResource AppTheme.Padding.SmXs}"
-                                        Click="NewFolder_Click"
-                                        FontSize="{StaticResource AppTheme.FontSize.Sm}"
-                                        AutomationProperties.Name="New folder"
-                                        ToolTipService.ToolTip="Create a folder in the current media location">
-                                        <shared:FluentIcon Width="{StaticResource AppTheme.IconSize.Xs}" Height="{StaticResource AppTheme.IconSize.Xs}" Fill="{StaticResource AppTheme.Text.Primary}" Icon="{x:Bind shared:Icons.FolderAdd}" />
-                                    </Button>
-                                    <Button
-                                        Padding="{StaticResource AppTheme.Padding.SmXs}"
-                                        Click="CreateMatte_Click"
-                                        FontSize="{StaticResource AppTheme.FontSize.Sm}"
-                                        AutomationProperties.Name="Create matte"
-                                        ToolTipService.ToolTip="Create a solid-color PNG matte in the current folder">
-                                        <shared:FluentIcon Width="{StaticResource AppTheme.IconSize.Xs}" Height="{StaticResource AppTheme.IconSize.Xs}" Fill="{StaticResource AppTheme.Text.Primary}" Icon="{x:Bind shared:Icons.RectangleLandscapeFilled}" />
-                                    </Button>
-                                    <Button
-                                        Padding="{StaticResource AppTheme.Padding.SmXs}"
-                                        Background="{StaticResource AppTheme.Background.Prominent}"
-                                        BorderBrush="{StaticResource AppTheme.Border.Subtle}"
-                                        BorderThickness="1"
-                                        CornerRadius="{StaticResource AppTheme.CornerRadius.XsSm}"
-                                        FontSize="{StaticResource AppTheme.FontSize.Sm}"
-                                        Click="MediaGenerate_Click"
-                                        AutomationProperties.Name="Generate media"
-                                        ToolTipService.ToolTip="Open the generation panel">
-                                        <TextBlock Text="Generate" />
-                                    </Button>
-                                </StackPanel>
-                            </Border>
+
+                            <!-- Row 0: Breadcrumbs, Search/Filter/Sort, Active Chips, Spoken Hint, Actions, View Bar -->
                             <StackPanel
                                 Grid.Row="0"
                                 Padding="{StaticResource AppTheme.Padding.ChipDense}"
-                                Spacing="{StaticResource AppTheme.Spacing.Xs}">
+                                Spacing="{StaticResource AppTheme.Spacing.Sm}">
 
                                 <!-- WP-399: files this project names outside its folder stay blocked until allowed -->
                                 <InfoBar
@@ -492,251 +440,494 @@
                                     </InfoBar.ActionButton>
                                 </InfoBar>
 
-                                <Grid>
+                                <!-- Breadcrumbs + filtered scope counter -->
+                                <Grid ColumnSpacing="{StaticResource AppTheme.Spacing.Xs}">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <ScrollViewer
                                         HorizontalScrollBarVisibility="Auto"
                                         VerticalScrollBarVisibility="Disabled">
-                                        <StackPanel x:Name="MediaBreadcrumbBar" Orientation="Horizontal" Spacing="{StaticResource AppTheme.Spacing.Xs}" />
+                                        <StackPanel x:Name="MediaBreadcrumbBar" Orientation="Horizontal" Spacing="{StaticResource AppTheme.Spacing.Xxs}" />
                                     </ScrollViewer>
+                                    <Border
+                                        x:Name="MediaScopeBadge"
+                                        Grid.Column="1"
+                                        Padding="{StaticResource AppTheme.Padding.SmXxs}"
+                                        VerticalAlignment="Center"
+                                        Background="{StaticResource AppTheme.Accent.Selected}"
+                                        CornerRadius="{StaticResource AppTheme.CornerRadius.XsSm}"
+                                        Visibility="Collapsed">
+                                        <TextBlock
+                                            x:Name="MediaScopeBadgeText"
+                                            FontSize="{StaticResource AppTheme.FontSize.Xs}"
+                                            Foreground="{StaticResource AppTheme.Accent.Readable}" />
+                                    </Border>
+                                </Grid>
+
+                                <!-- Search + Filter + Sort & Group -->
+                                <Grid ColumnSpacing="{StaticResource AppTheme.Spacing.Xs}">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <AutoSuggestBox
+                                        x:Name="MediaSearchBox"
+                                        FontSize="{StaticResource AppTheme.FontSize.Sm}"
+                                        AutomationProperties.AutomationId="MediaSearchBox"
+                                        AutomationProperties.Name="Search media by name, tag, or spoken words"
+                                        QuerySubmitted="MediaSearch_QuerySubmitted"
+                                        TextChanged="MediaSearch_TextChanged">
+                                        <AutoSuggestBox.QueryIcon>
+                                            <PathIcon Width="{StaticResource AppTheme.IconSize.Xs}" Height="{StaticResource AppTheme.IconSize.Xs}" HorizontalAlignment="Center" VerticalAlignment="Center" Data="{x:Bind shared:Icons.SearchSmall}" />
+                                        </AutoSuggestBox.QueryIcon>
+                                    </AutoSuggestBox>
+                                    <Button
+                                        x:Name="MediaFilterBtn"
+                                        Grid.Column="1"
+                                        MinWidth="{StaticResource AppTheme.ComponentSize.CompactButtonHeight}"
+                                        Height="{StaticResource AppTheme.ComponentSize.ControlHeight}"
+                                        Padding="{StaticResource AppTheme.Padding.Xs}"
+                                        Background="Transparent"
+                                        BorderBrush="Transparent"
+                                        BorderThickness="1"
+                                        CornerRadius="{StaticResource AppTheme.CornerRadius.XsSm}"
+                                        Click="MediaFilterBtn_Click"
+                                        AutomationProperties.AutomationId="MediaFilterButton"
+                                        AutomationProperties.Name="Filter media"
+                                        ToolTipService.ToolTip="Filter by type, status, or color label">
+                                        <StackPanel Orientation="Horizontal" Spacing="{StaticResource AppTheme.Spacing.Xs}">
+                                            <shared:FluentIcon
+                                                x:Name="MediaFilterIcon"
+                                                Width="{StaticResource AppTheme.IconSize.Xs}"
+                                                Height="{StaticResource AppTheme.IconSize.Xs}"
+                                                Fill="{StaticResource AppTheme.Text.Secondary}"
+                                                Icon="{x:Bind shared:Icons.Filter}" />
+                                            <TextBlock
+                                                x:Name="MediaFilterBadgeText"
+                                                FontSize="{StaticResource AppTheme.FontSize.Xs}"
+                                                FontWeight="SemiBold"
+                                                Foreground="{StaticResource AppTheme.Accent.Readable}"
+                                                Visibility="Collapsed" />
+                                        </StackPanel>
+                                    </Button>
+                                    <Button
+                                        x:Name="MediaSortBtn"
+                                        Grid.Column="2"
+                                        MinWidth="{StaticResource AppTheme.ComponentSize.CompactButtonHeight}"
+                                        Height="{StaticResource AppTheme.ComponentSize.ControlHeight}"
+                                        Padding="{StaticResource AppTheme.Padding.Xs}"
+                                        Background="Transparent"
+                                        BorderBrush="Transparent"
+                                        BorderThickness="1"
+                                        CornerRadius="{StaticResource AppTheme.CornerRadius.XsSm}"
+                                        Click="MediaSortBtn_Click"
+                                        AutomationProperties.AutomationId="MediaSortButton"
+                                        AutomationProperties.Name="Sort and group media"
+                                        ToolTipService.ToolTip="Sort and group options">
+                                        <shared:FluentIcon
+                                            Width="{StaticResource AppTheme.IconSize.Xs}"
+                                            Height="{StaticResource AppTheme.IconSize.Xs}"
+                                            Fill="{StaticResource AppTheme.Text.Secondary}"
+                                            Icon="{x:Bind shared:Icons.ArrowSort}" />
+                                    </Button>
+                                </Grid>
+
+                                <!-- Active filter chips (conditional) -->
+                                <StackPanel
+                                    x:Name="MediaActiveFiltersPanel"
+                                    Spacing="{StaticResource AppTheme.Spacing.Xs}"
+                                    Visibility="Collapsed" />
+
+                                <!-- Spoken/Visual Enter-to-search hint (conditional while typing) -->
+                                <Button
+                                    x:Name="MediaSpokenSearchHintBtn"
+                                    HorizontalAlignment="Stretch"
+                                    HorizontalContentAlignment="Stretch"
+                                    MinHeight="{StaticResource AppTheme.ComponentSize.CompactButtonHeight}"
+                                    Padding="{StaticResource AppTheme.Padding.SmMdXs}"
+                                    Background="{StaticResource AppTheme.Background.Raised}"
+                                    BorderBrush="{StaticResource AppTheme.Border.Subtle}"
+                                    BorderThickness="1"
+                                    CornerRadius="{StaticResource AppTheme.CornerRadius.XsSm}"
+                                    Click="MediaSpokenSearchHint_Click"
+                                    Visibility="Collapsed"
+                                    AutomationProperties.Name="Search spoken words and visuals">
+                                    <Grid ColumnSpacing="{StaticResource AppTheme.Spacing.Sm}">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <shared:FluentIcon
+                                            Width="{StaticResource AppTheme.IconSize.Xxs}"
+                                            Height="{StaticResource AppTheme.IconSize.Xxs}"
+                                            Fill="{StaticResource AppTheme.Accent.Readable}"
+                                            Icon="{x:Bind shared:Icons.Search}" />
+                                        <TextBlock
+                                            x:Name="MediaSpokenSearchHintText"
+                                            Grid.Column="1"
+                                            VerticalAlignment="Center"
+                                            FontSize="{StaticResource AppTheme.FontSize.Xs}"
+                                            Foreground="{StaticResource AppTheme.Text.Secondary}"
+                                            TextTrimming="CharacterEllipsis" />
+                                        <Border
+                                            Grid.Column="2"
+                                            Padding="{StaticResource AppTheme.Padding.XsXxs}"
+                                            Background="{StaticResource AppTheme.Background.Base}"
+                                            BorderBrush="{StaticResource AppTheme.Border.Primary}"
+                                            BorderThickness="1"
+                                            CornerRadius="{StaticResource AppTheme.CornerRadius.Xs}">
+                                            <TextBlock
+                                                FontFamily="{StaticResource AppTheme.FontFamily.Mono}"
+                                                FontSize="{StaticResource AppTheme.FontSize.Xs}"
+                                                Foreground="{StaticResource AppTheme.Text.Tertiary}"
+                                                Text="Enter" />
+                                        </Border>
+                                    </Grid>
+                                </Button>
+
+                                <!-- Primary actions row: Import | Generate | spacer | Link | New folder | More (...) -->
+                                <Grid ColumnSpacing="{StaticResource AppTheme.Spacing.Xs}">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Button
+                                        x:Name="MediaImportBtn"
+                                        MinHeight="{StaticResource AppTheme.ComponentSize.CompactButtonHeight}"
+                                        Padding="{StaticResource AppTheme.Padding.SmMdXs}"
+                                        Background="{StaticResource AppTheme.Background.Raised}"
+                                        BorderBrush="{StaticResource AppTheme.Border.Primary}"
+                                        BorderThickness="1"
+                                        CornerRadius="{StaticResource AppTheme.CornerRadius.XsSm}"
+                                        Click="ImportMedia_Click"
+                                        FontSize="{StaticResource AppTheme.FontSize.SmMd}"
+                                        AutomationProperties.AutomationId="MediaImportButton"
+                                        ToolTipService.ToolTip="Import video, image, or audio files into this folder (Ctrl+I)">
+                                        <StackPanel Orientation="Horizontal" Spacing="{StaticResource AppTheme.Spacing.Xs}">
+                                            <shared:FluentIcon Width="{StaticResource AppTheme.IconSize.Xs}" Height="{StaticResource AppTheme.IconSize.Xs}" Fill="{StaticResource AppTheme.Text.Primary}" Icon="{x:Bind shared:Icons.Add}" />
+                                            <TextBlock Text="Import" />
+                                        </StackPanel>
+                                    </Button>
+                                    <Button
+                                        x:Name="MediaGenerateBtn"
+                                        Grid.Column="1"
+                                        MinHeight="{StaticResource AppTheme.ComponentSize.CompactButtonHeight}"
+                                        Padding="{StaticResource AppTheme.Padding.SmMdXs}"
+                                        Background="Transparent"
+                                        BorderBrush="Transparent"
+                                        BorderThickness="1"
+                                        CornerRadius="{StaticResource AppTheme.CornerRadius.XsSm}"
+                                        FontSize="{StaticResource AppTheme.FontSize.SmMd}"
+                                        Click="MediaGenerate_Click"
+                                        AutomationProperties.Name="Generate media"
+                                        ToolTipService.ToolTip="Open the generation panel">
+                                        <TextBlock Text="Generate" Foreground="{StaticResource AppTheme.Text.Primary}" />
+                                    </Button>
+                                    <Button
+                                        x:Name="MediaLinkBtn"
+                                        Grid.Column="3"
+                                        MinWidth="{StaticResource AppTheme.ComponentSize.CompactButtonHeight}"
+                                        MinHeight="{StaticResource AppTheme.ComponentSize.CompactButtonHeight}"
+                                        Padding="{StaticResource AppTheme.Padding.Xs}"
+                                        Background="Transparent"
+                                        BorderThickness="0"
+                                        CornerRadius="{StaticResource AppTheme.CornerRadius.XsSm}"
+                                        Click="LinkMedia_Click"
+                                        AutomationProperties.Name="Link media in place"
+                                        ToolTipService.ToolTip="Link media without copying into the project">
+                                        <shared:FluentIcon Width="{StaticResource AppTheme.IconSize.Xs}" Height="{StaticResource AppTheme.IconSize.Xs}" Fill="{StaticResource AppTheme.Text.Secondary}" Icon="{x:Bind shared:Icons.Link}" />
+                                    </Button>
+                                    <Button
+                                        x:Name="MediaNewFolderBtn"
+                                        Grid.Column="4"
+                                        MinWidth="{StaticResource AppTheme.ComponentSize.CompactButtonHeight}"
+                                        MinHeight="{StaticResource AppTheme.ComponentSize.CompactButtonHeight}"
+                                        Padding="{StaticResource AppTheme.Padding.Xs}"
+                                        Background="Transparent"
+                                        BorderThickness="0"
+                                        CornerRadius="{StaticResource AppTheme.CornerRadius.XsSm}"
+                                        Click="NewFolder_Click"
+                                        AutomationProperties.AutomationId="MediaNewFolderButton"
+                                        AutomationProperties.Name="New folder"
+                                        ToolTipService.ToolTip="Create a new folder in this location">
+                                        <shared:FluentIcon Width="{StaticResource AppTheme.IconSize.Xs}" Height="{StaticResource AppTheme.IconSize.Xs}" Fill="{StaticResource AppTheme.Text.Secondary}" Icon="{x:Bind shared:Icons.FolderAdd}" />
+                                    </Button>
+                                    <Button
+                                        x:Name="MediaMoreBtn"
+                                        Grid.Column="5"
+                                        MinWidth="{StaticResource AppTheme.ComponentSize.CompactButtonHeight}"
+                                        MinHeight="{StaticResource AppTheme.ComponentSize.CompactButtonHeight}"
+                                        Padding="{StaticResource AppTheme.Padding.Xs}"
+                                        Background="Transparent"
+                                        BorderThickness="0"
+                                        CornerRadius="{StaticResource AppTheme.CornerRadius.XsSm}"
+                                        Click="MediaMoreBtn_Click"
+                                        AutomationProperties.AutomationId="MediaMoreButton"
+                                        AutomationProperties.Name="More media actions"
+                                        ToolTipService.ToolTip="More actions: import folder, matte, select unused, relink, organize with agent">
+                                        <shared:FluentIcon Width="{StaticResource AppTheme.IconSize.Xs}" Height="{StaticResource AppTheme.IconSize.Xs}" Fill="{StaticResource AppTheme.Text.Secondary}" Icon="{x:Bind shared:Icons.MoreHorizontal}" />
+                                    </Button>
+                                </Grid>
+                            </StackPanel>
+
+                            <!-- Row 1: View Bar (Count | S–XL Zoom Slider | Grid/List Toggle) -->
+                            <Border
+                                Grid.Row="1"
+                                Padding="{StaticResource AppTheme.Padding.HSmMd}"
+                                Background="{StaticResource AppTheme.Background.Surface}"
+                                BorderBrush="{StaticResource AppTheme.Border.Subtle}"
+                                BorderThickness="0,1,0,1">
+                                <Grid Height="{StaticResource AppTheme.ComponentSize.ControlHeight}" ColumnSpacing="{StaticResource AppTheme.Spacing.Sm}">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
                                     <TextBlock
                                         x:Name="MediaSearchStatus"
-                                        Grid.Column="1"
-                                        Margin="{StaticResource AppTheme.Padding.LeftSmMd}"
-                                        HorizontalAlignment="Right"
                                         VerticalAlignment="Center"
                                         FontSize="{StaticResource AppTheme.FontSize.Xs}"
                                         Foreground="{StaticResource AppTheme.Text.Tertiary}"
                                         Text="0 items"
-                                        TextWrapping="NoWrap"
-                                        TextTrimming="CharacterEllipsis" />
-                                    <Button
-                                        x:Name="MediaViewOptionsBtn"
+                                        TextTrimming="CharacterEllipsis"
+                                        TextWrapping="NoWrap" />
+                                    <StackPanel
+                                        x:Name="MediaThumbSliderPanel"
+                                        Grid.Column="1"
+                                        Orientation="Horizontal"
+                                        VerticalAlignment="Center"
+                                        Spacing="{StaticResource AppTheme.Spacing.Xs}">
+                                        <TextBlock
+                                            VerticalAlignment="Center"
+                                            FontSize="{StaticResource AppTheme.FontSize.Xs}"
+                                            Foreground="{StaticResource AppTheme.Text.Tertiary}"
+                                            Text="S" />
+                                        <Slider
+                                            x:Name="MediaThumbSlider"
+                                            Width="52"
+                                            VerticalAlignment="Center"
+                                            Minimum="0"
+                                            Maximum="3"
+                                            StepFrequency="1"
+                                            TickFrequency="1"
+                                            IsThumbToolTipEnabled="False"
+                                            ValueChanged="MediaThumbSlider_ValueChanged"
+                                            AutomationProperties.AutomationId="MediaThumbSlider"
+                                            AutomationProperties.Name="Thumbnail size"
+                                            ToolTipService.ToolTip="Thumbnail size (S – XL)" />
+                                        <TextBlock
+                                            VerticalAlignment="Center"
+                                            FontSize="{StaticResource AppTheme.FontSize.Xs}"
+                                            Foreground="{StaticResource AppTheme.Text.Tertiary}"
+                                            Text="XL" />
+                                    </StackPanel>
+                                    <Border
                                         Grid.Column="2"
-                                        Margin="{StaticResource AppTheme.Padding.LeftSmMd}"
-                                        Padding="{StaticResource AppTheme.Padding.SmXxs}"
-                                        AutomationProperties.Name="Media view options"
-                                        Background="Transparent"
-                                        BorderThickness="0"
-                                        ToolTipService.ToolTip="View mode and thumbnail size">
-                                        <shared:FluentIcon Width="{StaticResource AppTheme.IconSize.Xs}" Height="{StaticResource AppTheme.IconSize.Xs}" Icon="{x:Bind shared:Icons.Apps}"  Fill="{StaticResource AppTheme.Text.Primary}"/>
-                                        <Button.Flyout>
-                                            <MenuFlyout x:Name="MediaViewOptionsFlyout" Placement="BottomEdgeAlignedRight" ShouldConstrainToRootBounds="True">
-                                                <RadioMenuFlyoutItem x:Name="MediaModeFolders" Click="MediaViewMode_Click" GroupName="MediaViewMode" Tag="Folders" Text="Folders" />
-                                                <RadioMenuFlyoutItem x:Name="MediaModeList" Click="MediaViewMode_Click" GroupName="MediaViewMode" Tag="List" Text="List" />
-                                                <RadioMenuFlyoutItem x:Name="MediaModeFlat" Click="MediaViewMode_Click" GroupName="MediaViewMode" Tag="Flat" Text="Flat" />
-                                                <RadioMenuFlyoutItem x:Name="MediaModeGrouped" Click="MediaViewMode_Click" GroupName="MediaViewMode" Tag="Grouped" Text="Grouped by type" />
-                                                <MenuFlyoutSeparator />
-                                                <RadioMenuFlyoutItem x:Name="MediaSizeSmall" Click="MediaThumbSize_Click" GroupName="MediaThumbSize" Tag="Small" Text="Small" />
-                                                <RadioMenuFlyoutItem x:Name="MediaSizeMedium" Click="MediaThumbSize_Click" GroupName="MediaThumbSize" Tag="Medium" Text="Medium" />
-                                                <RadioMenuFlyoutItem x:Name="MediaSizeLarge" Click="MediaThumbSize_Click" GroupName="MediaThumbSize" Tag="Large" Text="Large" />
-                                                <RadioMenuFlyoutItem x:Name="MediaSizeXL" Click="MediaThumbSize_Click" GroupName="MediaThumbSize" Tag="ExtraLarge" Text="Extra large" />
-                                            </MenuFlyout>
-                                        </Button.Flyout>
-                                    </Button>
+                                        Padding="{StaticResource AppTheme.Padding.Xxs}"
+                                        VerticalAlignment="Center"
+                                        Background="{StaticResource AppTheme.Background.Base}"
+                                        BorderBrush="{StaticResource AppTheme.Border.Subtle}"
+                                        BorderThickness="1"
+                                        CornerRadius="{StaticResource AppTheme.CornerRadius.XsSm}">
+                                        <StackPanel Orientation="Horizontal" Spacing="{StaticResource AppTheme.Spacing.Xxs}">
+                                            <Button
+                                                x:Name="MediaLayoutGridBtn"
+                                                MinWidth="0"
+                                                MinHeight="0"
+                                                Padding="{StaticResource AppTheme.Padding.Xs}"
+                                                BorderThickness="0"
+                                                CornerRadius="{StaticResource AppTheme.CornerRadius.Xs}"
+                                                Click="MediaLayoutGrid_Click"
+                                                AutomationProperties.AutomationId="MediaLayoutGrid"
+                                                AutomationProperties.Name="Grid view"
+                                                ToolTipService.ToolTip="Grid view">
+                                                <shared:FluentIcon
+                                                    x:Name="MediaLayoutGridIcon"
+                                                    Width="{StaticResource AppTheme.IconSize.Xs}"
+                                                    Height="{StaticResource AppTheme.IconSize.Xs}"
+                                                    Icon="{x:Bind shared:Icons.Grid}" />
+                                            </Button>
+                                            <Button
+                                                x:Name="MediaLayoutListBtn"
+                                                MinWidth="0"
+                                                MinHeight="0"
+                                                Padding="{StaticResource AppTheme.Padding.Xs}"
+                                                BorderThickness="0"
+                                                CornerRadius="{StaticResource AppTheme.CornerRadius.Xs}"
+                                                Click="MediaLayoutList_Click"
+                                                AutomationProperties.AutomationId="MediaLayoutList"
+                                                AutomationProperties.Name="List view"
+                                                ToolTipService.ToolTip="List view">
+                                                <shared:FluentIcon
+                                                    x:Name="MediaLayoutListIcon"
+                                                    Width="{StaticResource AppTheme.IconSize.Xs}"
+                                                    Height="{StaticResource AppTheme.IconSize.Xs}"
+                                                    Icon="{x:Bind shared:Icons.List}" />
+                                            </Button>
+                                        </StackPanel>
+                                    </Border>
                                 </Grid>
-                                <AutoSuggestBox
-                                    x:Name="MediaSearchBox"
-                                    AutomationProperties.Name="Search media"
-                                    QuerySubmitted="MediaSearch_QuerySubmitted"
-                                    TextChanged="MediaSearch_TextChanged">
-                                    <AutoSuggestBox.QueryIcon>
-                                <PathIcon Width="{StaticResource AppTheme.IconSize.Xs}" Height="{StaticResource AppTheme.IconSize.Xs}" HorizontalAlignment="Center" VerticalAlignment="Center" Data="{x:Bind shared:Icons.SearchSmall}" />
-                                    </AutoSuggestBox.QueryIcon>
-                                </AutoSuggestBox>
-                            </StackPanel>
-                            <GridView
-                                x:Name="FolderGrid"
-                                Grid.Row="2"
-                                Margin="{StaticResource AppTheme.Padding.SmMdXxsTop}"
-                                Height="74"
-                                IsItemClickEnabled="True"
-                                ItemClick="FolderGrid_ItemClick"
-                                SelectionMode="None">
-                                <GridView.ItemsPanel>
-                                    <ItemsPanelTemplate>
-                                        <ItemsWrapGrid Orientation="Horizontal" />
-                                    </ItemsPanelTemplate>
-                                </GridView.ItemsPanel>
-                                <GridView.ItemTemplate>
-                                    <DataTemplate x:DataType="vm:MediaFolderItem">
-                                        <Border
-                                            MinWidth="94"
-                                            Margin="{StaticResource AppTheme.Padding.RightSmBottomXs}"
-                                            Padding="{StaticResource AppTheme.Padding.SmMdSm}"
-                                            Background="{StaticResource AppTheme.Background.Raised}"
-                                            BorderBrush="{StaticResource AppTheme.Border.Subtle}"
-                                            BorderThickness="1"
-                                            CornerRadius="{StaticResource AppTheme.CornerRadius.Sm}">
-                                            <Border.ContextFlyout>
-                                                <MenuFlyout ShouldConstrainToRootBounds="True" shared:WindowPopout.ConstrainContextMenu="True">
-                                                    <MenuFlyoutItem Click="FolderMove_Click" Text="Move to folder…" Tag="{x:Bind}" />
-                                                </MenuFlyout>
-                                            </Border.ContextFlyout>
-                                            <StackPanel Orientation="Horizontal" Spacing="{StaticResource AppTheme.Spacing.Sm}">
-                                                <shared:FluentIcon Width="{StaticResource AppTheme.IconSize.Xs}" Height="{StaticResource AppTheme.IconSize.Xs}" Fill="{StaticResource AppTheme.Text.Muted}" Icon="{x:Bind shared:Icons.Folder}" />
-                                                <TextBlock MaxWidth="120" FontSize="{StaticResource AppTheme.FontSize.Sm}" Foreground="{StaticResource AppTheme.Text.Primary}" Text="{x:Bind Name}" TextTrimming="CharacterEllipsis" />
-                                            </StackPanel>
-                                        </Border>
-                                    </DataTemplate>
-                                </GridView.ItemTemplate>
-                            </GridView>
-                            <ListView
-                                x:Name="MediaList"
-                                Grid.Row="3"
-                                Padding="{StaticResource AppTheme.Padding.Xs}"
-                                CanDragItems="True"
-                                DragItemsStarting="MediaList_DragItemsStarting"
-                                SelectionChanged="MediaList_SelectionChanged"
-                                DoubleTapped="MediaList_DoubleTapped"
-                                SelectionMode="Single">
-                                <ListView.GroupStyle>
-                                    <GroupStyle HidesIfEmpty="True">
-                                        <!-- Default ListViewHeaderItem is MinHeight 44 / FontSize 20 with a
-                                             type-name UIA label. Compact it so the title-cased Key is the
-                                             header, not 48 px of empty chrome above the first item. -->
-                                        <GroupStyle.HeaderContainerStyle>
-                                            <Style TargetType="ListViewHeaderItem">
-                                                <Setter Property="MinHeight" Value="0" />
-                                                <Setter Property="Padding" Value="{StaticResource AppTheme.Padding.None}" />
-                                                <Setter Property="Margin" Value="{StaticResource AppTheme.Padding.TopXxs}" />
-                                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                                                <Setter Property="Background" Value="Transparent" />
-                                            </Style>
-                                        </GroupStyle.HeaderContainerStyle>
-                                        <GroupStyle.HeaderTemplate>
-                                            <DataTemplate>
-                                                <!-- DataContext is MediaKindGroup (UIA 2026-09-01), not
-                                                     ICollectionViewGroup. Binding Key is the group title. -->
-                                                <TextBlock
-                                                    Margin="{StaticResource AppTheme.Padding.Xs}"
-                                                    FontSize="{StaticResource AppTheme.FontSize.SmMd}"
-                                                    FontWeight="SemiBold"
-                                                    Foreground="{StaticResource AppTheme.Text.Secondary}"
-                                                    Text="{Binding Key}" />
-                                            </DataTemplate>
-                                        </GroupStyle.HeaderTemplate>
-                                    </GroupStyle>
-                                </ListView.GroupStyle>
-                                <ListView.ItemTemplate>
-                                    <DataTemplate x:DataType="vm:MediaEntryItem">
-                                        <Grid Padding="{StaticResource AppTheme.Padding.Xs}" ColumnSpacing="{StaticResource AppTheme.Spacing.SmMd}">
-                                            <Grid.ContextFlyout>
-                                                <MenuFlyout ShouldConstrainToRootBounds="True" shared:WindowPopout.ConstrainContextMenu="True">
-                                                    <MenuFlyoutItem
-                                                        Click="MediaReveal_Click"
-                                                        Text="Reveal in Explorer"
-                                                        Tag="{x:Bind}" />
-                                                    <MenuFlyoutItem Click="MediaInsert_Click" Text="Add to timeline at playhead" Tag="{x:Bind}" />
-                                                    <MenuFlyoutSeparator />
-                                                    <MenuFlyoutItem
-                                                        Click="MediaRename_Click"
-                                                        Text="Rename…"
-                                                        Tag="{x:Bind}" />
-                                                    <MenuFlyoutItem
-                                                        Click="MediaRelink_Click"
-                                                        Text="Relink…"
-                                                        Tag="{x:Bind}" />
-                                                    <MenuFlyoutItem
-                                                        Click="MediaMove_Click"
-                                                        Text="Move to folder…"
-                                                        Tag="{x:Bind}" />
-                                                    <MenuFlyoutSeparator />
-                                                    <MenuFlyoutItem
-                                                        Click="MediaDelete_Click"
-                                                        Text="Remove from project"
-                                                        Tag="{x:Bind}" />
-                                                </MenuFlyout>
-                                            </Grid.ContextFlyout>
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="Auto" />
-                                                <ColumnDefinition Width="*" />
-                                                <ColumnDefinition Width="Auto" />
-                                            </Grid.ColumnDefinitions>
-                                            <!-- Thumbnail with a media-kind glyph behind it (glyph shows until/without a thumbnail). -->
-                                            <Border
-                                                Width="48"
-                                                Height="27"
-                                                Background="{StaticResource AppTheme.Background.Base}"
-                                                CornerRadius="{StaticResource AppTheme.CornerRadius.Xs}">
-                                                <Grid>
-                                                    <shared:FluentIcon Width="{StaticResource AppTheme.IconSize.Xs}" Height="{StaticResource AppTheme.IconSize.Xs}" HorizontalAlignment="Center" VerticalAlignment="Center" Fill="{StaticResource AppTheme.Text.Muted}" Icon="{x:Bind TypeIcon}" />
-                                                    <Image
-                                                        Source="{x:Bind Thumbnail, Mode=OneWay}"
-                                                        Stretch="UniformToFill" />
-                                                </Grid>
-                                            </Border>
-                                            <StackPanel
-                                                Grid.Column="1"
-                                                VerticalAlignment="Center"
-                                                Spacing="{StaticResource AppTheme.Spacing.Hairline}">
-                                                <TextBlock
-                                                    FontSize="{StaticResource AppTheme.FontSize.SmMd}"
-                                                    Foreground="{StaticResource AppTheme.Text.Primary}"
-                                                    Text="{x:Bind Name}"
-                                                    TextTrimming="CharacterEllipsis" />
-                                                <TextBlock
-                                                    FontSize="{StaticResource AppTheme.FontSize.Xs}"
-                                                    Foreground="{StaticResource AppTheme.Text.Tertiary}"
-                                                    Text="{x:Bind KindLabel}"
-                                                    TextTrimming="CharacterEllipsis"
-                                                    ToolTipService.ToolTip="{x:Bind KindLabel}" />
-                                            </StackPanel>
-                                            <TextBlock
-                                                Grid.Column="2"
-                                                VerticalAlignment="Center"
-                                                FontSize="{StaticResource AppTheme.FontSize.Xs}"
-                                                Foreground="{StaticResource AppTheme.Text.Tertiary}"
-                                                Text="{x:Bind DurationLabel}" />
-                                        </Grid>
-                                    </DataTemplate>
-                                </ListView.ItemTemplate>
-                            </ListView>
-                            <StackPanel
-                                x:Name="MediaEmpty"
-                                Grid.Row="3"
-                                MaxWidth="240"
-                                HorizontalAlignment="Center"
-                                VerticalAlignment="Center"
-                                Spacing="{StaticResource AppTheme.Spacing.MdLg}"
-                                Visibility="Collapsed">
-                                <shared:FluentIcon Width="{StaticResource AppTheme.IconSize.Display}" Height="{StaticResource AppTheme.IconSize.Display}" HorizontalAlignment="Center" Fill="{StaticResource AppTheme.Text.Muted}" Icon="{x:Bind shared:Icons.Document}" />
-                                <TextBlock
-                                    x:Name="MediaEmptyTitle"
+                            </Border>
+
+                            <!-- Row 2: Scrollable Media Workspace + Floating Multi-Select Bar + Empty State -->
+                            <Grid Grid.Row="2">
+                                <ScrollViewer
+                                    x:Name="MediaWorkspaceScroll"
+                                    Padding="{StaticResource AppTheme.Padding.SmMd}"
+                                    HorizontalScrollMode="Disabled"
+                                    HorizontalScrollBarVisibility="Disabled"
+                                    VerticalScrollBarVisibility="Auto"
+                                    PointerPressed="MediaWorkspaceScroll_PointerPressed">
+                                    <StackPanel
+                                        x:Name="MediaWorkspaceStack"
+                                        Spacing="{StaticResource AppTheme.Spacing.Sm}" />
+                                </ScrollViewer>
+
+                                <StackPanel
+                                    x:Name="MediaEmpty"
+                                    MaxWidth="240"
                                     HorizontalAlignment="Center"
-                                    FontSize="{StaticResource AppTheme.FontSize.SmMd}"
-                                    FontWeight="SemiBold"
-                                    Foreground="{StaticResource AppTheme.Text.Secondary}"
-                                    Text="No media yet"
-                                    TextAlignment="Center"
-                                    TextWrapping="WrapWholeWords" />
-                                <TextBlock
-                                    x:Name="MediaEmptyBody"
-                                    HorizontalAlignment="Center"
-                                    FontSize="{StaticResource AppTheme.FontSize.SmMd}"
-                                    Foreground="{StaticResource AppTheme.Text.Tertiary}"
-                                    Text="Import video, image, or audio to use on the timeline."
-                                    TextAlignment="Center"
-                                    TextWrapping="WrapWholeWords" />
-                                <Button
-                                    x:Name="MediaEmptyAction"
-                                    HorizontalAlignment="Center"
-                                    AutomationProperties.Name="Import media"
-                                    Click="MediaEmptyAction_Click"
-                                    Content="Import"
-                                    FontSize="{StaticResource AppTheme.FontSize.Sm}"
-                                    ToolTipService.ToolTip="Import video, image, or audio files" />
-                            </StackPanel>
-                            <StackPanel Grid.Row="4">
+                                    VerticalAlignment="Center"
+                                    Spacing="{StaticResource AppTheme.Spacing.MdLg}"
+                                    Visibility="Collapsed">
+                                    <shared:FluentIcon Width="{StaticResource AppTheme.IconSize.Display}" Height="{StaticResource AppTheme.IconSize.Display}" HorizontalAlignment="Center" Fill="{StaticResource AppTheme.Text.Muted}" Icon="{x:Bind shared:Icons.Document}" />
+                                    <TextBlock
+                                        x:Name="MediaEmptyTitle"
+                                        HorizontalAlignment="Center"
+                                        FontSize="{StaticResource AppTheme.FontSize.SmMd}"
+                                        FontWeight="SemiBold"
+                                        Foreground="{StaticResource AppTheme.Text.Secondary}"
+                                        Text="No media yet"
+                                        TextAlignment="Center"
+                                        TextWrapping="WrapWholeWords" />
+                                    <TextBlock
+                                        x:Name="MediaEmptyBody"
+                                        HorizontalAlignment="Center"
+                                        FontSize="{StaticResource AppTheme.FontSize.SmMd}"
+                                        Foreground="{StaticResource AppTheme.Text.Tertiary}"
+                                        Text="Import video, image, or audio to use on the timeline."
+                                        TextAlignment="Center"
+                                        TextWrapping="WrapWholeWords" />
+                                    <Button
+                                        x:Name="MediaEmptyAction"
+                                        HorizontalAlignment="Center"
+                                        AutomationProperties.Name="Import media"
+                                        Click="MediaEmptyAction_Click"
+                                        Content="Import"
+                                        FontSize="{StaticResource AppTheme.FontSize.Sm}"
+                                        ToolTipService.ToolTip="Import video, image, or audio files" />
+                                </StackPanel>
+
+                                <!-- Floating Multi-Select Action Bar (visible when >= 2 media items selected) -->
+                                <Border
+                                    x:Name="MediaSelectionBar"
+                                    Margin="{StaticResource AppTheme.Padding.SmMd}"
+                                    Padding="{StaticResource AppTheme.Padding.SmMdXs}"
+                                    VerticalAlignment="Bottom"
+                                    HorizontalAlignment="Stretch"
+                                    Background="{StaticResource AppTheme.Background.Prominent}"
+                                    BorderBrush="{StaticResource AppTheme.Accent.Brand}"
+                                    BorderThickness="1"
+                                    CornerRadius="{StaticResource AppTheme.CornerRadius.Sm}"
+                                    Visibility="Collapsed"
+                                    AutomationProperties.AutomationId="MediaSelectionBar">
+                                    <Grid ColumnSpacing="{StaticResource AppTheme.Spacing.Xs}">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock
+                                            x:Name="MediaSelectionCountText"
+                                            VerticalAlignment="Center"
+                                            FontSize="{StaticResource AppTheme.FontSize.Sm}"
+                                            FontWeight="SemiBold"
+                                            Foreground="{StaticResource AppTheme.Text.Primary}"
+                                            TextTrimming="CharacterEllipsis" />
+                                        <Button
+                                            Grid.Column="1"
+                                            MinWidth="0"
+                                            MinHeight="{StaticResource AppTheme.ComponentSize.CompactButtonHeight}"
+                                            Padding="{StaticResource AppTheme.Padding.SmXs}"
+                                            Background="Transparent"
+                                            BorderThickness="0"
+                                            Click="SelectionNewFolder_Click"
+                                            AutomationProperties.Name="New folder from selection"
+                                            ToolTipService.ToolTip="New folder from selection">
+                                            <shared:FluentIcon Width="{StaticResource AppTheme.IconSize.Xs}" Height="{StaticResource AppTheme.IconSize.Xs}" Fill="{StaticResource AppTheme.Text.Primary}" Icon="{x:Bind shared:Icons.FolderAdd}" />
+                                        </Button>
+                                        <Button
+                                            Grid.Column="2"
+                                            MinWidth="0"
+                                            MinHeight="{StaticResource AppTheme.ComponentSize.CompactButtonHeight}"
+                                            Padding="{StaticResource AppTheme.Padding.SmXs}"
+                                            Background="Transparent"
+                                            BorderThickness="0"
+                                            Click="SelectionMove_Click"
+                                            AutomationProperties.Name="Move selected media"
+                                            ToolTipService.ToolTip="Move selected media to folder">
+                                            <shared:FluentIcon Width="{StaticResource AppTheme.IconSize.Xs}" Height="{StaticResource AppTheme.IconSize.Xs}" Fill="{StaticResource AppTheme.Text.Primary}" Icon="{x:Bind shared:Icons.Folder}" />
+                                        </Button>
+                                        <Button
+                                            x:Name="SelectionLabelBtn"
+                                            Grid.Column="3"
+                                            MinWidth="0"
+                                            MinHeight="{StaticResource AppTheme.ComponentSize.CompactButtonHeight}"
+                                            Padding="{StaticResource AppTheme.Padding.SmXs}"
+                                            Background="Transparent"
+                                            BorderThickness="0"
+                                            Click="SelectionLabel_Click"
+                                            AutomationProperties.Name="Label selected media"
+                                            ToolTipService.ToolTip="Set color label for selection">
+                                            <shared:FluentIcon Width="{StaticResource AppTheme.IconSize.Xs}" Height="{StaticResource AppTheme.IconSize.Xs}" Fill="{StaticResource AppTheme.Text.Primary}" Icon="{x:Bind shared:Icons.Tag}" />
+                                        </Button>
+                                        <Button
+                                            x:Name="SelectionMoreBtn"
+                                            Grid.Column="4"
+                                            MinWidth="0"
+                                            MinHeight="{StaticResource AppTheme.ComponentSize.CompactButtonHeight}"
+                                            Padding="{StaticResource AppTheme.Padding.SmXs}"
+                                            Background="Transparent"
+                                            BorderThickness="0"
+                                            Click="SelectionMore_Click"
+                                            AutomationProperties.Name="More selection actions"
+                                            ToolTipService.ToolTip="Tags, Organize with Agent, Remove">
+                                            <shared:FluentIcon Width="{StaticResource AppTheme.IconSize.Xs}" Height="{StaticResource AppTheme.IconSize.Xs}" Fill="{StaticResource AppTheme.Text.Primary}" Icon="{x:Bind shared:Icons.MoreHorizontal}" />
+                                        </Button>
+                                        <Button
+                                            Grid.Column="5"
+                                            MinWidth="0"
+                                            MinHeight="{StaticResource AppTheme.ComponentSize.CompactButtonHeight}"
+                                            Padding="{StaticResource AppTheme.Padding.SmXs}"
+                                            Background="Transparent"
+                                            BorderThickness="0"
+                                            Click="SelectionClear_Click"
+                                            AutomationProperties.Name="Clear selection"
+                                            ToolTipService.ToolTip="Clear selection">
+                                            <shared:FluentIcon Width="{StaticResource AppTheme.IconSize.Xxs}" Height="{StaticResource AppTheme.IconSize.Xxs}" Fill="{StaticResource AppTheme.Text.Secondary}" Icon="{x:Bind shared:Icons.Dismiss}" />
+                                        </Button>
+                                    </Grid>
+                                </Border>
+                            </Grid>
+
+                            <!-- Row 3: Timelines + GenerationComposer (preserved R3 positions) -->
+                            <StackPanel Grid.Row="3">
                             <Border BorderBrush="{StaticResource AppTheme.Border.Primary}"
-                                    BorderThickness="0,1,0,0" Padding="{StaticResource AppTheme.Padding.R3Panel}">
-                                <StackPanel Spacing="{StaticResource AppTheme.Spacing.Sm}">
+                                    BorderThickness="0,1,0,0" Padding="{StaticResource AppTheme.Padding.SmMd}">
+                                <StackPanel Spacing="{StaticResource AppTheme.Spacing.Xs}">
                                     <Grid>
-                                        <TextBlock Text="Timelines" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                        <TextBlock Text="Timelines" FontSize="{StaticResource AppTheme.FontSize.SmMd}" FontWeight="SemiBold" VerticalAlignment="Center" />
                                         <Button HorizontalAlignment="Right" Click="AddTimeline_Click"
                                                 AutomationProperties.Name="New timeline" ToolTipService.ToolTip="New timeline"
                                                 Background="Transparent" BorderThickness="0" Padding="{StaticResource AppTheme.Padding.Xs}">
@@ -750,7 +941,7 @@
                                             <ItemsControl.ItemTemplate>
                                                 <DataTemplate x:DataType="vm:TimelineTabItem">
                                                     <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
-                                                            Margin="{StaticResource AppTheme.Padding.TopXs}" Padding="{StaticResource AppTheme.Padding.Md}"
+                                                            Margin="{StaticResource AppTheme.Padding.TopXs}" Padding="{StaticResource AppTheme.Padding.SmMd}"
                                                             Click="TimelineTab_Click" RightTapped="TimelineTab_RightTapped"
                                                             Tag="{x:Bind Id}" AutomationProperties.Name="{x:Bind Name}">
                                                         <StackPanel Spacing="{StaticResource AppTheme.Spacing.Xxs}">
@@ -770,7 +961,7 @@
                             <InfoBar
                                 x:Name="MediaErrorBar"
                                 Grid.Row="0"
-                                Grid.RowSpan="4"
+                                Grid.RowSpan="3"
                                 HorizontalAlignment="Stretch"
                                 VerticalAlignment="Top"
                                 IsClosable="True"
@@ -780,7 +971,7 @@
                             <Grid
                                 x:Name="MediaBusyOverlay"
                                 Grid.Row="0"
-                                Grid.RowSpan="4"
+                                Grid.RowSpan="3"
                                 Background="{StaticResource AppTheme.Background.OverlayScrim}"
                                 Visibility="Collapsed"
                                 AutomationProperties.Name="Media library busy"
