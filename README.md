@@ -32,7 +32,9 @@ Generate video, images, music and voice inside the editor. Temno shows the exact
 
 ## MCP server
 
-While Temno is open it runs an MCP server at `http://127.0.0.1:19789/mcp`. Every request needs a token. **Settings → MCP** shows your token and a ready-made configuration for Claude, Codex, Antigravity, Grok Build or a Custom client.
+[![Temno MCP server](https://glama.ai/mcp/servers/temno-io/temno/badges/score.svg)](https://glama.ai/mcp/servers/temno-io/temno)
+
+While Temno is open it runs an MCP server at `http://127.0.0.1:19789/mcp`. Every request needs a token. **Settings → MCP** shows your token and a ready-made configuration for Claude, Codex, Antigravity, Grok Build or a Custom client. You can also browse Temno's tools and quality score on [Glama](https://glama.ai/mcp/servers/temno-io/temno).
 
 **Claude**
 
