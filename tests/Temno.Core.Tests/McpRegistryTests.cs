@@ -11,14 +11,18 @@ public class McpRegistryTests
     {
         var tools = McpToolRegistry.Tools;
 
-        // 73 prior tools plus image operations (WP-232), quote_media (WP-242), and WP-461 (+10).
-        Assert.Equal(87, tools.Count);
+        // 73 prior tools plus image operations (WP-232), quote_media (WP-242), WP-461 (+10), WP-463 (+2), and WP-282 (+2).
+        Assert.Equal(91, tools.Count);
 
         // Verify key tools exist
         var toolNames = tools.Select(t => t.Name).ToHashSet();
         Assert.Contains("get_timeline", toolNames);
         Assert.Contains("add_clips", toolNames);
         Assert.Contains("inspect_media", toolNames);
+        Assert.Contains("inspect_audio", toolNames);
+        Assert.Contains("split_av_trim", toolNames);
+        Assert.Contains("set_timeline_marks", toolNames);
+        Assert.Contains("export_frame", toolNames);
         Assert.Contains("open_project", toolNames);
         Assert.Contains("generate_google", toolNames);
         Assert.Contains("quote_image", toolNames);

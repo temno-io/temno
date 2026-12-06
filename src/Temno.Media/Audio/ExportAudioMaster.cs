@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Text;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using Temno.Core.Models;
@@ -38,14 +39,25 @@ internal static class ExportAudioMaster
 
     internal static async Task<ExportAudioMeasurement> MeasureAsync(string ffmpeg, ExportAudioSettings audio,
         string? file, Func<Stream, CancellationToken, Task>? writeMix, CancellationToken ct)
+        => ReadMeasurement(await ScanAsync(ffmpeg, audio, file, writeMix, ct).ConfigureAwait(false));
+
+    internal static async Task<string> ScanAsync(string ffmpeg, ExportAudioSettings audio,
+        string? file, Func<Stream, CancellationToken, Task>? writeMix, CancellationToken ct,
+        Func<string, bool>? consumeMeterLine = null)
     {
         var input = file is null ? MixInput : $"-i \"{file}\"";
         // Scan integrated loudness at the delivery rate. Measure the maximum across both channels
         // after 4x interpolation, including intersample overs. No frame-by-frame log is retained.
-        var filter = $"{OutputFormat(audio)},ebur128=framelog=verbose,aresample={4 * audio.SampleRate}," +
+        var meter = consumeMeterLine == null ? "ebur128=framelog=verbose"
+            : "ebur128=metadata=1:framelog=verbose,ametadata=print:key=lavfi.r128.M,ametadata=print:key=lavfi.r128.S";
+        var filter = $"{OutputFormat(audio)},{meter},aresample={4 * audio.SampleRate}," +
                      "astats=measure_perchannel=none:measure_overall=Peak_level";
         var args = $"-hide_banner -nostats {input} -map 0:a:0 -af {filter} -c:a pcm_f32le -f null -";
-        var log = await RunAsync(ffmpeg, args, writeMix, ct).ConfigureAwait(false);
+        return await RunAsync(ffmpeg, args, writeMix, ct, consumeMeterLine).ConfigureAwait(false);
+    }
+
+    internal static ExportAudioMeasurement ReadMeasurement(string log)
+    {
         var integrated = ReadDb(log, @"\bI:\s*([-\d.inf]+) LUFS");
         // The summary rounds to tenths. At the absolute gate a valid reading can also print
         // −70.0. Only an empty set of gated blocks has the accompanying 0 LUFS threshold.
@@ -64,7 +76,8 @@ internal static class ExportAudioMaster
     }
 
     internal static async Task<string> RunAsync(string ffmpeg, string args,
-        Func<Stream, CancellationToken, Task>? writeMix, CancellationToken ct)
+        Func<Stream, CancellationToken, Task>? writeMix, CancellationToken ct,
+        Func<string, bool>? consumeMeterLine = null)
     {
         ct.ThrowIfCancellationRequested();
         using var process = Process.Start(new ProcessStartInfo(ffmpeg, args)
@@ -72,7 +85,8 @@ internal static class ExportAudioMaster
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardError = true,
         }) ?? throw new InvalidOperationException("Could not start FFmpeg for export audio.");
         using var registration = ProcessCancellation.KillOnCancellation(process, ct);
-        var stderr = process.StandardError.ReadToEndAsync();
+        var stderr = consumeMeterLine == null ? process.StandardError.ReadToEndAsync()
+            : ReadMeterLogAsync(process.StandardError, consumeMeterLine);
         IOException? pipeFailure = null;
         try
         {
@@ -91,5 +105,13 @@ internal static class ExportAudioMaster
         if (process.ExitCode != 0) throw new InvalidOperationException($"FFmpeg export audio failed ({process.ExitCode}). {log.Trim()}");
         if (pipeFailure != null) throw new IOException("Could not write the export mix to FFmpeg.", pipeFailure);
         return log;
+    }
+
+    private static async Task<string> ReadMeterLogAsync(StreamReader reader, Func<string, bool> consumeMeterLine)
+    {
+        var summary = new StringBuilder();
+        while (await reader.ReadLineAsync().ConfigureAwait(false) is { } line)
+            if (!consumeMeterLine(line)) summary.AppendLine(line);
+        return summary.ToString();
     }
 }

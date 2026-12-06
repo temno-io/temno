@@ -8,6 +8,7 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Temno.App.Audio;
+using Temno.App.Controls.Shared;
 using Temno.App.Services;
 using Temno.App.Theme;
 using Temno.Core.Captions;
@@ -113,7 +114,9 @@ public sealed partial class PreviewHostControl : UserControl
     private readonly ClipLiveEdit _transformDragLive = new();
     private string? _armedTransformClipId;
     private bool _transformDragging;
+    private PreviewTransformHitKind _transformDragKind;
     private PreviewTransformHandle _transformDragHandle;
+    private PreviewTransformHitKind _hoveredTransformKind;
     private PreviewTransformHandle _hoveredTransformHandle;
     private uint _transformDragPointerId;
     private Windows.Foundation.Point _transformDragStartPoint;
@@ -126,6 +129,18 @@ public sealed partial class PreviewHostControl : UserControl
     private double _transformDragRotation;
     private double _transformDragVisualOffsetX;
     private double _transformDragVisualOffsetY;
+    private double _transformRotatePivotX;
+    private double _transformRotatePivotY;
+    private double _transformRotateLastAngleRad;
+    private double _transformRotateUnwrappedDelta;
+    private double _transformRotateCurrentDegrees;
+    private double? _transformRotateSnappedAngle;
+    private Windows.Foundation.Point _transformRotatePointerPos;
+    private bool _hasLastPreviewHoverPoint;
+    private Windows.Foundation.Point _lastPreviewHoverPoint;
+    private UIElement? _transformModifierHost;
+    private KeyEventHandler? _transformModifierKeyDownHandler;
+    private KeyEventHandler? _transformModifierKeyUpHandler;
     private double _transformDragMinScaleFactor = PreviewTransformResize.DefaultMinScale;
     private double _transformDragMaxScaleFactor = PreviewTransformResize.DefaultMaxScale;
     private bool _transformDragUsesTextFontScale;
@@ -137,9 +152,14 @@ public sealed partial class PreviewHostControl : UserControl
     private double? _transformSnapGuideY;
     private Microsoft.UI.Input.InputSystemCursorShape _previewCursorShape = Microsoft.UI.Input.InputSystemCursorShape.Arrow;
     private readonly Dictionary<Microsoft.UI.Input.InputSystemCursorShape, Microsoft.UI.Input.InputSystemCursor> _previewCursors = new();
+    private readonly Dictionary<(int Bucket, int SizePx), Microsoft.UI.Input.InputCursor> _rotateCursors = new();
+    private int _activeRotateCursorBucket = -1;
+    private int _activeRotateCursorSizePx;
+    private string _previewCursorDebugName = "Arrow";
     private DispatcherQueueTimer? _transformDragRefreshTimer;
     private bool _transformDragFrameDirty;
     private DispatcherQueueTimer? _previewProbeTimer;
+    private bool _previewProbeBusy;
     private bool _followPlayhead = true;
     private bool _preparingAudio;
     private int _playbackStartId;
@@ -152,6 +172,10 @@ public sealed partial class PreviewHostControl : UserControl
     private int _timelinePlayhead;
     private int _sourcePlayhead;
     private int _sourceDurationFrames = 1;
+    private int _previewBackdropGeneration;
+    private string? _previewGeneratingMediaRef;
+    private string? _previewGeneratingStatus;
+    private string? _previewGeneratingBackdropPath;
 
     public event EventHandler<int>? PlayheadChanged;
     public event EventHandler? PlaybackStateChanged;
@@ -323,6 +347,7 @@ public sealed partial class PreviewHostControl : UserControl
         _proxies?.Dispose();
         ClearNativeSource();
         _sourcePlayer.Dispose();
+        HideGeneratingPreview();
         PreviewImage.Source = null;
         _displayBitmap = null;
     }
@@ -483,8 +508,20 @@ public sealed partial class PreviewHostControl : UserControl
             SyncSourceFromActiveTab();
             SyncPreviewResolutionPipeline();
             EnsureClock(reset: false);
+            var activeSourceEntry = _tabs.Active.MediaRef is { } srcRef ? session.Resolver.Entry(srcRef) : null;
+            var activeSourceState = MediaGenerationPresentation.Classify(activeSourceEntry);
+            var sourceNeedsRefresh = activeSourceState != MediaGenerationState.None
+                || PreviewGeneratingOverlay.Visibility == Visibility.Visible
+                || Placeholder.Visibility == Visibility.Visible
+                || !string.Equals(_previewGeneratingMediaRef, activeSourceEntry?.Id, StringComparison.Ordinal)
+                || !string.Equals(_previewGeneratingStatus, activeSourceEntry?.GenerationStatus, StringComparison.Ordinal);
             if (PlayheadFrame >= MonitorDurationFrames)
                 PlayheadFrame = Math.Max(0, MonitorDurationFrames - 1);
+            else if (sourceNeedsRefresh)
+            {
+                _displayFrame = -1;
+                RequestFrame(PlayheadFrame, force: true);
+            }
             RebuildTabStrip();
             UpdateLabels(PlayheadFrame);
             UpdatePreviewResolutionLabel();

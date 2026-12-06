@@ -637,6 +637,81 @@
 
                     <!-- VIDEO tab -->
                     <StackPanel x:Name="VideoTabPane" Spacing="{StaticResource AppTheme.Spacing.Sm}" Visibility="Collapsed">
+                        <!-- WP-311: Lottie animation metadata, missing-font warning, and read-only D-4 slots -->
+                        <shared:SectionHeader
+                            x:Name="LottieSection"
+                            Title="Lottie"
+                            SectionId="inspector.video.lottie"
+                            Visibility="Collapsed">
+                            <shared:SectionHeader.SectionContent>
+                                <StackPanel Spacing="{StaticResource AppTheme.Spacing.Sm}">
+                                    <Grid ColumnSpacing="{StaticResource AppTheme.Spacing.Md}" RowSpacing="{StaticResource AppTheme.Spacing.Xs}">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="96" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                        </Grid.RowDefinitions>
+                                        <TextBlock FontSize="{StaticResource AppTheme.FontSize.Sm}" Foreground="{StaticResource AppTheme.Text.Tertiary}" Text="Size" />
+                                        <TextBlock x:Name="LottieSizeText" AutomationProperties.AutomationId="Inspector.LottieSize" Grid.Column="1" FontSize="{StaticResource AppTheme.FontSize.Sm}" Foreground="{StaticResource AppTheme.Text.Secondary}" Text="—" />
+                                        <TextBlock Grid.Row="1" FontSize="{StaticResource AppTheme.FontSize.Sm}" Foreground="{StaticResource AppTheme.Text.Tertiary}" Text="Frame rate" />
+                                        <TextBlock x:Name="LottieFpsText" AutomationProperties.AutomationId="Inspector.LottieFps" Grid.Row="1" Grid.Column="1" FontSize="{StaticResource AppTheme.FontSize.Sm}" Foreground="{StaticResource AppTheme.Text.Secondary}" Text="—" />
+                                        <TextBlock Grid.Row="2" FontSize="{StaticResource AppTheme.FontSize.Sm}" Foreground="{StaticResource AppTheme.Text.Tertiary}" Text="Length" />
+                                        <TextBlock x:Name="LottieLengthText" AutomationProperties.AutomationId="Inspector.LottieLength" Grid.Row="2" Grid.Column="1" FontSize="{StaticResource AppTheme.FontSize.Sm}" Foreground="{StaticResource AppTheme.Text.Secondary}" Text="—" />
+                                        <TextBlock Grid.Row="3" FontSize="{StaticResource AppTheme.FontSize.Sm}" Foreground="{StaticResource AppTheme.Text.Tertiary}" Text="Fonts" />
+                                        <TextBlock x:Name="LottieFontsStatusText" AutomationProperties.AutomationId="Inspector.LottieFontsStatus" Grid.Row="3" Grid.Column="1" FontSize="{StaticResource AppTheme.FontSize.Sm}" Foreground="{StaticResource AppTheme.Text.Secondary}" TextWrapping="WrapWholeWords" Text="—" />
+                                    </Grid>
+
+                                    <Border
+                                        x:Name="LottieMissingFontsCard"
+                                        Padding="{StaticResource AppTheme.Padding.SmMd}"
+                                        Background="{StaticResource AppTheme.Status.WarningFill}"
+                                        BorderBrush="{StaticResource AppTheme.Status.Warning}"
+                                        BorderThickness="1"
+                                        CornerRadius="{StaticResource AppTheme.CornerRadius.Sm}"
+                                        Visibility="Collapsed">
+                                        <StackPanel Spacing="{StaticResource AppTheme.Spacing.Xs}">
+                                            <StackPanel Orientation="Horizontal" Spacing="{StaticResource AppTheme.Spacing.Xs}">
+                                                <shared:FluentIcon
+                                                    Width="{StaticResource AppTheme.IconSize.Xs}"
+                                                    Height="{StaticResource AppTheme.IconSize.Xs}"
+                                                    Fill="{StaticResource AppTheme.Status.Warning}"
+                                                    Icon="{x:Bind shared:Icons.Warning}"
+                                                    VerticalAlignment="Center" />
+                                                <TextBlock
+                                                    FontSize="{StaticResource AppTheme.FontSize.Sm}"
+                                                    FontWeight="SemiBold"
+                                                    Foreground="{StaticResource AppTheme.Text.Primary}"
+                                                    Text="Missing fonts (not substituted)" />
+                                            </StackPanel>
+                                            <TextBlock
+                                                x:Name="LottieMissingFontsText"
+                                                AutomationProperties.AutomationId="Inspector.LottieMissingFonts"
+                                                FontSize="{StaticResource AppTheme.FontSize.Xs}"
+                                                Foreground="{StaticResource AppTheme.Text.Secondary}"
+                                                TextWrapping="WrapWholeWords" />
+                                        </StackPanel>
+                                    </Border>
+
+                                    <StackPanel Spacing="{StaticResource AppTheme.Spacing.Xs}">
+                                        <TextBlock
+                                            x:Name="LottieSlotsHeader"
+                                            FontSize="{StaticResource AppTheme.FontSize.Xs}"
+                                            Foreground="{StaticResource AppTheme.Text.Tertiary}"
+                                            Text="Template slots" />
+                                        <StackPanel
+                                            x:Name="LottieSlotsList"
+                                            AutomationProperties.AutomationId="Inspector.LottieSlots"
+                                            Spacing="{StaticResource AppTheme.Spacing.Xs}" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </shared:SectionHeader.SectionContent>
+                        </shared:SectionHeader>
+
                         <shared:SectionHeader Title="Timing" SectionId="inspector.video.timing">
                             <shared:SectionHeader.SectionContent>
                                 <StackPanel Spacing="{StaticResource AppTheme.Spacing.Xxs}">

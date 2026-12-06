@@ -36,14 +36,10 @@ public sealed record InspectorProjectSummary(
     /// <c>GenerationStatus = "preparing"</c>). Until the job lands, the absence of the file is the
     /// expected state, not a fault — and <c>failed:</c> means the file was never written at all.
     /// Calling either "missing from disk" would be a lying figure of exactly the kind this type
-    /// exists to prevent. Vocabulary matches <c>ToolExecutor.ShouldResumeGeneration</c>.
+    /// exists to prevent. Delegates to <see cref="MediaGenerationPresentation.IsFileNotExpectedYet"/>.
     /// </summary>
     private static bool IsFileNotExpectedYet(string? generationStatus)
-    {
-        if (string.IsNullOrEmpty(generationStatus)) return false;
-        return generationStatus is "preparing" or "generating" or "downloading"
-            || generationStatus.StartsWith("failed:", StringComparison.Ordinal);
-    }
+        => MediaGenerationPresentation.IsFileNotExpectedYet(generationStatus);
 
     /// <summary>
     /// How many referenced media files this build can actually prove are gone.

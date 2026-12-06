@@ -75,48 +75,67 @@ public sealed class SmartRenderAnalyzer
         _mediaResolver = mediaResolver;
     }
 
-    public async Task<SmartRenderPlan> AnalyzeAsync(
+    public Task<SmartRenderPlan> AnalyzeAsync(
         Timeline timeline,
         VideoCodec targetCodec,
         int outputWidth,
         int outputHeight,
         int totalFrames,
         CancellationToken cancellationToken = default)
+        => AnalyzeAsync(timeline, targetCodec, outputWidth, outputHeight, startFrame: 0, frameCount: totalFrames, cancellationToken);
+
+    public async Task<SmartRenderPlan> AnalyzeAsync(
+        Timeline timeline,
+        VideoCodec targetCodec,
+        int outputWidth,
+        int outputHeight,
+        int startFrame,
+        int frameCount,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(timeline);
         if (outputWidth <= 0) throw new ArgumentOutOfRangeException(nameof(outputWidth));
         if (outputHeight <= 0) throw new ArgumentOutOfRangeException(nameof(outputHeight));
-        if (totalFrames < 0) throw new ArgumentOutOfRangeException(nameof(totalFrames));
+        if (startFrame < 0) throw new ArgumentOutOfRangeException(nameof(startFrame));
+        if (frameCount < 0) throw new ArgumentOutOfRangeException(nameof(frameCount));
 
-        if (totalFrames == 0)
+        if (frameCount == 0)
         {
-            return SmartRenderPlan.Create([], 0, "Timeline has no frames to export.");
+            return SmartRenderPlan.Create([], 0, "Timeline has no frames to export.", timeline.Rate, startFrame);
         }
+
+        var endFrame = checked(startFrame + frameCount);
 
         // ProRes and HevcHdr are never eligible for smart rendering.
         // ProRes cannot be carried in MPEG-TS intermediate, and HDR requires colour-conversion filters.
         if (targetCodec == VideoCodec.ProRes)
         {
             return SmartRenderPlan.Create(
-                [new SmartRenderSegment(SmartRenderSegmentKind.Encode, 0, totalFrames)],
-                totalFrames,
-                "ProRes export target does not support smart rendering.");
+                [new SmartRenderSegment(SmartRenderSegmentKind.Encode, startFrame, frameCount)],
+                frameCount,
+                "ProRes export target does not support smart rendering.",
+                timeline.Rate,
+                startFrame);
         }
 
         if (targetCodec == VideoCodec.HevcHdr)
         {
             return SmartRenderPlan.Create(
-                [new SmartRenderSegment(SmartRenderSegmentKind.Encode, 0, totalFrames)],
-                totalFrames,
-                "HEVC HDR export target requires colour conversion and does not support smart rendering.");
+                [new SmartRenderSegment(SmartRenderSegmentKind.Encode, startFrame, frameCount)],
+                frameCount,
+                "HEVC HDR export target requires colour conversion and does not support smart rendering.",
+                timeline.Rate,
+                startFrame);
         }
 
         if (targetCodec is not (VideoCodec.H264 or VideoCodec.H265))
         {
             return SmartRenderPlan.Create(
-                [new SmartRenderSegment(SmartRenderSegmentKind.Encode, 0, totalFrames)],
-                totalFrames,
-                $"Export target codec {targetCodec} does not support smart rendering.");
+                [new SmartRenderSegment(SmartRenderSegmentKind.Encode, startFrame, frameCount)],
+                frameCount,
+                $"Export target codec {targetCodec} does not support smart rendering.",
+                timeline.Rate,
+                startFrame);
         }
 
         var clipsById = new Dictionary<string, Clip>(StringComparer.Ordinal);
@@ -128,16 +147,16 @@ public sealed class SmartRenderAnalyzer
             }
         }
 
-        var activeTransitions = timeline.ResolvedTransitions;
+        var activeTransitions = timeline.ResolveTransitions(audio: false);
 
-        // Step 1: Per-frame eligibility analysis
-        var frameCheckResults = new FrameCheckResult[totalFrames];
+        // Step 1: Per-frame eligibility analysis over [startFrame, endFrame)
+        var frameCheckResults = new FrameCheckResult[frameCount];
         string? firstIneligibilityReason = null;
 
-        for (var frame = 0; frame < totalFrames; frame++)
+        for (var frame = startFrame; frame < endFrame; frame++)
         {
             var check = CheckFrameEligibility(timeline, frame, activeTransitions, clipsById);
-            frameCheckResults[frame] = check;
+            frameCheckResults[frame - startFrame] = check;
             if (!check.IsEligible && firstIneligibilityReason == null)
             {
                 firstIneligibilityReason = check.IneligibilityReason;
@@ -150,9 +169,9 @@ public sealed class SmartRenderAnalyzer
         string? currentClipId = null;
         string? currentMediaPath = null;
 
-        for (var frame = 0; frame < totalFrames; frame++)
+        for (var frame = startFrame; frame < endFrame; frame++)
         {
-            var check = frameCheckResults[frame];
+            var check = frameCheckResults[frame - startFrame];
             if (check.IsEligible)
             {
                 if (runStart < 0)
@@ -183,7 +202,7 @@ public sealed class SmartRenderAnalyzer
 
         if (runStart >= 0)
         {
-            candidateRuns.Add(new CandidateRun(runStart, totalFrames - runStart, currentClipId!, currentMediaPath!));
+            candidateRuns.Add(new CandidateRun(runStart, endFrame - runStart, currentClipId!, currentMediaPath!));
         }
 
         // Step 2 & 3: Probe source files and apply GOP alignment
@@ -191,7 +210,7 @@ public sealed class SmartRenderAnalyzer
         var keyframeIndexes = new Dictionary<string, int[]>(StringComparer.OrdinalIgnoreCase);
         var seekInexactReasons = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
         var copyClipPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var currentTimelineFrame = 0;
+        var currentTimelineFrame = startFrame;
 
         foreach (var run in candidateRuns)
         {
@@ -208,8 +227,8 @@ public sealed class SmartRenderAnalyzer
             }
 
             // Check source time progression: SourceSeconds delta must match frame interval
-            var s0 = frameCheckResults[run.StartFrame].SourceSeconds;
-            var sLast = frameCheckResults[run.EndFrame - 1].SourceSeconds;
+            var s0 = frameCheckResults[run.StartFrame - startFrame].SourceSeconds;
+            var sLast = frameCheckResults[run.EndFrame - 1 - startFrame].SourceSeconds;
             var clock = timeline.Rate;
             var expectedDelta = clock.SecondsForFrames(run.FrameCount - 1);
             var halfFrame = clock.SecondsForFrames(0.5);
@@ -396,7 +415,7 @@ public sealed class SmartRenderAnalyzer
                 // mid-GOP must then be showing a keyframe, so the copy is cut back to the last
                 // keyframe it contains and the frames up to the old end are rendered from there.
                 if (seekInexactReason is not null
-                    && ReseeksOffKeyframe(timeline, copyStartFrame + copyFrameCount, totalFrames, run.MediaPath, keyframes, packets, timeline.Rate.FramesPerSecond))
+                    && ReseeksOffKeyframe(timeline, copyStartFrame + copyFrameCount, endFrame, run.MediaPath, keyframes, packets, timeline.Rate.FramesPerSecond))
                 {
                     var aligned = KeyframeAlignedCopyLength(packets, keyPacket, k0, timeline.Rate.FramesPerSecond, copyFrameCount - 1);
                     if (aligned < MinCopyFrames)
@@ -442,13 +461,13 @@ public sealed class SmartRenderAnalyzer
             currentTimelineFrame = run.EndFrame;
         }
 
-        // Fill trailing gap to totalFrames with Encode segment
-        if (currentTimelineFrame < totalFrames)
+        // Fill trailing gap to endFrame with Encode segment
+        if (currentTimelineFrame < endFrame)
         {
             rawSegments.Add(new SmartRenderSegment(
                 SmartRenderSegmentKind.Encode,
                 currentTimelineFrame,
-                totalFrames - currentTimelineFrame));
+                endFrame - currentTimelineFrame));
         }
 
         // Step 4: Merge adjacent Encode segments
@@ -478,14 +497,14 @@ public sealed class SmartRenderAnalyzer
         {
             var count = copyClipPaths.Count;
             var clipWord = count == 1 ? "1 source clip" : $"{count} source clips";
-            reason = $"copying {copiedFrames} of {totalFrames} frames from {clipWord}";
+            reason = $"copying {copiedFrames} of {frameCount} frames from {clipWord}";
         }
         else
         {
             reason = $"no copy segments: {firstIneligibilityReason ?? "no eligible matching source media"}";
         }
 
-        return SmartRenderPlan.Create(mergedSegments, totalFrames, reason, timeline.Rate);
+        return SmartRenderPlan.Create(mergedSegments, frameCount, reason, timeline.Rate, startFrame);
     }
 
     /// <summary>

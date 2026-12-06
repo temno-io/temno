@@ -46,7 +46,7 @@ public sealed partial class TimelineControl : UserControl
         Clip clip, double cx, double cw, double cy, double ch, double vx, double vw, double opacity)
     {
         if (_session is null) return false;
-        if (clip.MediaType is not (ClipType.video or ClipType.image)) return false;
+        if (clip.MediaType is not (ClipType.video or ClipType.image or ClipType.lottie)) return false;
         if (string.IsNullOrEmpty(clip.MediaRef) || cw <= 0 || ch < 4 || vw <= 0) return false;
 
         var entry = _session.Manifest.Entries.FirstOrDefault(e => e.Id == clip.MediaRef);

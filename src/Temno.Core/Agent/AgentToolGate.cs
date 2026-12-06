@@ -1,4 +1,6 @@
+using System.Globalization;
 using System.Text.Json.Nodes;
+using Temno.Core.Export;
 
 namespace Temno.Core.Agent;
 
@@ -164,7 +166,7 @@ public sealed class AgentToolGate
     public static AgentToolConsentRequest? ConsentFor(string name, string? inputJson)
     {
         ArgumentNullException.ThrowIfNull(name);
-        var needs = name is "export_project" or "import_media" or "relink_media" or "apply_color" or "apply_effect"
+        var needs = name is "export_project" or "export_frame" or "import_media" or "relink_media" or "apply_color" or "apply_effect"
             || SpendTools.Contains(name);
         if (!needs)
             return null;
@@ -174,6 +176,7 @@ public sealed class AgentToolGate
         return name switch
         {
             "export_project" => Export(name, normalized, args),
+            "export_frame" => ExportFrame(name, normalized, args),
             "import_media" => Import(name, normalized, args),
             "relink_media" => Relink(name, normalized, args),
             "apply_color" or "apply_effect" => OutsideFile(name, normalized, args),
@@ -207,6 +210,18 @@ public sealed class AgentToolGate
             _ => "an export (" + mode + ")",
         };
         var details = new List<KeyValuePair<string, string>> { new("Export as", Capitalize(what)) };
+        if (Text(args, "range") is { Length: > 0 } rangeMode)
+        {
+            details.Add(new("Range", rangeMode.Equals("inToOut", StringComparison.OrdinalIgnoreCase)
+                ? "In to Out marks"
+                : rangeMode));
+        }
+        else if (TryInt(args, "startFrame", out var sf) || TryInt(args, "endFrame", out var ef))
+        {
+            var startText = TryInt(args, "startFrame", out var sVal) ? sVal.ToString(CultureInfo.InvariantCulture) : "0";
+            var endText = TryInt(args, "endFrame", out var eVal) ? eVal.ToString(CultureInfo.InvariantCulture) : "end";
+            details.Add(new("Range", $"Frames {startText} to {endText}"));
+        }
         string where;
         if (Text(args, "outputPath") is { Length: > 0 } output)
         {
@@ -221,6 +236,42 @@ public sealed class AgentToolGate
             where = "the Downloads folder";
         }
         return new AgentToolConsentRequest(name, normalized, AgentToolConsentKind.Export, "Export the project?", "Export",
+            $"exporting {what} to {where}", details, null);
+    }
+
+    private static AgentToolConsentRequest ExportFrame(string name, string normalized, JsonObject args)
+    {
+        var output = Text(args, "outputPath");
+        var fmt = Text(args, "format")?.Trim().ToLowerInvariant()
+            ?? (output is not null && StillFrameExport.FormatFromPath(output) is { } inferred
+                ? StillFrameExport.WireFormat(inferred)
+                : "png");
+        var what = fmt switch
+        {
+            "jpg" or "jpeg" => "a JPEG still frame",
+            "png" => "a PNG still frame",
+            _ => $"a still frame ({fmt})",
+        };
+        var details = new List<KeyValuePair<string, string>> { new("Export as", Capitalize(what)) };
+        details.Add(TryInt(args, "frame", out var frameNum)
+            ? new("Frame", frameNum.ToString(CultureInfo.InvariantCulture))
+            : new("Frame", "Current playhead"));
+        if (TryInt(args, "width", out var w) && TryInt(args, "height", out var h))
+            details.Add(new("Size", $"{w} × {h}"));
+        string where;
+        if (output is { Length: > 0 })
+        {
+            AddLocation(details, output);
+            where = output;
+            if (args["overwrite"] is not JsonValue overwrite || !overwrite.TryGetValue<bool>(out var ow) || ow)
+                details.Add(new("If it exists", "Replaced"));
+        }
+        else
+        {
+            details.Add(new("Folder", "Downloads, under a name not yet taken"));
+            where = "the Downloads folder";
+        }
+        return new AgentToolConsentRequest(name, normalized, AgentToolConsentKind.Export, "Export a still frame?", "Export",
             $"exporting {what} to {where}", details, null);
     }
 
@@ -371,6 +422,14 @@ public sealed class AgentToolGate
 
     private static string? Text(JsonObject obj, string key) =>
         obj[key] is JsonValue value && value.TryGetValue<string>(out var text) && !string.IsNullOrWhiteSpace(text) ? text : null;
+
+    private static bool TryInt(JsonObject obj, string key, out int result)
+    {
+        if (obj[key] is JsonValue value && value.TryGetValue<int>(out result))
+            return true;
+        result = 0;
+        return false;
+    }
 
     private static string Capitalize(string text) => text.Length == 0 ? text : char.ToUpperInvariant(text[0]) + text[1..];
 }

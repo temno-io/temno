@@ -1,3 +1,5 @@
+using System.Diagnostics;
+
 namespace Temno.Core.Updates;
 
 /// <summary>
@@ -6,6 +8,7 @@ namespace Temno.Core.Updates;
 public sealed class UpdatePackageFetcher
 {
     public const long DefaultMaxBytes = 4L * 1024 * 1024 * 1024;
+    private static readonly TimeSpan ProgressInterval = TimeSpan.FromMilliseconds(60);
 
     private readonly HttpMessageHandler? _handler;
     private readonly long _maxBytes;
@@ -19,7 +22,8 @@ public sealed class UpdatePackageFetcher
     public async Task<string> MaterializeAsync(
         UpdateInstallPlan plan,
         string destinationDirectory,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        IProgress<UpdateInstallProgress>? progress = null)
     {
         if (plan.LocalPath is not null)
         {
@@ -34,6 +38,7 @@ public sealed class UpdatePackageFetcher
         Directory.CreateDirectory(destinationDirectory);
         // The name is ours, never the URL's: the file's path is handed to Windows PowerShell.
         var destination = Path.Combine(destinationDirectory, Guid.NewGuid().ToString("N") + ".msix");
+        progress?.Report(UpdateInstallProgress.Downloading(0, null));
         using var client = CreateClient();
         using var response = await client.GetAsync(plan.Source, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
             .ConfigureAwait(false);
@@ -46,6 +51,9 @@ public sealed class UpdatePackageFetcher
         if (declared > _maxBytes)
             throw new InvalidOperationException("Could not download the update: the package is larger than 4 GB.");
 
+        long? totalBytes = declared is > 0 ? declared : null;
+        progress?.Report(UpdateInstallProgress.Downloading(0, totalBytes));
+
         var input = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
         var output = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None);
         var failed = false;
@@ -53,6 +61,8 @@ public sealed class UpdatePackageFetcher
         {
             var buffer = new byte[81920];
             long total = 0;
+            long lastReported = 0;
+            var lastReportAt = Stopwatch.GetTimestamp();
             while (true)
             {
                 var read = await input.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
@@ -62,7 +72,18 @@ public sealed class UpdatePackageFetcher
                 if (total > _maxBytes)
                     throw new InvalidOperationException("Could not download the update: the package is larger than 4 GB.");
                 await output.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+                if (progress is not null
+                    && ((totalBytes is > 0 && total >= totalBytes.Value)
+                        || Stopwatch.GetElapsedTime(lastReportAt) >= ProgressInterval))
+                {
+                    progress.Report(UpdateInstallProgress.Downloading(total, totalBytes));
+                    lastReported = total;
+                    lastReportAt = Stopwatch.GetTimestamp();
+                }
             }
+
+            if (progress is not null && total != lastReported)
+                progress.Report(UpdateInstallProgress.Downloading(total, totalBytes));
         }
         catch
         {

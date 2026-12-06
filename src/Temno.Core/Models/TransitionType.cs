@@ -8,6 +8,7 @@ namespace Temno.Core.Models;
 /// Mac currently ships only <see cref="CrossDissolve"/>; Windows preview supports the full set.
 /// JSON raw values are camelCase (<c>crossDissolve</c>, <c>fadeToBlack</c>, …).
 /// </summary>
+[JsonConverter(typeof(TransitionTypeJsonConverter))]
 public enum TransitionType
 {
     CrossDissolve,
@@ -18,6 +19,8 @@ public enum TransitionType
     SlideUp,
     SlideDown,
     Wipe,
+    ConstantPower,
+    EqualGain,
 }
 
 /// <summary>

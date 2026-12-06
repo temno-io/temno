@@ -36,6 +36,7 @@ public sealed partial class TimelineControl : UserControl
         // inside): this control cannot see the clock, so the analyzer windows by tick lines.
         PreviewHostControl.PlaybackTrace("lanes", _playheadFrame);
         var dlT0 = System.Diagnostics.Stopwatch.GetTimestamp(); // WP-320 trim probe (TEMNO_TIMELINE_TRACE)
+        StopGeneratingOverlaysInCollection(LaneCanvas.Children);
         LaneCanvas.Children.Clear();
         _laneByTrack.Clear();
         var dlClear = System.Diagnostics.Stopwatch.GetTimestamp() - dlT0;
@@ -53,6 +54,7 @@ public sealed partial class TimelineControl : UserControl
             waveTicks += wave;
         }
 
+        DrawLaneMarkGuides(timeline);
         RedrawTransitionTabs();
         SettleStripPreference();
         TimelineTrace.Mark("dlf", filmTicks, waveTicks);
@@ -113,8 +115,21 @@ public sealed partial class TimelineControl : UserControl
     {
         if (!_laneByTrack.TryGetValue(ti, out var old)) return;
         foreach (var element in old)
+        {
+            if (element is GeneratingOverlayControl gen)
+                gen.Stop();
             LaneCanvas.Children.Remove(element);
+        }
         _laneByTrack.Remove(ti);
+    }
+
+    private static void StopGeneratingOverlaysInCollection(UIElementCollection children)
+    {
+        foreach (var element in children)
+        {
+            if (element is GeneratingOverlayControl gen)
+                gen.Stop();
+        }
     }
 
     private void ForgetTrackLabels(int ti)
@@ -169,6 +184,19 @@ public sealed partial class TimelineControl : UserControl
             AddLaneChild(line);
 
             var edgeHandles = new List<(double X, double Y, double H, string ClipId, bool Left)>();
+            Dictionary<string, MediaManifestEntry>? pendingEntries = null;
+            if (_session is not null)
+            {
+                foreach (var manifestEntry in _session.Manifest.Entries)
+                {
+                    if (MediaGenerationPresentation.Classify(manifestEntry) != MediaGenerationState.None)
+                    {
+                        pendingEntries ??= new Dictionary<string, MediaManifestEntry>(StringComparer.Ordinal);
+                        pendingEntries[manifestEntry.Id] = manifestEntry;
+                    }
+                }
+            }
+
             foreach (var clip in track.Clips)
             {
                 var (cx, cy, cw, ch) = _geo.ClipRect(clip, ti);
@@ -178,18 +206,31 @@ public sealed partial class TimelineControl : UserControl
                 var selected = !track.Locked && _selectedClipIds.Contains(clip.Id);
                 var disabled = !clip.Enabled;
 
+                MediaManifestEntry? pendingEntry = null;
+                var genState = MediaGenerationState.None;
+                if (pendingEntries is not null && !string.IsNullOrEmpty(clip.MediaRef)
+                    && pendingEntries.TryGetValue(clip.MediaRef, out pendingEntry))
+                {
+                    genState = MediaGenerationPresentation.Classify(pendingEntry);
+                }
+
                 var laneOpacity = track.Hidden ? 0.4 : track.Locked ? 0.62 : 0.92;
                 var clipOpacity = disabled ? Math.Min(laneOpacity, AppTheme.Opacity.Medium) : laneOpacity;
                 // WP-159: the strip goes down first and `body` sits on top of it, transparent, so the
                 // border, corner radius and selection ring still belong to one element and the clip
                 // keeps a single hit target. A Transparent brush is hit-testable in WinUI; null is not.
                 var fT0 = System.Diagnostics.Stopwatch.GetTimestamp();
-                var hasStrip = AddClipFilmstrip(clip, cx, cw, cy, ch, vx, vw, clipOpacity);
+                var hasStrip = genState == MediaGenerationState.None
+                    && AddClipFilmstrip(clip, cx, cw, cy, ch, vx, vw, clipOpacity);
                 filmTicks += System.Diagnostics.Stopwatch.GetTimestamp() - fT0;
                 Brush background;
                 if (hasStrip)
                 {
                     background = new SolidColorBrush(Colors.Transparent);
+                }
+                else if (genState == MediaGenerationState.Failed && !selected)
+                {
+                    background = AppTheme.Status.ErrorFillBrush;
                 }
                 else if (disabled)
                 {
@@ -203,12 +244,19 @@ public sealed partial class TimelineControl : UserControl
                 }
 
                 var clipLabelText = ClipLabel(clip);
+                var genLabel = genState == MediaGenerationState.Generating && pendingEntry is not null
+                    ? (MediaGenerationPresentation.PhaseLabel(pendingEntry.GenerationStatus) ?? "Generating…")
+                    : null;
                 var body = new Border
                 {
                     Width = Math.Max(2, vw),
                     Height = Math.Max(4, ch),
                     Background = background,
-                    BorderBrush = selected ? AppTheme.Accent.BrandBrush : AppTheme.Border.SubtleBrush,
+                    BorderBrush = selected
+                        ? AppTheme.Accent.BrandBrush
+                        : genState == MediaGenerationState.Failed
+                            ? AppTheme.Status.ErrorBrush
+                            : AppTheme.Border.SubtleBrush,
                     BorderThickness = new Thickness(selected ? AppTheme.BorderWidth.Thick : AppTheme.BorderWidth.Thin),
                     CornerRadius = new CornerRadius(AppTheme.Radius.XsSm),
                     Opacity = disabled
@@ -217,16 +265,45 @@ public sealed partial class TimelineControl : UserControl
                     IsHitTestVisible = !track.Locked,
                     Tag = new ClipTag(clip.Id, ti),
                 };
-                AutomationProperties.SetName(body, disabled ? $"{clipLabelText} (disabled)" : clipLabelText);
+                var a11yName = genState == MediaGenerationState.Generating
+                    ? $"{clipLabelText}, {genLabel}"
+                    : genState == MediaGenerationState.Failed
+                        ? $"{clipLabelText}, generation failed"
+                        : clipLabelText;
+                AutomationProperties.SetName(body, disabled ? $"{a11yName} (disabled)" : a11yName);
                 if (disabled)
                     ToolTipService.SetToolTip(body, $"{clipLabelText} — disabled (Shift+E to enable)");
+                else if (genState == MediaGenerationState.Failed && pendingEntry is not null)
+                    ToolTipService.SetToolTip(body, $"{clipLabelText} — {MediaGenerationPresentation.FormatFailedLabel(pendingEntry.GenerationStatus)}");
                 if (!track.Locked)
                     body.PointerPressed += Clip_PointerPressed;
                 Canvas.SetLeft(body, LocalX(vx));
                 Canvas.SetTop(body, cy);
                 AddLaneChild(body);
 
-                if (clip.MediaType == ClipType.audio)
+                if (genState == MediaGenerationState.Generating && pendingEntry is not null)
+                {
+                    var borderInset = selected ? AppTheme.BorderWidth.Thick : AppTheme.BorderWidth.Thin;
+                    var overlayW = Math.Max(1, vw - borderInset * 2);
+                    var overlayH = Math.Max(1, ch - borderInset * 2);
+                    var genOverlay = new GeneratingOverlayControl
+                    {
+                        Width = overlayW,
+                        Height = overlayH,
+                        Density = GeneratingOverlayDensity.TimelineClip,
+                        Label = genLabel!,
+                        StartedAt = GeneratingOverlayControl.ResolveAnchor(
+                            pendingEntry.Id, MediaGenerationPresentation.AnchorTimestamp(pendingEntry)),
+                        OverlayCornerRadius = new CornerRadius(AppTheme.Radius.Concentric(AppTheme.Radius.XsSm, borderInset)),
+                        Opacity = clipOpacity,
+                        IsHitTestVisible = false,
+                    };
+                    Canvas.SetLeft(genOverlay, LocalX(vx) + borderInset);
+                    Canvas.SetTop(genOverlay, cy + borderInset);
+                    AddLaneChild(genOverlay);
+                }
+
+                if (clip.MediaType == ClipType.audio && genState == MediaGenerationState.None)
                 {
                     var waveStart = bucket.Count;
                     var wT0 = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -329,6 +406,9 @@ public sealed partial class TimelineControl : UserControl
     {
         var timeline = _session?.ActiveTimeline;
         var rulerH = Theme.Layout.RulerHeight;
+        if (timeline is not null)
+            DrawRulerMarkSpan(timeline, rulerH);
+
         var major = TimelineGeometry.MajorTickIntervalFrames(_pixelsPerFrame, fps);
         if (major <= 0) return;
         var minors = TimelineGeometry.MinorSubdivisions(major, _pixelsPerFrame);
@@ -390,7 +470,162 @@ public sealed partial class TimelineControl : UserControl
         // WP-205: marker glyphs on the ruler — a small diamond in the marker's colour at its
         // frame, clipped to the visible range like the ticks, tooltip "name · timecode".
         if (timeline is not null)
+        {
             DrawRulerMarkers(timeline, fps);
+            DrawRulerMarkHandles(timeline, fps, rulerH);
+        }
+    }
+
+    private (int? InFrame, int? OutFrame) EffectiveMarks(Timeline timeline)
+    {
+        var inFrame = _markDragKind == MarkDragKind.In ? _markDragPreviewFrame : timeline.InFrame;
+        var outFrame = _markDragKind == MarkDragKind.Out ? _markDragPreviewFrame : timeline.OutFrame;
+        return (inFrame, outFrame);
+    }
+
+    private void DrawRulerMarkSpan(Timeline timeline, double rulerH)
+    {
+        var (inMark, outMark) = EffectiveMarks(timeline);
+        if (!inMark.HasValue && !outMark.HasValue) return;
+
+        var start = Math.Max(0, inMark ?? 0);
+        var end = outMark ?? Math.Max(timeline.TotalFrames, start);
+        if (end <= start) return;
+
+        var startPx = start * _pixelsPerFrame;
+        var widthPx = (end - start) * _pixelsPerFrame;
+        const double overscan = 64;
+        var vis = TimelineGeometry.IntersectHorizontal(startPx, widthPx, _viewLeft - overscan, _viewLeft + _viewWidth + overscan);
+        if (vis is null) return;
+        var (vx, vw) = vis.Value;
+        var localX = LocalX(vx);
+
+        var band = new Rectangle
+        {
+            Width = Math.Max(1, vw),
+            Height = rulerH,
+            Fill = new SolidColorBrush(Color.FromArgb(48, AppTheme.Accent.Brand.R, AppTheme.Accent.Brand.G, AppTheme.Accent.Brand.B)),
+            IsHitTestVisible = false,
+        };
+        Canvas.SetLeft(band, localX);
+        Canvas.SetTop(band, 0);
+        RulerCanvas.Children.Add(band);
+
+        var topBar = new Rectangle
+        {
+            Width = Math.Max(1, vw),
+            Height = 2,
+            Fill = AppTheme.Accent.ReadableBrush,
+            IsHitTestVisible = false,
+        };
+        Canvas.SetLeft(topBar, localX);
+        Canvas.SetTop(topBar, 0);
+        RulerCanvas.Children.Add(topBar);
+    }
+
+    private void DrawRulerMarkHandles(Timeline timeline, int fps, double rulerH)
+    {
+        var (inMark, outMark) = EffectiveMarks(timeline);
+        if (inMark is int inFrame)
+            AddMarkHandle(inFrame, isIn: true, fps, timeline.UsesDropFrame, rulerH);
+        if (outMark is int outFrame)
+            AddMarkHandle(outFrame, isIn: false, fps, timeline.UsesDropFrame, rulerH);
+    }
+
+    private void AddMarkHandle(int frame, bool isIn, int fps, bool dropFrame, double rulerH)
+    {
+        var x = LocalX(frame * _pixelsPerFrame);
+        if (x < -16 || x > _viewWidth + 16) return;
+
+        var brush = AppTheme.Accent.ReadableBrush;
+        const double stemW = 2;
+        const double serifW = 7;
+        const double topSerifH = 4;
+        const double bottomSerifH = 2;
+        var stemLeft = isIn ? x : x - stemW;
+        var serifLeft = isIn ? x : x - serifW;
+
+        var stem = new Rectangle
+        {
+            Width = stemW,
+            Height = rulerH,
+            Fill = brush,
+            IsHitTestVisible = false,
+        };
+        Canvas.SetLeft(stem, stemLeft);
+        Canvas.SetTop(stem, 0);
+        RulerCanvas.Children.Add(stem);
+
+        var topSerif = new Rectangle
+        {
+            Width = serifW,
+            Height = topSerifH,
+            Fill = brush,
+            IsHitTestVisible = false,
+        };
+        Canvas.SetLeft(topSerif, serifLeft);
+        Canvas.SetTop(topSerif, 0);
+        RulerCanvas.Children.Add(topSerif);
+
+        var bottomSerif = new Rectangle
+        {
+            Width = serifW,
+            Height = bottomSerifH,
+            Fill = brush,
+            IsHitTestVisible = false,
+        };
+        Canvas.SetLeft(bottomSerif, serifLeft);
+        Canvas.SetTop(bottomSerif, Math.Max(0, rulerH - bottomSerifH - 1));
+        RulerCanvas.Children.Add(bottomSerif);
+
+        var label = isIn ? "In" : "Out";
+        var tc = TimelineGeometry.FormatTimecodeFull(frame, fps, dropFrame);
+        const double hitW = 12;
+        var hit = new Rectangle
+        {
+            Width = hitW,
+            Height = rulerH,
+            Fill = new SolidColorBrush(Colors.Transparent),
+            Tag = isIn ? MarkDragKind.In : MarkDragKind.Out,
+        };
+        Canvas.SetLeft(hit, x - hitW / 2);
+        Canvas.SetTop(hit, 0);
+        AutomationProperties.SetName(hit, $"{label} mark at {tc}");
+        ToolTipService.SetToolTip(hit, $"{label} · {tc} (drag to adjust, right-click for mark options)");
+        hit.PointerPressed += MarkHandle_PointerPressed;
+        RulerCanvas.Children.Add(hit);
+    }
+
+    private void DrawLaneMarkGuides(Timeline timeline)
+    {
+        var (inMark, outMark) = EffectiveMarks(timeline);
+        if (!inMark.HasValue && !outMark.HasValue) return;
+
+        var height = Math.Max(_geo.ContentHeight, BodyContent.Height);
+        if (height <= 0) return;
+
+        var guideBrush = new SolidColorBrush(Color.FromArgb(
+            84, AppTheme.Accent.Readable.R, AppTheme.Accent.Readable.G, AppTheme.Accent.Readable.B));
+
+        void AddGuide(int frame)
+        {
+            var x = LocalX(frame * _pixelsPerFrame);
+            if (x < -2 || x > _viewWidth + 2) return;
+            var guide = new Rectangle
+            {
+                Width = 1,
+                Height = height,
+                Fill = guideBrush,
+                IsHitTestVisible = false,
+            };
+            Canvas.SetLeft(guide, x);
+            Canvas.SetTop(guide, 0);
+            Canvas.SetZIndex(guide, EdgeHandleZIndex + 2);
+            LaneCanvas.Children.Add(guide);
+        }
+
+        if (inMark is int inFrame) AddGuide(inFrame);
+        if (outMark is int outFrame) AddGuide(outFrame);
     }
 
     private void DrawRulerMarkers(Timeline timeline, int fps)

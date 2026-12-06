@@ -1,3 +1,4 @@
+using Temno.Core.Generation;
 using Temno.Core.Models;
 using Temno.Core.Session;
 using Temno.Core.Ui;
@@ -110,7 +111,10 @@ public sealed class InspectorProjectSummaryTests : IDisposable
     [Theory]
     [InlineData("preparing")]
     [InlineData("generating")]
+    [InlineData("rendering")]
+    [InlineData("recovering")]
     [InlineData("downloading")]
+    [InlineData(HostedJobPhases.CantCancelStatus)]
     public void InFlightGeneration_IsNotCalledMissing(string status)
     {
         // ToolExecutor writes the manifest entry before the file exists. Until the job lands, the

@@ -152,9 +152,10 @@ public static class ExportMediaPreflight
         Func<string, Timeline?>? timelineLookup = null,
         bool projectIsSaved = true,
         Func<string, bool>? fileExists = null,
-        string? packageRoot = null)
+        string? packageRoot = null,
+        ExportRange? range = null)
         => Classify(
-            Collect(timeline, manifest, timelineLookup, packageRoot),
+            Collect(timeline, manifest, timelineLookup, packageRoot, range),
             resolver,
             projectIsSaved,
             fileExists);
@@ -168,7 +169,8 @@ public static class ExportMediaPreflight
         Timeline timeline,
         MediaManifest manifest,
         Func<string, Timeline?>? timelineLookup = null,
-        string? packageRoot = null)
+        string? packageRoot = null,
+        ExportRange? range = null)
     {
         ArgumentNullException.ThrowIfNull(timeline);
         ArgumentNullException.ThrowIfNull(manifest);
@@ -179,12 +181,28 @@ public static class ExportMediaPreflight
 
         var candidates = new List<ExportMediaCandidate>();
         var index = new Dictionary<string, int>(StringComparer.Ordinal);
-        var visitedTimelines = new HashSet<string>(StringComparer.Ordinal) { timeline.Id };
-        var queue = new List<(Timeline T, int Depth)> { (timeline, 0) };
+        var visitedScopes = new Dictionary<(string TimelineId, int Depth), List<ExportRange?>>
+        {
+            [(timeline.Id, 0)] = [range],
+        };
+        var queue = new List<(Timeline T, int Depth, ExportRange? Scope)> { (timeline, 0, range) };
 
         for (var i = 0; i < queue.Count; i++)
         {
-            var (current, depth) = queue[i];
+            var (current, depth, scope) = queue[i];
+            HashSet<string>? inRangeTransitionClips = null;
+            if (scope is { } scopedRange)
+            {
+                foreach (var rt in current.ResolvedTransitions)
+                {
+                    if (!rt.ClipA.Enabled || !rt.ClipB.Enabled) continue;
+                    if (!scopedRange.Overlaps(rt.StartFrame, rt.EndFrame)) continue;
+                    inRangeTransitionClips ??= new HashSet<string>(StringComparer.Ordinal);
+                    inRangeTransitionClips.Add(rt.ClipA.Id);
+                    inRangeTransitionClips.Add(rt.ClipB.Id);
+                }
+            }
+
             foreach (var track in current.Tracks)
             {
                 // Mirror what the export actually reaches. TimelineFrameResolver skips hidden and audio
@@ -197,6 +215,10 @@ public static class ExportMediaPreflight
                 foreach (var clip in track.Clips)
                 {
                     if (!clip.Enabled)
+                        continue;
+                    if (scope is { } activeScope
+                        && !activeScope.Overlaps(clip.StartFrame, clip.EndFrame)
+                        && (inRangeTransitionClips is null || !inRangeTransitionClips.Contains(clip.Id)))
                         continue;
                     if (string.IsNullOrEmpty(clip.MediaRef))
                         continue;
@@ -223,8 +245,29 @@ public static class ExportMediaPreflight
 
                         // Root is depth 0; renderer and audio decoder both reach media at the cap.
                         // Only deeper timelines are replaced by a placeholder or omitted.
-                        if (depth + 1 <= MaxSequenceNestingDepth && visitedTimelines.Add(nested.Id))
-                            queue.Add((nested, depth + 1));
+                        if (depth + 1 <= MaxSequenceNestingDepth)
+                        {
+                            ExportRange? childScope = null;
+                            if (scope is { } parentScope)
+                            {
+                                childScope = NestedScopeForCarrier(clip, current.Rate, parentScope, nested.Rate);
+                                if (childScope is null && (inRangeTransitionClips is null || !inRangeTransitionClips.Contains(clip.Id)))
+                                    continue;
+                            }
+
+                            var visitKey = (nested.Id, depth + 1);
+                            if (!visitedScopes.TryGetValue(visitKey, out var seen))
+                            {
+                                seen = [childScope];
+                                visitedScopes[visitKey] = seen;
+                                queue.Add((nested, depth + 1, childScope));
+                            }
+                            else if (!ScopeAlreadyCovered(seen, childScope))
+                            {
+                                seen.Add(childScope);
+                                queue.Add((nested, depth + 1, childScope));
+                            }
+                        }
                         continue;
                     }
 
@@ -236,6 +279,34 @@ public static class ExportMediaPreflight
         }
 
         return new ExportMediaPlan(candidates, packageRoot);
+
+        static ExportRange? NestedScopeForCarrier(
+            Clip carrier, FrameRate parentRate, ExportRange parentScope, FrameRate nestedRate)
+        {
+            var overlapStart = Math.Max(parentScope.StartFrame, carrier.StartFrame);
+            var overlapEnd = Math.Min(parentScope.EndFrame, carrier.EndFrame);
+            if (overlapEnd <= overlapStart) return null;
+
+            double SourceSeconds(int parentFrame)
+                => parentRate.SecondsForFrames(carrier.TrimStartFrame + (parentFrame - carrier.StartFrame) * carrier.Speed);
+
+            var fStart = Math.Max(0, (int)Math.Round(nestedRate.FramesForSeconds(SourceSeconds(overlapStart))));
+            var fEnd = Math.Max(0, (int)Math.Round(nestedRate.FramesForSeconds(SourceSeconds(overlapEnd - 1))));
+            var lo = Math.Min(fStart, fEnd);
+            var hi = Math.Max(fStart, fEnd) + 1;
+            return hi > lo ? new ExportRange(lo, hi) : null;
+        }
+
+        static bool ScopeAlreadyCovered(List<ExportRange?> seen, ExportRange? candidate)
+        {
+            foreach (var existing in seen)
+            {
+                if (existing is null) return true;
+                if (candidate is { } c && existing.Value.StartFrame <= c.StartFrame && existing.Value.EndFrame >= c.EndFrame)
+                    return true;
+            }
+            return false;
+        }
 
         void Add(ExportMediaCandidate candidate)
         {

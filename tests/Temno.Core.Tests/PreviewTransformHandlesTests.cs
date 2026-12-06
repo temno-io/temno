@@ -920,4 +920,136 @@ public sealed class PreviewTransformHandlesTests
         Assert.Equal(0.80, restored.TransformAt(60).Width, precision: 9);
         Assert.Equal(0.60, restored.TransformAt(60).CenterX, precision: 9);
     }
+
+    // ------------------------------------------------------------------ WP-475 Outer-corner rotate zones
+
+    [Fact]
+    public void HitTestInteraction_OuterCornerRotateZone_HitsOutsideAllFourCornersAndPrioritizesResizeDot()
+    {
+        var box = MakeBox(centerX: 500, centerY: 300, width: 400, height: 200);
+        var points = PreviewTransformHandles.GetHandlePoints(box);
+
+        foreach (var pt in points)
+        {
+            if (!PreviewTransformHandles.IsCorner(pt.Handle))
+                continue;
+
+            var (sx, sy) = PreviewTransformHandles.Signs(pt.Handle);
+
+            // On corner dot (0 DIP) and within resize capture radius (6 DIP) -> Resize wins.
+            Assert.Equal(
+                new PreviewTransformHit(PreviewTransformHitKind.Resize, pt.Handle),
+                PreviewTransformHandles.HitTestInteraction(box, pt.X, pt.Y));
+            Assert.Equal(
+                new PreviewTransformHit(PreviewTransformHitKind.Resize, pt.Handle),
+                PreviewTransformHandles.HitTestInteraction(box, pt.X + sx * 4.0, pt.Y + sy * 4.0));
+
+            // Outside resize dot (~17 DIP diagonal) and within rotate outer radius (28 DIP) -> Rotate!
+            var rotX = pt.X + sx * 12.0;
+            var rotY = pt.Y + sy * 12.0;
+            Assert.Equal(
+                new PreviewTransformHit(PreviewTransformHitKind.Rotate, pt.Handle),
+                PreviewTransformHandles.HitTestInteraction(box, rotX, rotY));
+
+            // Beyond rotate outer radius (~35 DIP diagonal) -> None (disarm click).
+            var farX = pt.X + sx * 25.0;
+            var farY = pt.Y + sy * 25.0;
+            Assert.Equal(
+                PreviewTransformHit.Empty,
+                PreviewTransformHandles.HitTestInteraction(box, farX, farY));
+        }
+
+        // Exterior midpoint far from corners -> None (does not falsely trigger rotate).
+        Assert.Equal(
+            PreviewTransformHit.Empty,
+            PreviewTransformHandles.HitTestInteraction(box, 500, 182));
+
+        // Interior far from handles -> Move.
+        Assert.Equal(
+            new PreviewTransformHit(PreviewTransformHitKind.Move, PreviewTransformHandle.None),
+            PreviewTransformHandles.HitTestInteraction(box, 500, 300));
+    }
+
+    [Fact]
+    public void HitTestInteraction_RotatedBox_HitsOuterCornerRotateZonesAtRotatedPositions()
+    {
+        var box = MakeBox(centerX: 500, centerY: 300, width: 400, height: 200, rotationDegrees: 35.0);
+        var rad = 35.0 * Math.PI / 180.0;
+        var cos = Math.Cos(rad);
+        var sin = Math.Sin(rad);
+
+        foreach (var pt in PreviewTransformHandles.GetHandlePoints(box))
+        {
+            if (!PreviewTransformHandles.IsCorner(pt.Handle))
+                continue;
+
+            var (sx, sy) = PreviewTransformHandles.Signs(pt.Handle);
+            // Offset +12 DIP along both local axes outward from the corner (~16.97 DIP distance).
+            var lx = sx * 12.0;
+            var ly = sy * 12.0;
+            var wx = pt.X + lx * cos - ly * sin;
+            var wy = pt.Y + lx * sin + ly * cos;
+
+            Assert.Equal(
+                new PreviewTransformHit(PreviewTransformHitKind.Rotate, pt.Handle),
+                PreviewTransformHandles.HitTestInteraction(box, wx, wy));
+        }
+    }
+
+    [Fact]
+    public void HitTestInteraction_FullFrameLetterboxMarginAndCtrlCornerFallback()
+    {
+        // 16:9 clip filling full width of 1000×600 viewport with 20 DIP top/bottom letterbox margins.
+        var letterboxed = MakeBox(
+            centerX: 500,
+            centerY: 300,
+            width: 1000,
+            height: 560,
+            letterbox: new PreviewRect(0, 20, 1000, 560));
+
+        // Hovering inside top letterbox strip above clamped TopLeft (4, 20) at (10, 6) -> distance ~15.2 <= 28 -> Rotate TopLeft!
+        Assert.Equal(
+            new PreviewTransformHit(PreviewTransformHitKind.Rotate, PreviewTransformHandle.TopLeft),
+            PreviewTransformHandles.HitTestInteraction(
+                letterboxed, 10, 6, viewWidth: 1000, viewHeight: 600, visualRadius: 4.0));
+
+        // 100% clip flush against all 4 viewport edges (0 DIP exterior margin):
+        // Ctrl + corner dot switches directly to Rotate; Ctrl + edge midpoint stays Resize; non-Ctrl stays Resize.
+        var flush = MakeBox(centerX: 500, centerY: 300, width: 1000, height: 600);
+        Assert.Equal(
+            new PreviewTransformHit(PreviewTransformHitKind.Resize, PreviewTransformHandle.TopLeft),
+            PreviewTransformHandles.HitTestInteraction(
+                flush, 4, 4, viewWidth: 1000, viewHeight: 600, visualRadius: 4.0, ctrlPressed: false));
+        Assert.Equal(
+            new PreviewTransformHit(PreviewTransformHitKind.Rotate, PreviewTransformHandle.TopLeft),
+            PreviewTransformHandles.HitTestInteraction(
+                flush, 4, 4, viewWidth: 1000, viewHeight: 600, visualRadius: 4.0, ctrlPressed: true));
+        Assert.Equal(
+            new PreviewTransformHit(PreviewTransformHitKind.Resize, PreviewTransformHandle.Top),
+            PreviewTransformHandles.HitTestInteraction(
+                flush, 500, 4, viewWidth: 1000, viewHeight: 600, visualRadius: 4.0, ctrlPressed: true));
+
+        // Zoomed-in 200% offscreen corners must never produce phantom rotate zones inside the viewport.
+        var zoomed = MakeBox(centerX: 500, centerY: 300, width: 2000, height: 1200);
+        Assert.Equal(
+            PreviewTransformHandle.None,
+            PreviewTransformHandles.HitTestRotateCorner(zoomed, 4, 4, viewWidth: 1000, viewHeight: 600, visualRadius: 4.0));
+    }
+
+    [Theory]
+    [InlineData(PreviewTransformHandle.BottomRight, 0, 1)]  // 45° (SE)
+    [InlineData(PreviewTransformHandle.BottomLeft, 0, 3)]   // 135° (SW)
+    [InlineData(PreviewTransformHandle.TopLeft, 0, 5)]      // 225° (NW)
+    [InlineData(PreviewTransformHandle.TopRight, 0, 7)]     // 315° (NE)
+    [InlineData(PreviewTransformHandle.TopLeft, 45, 6)]     // 270° (N)
+    [InlineData(PreviewTransformHandle.TopRight, 45, 0)]    // 0° (E)
+    [InlineData(PreviewTransformHandle.TopLeft, -45, 4)]    // 180° (W)
+    [InlineData(PreviewTransformHandle.BottomRight, 90, 3)] // 135° (SW)
+    public void RotateCursorBucketForCorner_QuantizesIntoEightDirectionalBuckets(
+        PreviewTransformHandle corner,
+        double rotationDegrees,
+        int expectedBucket)
+    {
+        Assert.Equal(expectedBucket, PreviewTransformHandles.RotateCursorBucketForCorner(corner, rotationDegrees));
+    }
 }

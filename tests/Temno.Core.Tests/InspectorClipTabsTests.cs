@@ -30,8 +30,10 @@ public sealed class InspectorClipTabsTests
         => Assert.Equal(expected, InspectorClipTabs.ForClip(type, hasTextContent: false, includeMulticam: false));
 
     [Fact]
-    public void Lottie_Unchanged_NoTabs()
-        => Assert.Empty(InspectorClipTabs.ForClip(ClipType.lottie, hasTextContent: false, includeMulticam: false));
+    public void Lottie_GetsVideoAndAdjustTabs()
+        => Assert.Equal(
+            new[] { InspectorClipTab.Video, InspectorClipTab.Adjust },
+            InspectorClipTabs.ForClip(ClipType.lottie, hasTextContent: false, includeMulticam: false));
 
     [Fact]
     public void Sequence_WithMulticam_AppendsMulticam()
@@ -106,6 +108,8 @@ public sealed class InspectorClipTabsTests
         Assert.True(InspectorClipTabs.HasVideoTab(ClipType.image));
         Assert.True(InspectorClipTabs.HasVideoTab(ClipType.sequence));
         Assert.False(InspectorClipTabs.HasVideoTab(ClipType.audio));
-        Assert.False(InspectorClipTabs.HasVideoTab(ClipType.lottie));
+        Assert.True(InspectorClipTabs.HasVideoTab(ClipType.lottie));
+        Assert.True(InspectorClipTabs.IsPictureClip(ClipType.lottie));
+        Assert.False(InspectorClipTabs.HasClipAudioLevels(ClipType.lottie));
     }
 }

@@ -157,6 +157,51 @@ public sealed class ExportAllowOfflineMediaTests : IDisposable
     }
 
     [Fact]
+    public void Ranges_OfflineAudioIncludesOnlyActiveClampedCrossfadeHandles()
+    {
+        var a = At("a", "voice", 0, 30, ClipType.audio);
+        var b = At("b", "bed", 30, 30, ClipType.audio);
+        a.TrimEndFrame = 4;
+        b.TrimStartFrame = 8;
+        var track = AudioTrack(a, b);
+        var root = Root(track);
+        root.Transitions.Add(new() { ClipIdA = a.Id, ClipIdB = b.Id, Type = TransitionType.ConstantPower, DurationFrames = 16 });
+        Assert.Equal(Spans((0, 34)), ExportMediaRanges.Where(root, "voice"));
+        Assert.Equal(Spans((26, 60)), ExportMediaRanges.Where(root, "bed"));
+
+        b.Enabled = false;
+        Assert.Equal(Spans((0, 30)), ExportMediaRanges.Where(root, "voice"));
+        Assert.Empty(ExportMediaRanges.Where(root, "bed"));
+        b.Enabled = true;
+        track.Muted = true;
+        Assert.Empty(ExportMediaRanges.Where(root, "voice"));
+        track.Muted = false;
+        track.Hidden = true;
+        Assert.Empty(ExportMediaRanges.Where(root, "bed"));
+        track.Hidden = false;
+        a.DurationFrames = 0;
+        Assert.Empty(ExportMediaRanges.Where(root, "voice"));
+        Assert.Equal(Spans((30, 60)), ExportMediaRanges.Where(root, "bed"));
+    }
+
+    [Fact]
+    public void Ranges_OfflineAudioInsideAnIncomingCarriersHandleMapsToTheParent()
+    {
+        var child = Root(AudioTrack(At("nested-audio", "line", 6, 2, ClipType.audio)),
+            VideoTrack(At("nested-video", "picture", 0, 45)));
+        child.Id = "child";
+        var a = At("a", "voice", 0, 30, ClipType.audio);
+        var b = At("b", child.Id, 30, 30, ClipType.audio);
+        a.TrimEndFrame = 5;
+        b.TrimStartFrame = 10;
+        b.SourceClipType = ClipType.sequence;
+        var root = Root(AudioTrack(a, b));
+        root.Transitions.Add(new() { ClipIdA = a.Id, ClipIdB = b.Id, Type = TransitionType.EqualGain, DurationFrames = 10 });
+        Assert.Equal(Spans((26, 28)), ExportMediaRanges.Where(root, "line", id => id == child.Id ? child : null));
+        Assert.Empty(ExportMediaRanges.Where(root, "picture", id => id == child.Id ? child : null));
+    }
+
+    [Fact]
     public void Ranges_ThroughANestedSequence_UseTheCarriersTrimSpeedAndFrameRate()
     {
         var nested = new Timeline { Id = "NEST", Name = "Nest", Fps = 24, Tracks = { VideoTrack(At("inner", "m", 24, 24)) } };

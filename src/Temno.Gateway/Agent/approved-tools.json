@@ -198,7 +198,7 @@
     "type": "function",
     "function": {
       "name": "get_timeline",
-      "description": "Always call at the start of a session. Returns project settings, tracks and clips.",
+      "description": "Always call at the start of a session. Returns project settings, optional inFrame/outFrame range marks, tracks and clips.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -358,6 +358,43 @@
   {
     "type": "function",
     "function": {
+      "name": "set_timeline_marks",
+      "description": "Sets or clears the timeline\u0027s In and Out range marks [inFrame, outFrame) in one undoable action. Marks are saved per timeline and used by range export.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "inFrame": {
+            "type": "integer",
+            "description": "Optional inclusive In mark frame (\u003E= 0)."
+          },
+          "outFrame": {
+            "type": "integer",
+            "description": "Optional exclusive Out mark frame (\u003E 0, and \u003E inFrame when both are set)."
+          },
+          "clipId": {
+            "type": "string",
+            "description": "Optional clip id to mark [clip.startFrame, clip.endFrame). Mutually exclusive with inFrame, outFrame, and clear."
+          },
+          "clear": {
+            "type": "string",
+            "description": "Clear existing marks (\u0027in\u0027, \u0027out\u0027, or \u0027both\u0027). Mutually exclusive with clipId.",
+            "enum": [
+              "in",
+              "out",
+              "both"
+            ]
+          },
+          "timelineId": {
+            "type": "string",
+            "description": "Optional timeline id. Defaults to the active timeline."
+          }
+        }
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
       "name": "export_project",
       "description": "Exports from the current project: video (H.264/H.265/ProRes/HEVC HDR), FCPXML, XMEML (xml), or self-contained temno package (mode name \u0060palmier\u0060 reads both, writes .temno).",
       "parameters": {
@@ -459,6 +496,22 @@
             "type": "integer",
             "description": "video mode only. Custom output height in pixels (even, 2-7680). Supply together with customWidth; overrides resolution and fits the timeline inside the box."
           },
+          "range": {
+            "type": "string",
+            "description": "video mode only. \u0027entire\u0027 exports the whole timeline (default when startFrame/endFrame are omitted); \u0027inToOut\u0027 exports the timeline\u0027s marked [inFrame, outFrame) range. Cannot be combined with startFrame or endFrame.",
+            "enum": [
+              "entire",
+              "inToOut"
+            ]
+          },
+          "startFrame": {
+            "type": "integer",
+            "description": "video mode only. Optional half-open range start frame (\u003E= 0). Defaults to 0 when only endFrame is given. Cannot be combined with range."
+          },
+          "endFrame": {
+            "type": "integer",
+            "description": "video mode only. Optional half-open range end frame (exclusive, \u003C= totalFrames). Defaults to totalFrames when only startFrame is given. Cannot be combined with range."
+          },
           "outputPath": {
             "type": "string",
             "description": "Optional destination. When omitted, a name not yet taken in ~/Downloads (\u003Cproject\u003E.\u003Cext\u003E, then \u003Cproject\u003E 2.\u003Cext\u003E, \u2026). palmier mode adds .temno to a new package\u0027s path (a .palmier suffix becomes .temno) and replaces only an existing .temno or .palmier package that holds project.json: any other folder, a file or a link is refused. The other modes refuse a folder or a link. No mode writes inside a .temno or .palmier folder or the open project."
@@ -502,6 +555,54 @@
           "allowOfflineMedia": {
             "type": "boolean",
             "description": "video mode only. Default false: a timeline whose picture would be missing clips because their media is offline is refused, and the error names them. true exports anyway, like the editor\u0027s Export anyway: those parts of the picture are left blank, offlineMedia lists each offline file with the frame ranges (end exclusive) that use it, and missingPicture lists the clips the render dropped. A timeline with no picture left is still refused."
+          }
+        }
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "export_frame",
+      "description": "Exports a single composited timeline frame through the full-resolution export pipeline as PNG or JPEG, matching exported video colour. Defaults to the current playhead frame at timeline size and writes \u003Cproject\u003E_\u003Ctimecode\u003E.\u003Cext\u003E in ~/Downloads unless outputPath is given.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "frame": {
+            "type": "integer",
+            "description": "Optional project frame to export (\u003E= 0). Omit to export the current playhead frame."
+          },
+          "format": {
+            "type": "string",
+            "description": "Image format: \u0027png\u0027 (default, or inferred from outputPath extension) or \u0027jpeg\u0027.",
+            "enum": [
+              "png",
+              "jpeg"
+            ]
+          },
+          "width": {
+            "type": "integer",
+            "description": "Optional custom output width in pixels (2-7680). Supply together with height; fits the timeline inside the box with black padding when aspects differ (e.g. 1280x720 for a thumbnail)."
+          },
+          "height": {
+            "type": "integer",
+            "description": "Optional custom output height in pixels (2-7680). Supply together with width."
+          },
+          "outputPath": {
+            "type": "string",
+            "description": "Optional destination file path. When omitted, writes a free \u003Cproject\u003E_\u003Ctimecode\u003E.\u003Cext\u003E file in ~/Downloads. Never writes into a .temno or .palmier folder, over a folder, or through a symbolic link."
+          },
+          "overwrite": {
+            "type": "boolean",
+            "description": "Default true. false refuses when the destination already exists."
+          },
+          "timelineId": {
+            "type": "string",
+            "description": "Optional timeline id to export from. Defaults to the active timeline."
+          },
+          "allowOfflineMedia": {
+            "type": "boolean",
+            "description": "Default false: refuses when a visible clip at that frame is offline. true exports partial picture when at least one layer draws and lists dropped clips in missingPicture."
           }
         }
       }
@@ -649,7 +750,7 @@
     "type": "function",
     "function": {
       "name": "add_transition",
-      "description": "Adds a transition spanning the boundary of two adjacent clips on the same video track.",
+      "description": "Adds a transition at a cut on one track. Video defaults to crossDissolve. Audio defaults to constantPower and needs source handles on both clips.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -672,7 +773,9 @@
               "slideRight",
               "slideUp",
               "slideDown",
-              "wipe"
+              "wipe",
+              "constantPower",
+              "equalGain"
             ]
           },
           "durationFrames": {
@@ -721,7 +824,9 @@
               "slideRight",
               "slideUp",
               "slideDown",
-              "wipe"
+              "wipe",
+              "constantPower",
+              "equalGain"
             ]
           },
           "durationFrames": {
@@ -1248,7 +1353,7 @@
     "type": "function",
     "function": {
       "name": "move_clips",
-      "description": "Moves one or more clips to a new track and/or frame position.",
+      "description": "Moves clips to a track and/or frame. A time move shifts all linked members by the same delta, preserving split edits.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -1278,6 +1383,57 @@
         },
         "required": [
           "moves"
+        ]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "split_av_trim",
+      "description": "Trims a linked video/audio pair at independent absolute frame edges in one undoable batch. An out edge is exclusive. A roll also moves the touching neighbour on each edited lane.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "edits": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "clipId": {
+                  "type": "string",
+                  "description": "Either member of a linked A/V pair."
+                },
+                "side": {
+                  "type": "string",
+                  "description": "Edge to move.",
+                  "enum": [
+                    "in",
+                    "out"
+                  ]
+                },
+                "videoEdgeFrame": {
+                  "type": "integer",
+                  "description": "New video edge in timeline frames."
+                },
+                "audioEdgeFrame": {
+                  "type": "integer",
+                  "description": "New audio edge in timeline frames."
+                },
+                "rollNeighbour": {
+                  "type": "boolean",
+                  "description": "Roll the adjacent clip on each changed lane (default false)."
+                }
+              },
+              "required": [
+                "clipId",
+                "side"
+              ]
+            }
+          }
+        },
+        "required": [
+          "edits"
         ]
       }
     }
@@ -3002,6 +3158,42 @@
           "reference": {
             "type": "string",
             "description": "Reference asset ID."
+          }
+        }
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "inspect_audio",
+      "description": "Measures the audible timeline mix before master limiting, or one clip, audio track or source asset. Returns LUFS, loudness range, RMS, true peak, clipping and silence spans over a half-open frame range.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "clipId": {
+            "type": "string",
+            "description": "Measure this placed clip using its mix settings. A video clip selects its linked audio."
+          },
+          "mediaRef": {
+            "type": "string",
+            "description": "Measure the unedited source using the project frame rate and source-relative frames."
+          },
+          "trackIndex": {
+            "type": "integer",
+            "description": "Measure this audio lane alone. Omit all selectors for the full timeline."
+          },
+          "compareTrackIndex": {
+            "type": "integer",
+            "description": "Concurrent music bed lane. Requires a distinct dialogue trackIndex. Reports the median active-window RMS difference in dB."
+          },
+          "startFrame": {
+            "type": "integer",
+            "description": "First frame to measure (inclusive). Defaults to the start of the selected subject."
+          },
+          "endFrame": {
+            "type": "integer",
+            "description": "First frame after the range. Defaults to the end of the selected subject."
           }
         }
       }

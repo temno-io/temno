@@ -134,11 +134,7 @@ public static class MediaLibraryQuery
     }
 
     public static bool IsFileNotExpectedYet(string? generationStatus)
-    {
-        if (string.IsNullOrEmpty(generationStatus)) return false;
-        return generationStatus is "preparing" or "generating" or "downloading"
-            || generationStatus.StartsWith("failed:", StringComparison.Ordinal);
-    }
+        => MediaGenerationPresentation.IsFileNotExpectedYet(generationStatus);
 
     public static bool IsNetworkPath(string path)
         => path.StartsWith(@"\\", StringComparison.Ordinal) || path.StartsWith("//", StringComparison.Ordinal);

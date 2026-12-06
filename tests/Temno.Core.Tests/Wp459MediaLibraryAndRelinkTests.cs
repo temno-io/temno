@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Temno.Core.Editing;
+using Temno.Core.Generation;
 using Temno.Core.IO;
 using Temno.Core.Models;
 using Temno.Core.Preview;
@@ -673,5 +674,47 @@ public sealed class Wp459MediaLibraryAndRelinkTests : IDisposable
         Assert.True(MediaLibraryScope.CanDropFolderInto(folders, "F-CHILD", null));
         Assert.True(MediaLibraryScope.CanDropFolderInto(folders, "F-CHILD", "F-OTHER"));
         Assert.True(MediaLibraryScope.CanDropFolderInto(folders, "F-GRAND", "F-ROOT"));
+    }
+
+    [Theory]
+    [InlineData("preparing")]
+    [InlineData("generating")]
+    [InlineData("rendering")]
+    [InlineData("recovering")]
+    [InlineData("downloading")]
+    [InlineData(HostedJobPhases.CantCancelStatus)]
+    [InlineData("failed: Insufficient credits.")]
+    public void MediaLibraryQuery_ActiveAndFailedHostedJobs_NeverReportOffline(string status)
+    {
+        var pkg = CreatePackageDir("GenStatusProj.temno");
+        var session = CreateSession(pkg);
+        var entry = AddEntry(
+            session,
+            "GEN-1",
+            "Hosted Render",
+            ClipType.video,
+            MediaSource.Project("media/gen-missing.mp4"),
+            duration: 5,
+            generationInput: new GenerationInput { Prompt = "neon rain", Model = "kling", Operation = "text_to_video" });
+        entry.GenerationStatus = status;
+
+        Assert.False(MediaLibraryQuery.IsEntryOffline(session, entry, out _, out _));
+
+        var result = MediaLibraryQuery.Execute(
+            session,
+            currentFolderId: null,
+            MediaLibraryViewState.Default,
+            MediaLibraryFilter.Empty);
+        var item = Assert.Single(result.Items);
+        Assert.False(item.IsOffline);
+        Assert.True(item.IsPendingGeneration);
+        Assert.Equal(0, result.Counts.Offline);
+
+        // Must agree with InspectorProjectSummary (DESIGN.md §8)
+        var summary = InspectorProjectSummary.FromSession(session);
+        Assert.Equal(0, summary.MissingMediaCount);
+        Assert.Equal(0, summary.ReportableProblemCount);
+        Assert.Equal(1, summary.PendingGenerationCount);
+        Assert.Null(summary.AttentionTitle);
     }
 }

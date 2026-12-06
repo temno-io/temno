@@ -7,6 +7,7 @@ using Temno.Core.IO;
 using Temno.Core.Models;
 using Temno.Core.Session;
 using Temno.Core.Ui;
+using Temno.Core.Updates;
 
 namespace Temno.App.Views;
 
@@ -64,6 +65,7 @@ public sealed class DevControlGallery : Window
         stack.Children.Add(NumericSection());
         stack.Children.Add(ColorSectionOn());
         stack.Children.Add(ColorSectionOff());
+        stack.Children.Add(UpdateProgressSection());
         stack.Children.Add(EdgeCaseSection());
 
         Content = new ScrollViewer
@@ -171,6 +173,37 @@ public sealed class DevControlGallery : Window
             HasToggle = true,
             IsOn = false,
             SectionContent = rows,
+        };
+    }
+
+    private static SectionHeader UpdateProgressSection()
+    {
+        var rows = new StackPanel { Spacing = AppTheme.Spacing.MdLg };
+        rows.Children.Add(UpdateProgressSample(UpdateInstallProgress.Downloading(151_500_000, 280_243_736)));
+        rows.Children.Add(UpdateProgressSample(UpdateInstallProgress.Verifying(downloaded: true)));
+        rows.Children.Add(UpdateProgressSample(UpdateInstallProgress.Installing(downloaded: true, windowsPercent: 72, relaunchScheduled: true)));
+        rows.Children.Add(UpdateProgressSample(UpdateInstallProgress.Restarting()));
+
+        return new SectionHeader
+        {
+            SectionId = "gallery.updateProgress",
+            Title = "Update installation progress",
+            SectionContent = rows,
+        };
+    }
+
+    private static Border UpdateProgressSample(UpdateInstallProgress sample)
+    {
+        var control = new UpdateProgressControl();
+        control.Apply(sample);
+        return new Border
+        {
+            Background = AppTheme.Background.SurfaceBrush,
+            BorderBrush = AppTheme.Border.PrimaryBrush,
+            BorderThickness = new Thickness(1),
+            CornerRadius = AppTheme.CornerRadius.Sm,
+            Padding = AppTheme.Padding.Lg,
+            Child = control,
         };
     }
 

@@ -1,6 +1,8 @@
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
+using Microsoft.UI.Xaml.Automation.Provider;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
@@ -163,13 +165,32 @@ public sealed partial class TimelineControl
         };
     }
 
+    private sealed class TransitionBlockElement(Action select) : Grid
+    {
+        protected override AutomationPeer OnCreateAutomationPeer() => new Peer(this);
+
+        private sealed class Peer(TransitionBlockElement element) : FrameworkElementAutomationPeer(element), IInvokeProvider
+        {
+            protected override AutomationControlType GetAutomationControlTypeCore() => AutomationControlType.Button;
+            protected override object GetPatternCore(PatternInterface pattern) =>
+                pattern == PatternInterface.Invoke ? this : base.GetPatternCore(pattern);
+            public void Invoke() => element.Select();
+        }
+
+        private void Select() => select();
+    }
+
     private FrameworkElement MakeBlock(TransitionBlock block, double x, double y, double w, double h)
     {
         var selected = _selectedTransition == block.Ref;
         var locked = IsTrackLocked(block.TrackIndex);
         var audio = block.Clip.MediaType == ClipType.audio;
         var fps = _session?.ActiveTimeline.Rate.FramesPerSecond ?? 30;
-        var root = new Grid
+        var root = new TransitionBlockElement(() =>
+        {
+            if (TransitionsInteractive && !IsTrackLocked(block.TrackIndex))
+                SelectTransition(block.Ref);
+        })
         {
             Width = Math.Max(1, w),
             Height = Math.Max(4, h),
@@ -265,7 +286,20 @@ public sealed partial class TimelineControl
         if (block.IsCut)
         {
             var dip = block.Transition?.Type is TransitionType.FadeToBlack or TransitionType.FadeToWhite;
-            if (dip)
+            if (block.Transition?.Type == TransitionType.ConstantPower)
+            {
+                var outgoing = new PointCollection();
+                var incoming = new PointCollection();
+                for (int i = 0; i <= 16; i++)
+                {
+                    double t = i / 16.0;
+                    outgoing.Add(new Point(w * t, bottom - (bottom - top) * Math.Cos(t * Math.PI / 2)));
+                    incoming.Add(new Point(w * t, bottom - (bottom - top) * Math.Sin(t * Math.PI / 2)));
+                }
+                canvas.Children.Add(Line(outgoing));
+                canvas.Children.Add(Line(incoming));
+            }
+            else if (dip)
             {
                 canvas.Children.Add(Line([new Point(0, top), new Point(w / 2, bottom), new Point(w, top)]));
             }
@@ -344,7 +378,7 @@ public sealed partial class TimelineControl
         {
             var track = TrackIndexOf(id);
             if (track < 0 || timeline.Tracks[track].Locked) continue;
-            foreach (var corner in TransitionBlocks.Corners(timeline, track))
+            foreach (var corner in TransitionBlocks.Corners(timeline, track, _session))
             {
                 if (!string.Equals(corner.Clip.Id, id, StringComparison.Ordinal)) continue;
                 if (!TransitionBlocks.IsFree(_transitionIndex, corner)) continue;
@@ -352,7 +386,7 @@ public sealed partial class TimelineControl
                 // A cut belongs to both clips: show the other half of its notch too.
                 if (corner.Neighbour is { } other)
                 {
-                    var facing = TransitionBlocks.Corner(timeline, other.Id, corner.Edge == FadeEdge.In ? FadeEdge.Out : FadeEdge.In);
+                    var facing = TransitionBlocks.Corner(timeline, other.Id, corner.Edge == FadeEdge.In ? FadeEdge.Out : FadeEdge.In, _session);
                     if (facing is { } f) AddTab(f, drawn);
                 }
             }
@@ -386,7 +420,7 @@ public sealed partial class TimelineControl
             IsHitTestVisible = false,
         });
 
-        var what = corner.CreatesCut ? TransitionBlocks.DisplayName(TransitionBlocks.DefaultType) : head ? "fade in" : "fade out";
+        var what = corner.CreatesCut ? TransitionBlocks.DisplayName(TransitionBlocks.DefaultTypeFor(corner.Clip.MediaType)) : head ? "fade in" : "fade out";
         var name = corner.Pair is { } pair
             ? $"Add {what} between {ClipLabel(pair.A)} and {ClipLabel(pair.B)}"
             : $"Add {what} to {ClipLabel(corner.Clip)}";
@@ -529,7 +563,7 @@ public sealed partial class TimelineControl
         if (_session is null || sender is not FrameworkElement { Tag: TabTag tag }) return;
         e.Handled = true;
         if (_dragKind != DragKind.None || !e.GetCurrentPoint(LaneCanvas).Properties.IsLeftButtonPressed) return;
-        if (TransitionBlocks.Corner(_session.ActiveTimeline, tag.ClipId, tag.Edge) is not { } corner) return;
+        if (TransitionBlocks.Corner(_session.ActiveTimeline, tag.ClipId, tag.Edge, _session) is not { } corner) return;
         var expand = ShouldExpandLinksForClip(corner.Clip.Id);
         var drag = TransitionDrag.BeginCreate(_session, corner, expandLinks: expand);
         if (drag is null) return;
@@ -714,7 +748,7 @@ public sealed partial class TimelineControl
         var fps = _session?.ActiveTimeline.Rate.FramesPerSecond ?? 30;
         var name = drag.Ref is { } current && _transitionIndex is not null && TransitionBlocks.Find(_transitionIndex, current) is { } block
             ? block.Name
-            : drag.IsCut ? TransitionBlocks.DisplayName(TransitionBlocks.DefaultType) : "Fade";
+            : drag.IsCut ? "Transition" : "Fade";
         var text = drag.Frames <= 0
             ? $"{name} · drag to set the length"
             : $"{name} · {TransitionBlocks.FormatSeconds(drag.Frames, fps)} · {drag.Frames} f{(drag.Frames >= drag.MaxFrames ? " · longest" : "")}";
@@ -878,9 +912,9 @@ public sealed partial class TimelineControl
         var index = new TransitionIndex(timeline);
         foreach (var edge in new[] { FadeEdge.In, FadeEdge.Out })
         {
-            if (TransitionBlocks.Corner(timeline, clipId, edge) is not { } corner) continue;
+            if (TransitionBlocks.Corner(timeline, clipId, edge, _session) is not { } corner) continue;
             var text = corner.CreatesCut
-                ? $"Add {TransitionBlocks.DisplayName(TransitionBlocks.DefaultType)} at {(edge == FadeEdge.In ? "Start" : "End")}"
+                ? $"Add {TransitionBlocks.DisplayName(TransitionBlocks.DefaultTypeFor(corner.Clip.MediaType))} at {(edge == FadeEdge.In ? "Start" : "End")}"
                 : edge == FadeEdge.In ? "Add Fade In" : "Add Fade Out";
             var item = new MenuFlyoutItem { Text = text, IsEnabled = TransitionBlocks.IsFree(index, corner) };
             item.Click += (_, _) => AddTransitionAt(clipId, edge);
@@ -895,7 +929,7 @@ public sealed partial class TimelineControl
     /// <summary>A one-second block at a clip edge, looked up again at click time; selected like <c>Ctrl+D</c>'s.</summary>
     private void AddTransitionAt(string clipId, FadeEdge edge)
     {
-        if (_session is null || TransitionBlocks.Corner(_session.ActiveTimeline, clipId, edge) is not { } corner) return;
+        if (_session is null || TransitionBlocks.Corner(_session.ActiveTimeline, clipId, edge, _session) is not { } corner) return;
         var frames = Math.Max(1, _session.ActiveTimeline.Fps);
         var expand = ShouldExpandLinksForClip(clipId);
         if (TransitionCommands.Add(_session, corner, frames, expandLinks: expand, out var created).Ok && created is { } made)
@@ -946,7 +980,7 @@ public sealed partial class TimelineControl
 
         if (block.IsCut && block.Transition is { } transition)
         {
-            foreach (var type in Enum.GetValues<TransitionType>())
+            foreach (var type in Enum.GetValues<TransitionType>().Where(type => TransitionBlocks.SupportsType(block.Clip.MediaType, type)))
             {
                 var item = new ToggleMenuFlyoutItem { Text = TransitionBlocks.DisplayName(type), IsChecked = transition.Type == type };
                 item.Click += (_, _) => Run(() => TransitionCommands.SetType(session, block.Ref, type));

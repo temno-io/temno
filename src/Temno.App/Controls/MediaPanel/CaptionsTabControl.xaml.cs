@@ -1,14 +1,14 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
-using Temno.App.Controls;
 using Temno.App.Controls.Shared;
 using Temno.App.Services;
 using Temno.App.Theme;
+using Temno.App.Views.Editor;
 using Temno.Core.Account;
 using Temno.Core.Captions;
+using Temno.Core.Editing;
 using Temno.Core.Models;
 using Temno.Core.Session;
 using Temno.Core.Ui;
@@ -16,14 +16,19 @@ using Temno.Media.Text;
 using Temno.Media.Transcription;
 using TextAlign = Temno.Core.Models.TextAlignment;
 
-namespace Temno.App.Views.Editor;
+namespace Temno.App.Controls.MediaPanel;
 
-public sealed partial class EditorPage
+/// <summary>
+/// Self-contained Captions tab inside the left Media rail (source/settings form, style defaults modal,
+/// Agent Mode recipe menu, live preview emission, and local/cloud transcription execution).
+/// </summary>
+public sealed partial class CaptionsTabControl : UserControl, IEditorPanelSurface
 {
     private bool _generatingCaptions;
     private bool _syncingCaptionsSource;
     private bool _syncingCaptionForm;
     private bool _captionFormBuilt;
+    private bool _layoutUpdatedSubscribed;
     private readonly StackPanel _captionDefaultsHost = new() { Spacing = AppTheme.Spacing.MdLg };
     private CaptionPresetGallery? _captionPresetGallery;
     private CancellationTokenSource? _captionCts;
@@ -69,6 +74,82 @@ public sealed partial class EditorPage
     private static readonly TextStyle.RGBA DefaultShadowColor = new() { R = 0, G = 0, B = 0, A = 0.6 };
     private static readonly TextStyle.RGBA DefaultBackgroundColor = new() { R = 0, G = 0, B = 0, A = 0.6 };
 
+    public event EventHandler<CaptionOverlayPreviewArgs?>? CaptionPreviewChanged;
+    public event EventHandler<string>? AgentRecipeRequested;
+    public event EventHandler? SessionMutated;
+    public event EventHandler<string>? StatusReported;
+
+    public bool IsLiveGestureActive => false;
+
+    public CaptionsTabControl()
+    {
+        InitializeComponent();
+        Loaded += OnLoaded;
+        Unloaded += OnUnloaded;
+    }
+
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        EnsureCaptionForm();
+        if (CaptionsPosXField is not null)
+            AutomationProperties.SetName(CaptionsPosXField, "Caption position X");
+        if (CaptionsPosYField is not null)
+            AutomationProperties.SetName(CaptionsPosYField, "Caption position Y");
+        if (!_layoutUpdatedSubscribed && CaptionsFormScroll is not null)
+        {
+            CaptionsFormScroll.LayoutUpdated += CaptionsFormScroll_LayoutUpdated;
+            _layoutUpdatedSubscribed = true;
+            SyncCaptionFormInset();
+        }
+        ConfigureCaptionsAvailability();
+    }
+
+    private void OnUnloaded(object sender, RoutedEventArgs e)
+    {
+        if (_layoutUpdatedSubscribed && CaptionsFormScroll is not null)
+        {
+            CaptionsFormScroll.LayoutUpdated -= CaptionsFormScroll_LayoutUpdated;
+            _layoutUpdatedSubscribed = false;
+        }
+        _captionCts?.Cancel();
+        _captionCts?.Dispose();
+        _captionCts = null;
+    }
+
+    public void BindSession(ProjectSession? session) => RefreshCaptionFormFromTimeline();
+    public void RefreshFromSession() => RefreshCaptionFormFromTimeline();
+    public void SetPlayheadFrame(int frame) { }
+    public void FlushPendingEdits() { }
+
+    public void ActivateTab()
+    {
+        EnsureCaptionForm();
+        RefreshCaptionsSourceLabel();
+    }
+
+    /// <summary>
+    /// Overlay drag writes normalised centres; the Style fields speak canvas pixels (WP-130).
+    /// </summary>
+    public void SetOverlayPosition(double centerX, double centerY)
+    {
+        _captionCenterX = centerX;
+        _captionCenterY = centerY;
+        if (CaptionsPosXField is null || CaptionsPosYField is null) return;
+
+        var (w, h) = CaptionCanvasSize();
+        _syncingCaptionForm = true;
+        try
+        {
+            CaptionsPosXField.Value = CaptionFormLogic.PixelFromNormalized(_captionCenterX, w);
+            CaptionsPosYField.Value = CaptionFormLogic.PixelFromNormalized(_captionCenterY, h);
+        }
+        finally
+        {
+            _syncingCaptionForm = false;
+        }
+        SyncPositionReset();
+    }
+
     private static UnitFieldSpec GapSpec => new()
     {
         Unit = "ms", Minimum = 0, Maximum = CaptionFormLogic.GapMsMaximum, Step = 10,
@@ -109,10 +190,6 @@ public sealed partial class EditorPage
     {
         if (_captionFormBuilt || CaptionsFormHost is null) return;
 
-        // WP-196: the auto scrollbar floats over the viewport's right edge. Inset the whole form
-        // past it while it is visible so section-header toggles and row ends never slide under
-        // the thumb; back to zero when it hides so the form stays symmetric.
-        CaptionsFormScroll.LayoutUpdated += (_, _) => SyncCaptionFormInset();
         SyncCaptionFormInset();
 
         CaptionsFormHost.Children.Add(new TextBlock
@@ -139,6 +216,8 @@ public sealed partial class EditorPage
         ConfigureCaptionsAvailability();
         EnsureCaptionAgentMenu();
     }
+
+    private void CaptionsFormScroll_LayoutUpdated(object? sender, object e) => SyncCaptionFormInset();
 
     private async void CaptionDefaults_Click(object sender, RoutedEventArgs e)
     {
@@ -201,18 +280,7 @@ public sealed partial class EditorPage
     {
         var id = (sender as MenuFlyoutItem)?.Tag as string;
         if (string.IsNullOrEmpty(id)) return;
-
-        ShowPanel(ShellPanel.Agent, forceVisible: true);
-        Agent.ShowChatTab();
-        if (!Agent.IsChatConfigured)
-        {
-            Agent.FocusUnconfiguredChatCta();
-            StatusText.Text = "Chat needs an API key";
-            return;
-        }
-
-        Agent.PrefillChat(CaptionAgentRecipes.PromptFor(id));
-        StatusText.Text = "Caption recipe staged in chat — review before sending";
+        AgentRecipeRequested?.Invoke(this, CaptionAgentRecipes.PromptFor(id));
     }
 
     private SectionHeader BuildSourceSection()
@@ -315,10 +383,6 @@ public sealed partial class EditorPage
     {
         var rows = new StackPanel { Spacing = AppTheme.Spacing.Xxs };
 
-        // WP-201: Font, Traits, Size, Alignment and Color live in the shared control (same rows
-        // as the Inspector text section). Outline/Background/Shadow stay in their own sections
-        // below, which carry extras the shared rows don't model (shadow color, opacities), and
-        // Case + Position stay here — they are caption-form concerns, not TextStyle.
         CaptionsStyleRows = new TextStyleRows
         {
             ShownRows = TextStyleRowKind.Font | TextStyleRowKind.Traits | TextStyleRowKind.Size
@@ -333,7 +397,6 @@ public sealed partial class EditorPage
                 Color = CloneRgba(DefaultFill),
             },
         };
-        // The Style setter clones, so seeding from Defaults cannot alias the reset target.
         CaptionsStyleRows.Value = CaptionsStyleRows.Defaults;
         CaptionsStyleRows.StyleChanged += (_, _) => OnCaptionFormChanged();
         rows.Children.Add(CaptionsStyleRows);
@@ -360,8 +423,6 @@ public sealed partial class EditorPage
 
         CaptionsPosXField = new UnitNumberField();
         CaptionsPosYField = new UnitNumberField();
-        // WP-196: one axis per line so each field gets the full value width instead of
-        // squeezing X and Y into half a narrow panel.
         var pos = new Grid
         {
             ColumnSpacing = AppTheme.Spacing.SmMd,
@@ -442,7 +503,6 @@ public sealed partial class EditorPage
 
         CaptionsShadowOffsetXField = new UnitNumberField { Spec = OffsetXSpec, Value = 0 };
         CaptionsShadowOffsetYField = new UnitNumberField { Spec = OffsetYSpec, Value = -2 };
-        // WP-196: one axis per line, same as the Style Position row.
         var offset = new Grid
         {
             ColumnSpacing = AppTheme.Spacing.SmMd,
@@ -581,7 +641,6 @@ public sealed partial class EditorPage
 
     private EditorRow BindColorRow(string label, string help, ColorWell well, TextStyle.RGBA defaultColor)
     {
-        // WP-196: left-align the swatch on the value column like every other row content.
         well.HorizontalAlignment = HorizontalAlignment.Left;
         var row = new EditorRow
         {
@@ -658,8 +717,6 @@ public sealed partial class EditorPage
 
     private TextStyle BuildCaptionStyleFromUi()
     {
-        // WP-201: the five owned rows come from the shared control; Outline/Background/Shadow
-        // stay with their sections (shadow color, opacities), exactly as before.
         var owned = CaptionsStyleRows.Value;
         return new TextStyle
         {
@@ -804,17 +861,13 @@ public sealed partial class EditorPage
 
     private void CaptionsPreview_Toggled() => RefreshCaptionPreview();
 
-    /// <summary>
-    /// Mirrors the Captions form onto the preview canvas (Mac's `Preview` toggle). What it shows is
-    /// rendered by the same renderer as the export, so it cannot drift from the result.
-    /// </summary>
     private void RefreshCaptionPreview()
     {
-        if (CaptionsSourceSection is null || Preview is null) return;
+        if (CaptionsSourceSection is null) return;
 
         if (!CaptionsPreviewToggle.IsOn)
         {
-            Preview.HideCaptionOverlay();
+            CaptionPreviewChanged?.Invoke(this, null);
             return;
         }
 
@@ -825,10 +878,11 @@ public sealed partial class EditorPage
 
         var request = BuildCaptionRequestFromUi();
         var transform = TextClipCommands.FitTransform(
-            Temno.Media.Text.CaptionPreview.SampleText, request.Style, canvasW, canvasH, request.CenterX, request.CenterY);
+            CaptionPreview.SampleText, request.Style, canvasW, canvasH, request.CenterX, request.CenterY);
 
-        Preview.ShowCaptionOverlay(
-            Temno.Media.Text.CaptionPreview.SampleText, request.Style, transform, request.Animation, canvasW, canvasH);
+        CaptionPreviewChanged?.Invoke(
+            this,
+            new CaptionOverlayPreviewArgs(CaptionPreview.SampleText, request.Style, transform, request.Animation, canvasW, canvasH));
     }
 
     private async void GenerateCaptions_Click(object sender, RoutedEventArgs e)
@@ -850,24 +904,24 @@ public sealed partial class EditorPage
             if (!AccountSessionService.Current.IsSignedIn)
             {
                 CaptionsStatusLabel.Text = "Sign in to use cloud transcription.";
-                StatusText.Text = "Captions: sign in required";
+                ReportStatus("Captions: sign in required");
                 return;
             }
 
             if (!HostedEndpoints.GatewayConfigured())
             {
                 CaptionsStatusLabel.Text = "Cloud transcription is not configured in this build.";
-                StatusText.Text = "Captions: cloud unconfigured";
+                ReportStatus("Captions: cloud unconfigured");
                 return;
             }
         }
 
         var progress = new Progress<string>(message =>
         {
-            DispatcherQueue.TryEnqueue(() =>
+            DispatcherQueue?.TryEnqueue(() =>
             {
                 CaptionsStatusLabel.Text = message;
-                StatusText.Text = message;
+                ReportStatus(message);
             });
         });
         var provider = TranscriptionServices.Resolve(cloud, progress);
@@ -889,19 +943,17 @@ public sealed partial class EditorPage
             SetCaptionBusy("Transcribing on this PC…", "Transcribing…");
         try
         {
-            // One dispatcher turn so the overlay actually paints before GenerateAsync
-            // completes (cached / no-speech paths can otherwise finish in the same tick).
             await Task.Delay(50);
             var request = BuildCaptionRequestFromUi();
             var result = await CaptionGenerator.GenerateAsync(session, provider, request, ct);
-            RefreshAfterEdit();
+            SessionMutated?.Invoke(this, EventArgs.Empty);
             if (result.CreatedClipIds.Count == 0)
             {
                 var skip = result.Skipped.Count > 0
                     ? " · " + result.Skipped[0].Reason
                     : " · no speech detected on timeline media";
                 CaptionsStatusLabel.Text = "No caption clips created" + skip;
-                StatusText.Text = "Captions: nothing created";
+                ReportStatus("Captions: nothing created");
                 return;
             }
 
@@ -911,17 +963,17 @@ public sealed partial class EditorPage
             opts += $" · case {request.TextCase}";
             CaptionsStatusLabel.Text =
                 $"Created {result.CreatedClipIds.Count} caption clip(s) · source {result.TranscriptionSource}{opts}";
-            StatusText.Text = $"Captions: {result.CreatedClipIds.Count} clip(s)";
+            ReportStatus($"Captions: {result.CreatedClipIds.Count} clip(s)");
         }
         catch (OperationCanceledException)
         {
             CaptionsStatusLabel.Text = "Caption generation stopped.";
-            StatusText.Text = "Captions stopped";
+            ReportStatus("Captions stopped");
         }
         catch (Exception ex)
         {
             CaptionsStatusLabel.Text = "Caption generation failed: " + ex.Message;
-            StatusText.Text = "Captions failed";
+            ReportStatus("Captions failed");
         }
         finally
         {
@@ -930,11 +982,10 @@ public sealed partial class EditorPage
         }
     }
 
-    /// <summary>The sample must never be mistaken for a generated caption once real ones exist.</summary>
     private void DismissCaptionPreview()
     {
         if (CaptionsPreviewToggle is { IsOn: true }) CaptionsPreviewToggle.IsOn = false;
-        Preview?.HideCaptionOverlay();
+        CaptionPreviewChanged?.Invoke(this, null);
     }
 
     private void StopCaptions_Click(object sender, RoutedEventArgs e)
@@ -942,7 +993,7 @@ public sealed partial class EditorPage
         if (!_generatingCaptions) return;
         _captionCts?.Cancel();
         CaptionsStatusLabel.Text = "Stopping caption generation…";
-        StatusText.Text = "Stopping captions…";
+        ReportStatus("Stopping captions…");
     }
 
     private void ConfigureCaptionsAvailability()
@@ -978,14 +1029,13 @@ public sealed partial class EditorPage
                     ? "Cloud transcription spends hosted credits. English and Spanish only. Local Whisper remains available."
                     : "Transcribes on this PC using the English model.";
             CaptionsHonestyLabel.Foreground = demo ? AppTheme.Status.WarningBrush : AppTheme.Text.SecondaryBrush;
-
         }
     }
 
     private void SetCaptionBusy(string panel, string status)
     {
         CaptionsStatusLabel.Text = panel;
-        StatusText.Text = status;
+        ReportStatus(status);
         if (CaptionsBusyLabel is not null)
             CaptionsBusyLabel.Text = panel.Contains("Downloading", StringComparison.OrdinalIgnoreCase)
                 ? "Downloading…"
@@ -1056,7 +1106,7 @@ public sealed partial class EditorPage
         SyncPositionReset();
     }
 
-    private (double Width, double Height) CaptionCanvasSize()
+    private static (double Width, double Height) CaptionCanvasSize()
     {
         var timeline = AppSession.Current.Session?.ActiveTimeline;
         return (Math.Max(16, timeline?.Width ?? 1920), Math.Max(16, timeline?.Height ?? 1080));
@@ -1069,10 +1119,6 @@ public sealed partial class EditorPage
             CaptionsPosXField.DiffersFromDefault || CaptionsPosYField.DiffersFromDefault;
     }
 
-    /// <summary>
-    /// WP-196: the captions ScrollViewer overlays its scrollbar, so the form keeps a matching right
-    /// inset only while the bar is actually visible. The bar is ~12 px; inset 16.
-    /// </summary>
     private void SyncCaptionFormInset()
     {
         if (CaptionsFormHost is null || CaptionsFormScroll is null) return;
@@ -1125,6 +1171,8 @@ public sealed partial class EditorPage
         CaptionsBackgroundColorWell.ColorValue = color;
         _syncingCaptionForm = false;
     }
+
+    private void ReportStatus(string message) => StatusReported?.Invoke(this, message);
 
     private static TextStyle.RGBA CloneRgba(TextStyle.RGBA? color)
     {

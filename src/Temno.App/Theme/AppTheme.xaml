@@ -112,11 +112,13 @@
     <Color x:Key="AppTheme.Status.ErrorColor">#FFE54F4F</Color>
     <Color x:Key="AppTheme.Status.SuccessColor">#FF4FB85F</Color>
     <Color x:Key="AppTheme.Status.WarningColor">#FFF2C94C</Color>
+    <Color x:Key="AppTheme.Status.ErrorFillColor">#24E54F4F</Color>
     <Color x:Key="AppTheme.Status.WarningFillColor">#24F2C94C</Color>
     <Color x:Key="AppTheme.Status.SuccessFillColor">#244FB85F</Color>
     <SolidColorBrush x:Key="AppTheme.Status.Error" Color="{StaticResource AppTheme.Status.ErrorColor}" />
     <SolidColorBrush x:Key="AppTheme.Status.Success" Color="{StaticResource AppTheme.Status.SuccessColor}" />
     <SolidColorBrush x:Key="AppTheme.Status.Warning" Color="{StaticResource AppTheme.Status.WarningColor}" />
+    <SolidColorBrush x:Key="AppTheme.Status.ErrorFill" Color="{StaticResource AppTheme.Status.ErrorFillColor}" />
     <SolidColorBrush x:Key="AppTheme.Status.WarningFill" Color="{StaticResource AppTheme.Status.WarningFillColor}" />
     <SolidColorBrush x:Key="AppTheme.Status.SuccessFill" Color="{StaticResource AppTheme.Status.SuccessFillColor}" />
 

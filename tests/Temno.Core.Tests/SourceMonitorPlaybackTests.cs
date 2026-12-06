@@ -16,7 +16,7 @@ public sealed class SourceMonitorPlaybackTests
     [InlineData(ClipType.audio, true)]
     [InlineData(ClipType.image, false)]
     [InlineData(ClipType.text, false)]
-    [InlineData(ClipType.lottie, false)]
+    [InlineData(ClipType.lottie, true)]
     [InlineData(ClipType.sequence, false)]
     [InlineData(ClipType.subtitle, false)]
     public void CanPlay_SequenceAndStillsAreNotPlayable(ClipType type, bool expected)

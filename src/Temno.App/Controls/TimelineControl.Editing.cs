@@ -160,6 +160,7 @@ public sealed partial class TimelineControl : UserControl
         Add("Split at Playhead", "split", "B");
         Add("Trim Start to Playhead", "trim-start", "Q");
         Add("Trim End to Playhead", "trim-end", "W");
+        Add("Mark Clip", "mark-clip", "X");
         flyout.Items.Add(new MenuFlyoutSeparator());
         Add("Delete", "delete", "Delete");
         Add("Ripple Delete", "ripple-delete");
@@ -846,13 +847,18 @@ public sealed partial class TimelineControl : UserControl
     {
         if (_session is null) return [];
         var fps = _session.ActiveTimeline.Rate.FramesPerSecond;
-        return SnapEngine.CollectTargets(
+        var targets = SnapEngine.CollectTargets(
             _session.ActiveTimeline.Tracks,
             _playheadFrame,
             excludeClipIds,
             includePlayhead: true,
             beatFrames: clip => BeatSnapFrames(clip, fps),
             includeExcludedClipBeats: includeExcludedClipBeats);
+        if (_session.ActiveTimeline.InFrame is int inMark)
+            targets.Add(new SnapEngine.SnapTarget(inMark, SnapEngine.Kind.ClipEdge));
+        if (_session.ActiveTimeline.OutFrame is int outMark)
+            targets.Add(new SnapEngine.SnapTarget(outMark, SnapEngine.Kind.ClipEdge));
+        return targets;
     }
 
     private IEnumerable<int> BeatSnapFrames(Clip clip, double fps)

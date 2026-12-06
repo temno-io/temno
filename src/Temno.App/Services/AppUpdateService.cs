@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Reflection;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Temno.App.Controls.Shared;
 using Temno.App.Theme;
 using Temno.Core.Account;
 using Temno.Core.IO;
@@ -125,10 +126,14 @@ public sealed class AppUpdateService
         if (await confirm.ShowAsync() != ContentDialogResult.Primary)
             return;
 
-        var status = Note(plan.IsLocalFile ? "Installing…" : "Downloading…");
+        var progressView = new UpdateProgressControl
+        {
+            MinWidth = AppTheme.ComponentSize.DialogMinContentWidth,
+        };
+        progressView.Apply(UpdateInstallProgress.Initial(plan.IsLocalFile));
         var progressDialog = AppDialog.Create(xamlRoot);
         progressDialog.Title = "Installing update";
-        progressDialog.Content = status;
+        progressDialog.Content = progressView;
         var opened = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         progressDialog.Opened += (_, _) => opened.TrySetResult();
         var shown = progressDialog.ShowAsync();
@@ -137,7 +142,7 @@ public sealed class AppUpdateService
         UpdateInstallOutcome outcome;
         try
         {
-            var progress = new Progress<string>(text => status.Text = text);
+            var progress = new Progress<UpdateInstallProgress>(progressView.Apply);
             outcome = await DownloadAndInstallAsync(result, progress).ConfigureAwait(true);
         }
         finally
@@ -175,13 +180,13 @@ public sealed class AppUpdateService
 
     public async Task<UpdateInstallOutcome> DownloadAndInstallAsync(
         UpdateCheckResult? alreadyChecked = null,
-        IProgress<string>? progress = null,
+        IProgress<UpdateInstallProgress>? progress = null,
         CancellationToken cancellationToken = default)
     {
         var result = alreadyChecked;
         if (result is null || result.Kind != UpdateCheckKind.UpdateAvailable)
         {
-            progress?.Report("Checking…");
+            progress?.Report(UpdateInstallProgress.Checking());
             result = await CheckAsync(force: true, cancellationToken).ConfigureAwait(false);
         }
 
@@ -191,19 +196,24 @@ public sealed class AppUpdateService
         if (!UpdateInstallPlan.TryCreate(result, out var plan, out var error) || plan is null)
             return new UpdateInstallOutcome(false, error ?? UpdateChannelCopy.NoPackageUrl);
 
-        if (!plan.IsLocalFile)
-            progress?.Report("Downloading…");
         string? packagePath = null;
         var downloaded = false;
+        UpdateInstallOutcome outcome;
         try
         {
             packagePath = await new UpdatePackageFetcher().MaterializeAsync(
                 plan,
                 Path.Combine(UserDataRoots.LocalAppDataRoot, "updates"),
-                cancellationToken).ConfigureAwait(false);
+                cancellationToken,
+                progress).ConfigureAwait(false);
             downloaded = plan.LocalPath is null;
-            return await WindowsUpdateInstaller.InstallAsync(
-                packagePath, result.FeedVersion, progress, cancellationToken).ConfigureAwait(false);
+            outcome = await WindowsUpdateInstaller.InstallAsync(
+                packagePath,
+                result.FeedVersion,
+                progress,
+                cancellationToken,
+                deletePackageAfterInstall: downloaded,
+                packageWasDownloaded: downloaded).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -221,12 +231,22 @@ public sealed class AppUpdateService
                 {
                     File.Delete(packagePath);
                 }
-                catch (IOException)
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
-                    // Windows may still have the file open. The next download uses a new name.
+                    // Windows or the breakaway updater may still hold the file; the updater cleans it up after relaunch.
                 }
             }
         }
+
+        // If Add-AppxPackage succeeded without terminating this process, let the 100% restarting state render briefly,
+        // then exit cleanly so the breakaway updater immediately launches the newly installed version.
+        if (outcome.Installed && outcome.RelaunchScheduled)
+        {
+            await Task.Delay(120).ConfigureAwait(false);
+            App.ExitForUpdate();
+        }
+
+        return outcome;
     }
 
     public static string FormatStatus(UpdateCheckResult result)

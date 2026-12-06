@@ -2,9 +2,11 @@
 using Temno.Core.Captions;
 using Temno.Core.Editing;
 using Temno.Core.IO;
+using Temno.Core.Lottie;
 using Temno.Core.Models;
 using Temno.Media.Compositing;
 using Temno.Media.Effects;
+using Temno.Media.Lottie;
 using Temno.Media.Text;
 
 namespace Temno.Media.Playback;
@@ -285,10 +287,10 @@ public sealed class TimelineFrameRenderer : IDisposable
             cancellationToken.ThrowIfCancellationRequested();
             var progress = TransitionProgress(rt, frame);
             var outLayer = await DecodeClipAsLayerAsync(
-                    timeline, rt.ClipA, frame, rt.TrackIndex, depth, cancellationToken)
+                    timeline, rt.ClipA, frame, rt.TrackIndex, outputWidth, outputHeight, depth, cancellationToken)
                 .ConfigureAwait(false);
             var inLayer = await DecodeClipAsLayerAsync(
-                    timeline, rt.ClipB, frame, rt.TrackIndex, depth, cancellationToken)
+                    timeline, rt.ClipB, frame, rt.TrackIndex, outputWidth, outputHeight, depth, cancellationToken)
                 .ConfigureAwait(false);
             if (outLayer is null && inLayer is null) continue;
 
@@ -714,7 +716,7 @@ public sealed class TimelineFrameRenderer : IDisposable
     }
 
     private async Task<CompositorLayer?> DecodeClipAsLayerAsync(
-        Timeline timeline, Clip clip, int frame, int trackIndex, int depth, CancellationToken cancellationToken)
+        Timeline timeline, Clip clip, int frame, int trackIndex, int outputWidth, int outputHeight, int depth, CancellationToken cancellationToken)
     {
         if (!clip.Enabled) return null;
         if (clip.MediaType is ClipType.text or ClipType.audio) return null;
@@ -747,7 +749,7 @@ public sealed class TimelineFrameRenderer : IDisposable
         var path = _mediaResolver?.ResolvePath(clip.MediaRef);
         if (string.IsNullOrEmpty(path) && clip.MediaType != ClipType.lottie) return null;
 
-        var sourceSeconds = clip.MediaType is ClipType.image or ClipType.lottie
+        var sourceSeconds = clip.MediaType == ClipType.image
             ? 0.0
             : TimelineFrameResolver.SourceSecondsAt(clip, opacityFrame, timeline.Rate);
 
@@ -756,15 +758,15 @@ public sealed class TimelineFrameRenderer : IDisposable
             VideoFrame decoded;
             if (clip.MediaType == ClipType.lottie)
             {
-                var placeholder = await TryDecodeLottieOrPlaceholderAsync(
+                var lottieFrame = await TryDecodeLottieOrPlaceholderAsync(
                         new ResolvedFrameClip(
-                            clip.Id, clip.MediaRef, clip.MediaType, path, 0,
+                            clip.Id, clip.MediaRef, clip.MediaType, path, sourceSeconds,
                             trackIndex, opacity, clip.TransformAt(opacityFrame), clip.BlendMode,
-                            clip.Effects, Math.Max(0, opacityFrame - clip.StartFrame)),
-                        Math.Max(1, timeline.Width), Math.Max(1, timeline.Height), cancellationToken)
+                            clip.Effects, Math.Max(0, opacityFrame - clip.StartFrame), clip.CropAt(opacityFrame)),
+                        Math.Max(1, outputWidth), Math.Max(1, outputHeight), cancellationToken)
                     .ConfigureAwait(false);
-                if (placeholder is null) return null;
-                decoded = placeholder;
+                if (lottieFrame is null) return null;
+                decoded = lottieFrame;
             }
             else
             {
@@ -865,12 +867,37 @@ public sealed class TimelineFrameRenderer : IDisposable
     private async Task<VideoFrame?> TryDecodeLottieOrPlaceholderAsync(
         ResolvedFrameClip layer, int width, int height, CancellationToken cancellationToken)
     {
-        // Pre-flattened still (png/jpg/webp) at the media path is accepted as the Windows fallback.
         if (!string.IsNullOrEmpty(layer.MediaPath) && File.Exists(layer.MediaPath))
         {
             var ext = Path.GetExtension(layer.MediaPath).ToLowerInvariant();
-            if (ext is ".png" or ".jpg" or ".jpeg" or ".webp" or ".bmp")
+            if (ext is ".json" or ".lottie")
             {
+                try
+                {
+                    var path = layer.MediaPath;
+                    var sourceSeconds = layer.SourceSeconds;
+                    var transform = layer.Transform;
+                    return await Task.Run(() =>
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        var meta = ThorVgLottieEngine.Shared.Inspect(path);
+                        var (renderW, renderH) = LottieTiming.RenderSizeForPlacement(
+                            meta.Width, meta.Height, transform, width, height);
+                        return ThorVgLottieEngine.Shared.RenderFrame(path, sourceSeconds, renderW, renderH);
+                    }, cancellationToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException or IOException or FileNotFoundException)
+                {
+                    ReportSkipped(layer.ClipId, layer.MediaRef, $"Lottie render failed: {ex.Message}");
+                }
+            }
+            else if (ext is ".png" or ".jpg" or ".jpeg" or ".webp" or ".bmp")
+            {
+                // Pre-flattened still at the media path remains accepted for legacy projects.
                 try
                 {
                     return await _frameSource.GetFrameAsync(layer.MediaPath, 0, cancellationToken)
@@ -886,8 +913,13 @@ public sealed class TimelineFrameRenderer : IDisposable
                 }
             }
         }
+        else if (!string.IsNullOrEmpty(layer.MediaPath))
+        {
+            ReportSkipped(layer.ClipId, layer.MediaRef, "media file is missing (offline)");
+            return null;
+        }
 
-        // Honest visible fallback: magenta checker — Lottie runtime not on Windows.
+        // Honest visible fallback when a Lottie clip has no resolvable media file.
         return MakePlaceholderFrame(width, height, 180, 40, 180, 255);
     }
 
@@ -969,7 +1001,7 @@ public sealed class TimelineFrameRenderer : IDisposable
     private static List<ResolvedTransition> ActiveTransitions(Timeline timeline, int frame)
     {
         var list = new List<ResolvedTransition>();
-        foreach (var rt in timeline.ResolvedTransitions)
+        foreach (var rt in timeline.ResolveTransitions(audio: false))
         {
             if (rt.ClipA.Enabled && rt.ClipB.Enabled && rt.IsActiveAt(frame))
                 list.Add(rt);

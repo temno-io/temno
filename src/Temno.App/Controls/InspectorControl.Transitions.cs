@@ -87,13 +87,16 @@ public sealed partial class InspectorControl : UserControl
         TransitionCurveRow.Visibility = block.IsCut ? Visibility.Collapsed : Visibility.Visible;
         if (block.Transition is { } transition)
         {
-            if (TransitionTypeBox.Items.Count == 0)
+            var defaultType = TransitionBlocks.DefaultTypeFor(block.Clip.MediaType);
+            if (!Equals(TransitionTypeBox.Tag, defaultType))
             {
-                foreach (var type in Enum.GetValues<TransitionType>())
+                TransitionTypeBox.Tag = defaultType;
+                TransitionTypeBox.Items.Clear();
+                foreach (var type in Enum.GetValues<TransitionType>().Where(type => TransitionBlocks.SupportsType(block.Clip.MediaType, type)))
                     TransitionTypeBox.Items.Add(new ComboBoxItem { Content = TransitionBlocks.DisplayName(type), Tag = type.ToString() });
             }
             SelectComboByTag(TransitionTypeBox, transition.Type.ToString());
-            TransitionTypeRow.CanReset = transition.Type != TransitionBlocks.DefaultType;
+            TransitionTypeRow.CanReset = transition.Type != defaultType;
         }
         else
         {
@@ -141,7 +144,7 @@ public sealed partial class InspectorControl : UserControl
         TransitionDurationBox.RegisterPropertyChangedCallback(UnitNumberField.ValueProperty, (_, _) => RefreshReset());
         TransitionDurationBox.RegisterPropertyChangedCallback(UnitNumberField.SpecProperty, (_, _) => RefreshReset());
         // Type and curve reset through their own SelectionChanged, so each is one undo step too.
-        TransitionTypeRow.ResetRequested += (_, _) => SelectComboByTag(TransitionTypeBox, TransitionBlocks.DefaultType.ToString());
+        TransitionTypeRow.ResetRequested += (_, _) => SelectComboByTag(TransitionTypeBox, (TransitionTypeBox.Tag as TransitionType? ?? TransitionBlocks.DefaultType).ToString());
         TransitionCurveRow.ResetRequested += (_, _) => SelectComboByTag(TransitionCurveBox, "linear");
     }
 
@@ -181,7 +184,7 @@ public sealed partial class InspectorControl : UserControl
         if (TransitionTypeBox.SelectedItem is not ComboBoxItem { Tag: string tag }
             || !Enum.TryParse<TransitionType>(tag, out var type)) return;
         EndTransitionEdit(commit: true);
-        TransitionTypeRow.CanReset = type != TransitionBlocks.DefaultType;
+        TransitionTypeRow.CanReset = !Equals(type, TransitionTypeBox.Tag);
         if (TransitionCommands.SetType(_session, blockRef, type).Ok)
             ClipEdited?.Invoke(this, EventArgs.Empty);
     }

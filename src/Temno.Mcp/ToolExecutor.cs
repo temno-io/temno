@@ -14,6 +14,7 @@ using Temno.Core.Editing;
 using Temno.Core.Export;
 using Temno.Core.Generation;
 using Temno.Core.IO;
+using Temno.Core.Lottie;
 using Temno.Core.Models;
 using Temno.Core.Project;
 using Temno.Core.Session;
@@ -26,6 +27,7 @@ using Temno.Media.Compositing;
 using Temno.Media.Effects;
 using Temno.Media.Export;
 using Temno.Media.Hardware;
+using Temno.Media.Lottie;
 using Temno.Media.Playback;
 using Temno.Media.Search;
 using Temno.Media.Transcription;
@@ -34,7 +36,6 @@ namespace Temno.Mcp;
 
 public static partial class ToolExecutor
 {
-    private const long MaxLottieJsonBytes = 100L * 1024 * 1024;
     private static readonly object _sessionLock = new();
     private static readonly object _genLock = new();
     private static readonly object _visualSearchLock = new();
@@ -111,12 +112,12 @@ public static partial class ToolExecutor
         // Projects
         "get_projects", "open_project", "new_project", "close_project", "manage_project",
         // Timelines
-        "get_timeline", "create_timeline", "set_active_timeline", "set_project_settings", "export_project",
-        "manage_exports", "inspect_timeline",
+        "get_timeline", "create_timeline", "set_active_timeline", "set_project_settings", "set_timeline_marks",
+        "export_project", "export_frame", "manage_exports", "inspect_timeline",
         // Media
         "get_media", "inspect_media", "import_media", "relink_media", "search_media",
         // Clips / tracks
-        "manage_tracks", "add_clips", "insert_clips", "move_clips", "remove_clips", "split_clips",
+        "manage_tracks", "add_clips", "insert_clips", "move_clips", "split_av_trim", "remove_clips", "split_clips",
         "restore_linked_audio", "link_clips", "unlink_clips", "trim_clips",
         "ripple_delete_ranges", "set_clip_properties", "copy_clip_attributes", "undo", "redo",
         // Markers
@@ -136,7 +137,7 @@ public static partial class ToolExecutor
         "list_models", "get_credit_balance", "generate_video", "generate_image", "generate_audio", "upscale_media",
         "generate_google", "quote_image", "edit_image", "quote_media", "resume_generation", "cancel_generation",
         // WP-96 presets / housekeeping
-        "validate_timeline", "suggest_crop", "denoise_audio", "duck_audio", "organize_media",
+        "validate_timeline", "suggest_crop", "inspect_audio", "denoise_audio", "duck_audio", "organize_media",
         "apply_style", "save_text_style", "list_text_styles", "remove_text_style",
         "save_export_preset", "list_export_presets", "remove_export_preset",
         "save_project_template", "list_project_templates", "remove_project_template",
@@ -476,11 +477,13 @@ public static partial class ToolExecutor
         // A synchronous video export renders every frame through ffmpeg. Marshalling that onto the
         // WinUI dispatcher froze the entire app for the duration of the render.
         "export_project",
+        "export_frame",
         // Both decode through ffmpeg (inspect_timeline also shells out per frame to encode a PNG).
         // Run on the dispatcher they blocked the UI thread for as long as ffmpeg took, and before
         // Temno.Media was made ConfigureAwait-clean they deadlocked it outright.
         "inspect_timeline",
         "inspect_color",
+        "inspect_audio",
         // Read-only, but transcription is a minutes-long Whisper or cloud call.
         "get_transcript",
         // Pure network call against the generation backend; touches no project state.
@@ -545,6 +548,9 @@ public static partial class ToolExecutor
                 case "set_project_settings":
                     return Success(SetProjectSettings(args));
 
+                case "set_timeline_marks":
+                    return Success(SetTimelineMarks(args));
+
                 // --- Media ---
                 case "get_media":
                     return Success(GetMedia(args));
@@ -570,6 +576,9 @@ public static partial class ToolExecutor
 
                 case "insert_clips":
                     return Success(InsertClips(args));
+
+                case "split_av_trim":
+                    return Success(SplitAvTrimTool(args));
 
                 case "move_clips":
                     return Success(MoveClips(args));
@@ -672,6 +681,9 @@ public static partial class ToolExecutor
                 case "apply_layout":
                     return Success(ApplyLayout(args));
 
+                case "inspect_audio":
+                    return Success(InspectAudio(args));
+
                 case "inspect_color":
                     return Success(InspectColor(args));
 
@@ -724,6 +736,9 @@ public static partial class ToolExecutor
 
                 case "export_project":
                     return Success(ExportProject(args));
+
+                case "export_frame":
+                    return Success(ExportFrame(args));
 
                 case "manage_exports":
                     return Success(ManageExports(args));
@@ -1965,6 +1980,9 @@ public static partial class ToolExecutor
             ["tracks"] = tracksList
         };
 
+        if (timeline.InFrame is int inMark) payload["inFrame"] = inMark;
+        if (timeline.OutFrame is int outMark) payload["outFrame"] = outMark;
+
         if (startFrame != null || endFrame != null)
         {
             var sf = startFrame ?? 0;
@@ -2393,6 +2411,67 @@ public static partial class ToolExecutor
             }
         }
 
+        if (overviewTask is null && snap.online && snap.Type == ClipType.lottie)
+        {
+            var lottieContent = new List<TextContent>();
+            try
+            {
+                var (lottieMeta, sampled) = ThorVgLottieEngine.Shared.SampleFrames(
+                    snap.path, maxFrames, maxDimension: 512, startSeconds: windowStartArg, endSeconds: windowEndArg);
+                try
+                {
+                    snap.meta["framerate"] = Round3(lottieMeta.Fps);
+                    snap.meta["frameCount"] = lottieMeta.FrameCount;
+                    snap.meta["durationSeconds"] = Round3(lottieMeta.DurationSeconds);
+                    snap.meta["isDotLottie"] = lottieMeta.IsDotLottie;
+                    snap.meta["hasExpressions"] = lottieMeta.HasExpressions;
+                    snap.meta["missingFonts"] = lottieMeta.MissingFonts;
+                    snap.meta["slots"] = lottieMeta.Slots.Select(s => new Dictionary<string, object?>
+                    {
+                        ["id"] = s.Id,
+                        ["kind"] = s.Kind.ToString().ToLowerInvariant(),
+                        ["source"] = s.Source,
+                        ["layerName"] = s.LayerName,
+                        ["value"] = s.DisplayValue,
+                    }).ToList();
+                    snap.meta["textLayers"] = lottieMeta.TextLayers.Select(t => new Dictionary<string, object?>
+                    {
+                        ["layerName"] = t.LayerName,
+                        ["text"] = t.Text,
+                        ["font"] = t.FontName,
+                        ["fontSize"] = Round3(t.FontSize),
+                        ["slotId"] = t.SlotId,
+                    }).ToList();
+                    snap.meta["sampledFrameIndices"] = sampled.Select(f => f.FrameIndex).ToList();
+                    snap.meta["note"] = "Lottie frames sampled evenly across the animation; transparent areas composited over gray.";
+
+                    foreach (var (frameIndex, sec, rawFrame) in sampled)
+                    {
+                        using var overGray = ThorVgLottieEngine.CompositeOverSolid(rawFrame, 128, 128, 128);
+                        var png = FfmpegPngEncoder.EncodeStillAsync(
+                                overGray, StillImageFormat.Png, overGray.Width, overGray.Height, preserveAlpha: false)
+                            .GetAwaiter().GetResult();
+                        lottieContent.Add(TextContent.FromText($"frame {frameIndex} ({sec:F3}s):"));
+                        lottieContent.Add(TextContent.FromPng(png));
+                    }
+                }
+                finally
+                {
+                    foreach (var (_, _, rawFrame) in sampled)
+                        rawFrame.Dispose();
+                }
+            }
+            catch (Exception ex)
+            {
+                snap.meta["lottieError"] = ex.Message;
+                lottieContent.Add(TextContent.FromText($"Lottie render failed: {ex.Message}"));
+            }
+
+            var lottieResult = new List<TextContent> { TextContent.FromText(JsonSerializer.Serialize(snap.meta)) };
+            lottieResult.AddRange(lottieContent);
+            return new ToolCallResult { IsError = false, Content = lottieResult };
+        }
+
         var content = new List<TextContent> { TextContent.FromText(JsonSerializer.Serialize(snap.meta)) };
         content.AddRange(images);
 
@@ -2775,83 +2854,12 @@ public static partial class ToolExecutor
 
     private static void ValidateAndApplyLottieMetadata(MediaManifestEntry entry, string sourcePath)
     {
-        using var document = ReadLottieDocument(sourcePath);
-        var root = document.RootElement;
-        if (root.ValueKind != JsonValueKind.Object
-            || !root.TryGetProperty("layers", out var layers)
-            || layers.ValueKind != JsonValueKind.Array)
-        {
-            throw new InvalidDataException("media validation failed: Lottie JSON has no layers array");
-        }
-
-        var width = RequiredPositiveInt(root, "w");
-        var height = RequiredPositiveInt(root, "h");
-        var fps = RequiredPositiveDouble(root, "fr");
-        var firstFrame = RequiredDouble(root, "ip");
-        var lastFrame = RequiredDouble(root, "op");
-        if (lastFrame <= firstFrame)
-            throw new InvalidDataException("media validation failed: Lottie frame range is invalid");
-
-        entry.Duration = (lastFrame - firstFrame) / fps;
-        entry.SourceWidth = width;
-        entry.SourceHeight = height;
-        entry.SourceFps = fps;
+        var meta = LottieMetadataParser.ParseFile(sourcePath, SystemFontIndex.Default.Resolve);
+        entry.Duration = meta.DurationSeconds;
+        entry.SourceWidth = meta.Width;
+        entry.SourceHeight = meta.Height;
+        entry.SourceFps = meta.Fps;
         entry.HasAudio = false;
-    }
-
-    private static JsonDocument ReadLottieDocument(string sourcePath)
-    {
-        try
-        {
-            if (!string.Equals(Path.GetExtension(sourcePath), ".lottie", StringComparison.OrdinalIgnoreCase))
-            {
-                if (new FileInfo(sourcePath).Length > MaxLottieJsonBytes)
-                    throw new InvalidDataException("media validation failed: Lottie JSON exceeds the 100 MiB limit");
-                return JsonDocument.Parse(JsonOptions.StripUtf8BomMemory(File.ReadAllBytes(sourcePath)));
-            }
-
-            using var archive = ZipFile.OpenRead(sourcePath);
-            var animation = archive.Entries.FirstOrDefault(candidate =>
-                    candidate.FullName.StartsWith("animations/", StringComparison.OrdinalIgnoreCase)
-                    && candidate.FullName.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
-                ?? throw new InvalidDataException("media validation failed: .lottie archive has no animation JSON");
-            if (animation.Length > MaxLottieJsonBytes)
-                throw new InvalidDataException("media validation failed: Lottie animation JSON exceeds the 100 MiB limit");
-            using var stream = animation.Open();
-            return JsonDocument.Parse(stream);
-        }
-        catch (InvalidDataException)
-        {
-            throw;
-        }
-        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
-        {
-            throw new InvalidDataException($"media validation failed: invalid Lottie file ({ex.Message})", ex);
-        }
-    }
-
-    private static int RequiredPositiveInt(JsonElement root, string name)
-    {
-        if (!root.TryGetProperty(name, out var property)
-            || !property.TryGetInt32(out var value)
-            || value <= 0)
-            throw new InvalidDataException($"media validation failed: Lottie '{name}' must be a positive integer");
-        return value;
-    }
-
-    private static double RequiredPositiveDouble(JsonElement root, string name)
-    {
-        var value = RequiredDouble(root, name);
-        if (!double.IsFinite(value) || value <= 0)
-            throw new InvalidDataException($"media validation failed: Lottie '{name}' must be positive");
-        return value;
-    }
-
-    private static double RequiredDouble(JsonElement root, string name)
-    {
-        if (!root.TryGetProperty(name, out var property) || !property.TryGetDouble(out var value))
-            throw new InvalidDataException($"media validation failed: Lottie '{name}' is required");
-        return value;
     }
 
     private static readonly HttpClient ImportHttpClient =
@@ -3406,6 +3414,20 @@ public static partial class ToolExecutor
         if (mode != "video" && (args["quality"] is not null || args["proresProfile"] is not null || args["bitrateMbps"] is not null))
             throw new InvalidOperationException(
                 "export_project: quality, proresProfile and bitrateMbps apply only to video mode.");
+        var rangeMode = args["range"]?.GetValue<string>()?.Trim();
+        var explicitStartFrame = args["startFrame"]?.GetValue<int>();
+        var explicitEndFrame = args["endFrame"]?.GetValue<int>();
+        if ((!string.IsNullOrWhiteSpace(rangeMode) || explicitStartFrame is not null || explicitEndFrame is not null) && mode != "video")
+            throw new InvalidOperationException(
+                "export_project: range, startFrame and endFrame apply only to video mode.");
+        if (!string.IsNullOrWhiteSpace(rangeMode) && (explicitStartFrame is not null || explicitEndFrame is not null))
+            throw new InvalidOperationException(
+                "export_project: do not combine range with startFrame or endFrame.");
+        if (!string.IsNullOrWhiteSpace(rangeMode)
+            && !rangeMode.Equals("entire", StringComparison.OrdinalIgnoreCase)
+            && !rangeMode.Equals("inToOut", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException(
+                $"export_project: unknown range '{rangeMode}'. Use 'entire' or 'inToOut'.");
         var videoCodec = mode == "video" ? ParseCodec(args["codec"]?.GetValue<string>()) : VideoCodec.H264;
         var (quality, proresProfile, bitrateMbps, deprecationWarning) = mode == "video"
             ? ParseExportQualityOptions(args, videoCodec, "export_project")
@@ -3446,7 +3468,8 @@ public static partial class ToolExecutor
         try
         {
             return ExportProjectTo(args, session, mode, allowOfflineMedia, outputPath, omittedPath, overwrite, audio,
-                videoCodec, quality, proresProfile, bitrateMbps, deprecationWarning);
+                videoCodec, quality, proresProfile, bitrateMbps, deprecationWarning,
+                rangeMode, explicitStartFrame, explicitEndFrame);
         }
         finally
         {
@@ -3493,7 +3516,10 @@ public static partial class ToolExecutor
         ExportQuality quality,
         ProResProfile proresProfile,
         double? bitrateMbps,
-        string? deprecationWarning)
+        string? deprecationWarning,
+        string? rangeMode,
+        int? explicitStartFrame,
+        int? explicitEndFrame)
     {
 
         var timelineId = args["timelineId"]?.GetValue<string>();
@@ -3510,6 +3536,18 @@ public static partial class ToolExecutor
             {
                 if (timeline.TotalFrames <= 0)
                     throw new InvalidOperationException("Timeline has no content to export.");
+                ExportRange? exportRange = null;
+                if (string.Equals(rangeMode, "inToOut", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!ExportRange.TryFromMarks(timeline, out var marked, out var markError))
+                        throw new InvalidOperationException(markError ?? "No valid In/Out range is set on this timeline.");
+                    exportRange = marked;
+                }
+                else if (explicitStartFrame is not null || explicitEndFrame is not null)
+                {
+                    exportRange = ExportRange.Validate(timeline, explicitStartFrame, explicitEndFrame);
+                }
+
                 var resolution = ParseResolution(args["resolution"]?.GetValue<string>());
                 var (customWidth, customHeight) = ParseCustomExportDimensions(args, "export_project");
                 audio.Validate(outputPath);
@@ -3534,8 +3572,8 @@ public static partial class ToolExecutor
                     throw new InvalidOperationException($"An export to \"{Path.GetFileName(outputPath)}\" is already waiting or in progress.");
                 // WP-170: the editor runs this preflight before it asks; an agent that opted in is
                 // told the same list, with where each file is used, instead of being asked.
-                var preflight = allowOfflineMedia ? RunExportPreflight(session, timeline) : null;
-                var offlineMedia = preflight is null ? null : OfflineMediaJson(session, timeline, preflight);
+                var preflight = allowOfflineMedia ? RunExportPreflight(session, timeline, exportRange) : null;
+                var offlineMedia = preflight is null ? null : OfflineMediaJson(session, timeline, preflight, exportRange);
 
                 // WP-399: an agent's render lands in a file it chose, so an allowed external file must still
                 // lead where it did when the user allowed it (checked once per file for this export).
@@ -3551,10 +3589,11 @@ public static partial class ToolExecutor
                 // and the result names each one. A render with no picture left is refused regardless.
                 exporter.AllowPartialPicture = allowOfflineMedia;
 
+                var reportRange = exportRange ?? (!string.IsNullOrWhiteSpace(rangeMode) ? ExportRange.FullTimeline(timeline) : (ExportRange?)null);
                 var queue = args["background"]?.GetValue<bool>() ?? omittedPath;
                 if (queue)
                 {
-                    var job = _exportQueue.EnqueueVideo(exporter, timeline, preset, outputPath, overwrite: overwrite);
+                    var job = _exportQueue.EnqueueVideo(exporter, timeline, preset, outputPath, overwrite: overwrite, range: exportRange);
                     var queued = new Dictionary<string, object>
                     {
                         ["status"] = "queued",
@@ -3565,6 +3604,8 @@ public static partial class ToolExecutor
                         ["resolution"] = resolution.ToString(),
                         ["preferHardware"] = preferHardware,
                     };
+                    if (reportRange is { } queuedRange)
+                        queued["range"] = new { startFrame = queuedRange.StartFrame, endFrame = queuedRange.EndFrame };
                     if (codec == VideoCodec.ProRes)
                         queued["proresProfile"] = ProResProfileParsing.ToWireValue(proresProfile);
                     else
@@ -3590,7 +3631,7 @@ public static partial class ToolExecutor
                 // Run through the queue even when the caller wants to block: the job then has an id
                 // that cancel_export can reach, and it inherits the queue's cancellation token
                 // instead of running with CancellationToken.None and being unkillable.
-                var syncJob = _exportQueue.EnqueueVideo(exporter, timeline, preset, outputPath, overwrite: overwrite);
+                var syncJob = _exportQueue.EnqueueVideo(exporter, timeline, preset, outputPath, overwrite: overwrite, range: exportRange);
                 if (preflight is not null) TrackOfflineExport(syncJob, exporter, preflight);
                 WaitForJob(syncJob);
                 if (syncJob.State == ExportJobState.Failed)
@@ -3608,6 +3649,8 @@ public static partial class ToolExecutor
                     ["encoder"] = exporter.LastEncoderName,
                     ["preferHardware"] = preferHardware,
                 };
+                if (reportRange is { } syncRange)
+                    exported["range"] = new { startFrame = syncRange.StartFrame, endFrame = syncRange.EndFrame };
                 if (codec == VideoCodec.ProRes)
                     exported["proresProfile"] = ProResProfileParsing.ToWireValue(proresProfile);
                 else
@@ -6210,50 +6253,32 @@ public static partial class ToolExecutor
         var snapshot = TakeTimelineSnapshot(session.ActiveTimeline);
         var movesArray = args["moves"] as JsonArray ?? throw new InvalidOperationException("moves array is required");
 
-        var movesList = new List<string>();
-        session.RecordBeforeEdit();
-        try
-        {
-            foreach (var item in movesArray)
+        var moves = movesArray.Select(item => new LinkedClipMove(
+            item?["clipId"]?.GetValue<string>() ?? throw new InvalidOperationException("clipId is required on moves"),
+            item["toTrack"]?.GetValue<int>(), item["toFrame"]?.GetValue<int>())).ToList();
+        var result = EditCommands.MoveLinkedClips(session, moves);
+        if (!result.Ok) throw new InvalidOperationException(result.Error);
+        return GetMutationResult(session, snapshot, moves.Select(move => move.ClipId).ToList());
+    }
+
+    private static object SplitAvTrimTool(JsonObject args)
+    {
+        var session = GetSession();
+        var rows = args["edits"] as JsonArray ?? throw new InvalidOperationException("edits array is required");
+        var edits = rows.Select(row => new SplitAvTrimEdit(
+            row?["clipId"]?.GetValue<string>() ?? throw new InvalidOperationException("clipId is required on edits"),
+            row["side"]?.GetValue<string>() switch
             {
-                if (item == null) continue;
-                var clipId = item["clipId"]?.GetValue<string>() ?? throw new InvalidOperationException("clipId is required on moves");
-                var toTrack = item["toTrack"]?.GetValue<int>();
-                var toFrame = item["toFrame"]?.GetValue<int>();
-
-                var timeline = session.ActiveTimeline;
-                Clip? clip = null;
-                int currentTrackIndex = -1;
-                foreach (var track in timeline.Tracks)
-                {
-                    currentTrackIndex++;
-                    clip = track.Clips.FirstOrDefault(c => c.Id == clipId);
-                    if (clip != null) break;
-                }
-
-                if (clip == null)
-                {
-                    throw new InvalidOperationException($"Clip not found: {clipId}");
-                }
-
-                var targetTrackIndex = toTrack ?? currentTrackIndex;
-                var targetFrame = toFrame ?? clip.StartFrame;
-
-                var result = EditCommands.MoveClip(session, clipId, targetTrackIndex, targetFrame);
-                if (!result.Ok)
-                {
-                    throw new InvalidOperationException(result.Error ?? $"Failed to move clip {clipId}");
-                }
-                movesList.Add(clipId);
-            }
-        }
-        catch
-        {
-            session.RollbackLastRecord();
-            throw;
-        }
-
-        return GetMutationResult(session, snapshot, movesList);
+                "in" => true,
+                "out" => false,
+                _ => throw new InvalidOperationException("side must be in or out"),
+            },
+            row["videoEdgeFrame"]?.GetValue<int>(), row["audioEdgeFrame"]?.GetValue<int>(),
+            row["rollNeighbour"]?.GetValue<bool>() ?? false)).ToList();
+        var snapshot = TakeTimelineSnapshot(session.ActiveTimeline);
+        var result = EditCommands.SplitAvTrim(session, edits);
+        if (!result.Ok) throw new InvalidOperationException(result.Error);
+        return GetMutationResult(session, snapshot);
     }
 
     private static object RemoveClips(JsonObject args)

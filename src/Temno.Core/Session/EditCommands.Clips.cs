@@ -168,6 +168,22 @@ public static partial class EditCommands
             _ => false,
         };
 
+    /// <summary>Source length on the active timeline's frame clock, including handles outside the edit.</summary>
+    internal static int SourceLengthFrames(ProjectSession session, Clip clip)
+    {
+        var rate = session.ActiveTimeline.Rate;
+        double frames;
+        if ((clip.MediaType == ClipType.sequence || clip.SourceClipType == ClipType.sequence)
+            && session.ProjectFile.Timelines.FirstOrDefault(t => t.Id == clip.MediaRef) is { } child)
+            frames = Math.Round(rate.FramesForSeconds(child.Rate.SecondsForFrames(child.TotalFrames)));
+        else if (session.Manifest.Entries.FirstOrDefault(e => e.Id == clip.MediaRef)?.Duration is { } seconds
+            && seconds > 0 && double.IsFinite(seconds))
+            frames = Math.Round(rate.FramesForSeconds(seconds));
+        else
+            frames = clip.TrimStartFrame + Math.Round(clip.DurationFrames * clip.Speed) + clip.TrimEndFrame;
+        return double.IsFinite(frames) ? (int)Math.Clamp(frames, 0, int.MaxValue) : 0;
+    }
+
     /// <summary>Mac <c>Timeline.hasAudioClips</c>: any audio track holds a clip.</summary>
     public static bool TimelineHasAudio(Timeline timeline)
     {
@@ -407,6 +423,55 @@ public static partial class EditCommands
         });
     }
 
+    /// <summary>Move linked clips by a common offset. Track destinations apply to the explicitly named clips.</summary>
+    public static EditResult MoveLinkedClips(ProjectSession session, IReadOnlyList<LinkedClipMove> moves)
+    {
+        if (moves is null || moves.Count == 0)
+            return EditResult.Fail("at least one clip move is required");
+        var timeline = session.ActiveTimeline;
+        var requests = new Dictionary<string, LinkedClipMove>(StringComparer.Ordinal);
+        var offsets = new Dictionary<string, long>(StringComparer.Ordinal);
+        foreach (var move in moves)
+        {
+            if (string.IsNullOrWhiteSpace(move.ClipId) || !requests.TryAdd(move.ClipId, move))
+                return EditResult.Fail("each move must name a distinct clipId");
+            if (!TransitionBlocks.TryFindClip(timeline, move.ClipId, out var clip, out _))
+                return EditResult.Fail($"clip not found: {move.ClipId}");
+            if (move.NewStartFrame is not { } frame || string.IsNullOrEmpty(clip.LinkGroupId))
+                continue;
+            var delta = (long)Math.Max(0, frame) - clip.StartFrame;
+            if (offsets.TryGetValue(clip.LinkGroupId, out var previous) && previous != delta)
+                return EditResult.Fail("linked clips must move by the same frame offset");
+            offsets[clip.LinkGroupId] = delta;
+        }
+
+        var resolved = new List<ClipMove>();
+        for (var i = 0; i < timeline.Tracks.Count; i++)
+        {
+            var track = timeline.Tracks[i];
+            foreach (var clip in track.Clips)
+            {
+                var named = requests.TryGetValue(clip.Id, out var move);
+                long delta = 0;
+                var movingGroup = clip.LinkGroupId is { } group && offsets.TryGetValue(group, out delta);
+                if (!named && !movingGroup) continue;
+                var frame = movingGroup ? clip.StartFrame + delta : Math.Max(0, move.NewStartFrame ?? clip.StartFrame);
+                if (frame < 0 || frame + clip.DurationFrames > int.MaxValue)
+                    return EditResult.Fail($"moving {clip.Id} would place part of the linked group outside the timeline");
+                var destination = move.TrackIndex ?? i;
+                if (destination < 0 || destination >= timeline.Tracks.Count)
+                    return EditResult.Fail($"trackIndex {destination} out of range");
+                if (track.Locked || timeline.Tracks[destination].Locked)
+                    return EditResult.Fail(TrackLockedError);
+                if (!TrackAccepts(timeline.Tracks[destination], clip.MediaType))
+                    return EditResult.Fail($"track {destination} does not accept media type {clip.MediaType}");
+                if (frame != clip.StartFrame || destination != i)
+                    resolved.Add(new ClipMove(clip.Id, destination, (int)frame));
+            }
+        }
+        return resolved.Count == 0 ? EditResult.Success() : MoveClips(session, resolved);
+    }
+
     private static EditResult ApplyMovesInPlace(Timeline timeline, IReadOnlyList<ClipMove> moves, bool overwrite)
     {
         var resolved = new List<(ClipMove Move, Clip Clip, Track SourceTrack)>();
@@ -610,6 +675,110 @@ public static partial class EditCommands
             session.MarkDirty();
             return EditResult.Success();
         });
+    }
+
+    /// <summary>Adjust the two sides of a linked A/V edit independently, optionally rolling the abutting clip.</summary>
+    public static EditResult SplitAvTrim(ProjectSession session, IReadOnlyList<SplitAvTrimEdit> edits)
+    {
+        if (edits is null || edits.Count == 0)
+            return EditResult.Fail("at least one split trim is required");
+
+        var timeline = session.ActiveTimeline;
+        var groups = timeline.Tracks.SelectMany(t => t.Clips.Select(c => (Track: t, Clip: c)))
+            .Where(x => !string.IsNullOrEmpty(x.Clip.LinkGroupId)).ToLookup(x => x.Clip.LinkGroupId);
+        var edges = new Dictionary<(Track Track, Clip Clip, bool Left), int>();
+        foreach (var edit in edits)
+        {
+            if (edit.VideoEdgeFrame is null && edit.AudioEdgeFrame is null)
+                return EditResult.Fail("a split trim needs videoEdgeFrame or audioEdgeFrame");
+            if (!TransitionBlocks.TryFindClip(timeline, edit.ClipId, out var seed, out _))
+                return EditResult.Fail($"clip not found: {edit.ClipId}");
+            var pair = groups[seed.LinkGroupId].ToArray();
+            if (pair.Length != 2 || pair.Count(x => x.Clip.MediaType is ClipType.video or ClipType.sequence) != 1
+                || pair.Count(x => x.Clip.MediaType == ClipType.audio) != 1)
+                return EditResult.Fail($"clip {seed.Id} must belong to one linked video/audio pair");
+
+            foreach (var (track, clip) in pair)
+            {
+                var target = clip.MediaType == ClipType.audio ? edit.AudioEdgeFrame : edit.VideoEdgeFrame;
+                if (target is not { } frame) continue;
+                if (!AddEdge(track, clip, edit.LeftEdge, frame))
+                    return EditResult.Fail($"conflicting frame positions for an edge of {clip.Id}");
+                var originalEdge = edit.LeftEdge ? clip.StartFrame : clip.EndFrame;
+                if (!edit.RollNeighbour || originalEdge == frame) continue;
+                var neighbours = track.Clips.Where(c => c != clip
+                    && (edit.LeftEdge ? c.EndFrame : c.StartFrame) == originalEdge).Take(2).ToArray();
+                if (neighbours.Length != 1)
+                    return EditResult.Fail($"rolling {clip.Id} requires one adjacent clip at frame {originalEdge}");
+                if (!AddEdge(track, neighbours[0], !edit.LeftEdge, frame))
+                    return EditResult.Fail($"conflicting frame positions for the rolled edge of {neighbours[0].Id}");
+            }
+        }
+
+        var changes = new List<(Track Track, Clip Clip, int Start, int End, int TrimIn, int TrimOut)>();
+        foreach (var clipEdges in edges.GroupBy(e => (e.Key.Track, e.Key.Clip)))
+        {
+            var (track, clip) = clipEdges.Key;
+            var start = clip.StartFrame;
+            var end = clip.EndFrame;
+            foreach (var edge in clipEdges)
+            {
+                if (edge.Key.Left) start = edge.Value;
+                else end = edge.Value;
+            }
+            if (start == clip.StartFrame && end == clip.EndFrame) continue;
+            if (track.Locked) return EditResult.Fail(TrackLockedError);
+            if (!string.IsNullOrEmpty(clip.MulticamGroupId))
+                return EditResult.Fail($"a split trim would move multicam clip {clip.Id} out of sync");
+            if (start < 0 || start >= end)
+                return EditResult.Fail($"split trim must leave at least one frame on the timeline for {clip.Id}");
+            if (!(clip.Speed > 0) || !double.IsFinite(clip.Speed))
+                return EditResult.Fail($"clip {clip.Id} has an invalid playback speed");
+
+            // Anchor the source out-point to the original edit, then derive the integer in-point.
+            // Rounding each trim delta separately can consume an extra source frame on a retimed clip.
+            var sourceEnd = clip.TrimStartFrame + Math.Round(((long)end - clip.StartFrame) * clip.Speed);
+            var sourceStart = sourceEnd - Math.Round((end - start) * clip.Speed);
+            var sourceLength = SourceLengthFrames(session, clip);
+            if (clip.MediaType is ClipType.image or ClipType.text)
+            {
+                // A rolled still or title has no finite source handles.
+                changes.Add((track, clip, start, end, clip.TrimStartFrame, clip.TrimEndFrame));
+                continue;
+            }
+            if (!double.IsFinite(sourceStart) || sourceStart < 0 || sourceEnd > sourceLength)
+                return EditResult.Fail($"insufficient source handles for {clip.Id} at frames [{start}, {end})");
+            changes.Add((track, clip, start, end, (int)sourceStart, sourceLength - (int)sourceEnd));
+        }
+        if (changes.Count == 0) return EditResult.Success();
+        foreach (var trackChanges in changes.GroupBy(c => c.Track))
+        {
+            var spans = trackChanges.ToDictionary(c => c.Clip.Id, c => (c.Start, c.End), StringComparer.Ordinal);
+            if (FindProjectedTrimOverlapError(trackChanges.Key, spans) is { } overlap)
+                return EditResult.Fail(overlap);
+        }
+
+        session.RecordBeforeEdit();
+        foreach (var change in changes)
+        {
+            var clip = change.Clip;
+            ClipSplitPreservation.ShiftRelativeTimings(clip, clip.StartFrame - change.Start);
+            clip.StartFrame = change.Start;
+            clip.DurationFrames = change.End - change.Start;
+            clip.TrimStartFrame = change.TrimIn;
+            clip.TrimEndFrame = change.TrimOut;
+            clip.ClampFadesToDuration();
+        }
+        foreach (var track in changes.Select(c => c.Track).Distinct())
+            track.Clips.Sort((a, b) => a.StartFrame.CompareTo(b.StartFrame));
+        session.MarkDirty();
+        return EditResult.Success();
+
+        bool AddEdge(Track track, Clip clip, bool left, int frame)
+        {
+            var key = (track, clip, left);
+            return edges.TryAdd(key, frame) || edges[key] == frame;
+        }
     }
 
     private static (int Start, int End) ProjectTrimSpan(Clip clip, bool leftEdge, int edgeFrame)
@@ -1722,6 +1891,11 @@ public static partial class EditCommands
         return track.Keyframes.Count == 0 ? null : track;
     }
 }
+
+public readonly record struct SplitAvTrimEdit(
+    string ClipId, bool LeftEdge, int? VideoEdgeFrame = null, int? AudioEdgeFrame = null, bool RollNeighbour = false);
+
+public readonly record struct LinkedClipMove(string ClipId, int? TrackIndex = null, int? NewStartFrame = null);
 
 /// <summary>
 /// WP-460 / WP-461: one agent <c>set_clip_properties</c> call. A null field is left as it is. Timing is

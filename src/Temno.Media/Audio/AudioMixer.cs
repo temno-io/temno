@@ -106,8 +106,8 @@ public static class AudioMixer
             return;
         }
 
-        var clipStart = SampleOffsetForFrame(clip.StartFrame, fps, sampleRate);
-        var clipEnd = SampleOffsetForFrame(clip.EndFrame, fps, sampleRate);
+        var clipStart = SampleOffsetForFrame(segment.StartFrame, fps, sampleRate);
+        var clipEnd = SampleOffsetForFrame(segment.EndFrame, fps, sampleRate);
         // A segment shorter than the clip's placement contributes silence past its data.
         var availableSampleFrames = segment.Samples.Length / channelCount;
         clipEnd = Math.Min(clipEnd, clipStart + availableSampleFrames);
@@ -120,7 +120,7 @@ public static class AudioMixer
         }
 
         // Advance to the timeline frame whose sample block contains mixStart.
-        var frame = clip.StartFrame;
+        var frame = segment.StartFrame;
         var blockStart = clipStart;
         while (true)
         {
@@ -139,8 +139,9 @@ public static class AudioMixer
             var blockEnd = SampleOffsetForFrame(frame + 1, fps, sampleRate);
             // frame + 1 tops out at clip.EndFrame where VolumeAt still yields the
             // ramp target (0 for a fade-out) — the exact endpoint of the Mac envelope.
-            var gain0 = clip.VolumeAt(frame);
-            var gain1 = clip.VolumeAt(frame + 1);
+            // Handles hold the authored edge volume. Keyframes on the clip keep their original clock.
+            var gain0 = clip.VolumeAt(Math.Clamp(frame, clip.StartFrame, clip.EndFrame));
+            var gain1 = clip.VolumeAt(Math.Clamp(frame + 1, clip.StartFrame, clip.EndFrame));
             var blockLength = (double)(blockEnd - blockStart);
 
             var first = Math.Max(blockStart, mixStart);

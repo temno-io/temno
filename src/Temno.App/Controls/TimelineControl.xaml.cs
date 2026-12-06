@@ -44,6 +44,10 @@ public sealed partial class TimelineControl : UserControl
     private double _lastBodyScrollY;
     private bool _draggingPlayhead;
     private bool _seeking;
+    private enum MarkDragKind { None, In, Out }
+    private MarkDragKind _markDragKind;
+    private int? _markDragPreviewFrame;
+    private double _markDragGrabOffsetPx;
     private bool _marqueeSelecting;
     private Point _marqueeStart;
     private HashSet<string> _marqueeBaseSelection = new(StringComparer.Ordinal);
@@ -570,6 +574,39 @@ public sealed partial class TimelineControl : UserControl
         if (restored.Count == 0) return false;
         NotifyEdited();
         return true;
+    }
+
+    /// <summary>WP-282: marks the selected clip(s), or the clip under the playhead when nothing is selected.</summary>
+    public bool TryMarkClipSelection()
+    {
+        if (_session is null) return false;
+        var ids = _selectedClipIds.Count > 0
+            ? _selectedClipIds.ToArray()
+            : FindClipIdUnderPlayhead(_session.ActiveTimeline, _playheadFrame) is { } underPlayhead
+                ? [underPlayhead]
+                : Array.Empty<string>();
+        if (ids.Length == 0) return false;
+        var r = EditCommands.MarkClips(_session, ids);
+        if (!r.Ok) return false;
+        NotifyEdited();
+        return true;
+    }
+
+    private static string? FindClipIdUnderPlayhead(Timeline timeline, int playheadFrame)
+    {
+        foreach (var track in timeline.Tracks)
+        {
+            if (track.Type == ClipType.audio || track.Hidden) continue;
+            var hit = track.Clips.FirstOrDefault(c => c.DurationFrames > 0 && c.Contains(playheadFrame));
+            if (hit is not null) return hit.Id;
+        }
+        foreach (var track in timeline.Tracks)
+        {
+            if (track.Type != ClipType.audio || track.Hidden) continue;
+            var hit = track.Clips.FirstOrDefault(c => c.DurationFrames > 0 && c.Contains(playheadFrame));
+            if (hit is not null) return hit.Id;
+        }
+        return null;
     }
 
     private bool _rebuildDeferred;

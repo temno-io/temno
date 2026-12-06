@@ -2,6 +2,8 @@ using System;
 using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
+using Temno.Core.Lottie;
+using Temno.Media.Lottie;
 
 namespace Temno.Media.Cache;
 
@@ -71,13 +73,27 @@ public sealed class ThumbnailCache
         return _cache.GetOrCreateAsync(key, FileExtension, generator, cancellationToken);
     }
 
-    /// <summary>Convenience overload: generates the thumbnail via ffmpeg (WP-20 frame extraction).</summary>
+    /// <summary>
+    /// Convenience overload: generates the thumbnail via ThorVG for Lottie files (WP-311) or
+    /// ffmpeg for video/image media (WP-20).
+    /// </summary>
     public Task<string> GetOrCreateAsync(
         string mediaPath,
         double sourceSeconds,
         int height,
         CancellationToken cancellationToken = default)
     {
+        if (LottieArchiveReader.LooksLikeLottie(mediaPath))
+        {
+            var lottieGenerator = new LottieThumbnailGenerator();
+            return GetOrCreateAsync(
+                mediaPath,
+                sourceSeconds,
+                height,
+                (targetPath, ct) => lottieGenerator.GenerateAsync(mediaPath, sourceSeconds, height, targetPath, ct),
+                cancellationToken);
+        }
+
         var generator = new FfmpegThumbnailGenerator();
         return GetOrCreateAsync(
             mediaPath,

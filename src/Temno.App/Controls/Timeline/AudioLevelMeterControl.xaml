@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<UserControl
+    x:Class="Temno.App.Controls.TimelineChrome.AudioLevelMeterControl"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    IsTabStop="False"
+    mc:Ignorable="d">
+
+    <Border
+        Background="{StaticResource AppTheme.Background.Base}"
+        BorderBrush="{StaticResource AppTheme.Border.Subtle}"
+        BorderThickness="1,0,0,0"
+        ToolTipService.ToolTip="Audio levels (source peaks at playhead)">
+        <Grid Padding="{StaticResource AppTheme.Padding.XsSmMd}">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <Border
+                Margin="{StaticResource AppTheme.Padding.HHairline}"
+                Background="{StaticResource AppTheme.Background.Raised}"
+                CornerRadius="{StaticResource AppTheme.CornerRadius.Hairline}">
+                <Rectangle
+                    x:Name="MeterLeft"
+                    Height="0"
+                    VerticalAlignment="Bottom"
+                    Fill="{StaticResource AppTheme.Status.Success}" />
+            </Border>
+            <Border
+                Grid.Column="1"
+                Margin="{StaticResource AppTheme.Padding.HHairline}"
+                Background="{StaticResource AppTheme.Background.Raised}"
+                CornerRadius="{StaticResource AppTheme.CornerRadius.Hairline}">
+                <Rectangle
+                    x:Name="MeterRight"
+                    Height="0"
+                    VerticalAlignment="Bottom"
+                    Fill="{StaticResource AppTheme.Status.Success}" />
+            </Border>
+        </Grid>
+    </Border>
+</UserControl>

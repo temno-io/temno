@@ -60,9 +60,9 @@ public static class TransitionCommands
         {
             if (corner.Pair is { } pair)
             {
-                var length = TransitionBlocks.Clamp(frames, TransitionBlocks.MinCutFrames, TransitionBlocks.MaxCut(index, pair.A, pair.B));
+                var length = TransitionBlocks.Clamp(frames, TransitionBlocks.MinCutFrames, MaxCut(session, index, pair.A, pair.B));
                 if (length < TransitionBlocks.MinCutFrames) return false;
-                made = TransitionBlockRef.Cut(PlaceCut(timeline, pair.A, pair.B, TransitionBlocks.DefaultType, length).Id);
+                made = TransitionBlockRef.Cut(PlaceCut(session, pair.A, pair.B, TransitionBlocks.DefaultTypeFor(pair.A.MediaType), length).Id);
                 return true;
             }
 
@@ -99,8 +99,8 @@ public static class TransitionCommands
         created = null;
         var timeline = session.ActiveTimeline;
         var index = new TransitionIndex(timeline);
-        if (TransitionBlocks.TrackForDefault(index, focusedClipId, playheadFrame) is not { } track
-            || TransitionBlocks.NearestFreeCorner(index, track, playheadFrame) is not { } corner)
+        if (TransitionBlocks.TrackForDefault(index, focusedClipId, playheadFrame, session) is not { } track
+            || TransitionBlocks.NearestFreeCorner(index, track, playheadFrame, session) is not { } corner)
         {
             return EditResult.Fail("No free clip edge for a transition. Every edge on this track already has one.");
         }
@@ -150,6 +150,9 @@ public static class TransitionCommands
         var transition = session.ActiveTimeline.Transitions.FirstOrDefault(t => string.Equals(t.Id, blockRef.Id, StringComparison.Ordinal));
         if (transition is null)
             return EditResult.Fail("That transition is no longer on the timeline.");
+        if (session.ActiveTimeline.AdjacentClipPair(transition.ClipIdA, transition.ClipIdB) is not { } pair
+            || !TransitionBlocks.SupportsType(pair.ClipA.MediaType, type))
+            return EditResult.Fail("That transition type does not match this cut.");
         if (EditCommands.IsClipOnLockedTrack(session.ActiveTimeline, transition.ClipIdA)
             || EditCommands.IsClipOnLockedTrack(session.ActiveTimeline, transition.ClipIdB))
             return EditResult.Fail(EditCommands.TrackLockedError);
@@ -238,8 +241,12 @@ public static class TransitionCommands
     /// One transition per cut: replaces any entry for the pair, and clears the two facing picture
     /// fades so the blend does not also dip.
     /// </summary>
-    internal static Transition PlaceCut(Timeline timeline, Clip a, Clip b, TransitionType type, int frames)
+    internal static Transition PlaceCut(ProjectSession session, Clip a, Clip b, TransitionType type, int frames)
     {
+        var timeline = session.ActiveTimeline;
+        // Older add_clips placements can leave trimEndFrame at zero despite usable source media.
+        // Persist the verified tail with the edit so reopening or offline rendering uses the same window.
+        if (TransitionBlocks.IsAudio(type)) a.TrimEndFrame = TransitionBlocks.TailHandle(session, a);
         timeline.Transitions.RemoveAll(t =>
             string.Equals(t.ClipIdA, a.Id, StringComparison.Ordinal)
             && string.Equals(t.ClipIdB, b.Id, StringComparison.Ordinal));
@@ -256,6 +263,9 @@ public static class TransitionCommands
         b.FadeInFrames = 0;
         return transition;
     }
+
+    internal static int MaxCut(ProjectSession session, TransitionIndex index, Clip a, Clip b)
+        => TransitionBlocks.MaxCut(index, a, b, TransitionBlocks.TailHandle(session, a));
 
     private static EditResult Commit(ProjectSession session, Func<bool> mutate)
     {
@@ -301,6 +311,7 @@ public sealed class TransitionDrag
     private readonly Transition? _existing;
     private readonly int _originalCutFrames;
     private readonly int _originalFadeOutA;
+    private readonly int _originalTrimEndA;
     private readonly int _originalFadeInB;
     private Transition? _placed;
     private bool _open;
@@ -326,6 +337,7 @@ public sealed class TransitionDrag
         _placed = existing;
         _originalCutFrames = existing?.DurationFrames ?? 0;
         _originalFadeOutA = clip.FadeOutFrames;
+        _originalTrimEndA = clip.TrimEndFrame;
         _originalFadeInB = clipB?.FadeInFrames ?? 0;
     }
 
@@ -427,7 +439,7 @@ public sealed class TransitionDrag
         if (corner.Pair is { } pair)
         {
             drag = new TransitionDrag(session, pair.A, pair.B, FadeEdge.Out, creating: true, rightEdge: corner.Edge == FadeEdge.In,
-                TransitionBlocks.MaxCut(index, pair.A, pair.B), null);
+                TransitionCommands.MaxCut(session, index, pair.A, pair.B), null);
         }
         else
         {
@@ -519,13 +531,14 @@ public sealed class TransitionDrag
                 timeline.Transitions.Remove(_placed);
                 _placed = null;
                 _clip.FadeOutFrames = _originalFadeOutA;
+                _clip.TrimEndFrame = _originalTrimEndA;
                 _clipB!.FadeInFrames = _originalFadeInB;
             }
             return;
         }
 
         if (_placed is null || !timeline.Transitions.Contains(_placed))
-            _placed = TransitionCommands.PlaceCut(timeline, _clip, _clipB!, TransitionBlocks.DefaultType, length);
+            _placed = TransitionCommands.PlaceCut(_session, _clip, _clipB!, TransitionBlocks.DefaultTypeFor(_clip.MediaType), length);
         else
             _placed.DurationFrames = length;
     }

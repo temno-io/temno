@@ -166,6 +166,15 @@
                     AutomationProperties.Name="Preview transform overlay"
                     IsHitTestVisible="False"
                     Visibility="Collapsed" />
+                <!-- WP-473: non-hit-testable sibling generating state above PreviewImage when
+                     no rendered frame exists yet (DESIGN.md §5: PreviewImage stays un-animated). -->
+                <shared:GeneratingOverlayControl
+                    x:Name="PreviewGeneratingOverlay"
+                    HorizontalAlignment="Stretch"
+                    VerticalAlignment="Stretch"
+                    Density="Preview"
+                    IsHitTestVisible="False"
+                    Visibility="Collapsed" />
                 <StackPanel
                     x:Name="Placeholder"
                     HorizontalAlignment="Center"

@@ -1,107 +1,132 @@
-using System.Text.Json.Nodes;
 using Microsoft.UI.Dispatching;
-using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Controls.Primitives;
-using Microsoft.UI.Xaml.Input;
-using Microsoft.UI.Xaml.Media;
-using Microsoft.UI.Xaml.Media.Imaging;
-using Microsoft.UI.Xaml.Navigation;
-using Temno.App.Controls;
 using Temno.App.Controls.Shared;
 using Temno.App.Services;
 using Temno.App.Theme;
-using Temno.App.ViewModels;
-using Temno.App.Views;
-using Temno.Core.Captions;
 using Temno.Core.Editing;
 using Temno.Core.Export;
 using Temno.Core.IO;
 using Temno.Core.Models;
 using Temno.Core.Project;
-using Temno.Core.Updates;
-using Temno.Core.Session;
-using Temno.Core.Transcription;
 using Temno.Core.Ui;
 using Temno.Mcp;
-using Temno.Media;
-using Temno.Media.Audio;
-using Temno.Media.Cache;
-using Temno.Media.Compositing;
 using Temno.Media.Export;
-using Temno.Media.Hardware;
-using Temno.Media.Search;
-using Temno.Media.Transcription;
-using Windows.ApplicationModel.DataTransfer;
-using Windows.Graphics;
-using Windows.Graphics.Imaging;
-using Windows.Storage;
 using Windows.Storage.Pickers;
-using Windows.System;
 
-namespace Temno.App.Views.Editor;
+namespace Temno.App.Controls.Export;
 
-public sealed partial class EditorPage : Page
+public enum ExportDialogAction
 {
-    private void Save_Click(object sender, RoutedEventArgs e)
-        => SaveProject();
+    Dismissed,
+    CancelPendingJobs,
+    ExportVideo,
+    ExportStillFrame,
+    ExportFcpXml,
+    ExportXmeml,
+    ExportTemnoPackage,
+}
 
-    private async void SaveAs_Click(object sender, RoutedEventArgs e)
+public sealed record ExportDialogResult(
+    ExportDialogAction Action,
+    ExportPreset? Preset = null,
+    string? OutputPath = null,
+    bool PreferHardware = true,
+    ExportRange? Range = null,
+    StillImageFormat StillFormat = StillImageFormat.Png,
+    int StillFrame = 0,
+    int? StillWidth = null,
+    int? StillHeight = null);
+
+/// <summary>
+/// Export modal sheet: video (full or In-to-Out range, queued), still frame (PNG / JPEG via export path),
+/// plus FCPXML / XMEML / self-contained .temno package.
+/// Preserves every <c>Export.*</c> AutomationId and AutomationName.
+/// </summary>
+public static class ExportDialog
+{
+    public static async Task<ExportDialogResult> ShowAsync(
+        XamlRoot xamlRoot,
+        DispatcherQueue dispatcherQueue,
+        Timeline timeline,
+        string projectName,
+        int playheadFrame = 0,
+        bool initialStillFrame = false,
+        string? openPackagePath = null)
     {
-        var session = AppSession.Current.Session;
-        if (session is null) return;
-        try
-        {
-            var nameBox = new TextBox { Text = _vm.ProjectName };
-            var dialog = new ContentDialog
-            {
-                Title = "Save project as",
-                Content = nameBox,
-                PrimaryButtonText = "Choose folder…",
-                CloseButtonText = "Cancel",
-                DefaultButton = ContentDialogButton.Primary,
-                XamlRoot = RootGrid.XamlRoot,
-            };
-            if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        var stillFrame = TimelineGeometry.MonitorPictureFrame(playheadFrame, timeline.TotalFrames);
+        var hasMarkedRange = ExportRange.TryFromMarks(timeline, out var markedRange, out _);
 
-            var name = AppSession.SanitizeProjectName(nameBox.Text);
-            if (string.IsNullOrWhiteSpace(name)) name = "Untitled Project";
-
-            var folderPicker = new FolderPicker { SuggestedStartLocation = PickerLocationId.DocumentsLibrary };
-            folderPicker.FileTypeFilter.Add("*");
-            WinRT.Interop.InitializeWithWindow.Initialize(folderPicker, MainWindowHandle());
-            var folder = await folderPicker.PickSingleFolderAsync();
-            if (folder is null) return;
-
-            var newDir = AppSession.AllocateUniquePackagePath(folder.Path, name);
-            session.Save(newDir);
-            ProjectRegistry.Register(newDir);
-            BindSession();
-            StatusText.Text = "Saved as " + Path.GetFileName(newDir);
-        }
-        catch (Exception ex)
-        {
-            StatusText.Text = "Save As failed: " + ex.Message;
-        }
-    }
-
-    private async void Export_Click(object sender, RoutedEventArgs e)
-        => await ShowExportDialogAsync();
-
-    /// <summary>Export sheet: video (queued) plus FCPXML / XMEML / self-contained temno package.</summary>
-    private async Task ShowExportDialogAsync()
-    {
-        var session = AppSession.Current.Session;
-        if (session is null) return;
-        var timeline = session.ActiveTimeline;
-
-        var formatBox = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, SelectedIndex = 0 };
+        var formatBox = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, SelectedIndex = initialStillFrame ? 1 : 0 };
         formatBox.Items.Add("Video");
+        formatBox.Items.Add("Still Frame (PNG / JPEG)");
         formatBox.Items.Add("Final Cut Pro XML (FCPXML)");
         formatBox.Items.Add("Premiere / Resolve XML (XMEML)");
         formatBox.Items.Add("Self-contained .temno package");
+
+        var rangeBox = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
+        var fullDurationTc = TimelineGeometry.FormatTimecodeFull(timeline.TotalFrames, timeline.Fps, timeline.UsesDropFrame);
+        rangeBox.Items.Add(new ComboBoxItem { Content = $"Entire timeline · {fullDurationTc}" });
+        if (hasMarkedRange)
+        {
+            var inTc = TimelineGeometry.FormatTimecodeFull(markedRange.StartFrame, timeline.Fps, timeline.UsesDropFrame);
+            var outTc = TimelineGeometry.FormatTimecodeFull(markedRange.EndFrame, timeline.Fps, timeline.UsesDropFrame);
+            var spanTc = TimelineGeometry.FormatTimecodeFull(markedRange.FrameCount, timeline.Fps, timeline.UsesDropFrame);
+            rangeBox.Items.Add(new ComboBoxItem { Content = $"In to Out · {inTc} – {outTc} ({spanTc})" });
+            rangeBox.SelectedIndex = 1;
+        }
+        else
+        {
+            rangeBox.Items.Add(new ComboBoxItem { Content = "In to Out (set I / O on timeline)", IsEnabled = false });
+            rangeBox.SelectedIndex = 0;
+        }
+
+        var stillFormatBox = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, SelectedIndex = 0 };
+        stillFormatBox.Items.Add("PNG (lossless)");
+        stillFormatBox.Items.Add("JPEG (high quality)");
+        var stillSizeBox = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, SelectedIndex = 0 };
+        stillSizeBox.Items.Add($"Match Timeline · {timeline.Width} × {timeline.Height}");
+        stillSizeBox.Items.Add($"Thumbnail · {StillFrameExport.ThumbnailPresetWidth} × {StillFrameExport.ThumbnailPresetHeight}");
+        stillSizeBox.Items.Add("Custom");
+        var stillCustomWidthField = new UnitNumberField
+        {
+            Spec = new UnitFieldSpec
+            {
+                Unit = " px",
+                Minimum = ExportOutputSize.MinDimension,
+                Maximum = ExportOutputSize.MaxDimension,
+                Step = 2,
+                Decimals = 0,
+                UnitsPerPixel = 4,
+                Default = StillFrameExport.ThumbnailPresetWidth,
+            },
+            Value = StillFrameExport.ThumbnailPresetWidth,
+        };
+        var stillCustomHeightField = new UnitNumberField
+        {
+            Spec = new UnitFieldSpec
+            {
+                Unit = " px",
+                Minimum = ExportOutputSize.MinDimension,
+                Maximum = ExportOutputSize.MaxDimension,
+                Step = 2,
+                Decimals = 0,
+                UnitsPerPixel = 4,
+                Default = StillFrameExport.ThumbnailPresetHeight,
+            },
+            Value = StillFrameExport.ThumbnailPresetHeight,
+        };
+        var stillFrameTc = TimelineGeometry.FormatTimecodeFull(stillFrame, timeline.Fps, timeline.UsesDropFrame);
+        var stillFrameReadout = new TextBlock
+        {
+            Text = $"Frame {stillFrame} · {stillFrameTc}",
+            VerticalAlignment = VerticalAlignment.Center,
+            Foreground = AppTheme.Text.PrimaryBrush,
+            FontSize = AppTheme.FontSize.Md,
+            FontFamily = AppTheme.FontFamily.Mono,
+        };
+
         var codecBox = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, SelectedIndex = 0 };
         codecBox.Items.Add("H.264");
         codecBox.Items.Add("H.265");
@@ -209,13 +234,30 @@ public sealed partial class EditorPage : Page
             Value = defaultTargetMbps,
             IsEnabled = false,
         };
-        var fileNameBox = new TextBox { Text = _vm.ProjectName + ".mp4" };
+
+        StillImageFormat CurrentStillFormat() => stillFormatBox.SelectedIndex == 1 ? StillImageFormat.Jpeg : StillImageFormat.Png;
+        var videoFileName = projectName + ".mp4";
+        var stillFileName = StillFrameExport.DefaultFileName(projectName, stillFrame, timeline.Fps, timeline.UsesDropFrame, StillImageFormat.Png);
+        var activeFileNameMode = initialStillFrame ? 1 : 0;
+        var fileNameBox = new TextBox { Text = initialStillFrame ? stillFileName : videoFileName };
         var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
         if (!Directory.Exists(folder)) folder = Environment.GetFolderPath(Environment.SpecialFolder.MyVideos);
         var folderBox = new TextBox { Text = folder };
         AutomationProperties.SetName(fileNameBox, "Export file name");
         AutomationProperties.SetName(folderBox, "Export folder");
         AutomationProperties.SetName(formatBox, "Export format");
+        AutomationProperties.SetAutomationId(rangeBox, "Export.Range");
+        AutomationProperties.SetName(rangeBox, "Export range");
+        AutomationProperties.SetAutomationId(stillFormatBox, "Export.StillFormat");
+        AutomationProperties.SetName(stillFormatBox, "Still image format");
+        AutomationProperties.SetAutomationId(stillSizeBox, "Export.StillSize");
+        AutomationProperties.SetName(stillSizeBox, "Still frame size");
+        AutomationProperties.SetAutomationId(stillCustomWidthField, "Export.StillCustomWidth");
+        AutomationProperties.SetName(stillCustomWidthField, "Still width");
+        AutomationProperties.SetAutomationId(stillCustomHeightField, "Export.StillCustomHeight");
+        AutomationProperties.SetName(stillCustomHeightField, "Still height");
+        AutomationProperties.SetAutomationId(stillFrameReadout, "Export.StillFrameInfo");
+        AutomationProperties.SetName(stillFrameReadout, "Playhead frame");
         AutomationProperties.SetName(codecBox, "Export codec");
         AutomationProperties.SetAutomationId(qualityBox, "Export.Quality");
         AutomationProperties.SetName(qualityBox, "Export quality");
@@ -235,6 +277,11 @@ public sealed partial class EditorPage : Page
         AutomationProperties.SetName(useTargetBitrateBox, "Use target bitrate");
         AutomationProperties.SetAutomationId(targetBitrateField, "Export.TargetBitrate");
         AutomationProperties.SetName(targetBitrateField, "Target video bitrate");
+        ToolTipService.SetToolTip(rangeBox, "Export the entire timeline or only the frames between the In and Out marks.");
+        ToolTipService.SetToolTip(stillFormatBox, "PNG is lossless; JPEG creates a smaller high-quality image for thumbnails.");
+        ToolTipService.SetToolTip(stillSizeBox, "Render the playhead frame at timeline resolution, 1280×720 thumbnail size, or a custom size.");
+        ToolTipService.SetToolTip(stillCustomWidthField, "Custom still width in pixels (2–7680). A different aspect is fitted inside with black bars.");
+        ToolTipService.SetToolTip(stillCustomHeightField, "Custom still height in pixels (2–7680). A different aspect is fitted inside with black bars.");
         ToolTipService.SetToolTip(qualityBox, "Target visual quality across both hardware and software encoders. High and Maximum raise detail and file size.");
         ToolTipService.SetToolTip(proresProfileBox, "ProRes profile (Proxy, LT, 422, HQ, or 4444). ProRes sets its data rate from the profile.");
         ToolTipService.SetToolTip(customWidthField, "Custom export width in pixels. Must be even. A different shape is fitted inside with black bars.");
@@ -250,8 +297,13 @@ public sealed partial class EditorPage : Page
             var row = new Grid { ColumnSpacing = AppTheme.Spacing.Lg };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(AppTheme.ComponentSize.ExportLabelWidth) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            row.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center,
-                Foreground = AppTheme.Text.TertiaryBrush, FontSize = AppTheme.FontSize.SmMd });
+            row.Children.Add(new TextBlock
+            {
+                Text = label,
+                VerticalAlignment = VerticalAlignment.Center,
+                Foreground = AppTheme.Text.TertiaryBrush,
+                FontSize = AppTheme.FontSize.SmMd,
+            });
             Grid.SetColumn(value, 1);
             row.Children.Add(value);
             return row;
@@ -260,15 +312,22 @@ public sealed partial class EditorPage : Page
         {
             Spacing = AppTheme.Spacing.Md,
             Width = Math.Min(AppTheme.ComponentSize.ExportContentMaxWidth,
-                Math.Max(AppTheme.ComponentSize.DialogMinContentWidth, XamlRoot.Size.Width - AppTheme.ComponentSize.DialogHorizontalInset)),
+                Math.Max(AppTheme.ComponentSize.DialogMinContentWidth, xamlRoot.Size.Width - AppTheme.ComponentSize.DialogHorizontalInset)),
         };
-        panel.Children.Add(new TextBlock
+        var summaryText = new TextBlock
         {
-            Text = $"{timeline.Name} · {TimelineGeometry.FormatTimecodeFull(timeline.TotalFrames, timeline.Fps, timeline.UsesDropFrame)} · {timeline.Width} × {timeline.Height} · {timeline.Rate.Label} fps",
-            Foreground = AppTheme.Text.SecondaryBrush, Margin = AppTheme.Padding.BottomSmMd,
+            Foreground = AppTheme.Text.SecondaryBrush,
+            Margin = AppTheme.Padding.BottomSmMd,
             FontSize = AppTheme.FontSize.SmMd,
-        });
+        };
+        panel.Children.Add(summaryText);
         panel.Children.Add(Row("Format", formatBox));
+        var rangeRow = Row("Range", rangeBox);
+        var stillFrameRow = Row("Playhead", stillFrameReadout);
+        var stillFormatRow = Row("Image", stillFormatBox);
+        var stillSizeRow = Row("Size", stillSizeBox);
+        var stillCustomWidthRow = Row("Width", stillCustomWidthField);
+        var stillCustomHeightRow = Row("Height", stillCustomHeightField);
         var codecRow = Row("Codec", codecBox);
         var qualityRow = Row("Quality", qualityBox);
         var proresProfileRow = Row("Profile", proresProfileBox);
@@ -279,6 +338,7 @@ public sealed partial class EditorPage : Page
         var fpsRow = Row("Frame Rate", fpsBox);
         var customFpsRow = Row("Custom FPS", customFpsField);
         proresProfileRow.Visibility = customWidthRow.Visibility = customHeightRow.Visibility = upscaleRow.Visibility = customFpsRow.Visibility = Visibility.Collapsed;
+        stillFrameRow.Visibility = stillFormatRow.Visibility = stillSizeRow.Visibility = stillCustomWidthRow.Visibility = stillCustomHeightRow.Visibility = Visibility.Collapsed;
         var hardwareRow = Row("Hardware", hardwareBox);
         var targetBitrateRow = Row("Target bitrate", targetBitrateField);
         targetBitrateRow.Opacity = AppTheme.Opacity.Strong;
@@ -295,6 +355,12 @@ public sealed partial class EditorPage : Page
         AutomationProperties.SetAutomationId(advancedSection, "Export.Advanced");
         AutomationProperties.SetName(advancedSection, "Advanced video settings");
         ToolTipService.SetToolTip(advancedSection, "Optional target video bitrate override.");
+        panel.Children.Add(rangeRow);
+        panel.Children.Add(stillFrameRow);
+        panel.Children.Add(stillFormatRow);
+        panel.Children.Add(stillSizeRow);
+        panel.Children.Add(stillCustomWidthRow);
+        panel.Children.Add(stillCustomHeightRow);
         panel.Children.Add(codecRow);
         panel.Children.Add(qualityRow);
         panel.Children.Add(proresProfileRow);
@@ -329,8 +395,16 @@ public sealed partial class EditorPage : Page
         var target = AudioChoice("Loudness target", 0, "Off", "YouTube / Spotify (−14 LUFS)", "Podcast (−16 LUFS)", "EBU R128 (−23 LUFS)", "Custom");
         var customTarget = new UnitNumberField
         {
-            Spec = new UnitFieldSpec { Unit = " LUFS", Minimum = ExportAudioSettings.MinTarget, Maximum = ExportAudioSettings.MaxTarget,
-                Step = 0.1, Decimals = 1, UnitsPerPixel = 0.1, Default = -14 },
+            Spec = new UnitFieldSpec
+            {
+                Unit = " LUFS",
+                Minimum = ExportAudioSettings.MinTarget,
+                Maximum = ExportAudioSettings.MaxTarget,
+                Step = 0.1,
+                Decimals = 1,
+                UnitsPerPixel = 0.1,
+                Default = -14,
+            },
             Value = -14,
         };
         AutomationProperties.SetName(customTarget, "Custom loudness target");
@@ -349,8 +423,13 @@ public sealed partial class EditorPage : Page
         audioPanel.Children.Add(targetRow);
         audioPanel.Children.Add(Row("True peak", limiter));
         target.SelectionChanged += (_, _) => targetRow.Visibility = target.SelectedIndex == 4 ? Visibility.Visible : Visibility.Collapsed;
-        var audioSection = new Expander { Header = "Audio settings", Content = audioPanel,
-            HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch };
+        var audioSection = new Expander
+        {
+            Header = "Audio settings",
+            Content = audioPanel,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+        };
         AutomationProperties.SetName(audioSection, "Audio settings");
         ToolTipService.SetToolTip(audioSection, "Choose the audio format, loudness target and true-peak limit.");
         panel.Children.Add(audioSection);
@@ -358,7 +437,8 @@ public sealed partial class EditorPage : Page
         audioCodec.SelectionChanged += (_, _) =>
         {
             bitrateRow.Visibility = audioCodec.SelectedIndex == 0 ? Visibility.Visible : Visibility.Collapsed;
-            fileNameBox.Text = Path.ChangeExtension(fileNameBox.Text, VideoExtension());
+            if (formatBox.SelectedIndex == 0)
+                fileNameBox.Text = Path.ChangeExtension(fileNameBox.Text, VideoExtension());
         };
         var destination = new StackPanel { Spacing = AppTheme.Spacing.Md, Margin = AppTheme.Padding.TopSmMd };
         destination.Children.Add(new TextBlock { Text = "Destination", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
@@ -380,6 +460,19 @@ public sealed partial class EditorPage : Page
         destination.Children.Add(browse);
         panel.Children.Add(destination);
         panel.Children.Add(validation);
+        var queueHeading = new TextBlock
+        {
+            Text = "Export queue",
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            Margin = AppTheme.Padding.TopSmMd,
+        };
+        var queueList = new ExportQueueView();
+        var queueScroller = new ScrollViewer { Content = queueList, MaxHeight = AppTheme.ComponentSize.ExportQueueMaxHeight };
+        void RefreshQueueText() => queueList.Refresh(ToolExecutor.ExportQueue.Jobs);
+        RefreshQueueText();
+        panel.Children.Add(queueHeading);
+        panel.Children.Add(queueScroller);
+
         ExportResolution ResolutionAt(int index) => index switch
         {
             1 => ExportResolution.R720p,
@@ -388,11 +481,35 @@ public sealed partial class EditorPage : Page
             4 => ExportResolution.R4k,
             _ => ExportResolution.MatchTimeline,
         };
+        void SyncSummaryText()
+        {
+            if (formatBox.SelectedIndex == 1)
+            {
+                summaryText.Text = $"{timeline.Name} · Frame {stillFrame} ({stillFrameTc}) · {timeline.Width} × {timeline.Height}";
+            }
+            else if (formatBox.SelectedIndex == 0 && hasMarkedRange && rangeBox.SelectedIndex == 1)
+            {
+                var inTc = TimelineGeometry.FormatTimecodeFull(markedRange.StartFrame, timeline.Fps, timeline.UsesDropFrame);
+                var outTc = TimelineGeometry.FormatTimecodeFull(markedRange.EndFrame, timeline.Fps, timeline.UsesDropFrame);
+                var spanTc = TimelineGeometry.FormatTimecodeFull(markedRange.FrameCount, timeline.Fps, timeline.UsesDropFrame);
+                summaryText.Text = $"{timeline.Name} · In to Out ({inTc} – {outTc}, {spanTc}) · {timeline.Width} × {timeline.Height} · {timeline.Rate.Label} fps";
+            }
+            else
+            {
+                summaryText.Text = $"{timeline.Name} · {fullDurationTc} · {timeline.Width} × {timeline.Height} · {timeline.Rate.Label} fps";
+            }
+        }
         void SyncCustomSizeUi()
         {
             var custom = formatBox.SelectedIndex == 0 && resBox.SelectedIndex == 5;
             var vis = custom ? Visibility.Visible : Visibility.Collapsed;
             customWidthRow.Visibility = customHeightRow.Visibility = upscaleRow.Visibility = vis;
+        }
+        void SyncStillCustomSizeUi()
+        {
+            var custom = formatBox.SelectedIndex == 1 && stillSizeBox.SelectedIndex == 2;
+            var vis = custom ? Visibility.Visible : Visibility.Collapsed;
+            stillCustomWidthRow.Visibility = stillCustomHeightRow.Visibility = vis;
         }
         void SyncCustomFpsUi()
         {
@@ -413,11 +530,32 @@ public sealed partial class EditorPage : Page
             targetBitrateField.IsEnabled = overrideBitrate;
             targetBitrateRow.Opacity = overrideBitrate ? AppTheme.Opacity.Opaque : AppTheme.Opacity.Strong;
         }
+        void SyncFileNameForMode()
+        {
+            var nextMode = formatBox.SelectedIndex;
+            if (nextMode == activeFileNameMode) return;
+            if (activeFileNameMode == 0) videoFileName = fileNameBox.Text;
+            else if (activeFileNameMode == 1) stillFileName = fileNameBox.Text;
+            if (nextMode == 0)
+                fileNameBox.Text = Path.ChangeExtension(videoFileName, VideoExtension());
+            else if (nextMode == 1)
+                fileNameBox.Text = StillFrameExport.EnsureExtension(stillFileName, CurrentStillFormat());
+            activeFileNameMode = nextMode;
+        }
         void SyncFormatUi()
         {
-            var visibility = formatBox.SelectedIndex == 0 ? Visibility.Visible : Visibility.Collapsed;
-            codecRow.Visibility = resolutionRow.Visibility = fpsRow.Visibility = hardwareRow.Visibility = audioSection.Visibility = destination.Visibility = visibility;
-            if (visibility != Visibility.Visible)
+            SyncFileNameForMode();
+            var isVideo = formatBox.SelectedIndex == 0;
+            var isStill = formatBox.SelectedIndex == 1;
+            var videoVis = isVideo ? Visibility.Visible : Visibility.Collapsed;
+            var stillVis = isStill ? Visibility.Visible : Visibility.Collapsed;
+
+            rangeRow.Visibility = codecRow.Visibility = resolutionRow.Visibility = fpsRow.Visibility = hardwareRow.Visibility = audioSection.Visibility = videoVis;
+            stillFrameRow.Visibility = stillFormatRow.Visibility = stillSizeRow.Visibility = stillVis;
+            destination.Visibility = (isVideo || isStill) ? Visibility.Visible : Visibility.Collapsed;
+            queueHeading.Visibility = queueScroller.Visibility = isStill ? Visibility.Collapsed : Visibility.Visible;
+
+            if (!isVideo)
                 qualityRow.Visibility = proresProfileRow.Visibility = advancedSection.Visibility = customWidthRow.Visibility = customHeightRow.Visibility = upscaleRow.Visibility = customFpsRow.Visibility = Visibility.Collapsed;
             else
             {
@@ -425,39 +563,46 @@ public sealed partial class EditorPage : Page
                 SyncCustomSizeUi();
                 SyncCustomFpsUi();
             }
+
+            SyncStillCustomSizeUi();
+            SyncSummaryText();
         }
         formatBox.SelectionChanged += (_, _) => SyncFormatUi();
+        rangeBox.SelectionChanged += (_, _) => SyncSummaryText();
         resBox.SelectionChanged += (_, _) => SyncCustomSizeUi();
+        stillSizeBox.SelectionChanged += (_, _) => SyncStillCustomSizeUi();
+        stillFormatBox.SelectionChanged += (_, _) =>
+        {
+            if (formatBox.SelectedIndex == 1)
+                fileNameBox.Text = StillFrameExport.EnsureExtension(fileNameBox.Text, CurrentStillFormat());
+        };
         fpsBox.SelectionChanged += (_, _) => SyncCustomFpsUi();
         useTargetBitrateBox.Checked += (_, _) => SyncQualityUi();
         useTargetBitrateBox.Unchecked += (_, _) => SyncQualityUi();
         codecBox.SelectionChanged += (_, _) =>
         {
             SyncQualityUi();
-            fileNameBox.Text = Path.ChangeExtension(fileNameBox.Text,
-                VideoExtension());
+            if (formatBox.SelectedIndex == 0)
+                fileNameBox.Text = Path.ChangeExtension(fileNameBox.Text, VideoExtension());
         };
         SyncFormatUi();
-        var queueList = new ExportQueueView();
-        void RefreshQueueText() => queueList.Refresh(ToolExecutor.ExportQueue.Jobs);
-        RefreshQueueText();
-        panel.Children.Add(new TextBlock { Text = "Export queue", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-            Margin = AppTheme.Padding.TopSmMd });
-        panel.Children.Add(new ScrollViewer { Content = queueList, MaxHeight = AppTheme.ComponentSize.ExportQueueMaxHeight });
 
-        var cta = ToolExecutor.ExportQueue.HasActivity ? "Add to Queue" : "Export";
+        var cta = initialStillFrame ? "Export Frame" : ToolExecutor.ExportQueue.HasActivity ? "Add to Queue" : "Export";
         // WP-190: the cancel button names its scope ("Cancel export" / "Cancel all N exports") and
         // is disabled when nothing is pending. It used to read "Cancel active" on an empty queue and
         // cancel every Waiting job while promising the active one.
-        var dialog = AppDialog.Create(XamlRoot);
-        dialog.Title = "Export";
-        dialog.Content = new ScrollViewer { Content = panel,
-            MaxHeight = Math.Max(AppTheme.ComponentSize.DialogMinContentHeight, XamlRoot.Size.Height - AppTheme.ComponentSize.DialogVerticalInset),
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        var dialog = AppDialog.Create(xamlRoot);
+        dialog.Title = initialStillFrame ? "Export Frame" : "Export";
+        dialog.Content = new ScrollViewer
+        {
+            Content = panel,
+            MaxHeight = Math.Max(AppTheme.ComponentSize.DialogMinContentHeight, xamlRoot.Size.Height - AppTheme.ComponentSize.DialogVerticalInset),
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+        };
         string? outputPath = null;
         dialog.PrimaryButtonClick += (_, args) =>
         {
-            if (formatBox.SelectedIndex != 0) return;
+            if (formatBox.SelectedIndex is not (0 or 1)) return;
             var name = fileNameBox.Text.Trim();
             var directory = folderBox.Text.Trim();
             if (string.IsNullOrWhiteSpace(name) || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0
@@ -468,7 +613,55 @@ public sealed partial class EditorPage : Page
                 args.Cancel = true;
                 return;
             }
+
+            if (formatBox.SelectedIndex == 1)
+            {
+                var stillFmt = CurrentStillFormat();
+                outputPath = Path.Combine(directory, StillFrameExport.EnsureExtension(name, stillFmt));
+                if (StillFrameExport.ValidateFileDestination(outputPath, openPackagePath) is { } stillDestError)
+                {
+                    validation.Message = stillDestError;
+                    validation.IsOpen = true;
+                    args.Cancel = true;
+                    return;
+                }
+                int? reqW = null, reqH = null;
+                if (stillSizeBox.SelectedIndex == 1)
+                {
+                    reqW = StillFrameExport.ThumbnailPresetWidth;
+                    reqH = StillFrameExport.ThumbnailPresetHeight;
+                }
+                else if (stillSizeBox.SelectedIndex == 2)
+                {
+                    stillCustomWidthField.CommitPendingEdit();
+                    stillCustomHeightField.CommitPendingEdit();
+                    reqW = (int)Math.Round(stillCustomWidthField.Value);
+                    reqH = (int)Math.Round(stillCustomHeightField.Value);
+                }
+                if (!StillFrameExport.TryResolveSize(timeline, reqW, reqH, out var _, out var stillSizeError))
+                {
+                    validation.Message = stillSizeError ?? "Enter a valid still frame size.";
+                    validation.IsOpen = true;
+                    args.Cancel = true;
+                    return;
+                }
+                if (ToolExecutor.ExportQueue.IsDestinationReserved(outputPath))
+                {
+                    validation.Message = "An export to that file is already queued. Choose another file name.";
+                    validation.IsOpen = true;
+                    args.Cancel = true;
+                }
+                return;
+            }
+
             outputPath = Path.Combine(directory, Path.ChangeExtension(name, VideoExtension()));
+            if (StillFrameExport.ValidateFileDestination(outputPath, openPackagePath) is { } videoDestError)
+            {
+                validation.Message = videoDestError;
+                validation.IsOpen = true;
+                args.Cancel = true;
+                return;
+            }
             if (resBox.SelectedIndex == 5)
             {
                 var customW = (int)Math.Round(customWidthField.Value);
@@ -529,15 +722,25 @@ public sealed partial class EditorPage : Page
         void RefreshCancelButton()
         {
             var pending = ToolExecutor.ExportQueue.Jobs.Count(j => j.State.IsPending());
-            dialog.PrimaryButtonText = pending > 0 ? "Add to queue"
-                : ToolExecutor.ExportQueue.Jobs.Count > 0 ? "Export again" : "Export";
-            dialog.IsPrimaryButtonEnabled = formatBox.SelectedIndex != 0 || timeline.TotalFrames > 0;
+            if (formatBox.SelectedIndex == 1)
+            {
+                dialog.Title = "Export Frame";
+                dialog.PrimaryButtonText = "Export Frame";
+                dialog.IsPrimaryButtonEnabled = timeline.Width > 0 && timeline.Height > 0;
+            }
+            else
+            {
+                dialog.Title = "Export";
+                dialog.PrimaryButtonText = pending > 0 ? "Add to queue"
+                    : ToolExecutor.ExportQueue.Jobs.Count > 0 ? "Export again" : "Export";
+                dialog.IsPrimaryButtonEnabled = formatBox.SelectedIndex != 0 || timeline.TotalFrames > 0;
+            }
             dialog.SecondaryButtonText = ExportQueueChrome.CancelButtonLabel(pending);
             dialog.IsSecondaryButtonEnabled = ExportQueueChrome.CanCancel(pending);
         }
         RefreshCancelButton();
         formatBox.SelectionChanged += (_, _) => RefreshCancelButton();
-        void OnQueueJobChanged(ExportJob _) => DispatcherQueue.TryEnqueue(() =>
+        void OnQueueJobChanged(ExportJob _) => dispatcherQueue.TryEnqueue(() =>
         {
             RefreshQueueText();
             RefreshCancelButton();
@@ -548,44 +751,44 @@ public sealed partial class EditorPage : Page
         {
             var result = await dialog.ShowAsync();
             if (result == ContentDialogResult.Secondary)
-            {
-                var pendingIds = ToolExecutor.ExportQueue.Jobs
-                    .Where(j => j.State.IsPending()).Select(j => j.Id).ToList();
-                foreach (var id in ExportQueueChrome.JobsToCancel(pendingIds))
-                    ToolExecutor.ExportQueue.Cancel(id);
-                RefreshExportQueueChrome();
-                return;
-            }
-            if (result != ContentDialogResult.Primary) return;
+                return new ExportDialogResult(ExportDialogAction.CancelPendingJobs);
+            if (result != ContentDialogResult.Primary)
+                return new ExportDialogResult(ExportDialogAction.Dismissed);
 
             if (formatBox.SelectedIndex == 1)
             {
-                await ExportXmlAsync(session, timeline, fcpxml: true);
-                return;
+                int? stillW = null, stillH = null;
+                if (stillSizeBox.SelectedIndex == 1)
+                {
+                    stillW = StillFrameExport.ThumbnailPresetWidth;
+                    stillH = StillFrameExport.ThumbnailPresetHeight;
+                }
+                else if (stillSizeBox.SelectedIndex == 2)
+                {
+                    stillW = (int)Math.Round(stillCustomWidthField.Value);
+                    stillH = (int)Math.Round(stillCustomHeightField.Value);
+                }
+                return new ExportDialogResult(
+                    ExportDialogAction.ExportStillFrame,
+                    OutputPath: outputPath,
+                    StillFormat: CurrentStillFormat(),
+                    StillFrame: stillFrame,
+                    StillWidth: stillW,
+                    StillHeight: stillH);
             }
             if (formatBox.SelectedIndex == 2)
-            {
-                await ExportXmlAsync(session, timeline, fcpxml: false);
-                return;
-            }
+                return new ExportDialogResult(ExportDialogAction.ExportFcpXml);
             if (formatBox.SelectedIndex == 3)
-            {
-                await ExportTemnoPackageAsync(session);
-                return;
-            }
+                return new ExportDialogResult(ExportDialogAction.ExportXmeml);
+            if (formatBox.SelectedIndex == 4)
+                return new ExportDialogResult(ExportDialogAction.ExportTemnoPackage);
 
-            if (timeline.TotalFrames <= 0)
+            var preferHardware = hardwareBox.IsChecked == true;
+            if (preferHardware != prefs.Export.PreferHardwareEncode)
             {
-                StatusText.Text = "Nothing to export — the timeline is empty.";
-                return;
+                prefs.Export.PreferHardwareEncode = preferHardware;
+                UserPreferences.Save(prefs);
             }
-
-            // WP-154: judge the media this timeline actually reaches before encoding anything. A
-            // partly-offline timeline used to render the survivors, drop the rest and report success.
-            // Runs before the save picker so nobody chooses a destination and is then told.
-            var (allowPartialPicture, preflight) = await ConfirmOfflineMediaAsync(session, timeline);
-            if (preflight is null)
-                return;
 
             var codec = codecBox.SelectedIndex switch
             {
@@ -595,37 +798,6 @@ public sealed partial class EditorPage : Page
                 _ => VideoCodec.H264,
             };
             var resolution = ResolutionAt(resBox.SelectedIndex);
-            if (outputPath is null) return;
-            if (File.Exists(outputPath))
-            {
-                var replace = AppDialog.Create(XamlRoot);
-                replace.Title = "Replace existing export?";
-                replace.Content = new TextBlock { Text = outputPath, TextWrapping = TextWrapping.Wrap };
-                replace.PrimaryButtonText = "Replace";
-                replace.CloseButtonText = "Cancel";
-                if (await replace.ShowAsync() != ContentDialogResult.Primary) return;
-            }
-
-            var preferHardware = hardwareBox.IsChecked == true;
-            if (preferHardware != prefs.Export.PreferHardwareEncode)
-            {
-                prefs.Export.PreferHardwareEncode = preferHardware;
-                UserPreferences.Save(prefs);
-            }
-
-            // WP-215 R1: the compositor and the renderer beneath it resolve from one seam, so
-            // preview and export cannot end up on different implementations.
-            var acceleration = preferHardware
-                ? HardwareAccelerationMode.PreferHardware
-                : HardwareAccelerationMode.Software;
-            var exporter = new TimelineExporter(
-                CompositorFactory.Create(),
-                new ExportFrameSource(),
-                session.Resolver,
-                timelineLookup: SessionTimelineLookup.For(session),
-                acceleration: acceleration,
-                ownsFrameSource: true);
-            exporter.AllowPartialPicture = allowPartialPicture;
             var quality = qualityBox.SelectedIndex switch
             {
                 1 => ExportQuality.High,
@@ -662,25 +834,12 @@ public sealed partial class EditorPage : Page
                 preset.CustomHeight = (int)Math.Round(customHeightField.Value);
             }
             if (fpsBox.SelectedIndex >= 1 && fpsBox.SelectedIndex <= ExportFrameRate.Presets.Count)
-            {
                 preset.CustomFps = ExportFrameRate.Presets[fpsBox.SelectedIndex - 1].Fps;
-            }
             else if (fpsBox.SelectedIndex == customFpsIndex)
-            {
                 preset.CustomFps = Math.Round(customFpsField.Value);
-            }
-            var enqueued = ToolExecutor.ExportQueue.EnqueueVideo(exporter, timeline, preset, outputPath);
-            // Held so the completion message can name what was actually dropped, rather than
-            // reporting a bare "Exported" over a file with holes in it.
-            _exportersByJob[enqueued.Id] = exporter;
-            StatusText.Text = allowPartialPicture && preflight.HasProblems
-                ? $"Export queued with missing media · {preflight.Sentence}"
-                : $"Export queued · {enqueued.Id[..Math.Min(8, enqueued.Id.Length)]}…";
-            RefreshExportQueueChrome();
-        }
-        catch (Exception ex)
-        {
-            StatusText.Text = "Export failed: " + ex.Message;
+
+            ExportRange? selectedRange = hasMarkedRange && rangeBox.SelectedIndex == 1 ? markedRange : null;
+            return new ExportDialogResult(ExportDialogAction.ExportVideo, preset, outputPath, preferHardware, selectedRange);
         }
         finally
         {
@@ -688,48 +847,7 @@ public sealed partial class EditorPage : Page
         }
     }
 
-    private async Task ExportXmlAsync(ProjectSession session, Timeline timeline, bool fcpxml)
-    {
-        var picker = new FileSavePicker
-        {
-            SuggestedStartLocation = PickerLocationId.DocumentsLibrary,
-            SuggestedFileName = _vm.ProjectName,
-        };
-        picker.FileTypeChoices.Add(fcpxml ? "Final Cut Pro XML" : "XMEML XML", new List<string> { ".xml" });
-        WinRT.Interop.InitializeWithWindow.Initialize(picker, MainWindowHandle());
-        var file = await picker.PickSaveFileAsync();
-        if (file is null) return;
-
-        var lookup = SessionTimelineLookup.For(session);
-        var report = fcpxml
-            ? FcpXmlExporter.Export(timeline, session.Resolver, file.Path, resolveTimeline: lookup)
-            : XmemlExporter.Export(timeline, session.Resolver, file.Path, resolveTimeline: lookup);
-        // WP-236: name what the file does not carry rather than a bare "Exported".
-        var exported = (fcpxml ? "Exported FCPXML → " : "Exported XMEML → ") + file.Name;
-        StatusText.Text = report.OmissionSummary is { } left
-            ? exported + " · not carried: " + left
-            : exported;
-    }
-
-    private async Task ExportTemnoPackageAsync(ProjectSession session)
-    {
-        var folderPicker = new FolderPicker { SuggestedStartLocation = PickerLocationId.DocumentsLibrary };
-        folderPicker.FileTypeFilter.Add("*");
-        WinRT.Interop.InitializeWithWindow.Initialize(folderPicker, MainWindowHandle());
-        var folder = await folderPicker.PickSingleFolderAsync();
-        if (folder is null) return;
-
-        var dest = AppSession.AllocateUniquePackagePath(folder.Path, _vm.ProjectName);
-        var report = TemnoProjectExporter.Export(
-            session.ProjectFile,
-            session.Manifest,
-            session.PackagePath,
-            dest,
-            generationLogBytes: null,
-            resolver: session.Resolver);
-        var missing = report.Missing.Count > 0 ? $" · {report.Missing.Count} missing media" : "";
-        // WP-399: files outside the project that the user has not allowed stay out of the package.
-        var notAllowed = report.NotAllowed.Count > 0 ? $" · {report.NotAllowed.Count} not allowed, left out" : "";
-        StatusText.Text = "Exported package → " + Path.GetFileName(dest) + missing + notAllowed;
-    }
+    private static nint MainWindowHandle()
+        => WinRT.Interop.WindowNative.GetWindowHandle(
+            App.MainAppWindow ?? throw new InvalidOperationException("No main window is available."));
 }

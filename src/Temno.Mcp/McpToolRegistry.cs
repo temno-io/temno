@@ -225,7 +225,7 @@ public static class McpToolRegistry
 
         // --- Timelines ---
         Register("get_timeline",
-            "Always call at the start of a session. Returns project settings, tracks and clips.",
+            "Always call at the start of a session. Returns project settings, optional inFrame/outFrame range marks, tracks and clips.",
             ObjectSchema(Obj(
                 ("startFrame", Prop("integer", "Optional window start frame.")),
                 ("endFrame", Prop("integer", "Optional window end frame.")),
@@ -272,6 +272,16 @@ public static class McpToolRegistry
                 ("quality", Prop("string", "Resolution quality preset.", ["720p", "1080p", "2K", "4K"]))
             )));
 
+        Register("set_timeline_marks",
+            "Sets or clears the timeline's In and Out range marks [inFrame, outFrame) in one undoable action. Marks are saved per timeline and used by range export.",
+            ObjectSchema(Obj(
+                ("inFrame", Prop("integer", "Optional inclusive In mark frame (>= 0).")),
+                ("outFrame", Prop("integer", "Optional exclusive Out mark frame (> 0, and > inFrame when both are set).")),
+                ("clipId", Prop("string", "Optional clip id to mark [clip.startFrame, clip.endFrame). Mutually exclusive with inFrame, outFrame, and clear.")),
+                ("clear", Prop("string", "Clear existing marks ('in', 'out', or 'both'). Mutually exclusive with clipId.", ["in", "out", "both"])),
+                ("timelineId", Prop("string", "Optional timeline id. Defaults to the active timeline."))
+            )));
+
         Register("export_project",
             "Exports from the current project: video (H.264/H.265/ProRes/HEVC HDR), FCPXML, XMEML (xml), or self-contained temno package (mode name `palmier` reads both, writes .temno).",
             ObjectSchema(Obj(
@@ -284,6 +294,9 @@ public static class McpToolRegistry
                 ("resolution", Prop("string", "Resolution.", ["720p", "1080p", "2K", "4K", "Match Timeline"])),
                 ("customWidth", Prop("integer", "video mode only. Custom output width in pixels (even, 2-7680). Supply together with customHeight; overrides resolution and fits the timeline inside the box.")),
                 ("customHeight", Prop("integer", "video mode only. Custom output height in pixels (even, 2-7680). Supply together with customWidth; overrides resolution and fits the timeline inside the box.")),
+                ("range", Prop("string", "video mode only. 'entire' exports the whole timeline (default when startFrame/endFrame are omitted); 'inToOut' exports the timeline's marked [inFrame, outFrame) range. Cannot be combined with startFrame or endFrame.", ["entire", "inToOut"])),
+                ("startFrame", Prop("integer", "video mode only. Optional half-open range start frame (>= 0). Defaults to 0 when only endFrame is given. Cannot be combined with range.")),
+                ("endFrame", Prop("integer", "video mode only. Optional half-open range end frame (exclusive, <= totalFrames). Defaults to totalFrames when only startFrame is given. Cannot be combined with range.")),
                 ("outputPath", Prop("string", "Optional destination. When omitted, a name not yet taken in ~/Downloads (<project>.<ext>, then <project> 2.<ext>, …). palmier mode adds .temno to a new package's path (a .palmier suffix becomes .temno) and replaces only an existing .temno or .palmier package that holds project.json: any other folder, a file or a link is refused. The other modes refuse a folder or a link. No mode writes inside a .temno or .palmier folder or the open project.")),
                 ("overwrite", Prop("boolean", "Default true. false refuses when the destination already exists, judged after palmier mode adds .temno.")),
                 ("fcpxmlTarget", Prop("string", "fcpxml mode only.", ["resolve", "fcp"])),
@@ -294,6 +307,19 @@ public static class McpToolRegistry
                 ("preferHardware", Prop("boolean", "video mode only. Overrides the saved prefer-hardware-encode preference; NVENC/QSV/AMF when true, software encoders when false.")),
                 ("background", Prop("boolean", "video mode only. When true, queues the render and returns a jobId immediately; poll with manage_exports.")),
                 ("allowOfflineMedia", Prop("boolean", "video mode only. Default false: a timeline whose picture would be missing clips because their media is offline is refused, and the error names them. true exports anyway, like the editor's Export anyway: those parts of the picture are left blank, offlineMedia lists each offline file with the frame ranges (end exclusive) that use it, and missingPicture lists the clips the render dropped. A timeline with no picture left is still refused."))
+            )));
+
+        Register("export_frame",
+            "Exports a single composited timeline frame through the full-resolution export pipeline as PNG or JPEG, matching exported video colour. Defaults to the current playhead frame at timeline size and writes <project>_<timecode>.<ext> in ~/Downloads unless outputPath is given.",
+            ObjectSchema(Obj(
+                ("frame", Prop("integer", "Optional project frame to export (>= 0). Omit to export the current playhead frame.")),
+                ("format", Prop("string", "Image format: 'png' (default, or inferred from outputPath extension) or 'jpeg'.", ["png", "jpeg"])),
+                ("width", Prop("integer", "Optional custom output width in pixels (2-7680). Supply together with height; fits the timeline inside the box with black padding when aspects differ (e.g. 1280x720 for a thumbnail).")),
+                ("height", Prop("integer", "Optional custom output height in pixels (2-7680). Supply together with width.")),
+                ("outputPath", Prop("string", "Optional destination file path. When omitted, writes a free <project>_<timecode>.<ext> file in ~/Downloads. Never writes into a .temno or .palmier folder, over a folder, or through a symbolic link.")),
+                ("overwrite", Prop("boolean", "Default true. false refuses when the destination already exists.")),
+                ("timelineId", Prop("string", "Optional timeline id to export from. Defaults to the active timeline.")),
+                ("allowOfflineMedia", Prop("boolean", "Default false: refuses when a visible clip at that frame is offline. true exports partial picture when at least one layer draws and lists dropped clips in missingPicture."))
             )));
 
         Register("manage_exports",
@@ -335,13 +361,13 @@ public static class McpToolRegistry
 
         // --- Transitions ---
         Register("add_transition",
-            "Adds a transition spanning the boundary of two adjacent clips on the same video track.",
+            "Adds a transition at a cut on one track. Video defaults to crossDissolve. Audio defaults to constantPower and needs source handles on both clips.",
             ObjectSchema(Obj(
                 ("clipIdA", Prop("string", "The outgoing clip.")),
                 ("clipIdB", Prop("string", "The incoming clip.")),
                 ("type", Prop("string", "Optional transition type.", [
                     "crossDissolve", "fadeToBlack", "fadeToWhite",
-                    "slideLeft", "slideRight", "slideUp", "slideDown", "wipe"
+                    "slideLeft", "slideRight", "slideUp", "slideDown", "wipe", "constantPower", "equalGain"
                 ])),
                 ("durationFrames", Prop("integer", "Length of the transition in project frames."))
             ), ["clipIdA", "clipIdB", "durationFrames"]));
@@ -356,7 +382,7 @@ public static class McpToolRegistry
                 ("transitionId", Prop("string", "Transition id from list_transitions.")),
                 ("type", Prop("string", "Optional new transition type.", [
                     "crossDissolve", "fadeToBlack", "fadeToWhite",
-                    "slideLeft", "slideRight", "slideUp", "slideDown", "wipe"
+                    "slideLeft", "slideRight", "slideUp", "slideDown", "wipe", "constantPower", "equalGain"
                 ])),
                 ("durationFrames", Prop("integer", "Optional new length of the transition in project frames (> 0; clamped to available room)."))
             ), ["transitionId"]));
@@ -583,7 +609,7 @@ public static class McpToolRegistry
             ), ["trackIndex", "atFrame", "entries"]));
 
         Register("move_clips",
-            "Moves one or more clips to a new track and/or frame position.",
+            "Moves clips to a track and/or frame. A time move shifts all linked members by the same delta, preserving split edits.",
             ObjectSchema(Obj(
                 ("moves", Obj(
                     ("type", (JsonNode)"array"),
@@ -598,6 +624,18 @@ public static class McpToolRegistry
                     ))
                 ))
             ), ["moves"]));
+
+        Register("split_av_trim",
+            "Trims a linked video/audio pair at independent absolute frame edges in one undoable batch. An out edge is exclusive. A roll also moves the touching neighbour on each edited lane.",
+            ObjectSchema(Obj(
+                ("edits", Obj(("type", (JsonNode)"array"), ("items", ObjectSchema(Obj(
+                    ("clipId", Prop("string", "Either member of a linked A/V pair.")),
+                    ("side", Prop("string", "Edge to move.", ["in", "out"])),
+                    ("videoEdgeFrame", Prop("integer", "New video edge in timeline frames.")),
+                    ("audioEdgeFrame", Prop("integer", "New audio edge in timeline frames.")),
+                    ("rollNeighbour", Prop("boolean", "Roll the adjacent clip on each changed lane (default false)."))
+                ), ["clipId", "side"]))))
+            ), ["edits"]));
 
         Register("remove_clips",
             "Removes one or more clips by ID.",
@@ -1141,6 +1179,17 @@ public static class McpToolRegistry
                 ("mediaRef", Prop("string", "Media reference ID.")),
                 ("atFrame", Prop("integer", "Frame index.")),
                 ("reference", Prop("string", "Reference asset ID."))
+            )));
+
+        Register("inspect_audio",
+            "Measures the audible timeline mix before master limiting, or one clip, audio track or source asset. Returns LUFS, loudness range, RMS, true peak, clipping and silence spans over a half-open frame range.",
+            ObjectSchema(Obj(
+                ("clipId", Prop("string", "Measure this placed clip using its mix settings. A video clip selects its linked audio.")),
+                ("mediaRef", Prop("string", "Measure the unedited source using the project frame rate and source-relative frames.")),
+                ("trackIndex", Prop("integer", "Measure this audio lane alone. Omit all selectors for the full timeline.")),
+                ("compareTrackIndex", Prop("integer", "Concurrent music bed lane. Requires a distinct dialogue trackIndex. Reports the median active-window RMS difference in dB.")),
+                ("startFrame", Prop("integer", "First frame to measure (inclusive). Defaults to the start of the selected subject.")),
+                ("endFrame", Prop("integer", "First frame after the range. Defaults to the end of the selected subject."))
             )));
 
         Register("denoise_audio",

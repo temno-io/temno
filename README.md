@@ -22,7 +22,7 @@ Temno is built on WinUI 3, .NET 10, Direct3D 11 and FFmpeg 9.1. There is no Elec
 
 ### Hand it to an agent
 
-Connect Claude, Codex, Antigravity, Grok Build or another coding agent over MCP. Over MCP an agent has 87 tools. It can look at preview frames, read transcripts, cut on the beat, remove silences, grade, caption and export.
+Connect Claude, Codex, Antigravity, Grok Build or another coding agent over MCP. Over MCP an agent has 91 tools. It can look at preview frames, measure audio loudness, read transcripts, cut on the beat, remove silences, grade, caption and export.
 
 The chat panel inside the app does the same work, on Temno's hosted models or your own Anthropic API key.
 
@@ -102,7 +102,7 @@ Editing, preview, export, local transcription and search stay on your PC, and th
 
 **How does Temno update?**
 
-Temno checks for updates when it starts, then at most once an hour. When one is ready, it asks first: choose **Install update**, and Windows replaces Temno in place while keeping your projects and settings. It installs only a package from Temno that Windows has verified.
+Temno checks for updates when it starts, then at most once an hour. When one is ready, it asks first: choose **Install update**, and Windows replaces Temno in place and reopens it automatically while keeping your projects and settings. It installs only a package from Temno that Windows has verified.
 
 **Is everything open source?**
 

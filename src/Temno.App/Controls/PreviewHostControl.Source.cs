@@ -133,6 +133,7 @@ public sealed partial class PreviewHostControl : UserControl
     public void ShowStill(BitmapImage image)
     {
         _lastPresentedSize = null;
+        HideGeneratingPreview();
         ShowSoftwarePreview();
         PreviewImage.Source = image;
         Placeholder.Visibility = Visibility.Collapsed;
@@ -472,6 +473,7 @@ public sealed partial class PreviewHostControl : UserControl
         PreviewImage.Source = null;
         PreviewImage.Visibility = Visibility.Collapsed;
         SourceVideoPlayer.Visibility = Visibility.Visible;
+        HideGeneratingPreview();
         Placeholder.Visibility = Visibility.Collapsed;
         _lastPresentedSize = null;
         SetStatusText(_tabs.IsTimeline ? "Timeline playback" : "Source playback");
@@ -487,7 +489,9 @@ public sealed partial class PreviewHostControl : UserControl
         // Leaving native playback clears both the image and the placeholder. _displayFrame still
         // holds the frame the MediaPlayer was showing, so RequestFrame would short-circuit on
         // "already displayed" and leave an empty canvas. Force the next request to decode.
-        if (PreviewImage.Source is null && Placeholder.Visibility != Visibility.Visible)
+        if (PreviewImage.Source is null
+            && Placeholder.Visibility != Visibility.Visible
+            && PreviewGeneratingOverlay.Visibility != Visibility.Visible)
             _displayFrame = -1;
     }
 

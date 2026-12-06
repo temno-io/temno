@@ -338,6 +338,10 @@ Used for visual search. The duplicate Windows App SDK ONNX runtime is not shippe
 
 - NAudio 2.2.1 — MIT, Copyright 2020 Mark Heath.
 - System.Drawing.Common 10.0.14 — MIT, Copyright (c) .NET Foundation and Contributors.
+- ThorVG 1.1.0 (`thorvg.dll`, bundled via `Evergine.Bindings.ThorVG` 2026.8.16.2) — MIT, Copyright (c) 2020 - 2026
+  ThorVG Project (https://github.com/thorvg/thorvg). Used for native Lottie vector playback and export.
+- Evergine.Bindings.ThorVG 2026.8.16.2 — MIT, Copyright (c) Evergine 2026
+  (https://github.com/EvergineTeam/Thorvg.NET, commit `72751ed0098155efb14a5dc30ab4dd2fdad7c2ec`).
 
 ## DirectX bindings
 

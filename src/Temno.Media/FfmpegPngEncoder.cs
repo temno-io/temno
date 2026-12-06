@@ -1,8 +1,10 @@
 ﻿using System;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
+using Temno.Core.Export;
 
 namespace Temno.Media;
 
@@ -64,14 +66,59 @@ public static class FfmpegPngEncoder
         return bytes;
     }
 
-    public static async Task<byte[]> EncodeAsync(VideoFrame frame, CancellationToken cancellationToken = default)
+    public static Task<byte[]> EncodeAsync(VideoFrame frame, CancellationToken cancellationToken = default)
+        => EncodeStillAsync(frame, StillImageFormat.Png, codedWidth: 0, codedHeight: 0, cancellationToken, preserveAlpha: true);
+
+    /// <summary>
+    /// Encodes an in-memory RGBA/BGRA composited frame to PNG (lossless RGB24, or RGBA when
+    /// <paramref name="preserveAlpha"/> is true) or high-quality JPEG through the export colour
+    /// pipeline, padding with black bars when the target raster has a different shape.
+    /// </summary>
+    public static async Task<byte[]> EncodeStillAsync(
+        VideoFrame frame,
+        StillImageFormat format,
+        int codedWidth = 0,
+        int codedHeight = 0,
+        CancellationToken cancellationToken = default,
+        bool preserveAlpha = false)
     {
         ArgumentNullException.ThrowIfNull(frame);
+        if (codedWidth <= 0) codedWidth = frame.Width;
+        if (codedHeight <= 0) codedHeight = frame.Height;
+        if (codedWidth < frame.Width || codedHeight < frame.Height)
+            throw new ArgumentOutOfRangeException(nameof(codedWidth), "Target still size cannot be smaller than the rendered frame.");
+
         var rgba = ToRgba(frame);
+        var inv = CultureInfo.InvariantCulture;
+        var filters = "setparams=color_primaries=bt709:color_trc=iec61966-2-1:colorspace=gbr:range=full";
+        if (codedWidth != frame.Width || codedHeight != frame.Height)
+        {
+            var padX = (codedWidth - frame.Width) / 2;
+            var padY = (codedHeight - frame.Height) / 2;
+            filters += $",pad={codedWidth.ToString(inv)}:{codedHeight.ToString(inv)}:{padX.ToString(inv)}:{padY.ToString(inv)}:color=black";
+        }
+
+        string codecArgs;
+        if (format == StillImageFormat.Jpeg)
+        {
+            filters += ",scale=in_range=full:out_color_matrix=bt601:out_range=full,format=yuvj444p";
+            codecArgs = "-c:v mjpeg -q:v 2 -pix_fmt yuvj444p";
+        }
+        else if (preserveAlpha)
+        {
+            filters += ",format=rgba";
+            codecArgs = "-c:v png -pix_fmt rgba";
+        }
+        else
+        {
+            filters += ",format=rgb24";
+            codecArgs = "-c:v png -pix_fmt rgb24";
+        }
 
         var ffmpeg = FFmpegResolver.GetFFmpegPath();
-        var args = $"-y -f rawvideo -pix_fmt rgba -s {frame.Width}x{frame.Height} -i pipe:0 "
-                 + "-frames:v 1 -f image2pipe -c:v png pipe:1";
+        var args = $"-hide_banner -nostats -loglevel error -y "
+                 + $"-f rawvideo -pix_fmt rgba -s {frame.Width.ToString(inv)}x{frame.Height.ToString(inv)} -i pipe:0 "
+                 + $"-vf \"{filters}\" -frames:v 1 -f image2pipe {codecArgs} pipe:1";
 
         var psi = new ProcessStartInfo
         {
@@ -84,8 +131,9 @@ public static class FfmpegPngEncoder
             CreateNoWindow = true,
         };
 
+        var label = format == StillImageFormat.Jpeg ? "JPEG" : "PNG";
         using var process = Process.Start(psi)
-            ?? throw new InvalidOperationException("Failed to start FFmpeg for PNG encoding.");
+            ?? throw new InvalidOperationException($"Failed to start FFmpeg for {label} encoding.");
         using var cancellationRegistration = ProcessCancellation.KillOnCancellation(process, cancellationToken);
 
         // Read stdout and drain stderr concurrently with the stdin write, or ffmpeg can block on a
@@ -102,11 +150,11 @@ public static class FfmpegPngEncoder
         var stderr = await stderrTask.ConfigureAwait(false);
 
         if (process.ExitCode != 0)
-            throw new InvalidOperationException($"FFmpeg PNG encode failed (exit {process.ExitCode}): {stderr[..Math.Min(stderr.Length, 300)]}");
+            throw new InvalidOperationException($"FFmpeg {label} encode failed (exit {process.ExitCode}): {stderr[..Math.Min(stderr.Length, 300)]}");
 
         var bytes = output.ToArray();
         if (bytes.Length == 0)
-            throw new InvalidOperationException("FFmpeg produced no PNG data.");
+            throw new InvalidOperationException($"FFmpeg produced no {label} data.");
         return bytes;
     }
 

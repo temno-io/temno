@@ -1,4 +1,5 @@
-﻿using Temno.Core.Models;
+﻿using Temno.Core.Export;
+using Temno.Core.Models;
 using Temno.Media.Audio;
 
 namespace Temno.Media.Export;
@@ -289,7 +290,8 @@ public sealed class ExportJobQueue
         ExportPreset preset,
         string outputPath,
         bool disposeExporter = true,
-        bool overwrite = true)
+        bool overwrite = true,
+        ExportRange? range = null)
     {
         ArgumentNullException.ThrowIfNull(exporter);
         ArgumentNullException.ThrowIfNull(timeline);
@@ -302,7 +304,7 @@ public sealed class ExportJobQueue
             exporter.Progress += OnProgress;
             try
             {
-                var task = exporter.ExportAsync(timeline, preset, outputPath, overwrite, cancellationToken);
+                var task = exporter.ExportAsync(timeline, preset, outputPath, overwrite, range, cancellationToken);
                 job.SetEncoderName(exporter.LastEncoderName);
                 job.SetEncoderNote(exporter.LastSoftwareEncodeReason);
                 await task.ConfigureAwait(false);

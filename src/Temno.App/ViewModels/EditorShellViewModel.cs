@@ -133,13 +133,16 @@ public sealed class EditorShellViewModel : INotifyPropertyChanged
                 var usages = usageMap.TryGetValue(e.Id, out var list) ? list : (IReadOnlyList<MediaClipUsage>)[];
                 var folderPath = MediaLibraryCommands.FolderPathString(session.Manifest, e.FolderId);
                 var dateAdded = MediaLibraryQuery.DeriveDateAdded(e, resolved);
+                var hasGenerationContext = MediaGenerationPresentation.HasGenerationOrImportContext(e);
+                var generationStartedAt = MediaGenerationPresentation.AnchorTimestamp(e);
+                var referenceImageAssetIds = MediaGenerationPresentation.ReferenceImageAssetIds(e);
                 return new MediaEntryItem(
                     e.Id,
                     string.IsNullOrWhiteSpace(e.Name) ? e.Id : e.Name,
                     e.Type.ToString(),
                     FormatDuration(e),
                     resolved,
-                    e.Type is ClipType.video or ClipType.image,
+                    e.Type is ClipType.video or ClipType.image or ClipType.lottie,
                     e.Duration,
                     e.FolderId,
                     e.Source is MediaSource.ExternalSource,
@@ -155,7 +158,10 @@ public sealed class EditorShellViewModel : INotifyPropertyChanged
                     sourceWidth: e.SourceWidth,
                     sourceHeight: e.SourceHeight,
                     isAiGenerated: e.GenerationInput is not null,
-                    referencePath: session.Resolver.ReferencePath(e));
+                    referencePath: session.Resolver.ReferencePath(e),
+                    hasGenerationContext: hasGenerationContext,
+                    generationStartedAt: generationStartedAt,
+                    referenceImageAssetIds: referenceImageAssetIds);
             })
             .ToList();
 
@@ -226,7 +232,10 @@ public sealed class MediaEntryItem : INotifyPropertyChanged
         int? sourceWidth = null,
         int? sourceHeight = null,
         bool isAiGenerated = false,
-        string? referencePath = null)
+        string? referencePath = null,
+        bool hasGenerationContext = false,
+        DateTimeOffset? generationStartedAt = null,
+        IReadOnlyList<string>? referenceImageAssetIds = null)
     {
         IsLinked = isLinked;
         IsBlocked = isBlocked;
@@ -243,6 +252,14 @@ public sealed class MediaEntryItem : INotifyPropertyChanged
         FolderPath = folderPath ?? "";
         _generationOperation = generationOperation;
         _generationStatus = generationStatus;
+        HasGenerationContext = hasGenerationContext || isAiGenerated || !string.IsNullOrWhiteSpace(generationOperation);
+        var genState = MediaGenerationPresentation.ClassifyStatus(generationStatus, HasGenerationContext);
+        IsGenerating = genState == MediaGenerationState.Generating;
+        IsGenerationFailed = genState == MediaGenerationState.Failed;
+        GeneratingLabel = IsGenerating ? MediaGenerationPresentation.PhaseLabel(generationStatus) : null;
+        GenerationError = IsGenerationFailed ? MediaGenerationPresentation.FailureReason(generationStatus) : null;
+        GenerationStartedAt = generationStartedAt;
+        ReferenceImageAssetIds = referenceImageAssetIds ?? [];
         ColorLabel = MediaLabelPalette.Find(colorLabel)?.Id;
         ColorLabelHex = MediaLabelPalette.HexFor(ColorLabel);
         ColorLabelBrush = MediaLabelBrushHelper.BrushFor(ColorLabel);
@@ -280,6 +297,13 @@ public sealed class MediaEntryItem : INotifyPropertyChanged
     /// <summary>WP-459: true when the backing file is missing on disk or blocked.</summary>
     public bool IsOffline { get; }
     public bool IsAiGenerated { get; }
+    public bool HasGenerationContext { get; }
+    public bool IsGenerating { get; }
+    public bool IsGenerationFailed { get; }
+    public string? GeneratingLabel { get; }
+    public string? GenerationError { get; }
+    public DateTimeOffset? GenerationStartedAt { get; }
+    public IReadOnlyList<string> ReferenceImageAssetIds { get; }
     public string? ColorLabel { get; }
     public string? ColorLabelHex { get; }
     public SolidColorBrush? ColorLabelBrush { get; }
@@ -296,7 +320,8 @@ public sealed class MediaEntryItem : INotifyPropertyChanged
     private readonly string? _generationOperation;
     private readonly string? _generationStatus;
     public string? GenerationStatus => _generationStatus;
-    public string KindLabel => Temno.Core.Ui.ImageGenerationStatusLabel.Format(Kind, IsLinked, _generationOperation, _generationStatus, IsBlocked, IsOffline);
+    public string KindLabel => Temno.Core.Ui.ImageGenerationStatusLabel.Format(
+        Kind, IsLinked, _generationOperation, _generationStatus, IsBlocked, IsOffline, HasGenerationContext);
 
     /// <summary>Segoe MDL2 glyph for the media kind, shown until (or when no) thumbnail loads.</summary>
     public string TypeGlyph => Kind?.ToLowerInvariant() switch

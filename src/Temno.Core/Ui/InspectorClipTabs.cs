@@ -22,10 +22,11 @@ public static class InspectorClipTabs
 {
     /// <summary>
     /// Picture-bearing types that get Video + Adjust. Text is visual and gets Style / Animation /
-    /// Video (without Adjust); Lottie is unchanged (out of WP-174 scope).
+    /// Video (without Adjust); Lottie joins picture clips in WP-311 with Video (including the Lottie
+    /// metadata/slots section) + Adjust.
     /// </summary>
     public static bool IsPictureClip(ClipType type)
-        => type is ClipType.video or ClipType.image or ClipType.sequence;
+        => type is ClipType.video or ClipType.image or ClipType.sequence or ClipType.lottie;
 
     /// <summary>
     /// Visual clip types that expose the Video tab (Timing, Transform, Playback, Crop, Keyframes)

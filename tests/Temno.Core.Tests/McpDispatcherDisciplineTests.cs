@@ -51,6 +51,7 @@ public sealed partial class McpDispatcherDisciplineTests
     /// <summary>Handlers whose blocking call is reached only from an off-dispatcher tool.</summary>
     private static readonly HashSet<string> ReachedOnlyOffDispatcher = new(StringComparer.Ordinal)
     {
+        "InspectAudio",                             // inspect_audio
         "InspectMedia",                             // inspect_media
         "ValidateAndProbeImportedMediaMetadata",    // import_media / relink_media
         "TryProbeRelinkedMediaMetadata",            // relink_media (off-dispatcher) & Task.Run in EditorPage
@@ -59,6 +60,7 @@ public sealed partial class McpDispatcherDisciplineTests
         "RemoveSilence",                            // remove_silence
         "DetectBeats",                              // detect_beats
         "WaitForJob",                               // export_project
+        "ExportFrame",                              // export_frame
         "InspectTimeline",                          // inspect_timeline
         "MeasureScopes",                            // inspect_color
         "GetTranscript",                            // get_transcript
@@ -126,7 +128,9 @@ public sealed partial class McpDispatcherDisciplineTests
         string[] required =
         [
             "export_project",     // renders every frame through ffmpeg
+            "export_frame",       // renders and encodes a full-res still frame through ffmpeg
             "inspect_timeline",   // decodes + shells out per frame to encode a PNG
+            "inspect_audio",      // decodes and meters the audio range
             "inspect_color",      // decodes a frame through ffmpeg
             "get_transcript",     // Whisper / cloud transcription
             "list_models",        // network round-trip

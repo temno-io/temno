@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using Temno.Core.Editing;
 
 namespace Temno.Core.Models;
 
@@ -74,6 +75,17 @@ public sealed class Timeline
     [JsonPropertyName("transitions")]
     public List<Transition> Transitions { get; set; } = [];
 
+    /// <summary>Optional timeline In mark (inclusive frame). Omitted from JSON when unset.</summary>
+    [JsonPropertyName("inFrame"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? InFrame { get; set; }
+
+    /// <summary>Optional timeline Out mark (exclusive frame). Omitted from JSON when unset.</summary>
+    [JsonPropertyName("outFrame"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? OutFrame { get; set; }
+
+    [JsonIgnore]
+    public bool HasMarks => InFrame.HasValue || OutFrame.HasValue;
+
     [JsonIgnore]
     public int TotalFrames
     {
@@ -87,41 +99,44 @@ public sealed class Timeline
     }
 
     public (int TrackIndex, Clip ClipA, Clip ClipB)? AdjacentVideoClipPair(string clipIdA, string clipIdB)
+        => AdjacentClipPair(clipIdA, clipIdB) is { ClipA.MediaType: not ClipType.audio } pair ? pair : null;
+
+    public (int TrackIndex, Clip ClipA, Clip ClipB)? AdjacentClipPair(string clipIdA, string clipIdB)
     {
         for (int trackIndex = 0; trackIndex < Tracks.Count; trackIndex++)
         {
             var track = Tracks[trackIndex];
-            if (track.Type != ClipType.video) continue;
-
             var clipA = track.Clips.FirstOrDefault(c => c.Id == clipIdA);
             var clipB = track.Clips.FirstOrDefault(c => c.Id == clipIdB);
-            if (clipA == null || clipB == null) continue;
-
-            if (clipB.StartFrame != clipA.EndFrame) continue;
-            if ((clipA.MediaType == ClipType.video || clipA.MediaType == ClipType.image) &&
-                (clipB.MediaType == ClipType.video || clipB.MediaType == ClipType.image))
-            {
+            if (clipA is not null && clipB is not null && clipA.DurationFrames > 0 && clipB.DurationFrames > 0
+                && clipB.StartFrame == clipA.EndFrame
+                && TransitionBlocks.SupportsCut(track.Type, clipA.MediaType, clipB.MediaType))
                 return (trackIndex, clipA, clipB);
-            }
         }
         return null;
     }
 
     [JsonIgnore]
-    public List<ResolvedTransition> ResolvedTransitions
+    public List<ResolvedTransition> ResolvedTransitions => ResolveTransitions(audio: null);
+
+    public List<ResolvedTransition> ResolveTransitions(bool? audio)
     {
-        get
+        var list = new List<ResolvedTransition>();
+        foreach (var t in Transitions)
         {
-            var list = new List<ResolvedTransition>();
-            foreach (var t in Transitions)
+            var isAudio = TransitionBlocks.IsAudio(t.Type);
+            if (audio.HasValue && audio.Value != isAudio) continue;
+            if (AdjacentClipPair(t.ClipIdA, t.ClipIdB) is not { } pair
+                || !TransitionBlocks.SupportsType(pair.ClipA.MediaType, t.Type)) continue;
+            var frames = Math.Max(1, Math.Min(t.DurationFrames, Math.Min(pair.ClipA.DurationFrames, pair.ClipB.DurationFrames)));
+            if (isAudio)
             {
-                var pair = AdjacentVideoClipPair(t.ClipIdA, t.ClipIdB);
-                if (pair == null) continue;
-                var frames = Math.Max(1, Math.Min(t.DurationFrames, Math.Min(pair.Value.ClipA.DurationFrames, pair.Value.ClipB.DurationFrames)));
-                list.Add(new ResolvedTransition(t, pair.Value.TrackIndex, pair.Value.ClipA, pair.Value.ClipB, frames));
+                frames = Math.Min(frames, TransitionBlocks.AudioHandleLimit(pair.ClipA, pair.ClipB, pair.ClipA.TrimEndFrame));
+                if (frames < TransitionBlocks.MinCutFrames) continue;
             }
-            return list;
+            list.Add(new ResolvedTransition(t, pair.TrackIndex, pair.ClipA, pair.ClipB, frames));
         }
+        return list;
     }
 
     public static string NewId() => Guid.NewGuid().ToString().ToUpperInvariant();
@@ -472,9 +487,23 @@ public sealed class Transition
     [JsonPropertyName("id")]
     public string Id { get; set; } = Timeline.NewId();
 
-    [JsonPropertyName("type")]
-    [JsonConverter(typeof(TransitionTypeJsonConverter))]
-    public TransitionType Type { get; set; } = TransitionType.CrossDissolve;
+    [JsonIgnore]
+    public TransitionType Type
+    {
+        get => StoredAudioCurve ?? StoredType;
+        set
+        {
+            StoredAudioCurve = TransitionBlocks.IsAudio(value) ? value : null;
+            StoredType = StoredAudioCurve.HasValue ? TransitionType.CrossDissolve : value;
+        }
+    }
+
+    // Older readers have a strict picture-type enum. They ignore an audio pair on a picture cut.
+    [JsonInclude, JsonPropertyName("type")]
+    public TransitionType StoredType { get; private set; } = TransitionType.CrossDissolve;
+
+    [JsonInclude, JsonPropertyName("audioCurve"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TransitionType? StoredAudioCurve { get; private set; }
 
     [JsonPropertyName("durationFrames")]
     public int DurationFrames { get; set; }

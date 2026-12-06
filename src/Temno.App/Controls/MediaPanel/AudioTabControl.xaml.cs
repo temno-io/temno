@@ -1,50 +1,88 @@
 using System.Text.Json.Nodes;
 using Microsoft.UI.Dispatching;
-using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Controls.Primitives;
-using Microsoft.UI.Xaml.Input;
-using Microsoft.UI.Xaml.Media;
-using Microsoft.UI.Xaml.Media.Imaging;
-using Microsoft.UI.Xaml.Navigation;
-using Temno.App.Controls;
 using Temno.App.Controls.Shared;
 using Temno.App.Services;
-using Temno.App.Theme;
-using Temno.App.ViewModels;
-using Temno.App.Views;
-using Temno.Core.Captions;
+using Temno.App.Views.Editor;
 using Temno.Core.Editing;
-using Temno.Core.Export;
-using Temno.Core.IO;
 using Temno.Core.Models;
-using Temno.Core.Project;
-using Temno.Core.Updates;
 using Temno.Core.Session;
-using Temno.Core.Transcription;
 using Temno.Core.Ui;
 using Temno.Mcp;
-using Temno.Media;
 using Temno.Media.Audio;
-using Temno.Media.Cache;
-using Temno.Media.Compositing;
-using Temno.Media.Export;
-using Temno.Media.Hardware;
-using Temno.Media.Search;
-using Temno.Media.Transcription;
-using Windows.ApplicationModel.DataTransfer;
-using Windows.Graphics;
-using Windows.Graphics.Imaging;
-using Windows.Storage;
-using Windows.Storage.Pickers;
-using Windows.System;
 
-namespace Temno.App.Views.Editor;
+namespace Temno.App.Controls.MediaPanel;
 
-public sealed partial class EditorPage : Page
+/// <summary>
+/// Self-contained Audio tab inside the left Media rail (Speech silence detection/removal and Music generation).
+/// </summary>
+public sealed partial class AudioTabControl : UserControl, IEditorPanelSurface
 {
+    private const int PanelBusyDelayMs = 200;
+
+    private static readonly UnitFieldSpec MinimumPauseSpec = new()
+    {
+        Unit = "ms",
+        Minimum = 0,
+        Maximum = 10_000,
+        Step = 10,
+        UnitsPerPixel = 10,
+        Default = SilenceDetectionOptions.DefaultMinimumPauseSeconds * 1000,
+    };
+
+    private static readonly UnitFieldSpec SpeechPaddingSpec = new()
+    {
+        Unit = "ms",
+        Minimum = 0,
+        Maximum = 5_000,
+        Step = 10,
+        UnitsPerPixel = 10,
+        Default = SilenceDetectionOptions.DefaultSpeechPaddingSeconds * 1000,
+    };
+
+    private UnitNumberField _minimumPauseField = null!;
+    private UnitNumberField _speechPaddingField = null!;
+    private DispatcherQueueTimer? _audioBusyDelay;
+    private Action? _audioBusyCancel;
+    private int _audioBusyGeneration;
+
+    public event EventHandler? SessionMutated;
+    public event EventHandler<string>? StatusReported;
+    public event EventHandler? ImportMediaRequested;
+    public event EventHandler? GenerateMusicRequested;
+
+    public bool IsLiveGestureActive => false;
+
+    public AudioTabControl()
+    {
+        InitializeComponent();
+        InitializeSilenceSettings();
+        Unloaded += OnUnloaded;
+    }
+
+    private void OnUnloaded(object sender, RoutedEventArgs e)
+    {
+        _audioBusyGeneration++;
+        _audioBusyCancel = null;
+        if (_audioBusyDelay is not null)
+        {
+            _audioBusyDelay.Stop();
+            _audioBusyDelay.Tick -= OnAudioBusyDelayTick;
+            _audioBusyDelay = null;
+        }
+        if (AudioBusyOverlay is not null)
+            AudioBusyOverlay.Visibility = Visibility.Collapsed;
+        if (AudioBusyRing is not null)
+            AudioBusyRing.IsActive = false;
+    }
+
+    public void BindSession(ProjectSession? session) => RefreshAudioEmpty();
+    public void RefreshFromSession() => RefreshAudioEmpty();
+    public void SetPlayheadFrame(int frame) { }
+    public void FlushPendingEdits() { }
+
     private void AudioSubTab_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not FrameworkElement fe || fe.Tag is not string tab) return;
@@ -110,9 +148,9 @@ public sealed partial class EditorPage : Page
             var sessionOff = AppSession.Current.Session;
             if (sessionOff is not null)
                 EditCommands.ReplaceMarkersNamed(sessionOff, "Silence", []);
-            RefreshAfterEdit();
+            SessionMutated?.Invoke(this, EventArgs.Empty);
             AudioSpeechStatus.Text = "Silence markers cleared";
-            StatusText.Text = "Mark Silence off";
+            ReportStatus("Mark Silence off");
             return;
         }
 
@@ -127,7 +165,7 @@ public sealed partial class EditorPage : Page
 
         var generation = ++_audioBusyGeneration;
         AudioSpeechStatus.Text = "Scanning for silence…";
-        StatusText.Text = "Mark Silence: scanning…";
+        ReportStatus("Mark Silence: scanning…");
         using var scanCts = new CancellationTokenSource();
         BeginAudioBusy("Scanning for silence…", () =>
         {
@@ -135,7 +173,7 @@ public sealed partial class EditorPage : Page
             _audioBusyGeneration++;
             EndAudioBusy();
             AudioSpeechStatus.Text = "Silence scan cancelled.";
-            StatusText.Text = "Mark Silence cancelled";
+            ReportStatus("Mark Silence cancelled");
             MarkSilenceSwitch.IsOn = false;
         });
         try
@@ -145,13 +183,13 @@ public sealed partial class EditorPage : Page
             if (generation != _audioBusyGeneration)
                 return;
             EditCommands.ReplaceMarkersNamed(session, "Silence", summary.MarkerFrames);
-            RefreshAfterEdit();
+            SessionMutated?.Invoke(this, EventArgs.Empty);
             if (summary.SectionCount == 0)
             {
                 AudioSpeechStatus.Text =
                     "No quiet sections found on timeline media (or no decodable audio). " +
                     "Remove Silence will report the same if nothing can be cut.";
-                StatusText.Text = "Mark Silence: none found";
+                ReportStatus("Mark Silence: none found");
             }
             else
             {
@@ -160,7 +198,7 @@ public sealed partial class EditorPage : Page
                 AudioSpeechStatus.Text =
                     $"Found {summary.SectionCount} silence section(s) · ~{summary.TotalSeconds:0.0}s total " +
                     $"across {summary.TrackCount} track(s){capped}. Use Remove Silence to ripple-delete the primary track.";
-                StatusText.Text = $"Mark Silence: {summary.SectionCount} section(s)";
+                ReportStatus($"Mark Silence: {summary.SectionCount} section(s)");
             }
         }
         catch (OperationCanceledException)
@@ -168,7 +206,7 @@ public sealed partial class EditorPage : Page
             if (generation != _audioBusyGeneration)
                 return;
             AudioSpeechStatus.Text = "Silence scan cancelled.";
-            StatusText.Text = "Mark Silence cancelled";
+            ReportStatus("Mark Silence cancelled");
             MarkSilenceSwitch.IsOn = false;
         }
         catch (Exception ex)
@@ -176,7 +214,7 @@ public sealed partial class EditorPage : Page
             if (generation != _audioBusyGeneration)
                 return;
             AudioSpeechStatus.Text = "Silence scan failed: " + ex.Message;
-            StatusText.Text = "Mark Silence failed";
+            ReportStatus("Mark Silence failed");
             ShowAudioError("Silence scan failed", ex.Message + " Confirm the clip has decodable audio, then try again.");
             MarkSilenceSwitch.IsOn = false;
         }
@@ -198,17 +236,16 @@ public sealed partial class EditorPage : Page
 
         var generation = ++_audioBusyGeneration;
         AudioSpeechStatus.Text = "Removing silence…";
-        StatusText.Text = "Remove Silence…";
+        ReportStatus("Remove Silence…");
         BeginAudioBusy("Removing silence…", () =>
         {
             _audioBusyGeneration++;
             EndAudioBusy();
             AudioSpeechStatus.Text = "Remove Silence cancelled. Work already started may finish.";
-            StatusText.Text = "Remove Silence cancelled";
+            ReportStatus("Remove Silence cancelled");
         });
         try
         {
-            // Same one-undo path as Agent remove_silence, with Audio-tab-only timing options.
             var options = CurrentSilenceOptions();
             var result = await Task.Run(() => ToolExecutor.RemoveSilenceForEditor(options))
                 .ConfigureAwait(true);
@@ -221,8 +258,7 @@ public sealed partial class EditorPage : Page
                     ? body["Error: ".Length..]
                     : body;
                 AudioSpeechStatus.Text = cause;
-                StatusText.Text = "Remove Silence: nothing removed";
-                // WP-337: a refused linked cut says what to do; the hint is for a timeline with no dead air.
+                ReportStatus("Remove Silence: nothing removed");
                 var hint = cause.StartsWith("No dead air", StringComparison.Ordinal)
                     ? " Confirm a clip with quiet ranges is on the timeline."
                     : "";
@@ -230,16 +266,16 @@ public sealed partial class EditorPage : Page
                 return;
             }
 
-            RefreshAfterEdit();
+            SessionMutated?.Invoke(this, EventArgs.Empty);
             AudioSpeechStatus.Text = SummarizeRemoveSilenceResult(body);
-            StatusText.Text = "Remove Silence applied";
+            ReportStatus("Remove Silence applied");
         }
         catch (Exception ex)
         {
             if (generation != _audioBusyGeneration)
                 return;
             AudioSpeechStatus.Text = "Remove Silence failed: " + ex.Message;
-            StatusText.Text = "Remove Silence failed";
+            ReportStatus("Remove Silence failed");
             ShowAudioError("Remove Silence failed", ex.Message + " Undo if the timeline looks wrong, then try again.");
         }
         finally
@@ -306,9 +342,6 @@ public sealed partial class EditorPage : Page
             }
         }
 
-        // WP-172: carriers hold no manifest entry, so the loop above never sees nested audio.
-        // The scanner plans the audible inner files (same HasAudio/offline policy via the
-        // resolver below) and maps each hit back to parent frames.
         var nestedPlan = NestedSilenceScanner.Plan(
             timeline,
             SessionTimelineLookup.For(session),
@@ -339,7 +372,6 @@ public sealed partial class EditorPage : Page
 
     private static string SummarizeRemoveSilenceResult(string body)
     {
-        // Tool JSON often includes sectionsRemoved / removedFrames — surface a short status.
         try
         {
             if (JsonNode.Parse(body) is JsonObject obj)
@@ -365,33 +397,71 @@ public sealed partial class EditorPage : Page
             : body.Length > 280 ? body[..280] + "…" : body;
     }
 
+    private void ShowAudioError(string title, string message)
+    {
+        if (AudioErrorBar is null) return;
+        AudioErrorBar.Title = title;
+        AudioErrorBar.Message = message;
+        AudioErrorBar.IsOpen = true;
+    }
+
+    private void BeginAudioBusy(string label, Action? cancel)
+    {
+        _audioBusyCancel = cancel;
+        if (AudioBusyLabel is not null)
+            AudioBusyLabel.Text = label;
+        if (AudioBusyStopBtn is not null)
+            AudioBusyStopBtn.Visibility = cancel is null ? Visibility.Collapsed : Visibility.Visible;
+        _audioBusyDelay ??= DispatcherQueue.CreateTimer();
+        _audioBusyDelay.Interval = TimeSpan.FromMilliseconds(PanelBusyDelayMs);
+        _audioBusyDelay.IsRepeating = false;
+        _audioBusyDelay.Tick -= OnAudioBusyDelayTick;
+        _audioBusyDelay.Tick += OnAudioBusyDelayTick;
+        _audioBusyDelay.Start();
+    }
+
+    private void OnAudioBusyDelayTick(DispatcherQueueTimer sender, object args)
+    {
+        if (AudioBusyOverlay is null) return;
+        AudioBusyOverlay.Visibility = Visibility.Visible;
+        if (AudioBusyRing is not null)
+            AudioBusyRing.IsActive = true;
+    }
+
+    private void EndAudioBusy()
+    {
+        _audioBusyDelay?.Stop();
+        _audioBusyCancel = null;
+        if (AudioBusyOverlay is not null)
+            AudioBusyOverlay.Visibility = Visibility.Collapsed;
+        if (AudioBusyRing is not null)
+            AudioBusyRing.IsActive = false;
+    }
+
+    private void AudioBusyStop_Click(object sender, RoutedEventArgs e)
+        => _audioBusyCancel?.Invoke();
+
+    private void RefreshAudioEmpty()
+    {
+        if (AudioEmpty is null) return;
+        var session = AppSession.Current.Session;
+        var hasClip = session?.ActiveTimeline.Tracks
+            .SelectMany(track => track.Clips)
+            .Any(clip => clip.MediaType is ClipType.video or ClipType.audio) == true;
+        AudioEmpty.Visibility = hasClip ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void MusicGenerate_Click(object sender, RoutedEventArgs e)
+        => GenerateMusicRequested?.Invoke(this, EventArgs.Empty);
+
+    private void AudioEmptyImport_Click(object sender, RoutedEventArgs e)
+        => ImportMediaRequested?.Invoke(this, EventArgs.Empty);
+
+    private void ReportStatus(string message) => StatusReported?.Invoke(this, message);
+
     private readonly record struct SilenceScanSummary(
         int SectionCount,
         double TotalSeconds,
         int TrackCount,
         IReadOnlyList<int> MarkerFrames);
-
-    private void MusicGenerate_Click(object sender, RoutedEventArgs e)
-        => OnGenerationPanelRequested(new GenerationPanelRequest(Temno.Generation.GenerationKind.Audio));
-
-    private void MediaGenerate_Click(object sender, RoutedEventArgs e)
-    {
-        GenerationPanel.Toggle();
-    }
-
-    private void GenerationPanel_Submitted(object? sender, EventArgs e) => RefreshAfterEdit();
-
-    private async void OnGenerationPanelRequested(GenerationPanelRequest request)
-    {
-        ShowPanel(ShellPanel.Media, forceVisible: true);
-        SetMediaRailTab("Media");
-        await GenerationPanel.OpenAsync(request);
-    }
-
-
-    // --- File operations: import media, save, save as, export ---
-
-    private static nint MainWindowHandle()
-        => WinRT.Interop.WindowNative.GetWindowHandle(
-            App.MainAppWindow ?? throw new InvalidOperationException("No main window is available."));
 }

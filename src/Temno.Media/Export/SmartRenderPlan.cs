@@ -41,44 +41,61 @@ public sealed record SmartRenderPlan(
 
     public FrameRate? Rate { get; init; }
 
+    /// <summary>First timeline frame covered by this plan (0 for full-timeline export, In mark for range export).</summary>
+    public int RangeStartFrame { get; init; }
+
+    /// <summary>Exclusive end timeline frame covered by this plan.</summary>
+    public int RangeEndFrame => RangeStartFrame + TotalFrames;
+
     /// <summary>
     /// Validating factory that enforces tiling invariants: ordered by StartFrame, no gaps,
-    /// no overlaps, starts at 0, and the sum of FrameCount equals TotalFrames.
+    /// no overlaps, starts at <paramref name="rangeStartFrame"/>, and the sum of FrameCount equals TotalFrames.
     /// </summary>
     public static SmartRenderPlan Create(
         IReadOnlyList<SmartRenderSegment> segments,
         int totalFrames,
         string reason,
-        int fps = 0) => Create(segments, totalFrames, reason, fps == 0 ? null : new FrameRate(fps));
+        int fps = 0,
+        int rangeStartFrame = 0) => Create(segments, totalFrames, reason, fps == 0 ? null : new FrameRate(fps), rangeStartFrame);
 
     public static SmartRenderPlan Create(
         IReadOnlyList<SmartRenderSegment> segments,
         int totalFrames,
         string reason,
-        FrameRate? rate)
+        FrameRate? rate,
+        int rangeStartFrame = 0)
     {
         ArgumentNullException.ThrowIfNull(segments);
         ArgumentNullException.ThrowIfNull(reason);
         if (totalFrames < 0)
             throw new ArgumentOutOfRangeException(nameof(totalFrames), "Total frames must be non-negative.");
+        if (rangeStartFrame < 0)
+            throw new ArgumentOutOfRangeException(nameof(rangeStartFrame), "Range start frame must be non-negative.");
 
-        Validate(segments, totalFrames);
+        Validate(segments, totalFrames, rangeStartFrame);
 
         var copiedFrames = segments
             .Where(s => s.Kind == SmartRenderSegmentKind.Copy)
             .Sum(s => s.FrameCount);
 
-        return new SmartRenderPlan(segments, copiedFrames, totalFrames, reason) { Rate = rate };
+        return new SmartRenderPlan(segments, copiedFrames, totalFrames, reason)
+        {
+            Rate = rate,
+            RangeStartFrame = rangeStartFrame,
+        };
     }
 
     /// <summary>
-    /// Asserts that the segments tile [0, totalFrames) with no gaps or overlaps.
+    /// Asserts that the segments tile [<paramref name="rangeStartFrame"/>, <paramref name="rangeStartFrame"/> + <paramref name="totalFrames"/>)
+    /// with no gaps or overlaps.
     /// </summary>
-    public static void Validate(IReadOnlyList<SmartRenderSegment> segments, int totalFrames)
+    public static void Validate(IReadOnlyList<SmartRenderSegment> segments, int totalFrames, int rangeStartFrame = 0)
     {
         ArgumentNullException.ThrowIfNull(segments);
         if (totalFrames < 0)
             throw new ArgumentOutOfRangeException(nameof(totalFrames), "Total frames must be non-negative.");
+        if (rangeStartFrame < 0)
+            throw new ArgumentOutOfRangeException(nameof(rangeStartFrame), "Range start frame must be non-negative.");
 
         if (totalFrames == 0)
         {
@@ -90,7 +107,7 @@ public sealed record SmartRenderPlan(
         if (segments.Count == 0)
             throw new InvalidOperationException("Segments list cannot be empty when totalFrames > 0.");
 
-        var expectedStart = 0;
+        var expectedStart = rangeStartFrame;
         for (var i = 0; i < segments.Count; i++)
         {
             var segment = segments[i];
@@ -107,8 +124,9 @@ public sealed record SmartRenderPlan(
             expectedStart += segment.FrameCount;
         }
 
-        if (expectedStart != totalFrames)
+        var covered = expectedStart - rangeStartFrame;
+        if (covered != totalFrames)
             throw new InvalidOperationException(
-                $"Segments do not tile total frames: covered {expectedStart} frames, expected {totalFrames}.");
+                $"Segments do not tile total frames: covered {covered} frames, expected {totalFrames}.");
     }
 }

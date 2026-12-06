@@ -10,7 +10,7 @@
   <Identity
     Name="io.temno.windows"
     Publisher="CN=&quot;Wright Solutions Development, LLC&quot;, O=&quot;Wright Solutions Development, LLC&quot;, L=San Francisco, S=California, C=US"
-    Version="0.1.0.2" />
+    Version="0.1.0.3" />
 
   <mp:PhoneIdentity PhoneProductId="A1B2C3D4-E5F6-7890-ABCD-EF1234567890" PhonePublisherId="00000000-0000-0000-0000-000000000000"/>
 

@@ -26,6 +26,24 @@ public enum PreviewTransformCursor
     ResizeNorthSouth,
     ResizeNorthWestSouthEast,
     ResizeNorthEastSouthWest,
+    Rotate,
+}
+
+/// <summary>Direct-manipulation interaction resolved under a preview pointer.</summary>
+public enum PreviewTransformHitKind
+{
+    None = 0,
+    Move,
+    Resize,
+    Rotate,
+}
+
+/// <summary>Resolved preview overlay hit-test result (mode plus associated perimeter handle).</summary>
+public readonly record struct PreviewTransformHit(
+    PreviewTransformHitKind Kind,
+    PreviewTransformHandle Handle)
+{
+    public static PreviewTransformHit Empty => new(PreviewTransformHitKind.None, PreviewTransformHandle.None);
 }
 
 /// <summary>View-space coordinates (DIPs) for one control point on a <see cref="PreviewOverlayBox"/>.</summary>
@@ -44,6 +62,15 @@ public static class PreviewTransformHandles
 {
     /// <summary>Default hit-test capture radius in view DIPs (20×20 DIP target around an 8 DIP dot).</summary>
     public const double DefaultHitRadius = 10.0;
+
+    /// <summary>
+    /// Default outer-corner reach (DIPs from each corner dot) for Premiere-style exterior rotate zones.
+    /// The active rotate band spans outside the box from <see cref="DefaultHitRadius"/> out to this radius.
+    /// </summary>
+    public const double DefaultRotateOuterRadius = 28.0;
+
+    /// <summary>Number of discrete 45-degree cursor orientation buckets for rotated corner cursors.</summary>
+    public const int RotateCursorBucketCount = 8;
 
     /// <summary>Minimum interior hit radius on tiny boxes so the visible handle dot remains clickable.</summary>
     private const double MinInteriorHitRadius = 4.5;
@@ -233,6 +260,164 @@ public static class PreviewTransformHandles
         }
 
         return bestHandle;
+    }
+
+    /// <summary>
+    /// Hit-tests Premiere-style exterior rotate zones just outside the 4 corner dots of
+    /// <paramref name="box"/> (outside the bounding box, up to <paramref name="rotateOuterRadius"/>
+    /// DIPs from a visible corner dot, extending into letterbox/pillarbox margins inside the viewport).
+    /// Returns the matching corner handle, or <see cref="PreviewTransformHandle.None"/>.
+    /// </summary>
+    public static PreviewTransformHandle HitTestRotateCorner(
+        PreviewOverlayBox box,
+        double viewX,
+        double viewY,
+        double rotateOuterRadius = DefaultRotateOuterRadius,
+        double viewWidth = 0,
+        double viewHeight = 0,
+        double visualRadius = 0)
+    {
+        if (!(rotateOuterRadius > 0) || !double.IsFinite(rotateOuterRadius)
+            || !double.IsFinite(viewX) || !double.IsFinite(viewY))
+        {
+            return PreviewTransformHandle.None;
+        }
+
+        var points = GetHandlePoints(box, viewWidth, viewHeight, visualRadius);
+        if (points.Length == 0)
+            return PreviewTransformHandle.None;
+
+        var hasViewport = viewWidth > 0 && viewHeight > 0
+            && double.IsFinite(viewWidth) && double.IsFinite(viewHeight);
+        if (hasViewport && (viewX < 0 || viewX > viewWidth || viewY < 0 || viewY > viewHeight))
+            return PreviewTransformHandle.None;
+
+        if (box.ContainsViewPoint(viewX, viewY))
+            return PreviewTransformHandle.None;
+
+        var dxCenter = viewX - box.CenterX;
+        var dyCenter = viewY - box.CenterY;
+        double lx, ly;
+        if (double.IsFinite(box.RotationDegrees)
+            && Math.Abs(box.RotationDegrees) > PreviewTransformDrag.RotationSnapEpsilon)
+        {
+            var rad = box.RotationDegrees * Math.PI / 180.0;
+            var cos = Math.Cos(rad);
+            var sin = Math.Sin(rad);
+            lx = dxCenter * cos + dyCenter * sin;
+            ly = -dxCenter * sin + dyCenter * cos;
+        }
+        else
+        {
+            lx = dxCenter;
+            ly = dyCenter;
+        }
+
+        var hasVisualRadius = visualRadius > 0 && double.IsFinite(visualRadius);
+        var maxDistSq = rotateOuterRadius * rotateOuterRadius;
+        var bestCorner = PreviewTransformHandle.None;
+        var bestDistSq = double.PositiveInfinity;
+
+        for (var i = 0; i < points.Length; i++)
+        {
+            var pt = points[i];
+            if (!IsCorner(pt.Handle))
+                continue;
+
+            if (hasViewport && !IsHandleVisibleInViewport(pt.X, pt.Y, viewWidth, viewHeight, hasVisualRadius ? visualRadius : 0.0))
+                continue;
+
+            var (sx, sy) = Signs(pt.Handle);
+            if (sx * lx < -TieTolerance || sy * ly < -TieTolerance)
+                continue;
+
+            var dx = viewX - pt.X;
+            var dy = viewY - pt.Y;
+            var distSq = dx * dx + dy * dy;
+            if (distSq > maxDistSq + TieTolerance)
+                continue;
+
+            if (distSq < bestDistSq - TieTolerance)
+            {
+                bestDistSq = distSq;
+                bestCorner = pt.Handle;
+            }
+        }
+
+        return bestCorner;
+    }
+
+    /// <summary>
+    /// Unified preview overlay hit-test resolving Resize handles, Rotate zones (outer-corner band
+    /// plus <c>Ctrl</c>-on-corner fallback for edge-clamped 100% clips), Move interior, or None.
+    /// </summary>
+    public static PreviewTransformHit HitTestInteraction(
+        PreviewOverlayBox box,
+        double viewX,
+        double viewY,
+        double hitRadius = DefaultHitRadius,
+        double rotateOuterRadius = DefaultRotateOuterRadius,
+        double viewWidth = 0,
+        double viewHeight = 0,
+        double visualRadius = 0,
+        bool ctrlPressed = false)
+    {
+        var handle = HitTest(box, viewX, viewY, hitRadius, viewWidth, viewHeight, visualRadius);
+        if (handle != PreviewTransformHandle.None)
+        {
+            if (ctrlPressed && IsCorner(handle))
+                return new PreviewTransformHit(PreviewTransformHitKind.Rotate, handle);
+            return new PreviewTransformHit(PreviewTransformHitKind.Resize, handle);
+        }
+
+        var hasViewport = viewWidth > 0 && viewHeight > 0
+            && double.IsFinite(viewWidth) && double.IsFinite(viewHeight);
+        if (hasViewport && (viewX < 0 || viewX > viewWidth || viewY < 0 || viewY > viewHeight))
+            return PreviewTransformHit.Empty;
+
+        if (box.ContainsViewPoint(viewX, viewY))
+            return new PreviewTransformHit(PreviewTransformHitKind.Move, PreviewTransformHandle.None);
+
+        var rotateCorner = HitTestRotateCorner(
+            box, viewX, viewY, rotateOuterRadius, viewWidth, viewHeight, visualRadius);
+        if (rotateCorner != PreviewTransformHandle.None)
+            return new PreviewTransformHit(PreviewTransformHitKind.Rotate, rotateCorner);
+
+        return PreviewTransformHit.Empty;
+    }
+
+    /// <summary>
+    /// Quantizes the screen-space outward angle of a rotated corner handle (or pointer ray) into
+    /// one of 8 discrete 45-degree buckets (<c>0</c> = East/0°, <c>1</c> = SE/45°, …, <c>7</c> = NE/315°;
+    /// clockwise in Y-down screen space) for orienting the curved double-arrow rotate cursor.
+    /// </summary>
+    public static int RotateCursorBucketForCorner(
+        PreviewTransformHandle corner,
+        double rotationDegrees = 0.0)
+    {
+        var baseDeg = corner switch
+        {
+            PreviewTransformHandle.BottomRight => 45.0,
+            PreviewTransformHandle.BottomLeft => 135.0,
+            PreviewTransformHandle.TopLeft => 225.0,
+            PreviewTransformHandle.TopRight => 315.0,
+            _ => 225.0,
+        };
+        var rot = double.IsFinite(rotationDegrees) ? rotationDegrees : 0.0;
+        return RotateCursorBucketForAngle(baseDeg + rot);
+    }
+
+    /// <summary>
+    /// Quantizes an arbitrary outward screen-space angle in degrees (Y-down clockwise, 0° = East)
+    /// into one of <see cref="RotateCursorBucketCount"/> discrete 45-degree cursor buckets (<c>0..7</c>).
+    /// </summary>
+    public static int RotateCursorBucketForAngle(double outwardDegrees)
+    {
+        if (!double.IsFinite(outwardDegrees))
+            return 0;
+
+        var wrapped = ((outwardDegrees % 360.0) + 360.0) % 360.0;
+        return ((int)Math.Floor((wrapped + 22.5) / 45.0)) % RotateCursorBucketCount;
     }
 
     /// <summary>

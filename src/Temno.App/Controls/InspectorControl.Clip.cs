@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
@@ -9,14 +10,17 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
 using Temno.App.Theme;
 using Temno.App.Controls.Shared;
+using Temno.Core.Lottie;
 using Temno.Core.Ui;
 using Temno.App.ViewModels;
 using Temno.Core.Editing;
 using Temno.Core.Models;
 using Temno.Core.Session;
 using Temno.Mcp;
+using Temno.Media.Lottie;
 using Temno.Media.Text;
 using Windows.Foundation;
+using Windows.UI;
 using ClipModel = Temno.Core.Models.Clip;
 using TextAlign = Temno.Core.Models.TextAlignment;
 using TransformModel = Temno.Core.Models.Transform;
@@ -101,6 +105,7 @@ public sealed partial class InspectorControl : UserControl
         DenoiseSwitch.IsOn = levels.Effects?.Any(e => e.Type == ClipModel.DenoiseEffectType && e.Enabled) == true;
 
         LoadTextFields(clip, clips);
+        LoadLottieFields(clip, multi);
         LoadGradeFields(clip, clips);
         PopulateEffects(clip, multi);
         LoadMulticamFields(clip);
@@ -144,8 +149,9 @@ public sealed partial class InspectorControl : UserControl
     }
 
     /// <summary>
-    /// WP-456: refreshes Pos X / Pos Y / Scale (and transform keyframe state) live during a direct
-    /// preview drag or handle resize without rebuilding the Inspector or opening a competing live edit.
+    /// WP-456 / WP-475: refreshes Pos X / Pos Y / Scale / Rotation (and transform keyframe state)
+    /// live during a direct preview drag, handle resize, or rotation without rebuilding the Inspector
+    /// or opening a competing live edit.
     /// </summary>
     public void RefreshLiveTransformReadout(string clipId)
     {
@@ -173,13 +179,16 @@ public sealed partial class InspectorControl : UserControl
             BindNumeric(ScaleBox, ScalePercentAt(focused, frame), clips, c => ScalePercentAt(c, frame));
             BindNumeric(PosXBox, sampledTransform.CenterX * canvasW, clips, c => c.TransformAt(frame).CenterX * canvasW);
             BindNumeric(PosYBox, sampledTransform.CenterY * canvasH, clips, c => c.TransformAt(frame).CenterY * canvasH);
+            BindNumeric(RotBox, focused.RotationAt(frame), clips, c => c.RotationAt(frame));
         }
         finally
         {
             _suppress = false;
         }
 
-        if (!multi && (focused.PositionTrack is { IsActive: true } || focused.ScaleTrack is { IsActive: true }))
+        if (!multi && (focused.PositionTrack is { IsActive: true }
+            || focused.ScaleTrack is { IsActive: true }
+            || focused.RotationTrack is { IsActive: true }))
         {
             RefreshKeyframeStatus(focused);
             KeyframeGraph?.Refresh();
@@ -229,6 +238,195 @@ public sealed partial class InspectorControl : UserControl
 
     private void KeyframeGraph_Seek(object? sender, int frame)
         => SeekPlayheadRequested?.Invoke(this, frame);
+
+    private void LoadLottieFields(ClipModel clip, bool multi)
+    {
+        LottieSlotsList.Children.Clear();
+        if (multi || clip.MediaType != ClipType.lottie || _session is null)
+        {
+            LottieSection.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        LottieSection.Visibility = Visibility.Visible;
+        var entry = _session.Resolver.Entry(clip.MediaRef);
+        var path = _session.Resolver.ResolvePath(clip.MediaRef);
+
+        if (string.IsNullOrEmpty(path) || !File.Exists(path))
+        {
+            LottieSizeText.Text = entry is { SourceWidth: > 0, SourceHeight: > 0 }
+                ? $"{entry.SourceWidth} × {entry.SourceHeight}"
+                : "—";
+            LottieFpsText.Text = entry?.SourceFps is { } fps and > 0
+                ? $"{fps:0.##} fps"
+                : "—";
+            LottieLengthText.Text = entry is { Duration: > 0 }
+                ? $"{entry.Duration:0.##} s"
+                : "—";
+            LottieFontsStatusText.Text = "File offline";
+            LottieMissingFontsCard.Visibility = Visibility.Collapsed;
+            LottieSlotsHeader.Text = "Template slots";
+            LottieSlotsList.Children.Add(new TextBlock
+            {
+                Text = "Relink the Lottie file to inspect fonts and slots.",
+                FontSize = AppTheme.FontSize.Xs,
+                Foreground = AppTheme.Text.TertiaryBrush,
+                TextWrapping = TextWrapping.WrapWholeWords,
+            });
+            return;
+        }
+
+        LottieMetadata meta;
+        try
+        {
+            meta = ThorVgLottieEngine.Shared.Inspect(path);
+        }
+        catch (Exception ex)
+        {
+            LottieSizeText.Text = "—";
+            LottieFpsText.Text = "—";
+            LottieLengthText.Text = "—";
+            LottieFontsStatusText.Text = "Unreadable file";
+            LottieMissingFontsCard.Visibility = Visibility.Visible;
+            LottieMissingFontsText.Text = ex.Message;
+            LottieSlotsHeader.Text = "Template slots";
+            return;
+        }
+
+        var kindTag = meta.IsDotLottie ? " (.lottie)" : "";
+        LottieSizeText.Text = $"{meta.Width} × {meta.Height}{kindTag}";
+        LottieFpsText.Text = string.Create(CultureInfo.InvariantCulture, $"{meta.Fps:0.##} fps");
+        LottieLengthText.Text = string.Create(
+            CultureInfo.InvariantCulture,
+            $"{meta.DurationSeconds:0.##} s · {meta.FrameCount} frames");
+
+        if (meta.MissingFonts.Count > 0)
+        {
+            LottieFontsStatusText.Text = $"{meta.MissingFonts.Count} missing";
+            LottieMissingFontsCard.Visibility = Visibility.Visible;
+            LottieMissingFontsText.Text = string.Join(", ", meta.MissingFonts);
+        }
+        else if (meta.Fonts.Count == 0)
+        {
+            LottieFontsStatusText.Text = "No text fonts";
+            LottieMissingFontsCard.Visibility = Visibility.Collapsed;
+        }
+        else if (meta.Fonts.All(f => f.HasEmbeddedGlyphs))
+        {
+            LottieFontsStatusText.Text = $"{meta.Fonts.Count} embedded";
+            LottieMissingFontsCard.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            LottieFontsStatusText.Text = $"{meta.Fonts.Count} resolved";
+            LottieMissingFontsCard.Visibility = Visibility.Collapsed;
+        }
+
+        if (meta.Slots.Count == 0)
+        {
+            LottieSlotsHeader.Text = "Template slots (0)";
+            LottieSlotsList.Children.Add(new TextBlock
+            {
+                Text = "No text layers or colour slots found.",
+                FontSize = AppTheme.FontSize.Xs,
+                Foreground = AppTheme.Text.TertiaryBrush,
+                TextWrapping = TextWrapping.WrapWholeWords,
+            });
+            return;
+        }
+
+        LottieSlotsHeader.Text = $"Template slots ({meta.Slots.Count} · read-only)";
+        foreach (var slot in meta.Slots.Take(12))
+        {
+            var row = new Grid
+            {
+                ColumnSpacing = AppTheme.Spacing.Sm,
+            };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Auto) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Auto) });
+
+            if (slot.Kind == LottieSlotKind.Color && slot.ColorRgba is { Length: >= 3 } rgba)
+            {
+                var r = (byte)Math.Clamp(Math.Round(rgba[0] * 255.0), 0, 255);
+                var g = (byte)Math.Clamp(Math.Round(rgba[1] * 255.0), 0, 255);
+                var b = (byte)Math.Clamp(Math.Round(rgba[2] * 255.0), 0, 255);
+                var a = rgba.Length >= 4 ? (byte)Math.Clamp(Math.Round(rgba[3] * 255.0), 0, 255) : (byte)255;
+                var swatch = new Border
+                {
+                    Width = AppTheme.Spacing.MdLg,
+                    Height = AppTheme.Spacing.MdLg,
+                    CornerRadius = AppTheme.CornerRadius.Xs,
+                    Background = new SolidColorBrush(Color.FromArgb(a, r, g, b)),
+                    BorderBrush = AppTheme.Border.PrimaryBrush,
+                    BorderThickness = new Thickness(AppTheme.BorderWidth.Hairline),
+                    VerticalAlignment = VerticalAlignment.Center,
+                };
+                Grid.SetColumn(swatch, 0);
+                row.Children.Add(swatch);
+            }
+            else
+            {
+                var badge = new Border
+                {
+                    Padding = AppTheme.Padding.SmXxs,
+                    CornerRadius = AppTheme.CornerRadius.Xs,
+                    Background = AppTheme.Background.RaisedBrush,
+                    BorderBrush = AppTheme.Border.SubtleBrush,
+                    BorderThickness = new Thickness(AppTheme.BorderWidth.Hairline),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Child = new TextBlock
+                    {
+                        Text = slot.Kind == LottieSlotKind.Text ? "T" : "•",
+                        FontSize = AppTheme.FontSize.Xs,
+                        Foreground = AppTheme.Text.TertiaryBrush,
+                    },
+                };
+                Grid.SetColumn(badge, 0);
+                row.Children.Add(badge);
+            }
+
+            var nameText = new TextBlock
+            {
+                Text = slot.Id,
+                FontSize = AppTheme.FontSize.Xs,
+                Foreground = AppTheme.Text.SecondaryBrush,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            Grid.SetColumn(nameText, 1);
+            row.Children.Add(nameText);
+
+            var valueText = new TextBlock
+            {
+                Text = slot.DisplayValue ?? "—",
+                FontSize = AppTheme.FontSize.Xs,
+                FontFamily = slot.Kind == LottieSlotKind.Color ? AppTheme.FontFamily.Mono : AppTheme.FontFamily.Ui,
+                Foreground = AppTheme.Text.TertiaryBrush,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                MaxWidth = 120,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            Grid.SetColumn(valueText, 2);
+            row.Children.Add(valueText);
+
+            var tip = slot.LayerName is { Length: > 0 } ln && !string.Equals(ln, slot.Id, StringComparison.OrdinalIgnoreCase)
+                ? $"{slot.Id} ({slot.Source} · {ln}): {slot.DisplayValue}"
+                : $"{slot.Id} ({slot.Source}): {slot.DisplayValue}";
+            ToolTipService.SetToolTip(row, tip);
+            LottieSlotsList.Children.Add(row);
+        }
+
+        if (meta.Slots.Count > 12)
+        {
+            LottieSlotsList.Children.Add(new TextBlock
+            {
+                Text = $"+ {meta.Slots.Count - 12} more slots",
+                FontSize = AppTheme.FontSize.Xs,
+                Foreground = AppTheme.Text.TertiaryBrush,
+            });
+        }
+    }
 
     private void LoadMulticamFields(ClipModel clip)
     {

@@ -86,12 +86,14 @@ public static class AppTheme
         public static Color Error { get; } = Color.FromArgb(255, 0xE5, 0x4F, 0x4F);
         public static Color Success { get; } = Color.FromArgb(255, 0x4F, 0xB8, 0x5F);
         public static Color Warning { get; } = Color.FromArgb(255, 0xF2, 0xC9, 0x4C);
+        public static Color ErrorFill { get; } = Color.FromArgb(0x24, 0xE5, 0x4F, 0x4F);
         public static Color WarningFill { get; } = Color.FromArgb(0x24, 0xF2, 0xC9, 0x4C);
         public static Color SuccessFill { get; } = Color.FromArgb(0x24, 0x4F, 0xB8, 0x5F);
 
         public static SolidColorBrush ErrorBrush { get; } = Brush(Error);
         public static SolidColorBrush SuccessBrush { get; } = Brush(Success);
         public static SolidColorBrush WarningBrush { get; } = Brush(Warning);
+        public static SolidColorBrush ErrorFillBrush { get; } = Brush(ErrorFill);
         public static SolidColorBrush WarningFillBrush { get; } = Brush(WarningFill);
         public static SolidColorBrush SuccessFillBrush { get; } = Brush(SuccessFill);
     }
@@ -114,6 +116,61 @@ public static class AppTheme
                 new GradientStop { Color = GradientStop1, Offset = 0.45 },
                 new GradientStop { Color = GradientStop2, Offset = 0.55 },
                 new GradientStop { Color = GradientStop3, Offset = 1 },
+            },
+        };
+    }
+
+    /// <summary>
+    /// WP-473. Tokens for the R3 animated generating overlay across Media Library, Preview, and Timeline.
+    /// </summary>
+    public static class Generating
+    {
+        public const double ShimmerDurationSeconds = 1.45;
+        public const double LabelPulseDurationSeconds = 1.35;
+        public const double ShimmerAngleDegrees = 18.0;
+        public const double ShimmerBandWidthFraction = 0.48;
+        public const double GridBarWidth = 64;
+        public const double GridBarHeight = 3;
+        public const double CompactBarHeight = 3;
+        public const double TimelineBarWidth = 56;
+        public const double TimelineBarHeight = 3;
+        public const double PreviewBarWidth = 160;
+        public const double PreviewBarHeight = 4;
+        public const double TimelineDetailMinHeight = 36;
+        public const double TimelineLabelMinHeight = 40;
+
+        public static Color SurfaceWash { get; } = Color.FromArgb(255, 18, 19, 28);
+        public static Color TimelineWash { get; } = Color.FromArgb(168, 11, 11, 13);
+        public static Color TrackFill { get; } = Color.FromArgb(46, 255, 255, 255);
+        public static Color ShimmerAccent { get; } = Color.FromArgb(40, Accent.Readable.R, Accent.Readable.G, Accent.Readable.B);
+        public static Color ShimmerPeak { get; } = Color.FromArgb(74, 255, 255, 255);
+
+        public static SolidColorBrush SurfaceWashBrush { get; } = Brush(SurfaceWash);
+        public static SolidColorBrush TimelineWashBrush { get; } = Brush(TimelineWash);
+        public static SolidColorBrush TrackBrush { get; } = Brush(TrackFill);
+
+        public static LinearGradientBrush ProgressBrush { get; } = new()
+        {
+            StartPoint = new Windows.Foundation.Point(0, 0.5),
+            EndPoint = new Windows.Foundation.Point(1, 0.5),
+            GradientStops =
+            {
+                new GradientStop { Color = Accent.Brand, Offset = 0 },
+                new GradientStop { Color = Accent.Readable, Offset = 1 },
+            },
+        };
+
+        public static LinearGradientBrush ShimmerBrush { get; } = new()
+        {
+            StartPoint = new Windows.Foundation.Point(0, 0.5),
+            EndPoint = new Windows.Foundation.Point(1, 0.5),
+            GradientStops =
+            {
+                new GradientStop { Color = Colors.Transparent, Offset = 0 },
+                new GradientStop { Color = ShimmerAccent, Offset = 0.28 },
+                new GradientStop { Color = ShimmerPeak, Offset = 0.50 },
+                new GradientStop { Color = ShimmerAccent, Offset = 0.72 },
+                new GradientStop { Color = Colors.Transparent, Offset = 1 },
             },
         };
     }

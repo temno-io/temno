@@ -8,11 +8,13 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Temno.App.Audio;
+using Temno.App.Controls.Shared;
 using Temno.App.Services;
 using Temno.App.Theme;
 using Temno.Core.Captions;
 using Temno.Core.Editing;
 using Temno.Core.IO;
+using Temno.Core.Lottie;
 using Temno.Core.Models;
 using Temno.Core.Preview;
 using Temno.Core.Session;
@@ -20,6 +22,7 @@ using Temno.Core.Ui;
 using Temno.Media;
 using Temno.Media.Cache;
 using Temno.Media.Audio;
+using Temno.Media.Lottie;
 using Temno.Media.Playback;
 using Windows.Foundation;
 using Windows.Media.Playback;
@@ -36,7 +39,7 @@ public sealed partial class PreviewHostControl : UserControl
         if (_tabs.IsTimeline) return true;
         var type = _tabs.Active.MediaType;
         if (!SourceMonitorPlayback.CanPlay(type)) return false;
-        return type is not ClipType.video || ActiveSourceFileExists();
+        return (type is not ClipType.video and not ClipType.lottie) || ActiveSourceFileExists();
     }
 
     private bool ActiveSourceFileExists()
@@ -641,7 +644,10 @@ public sealed partial class PreviewHostControl : UserControl
             return;
         }
 
-        if (frame == _displayFrame && (PreviewImage.Source is not null || Placeholder.Visibility == Visibility.Visible))
+        if (frame == _displayFrame
+            && (PreviewImage.Source is not null
+                || Placeholder.Visibility == Visibility.Visible
+                || PreviewGeneratingOverlay.Visibility == Visibility.Visible))
         {
             DrainPendingFrame();
             return;
@@ -653,7 +659,9 @@ public sealed partial class PreviewHostControl : UserControl
             _decodeCts?.Cancel();
         _decodeCts = new CancellationTokenSource();
         var ct = _decodeCts.Token;
-        if (PreviewImage.Source is null && Placeholder.Visibility != Visibility.Visible)
+        if (PreviewImage.Source is null
+            && Placeholder.Visibility != Visibility.Visible
+            && PreviewGeneratingOverlay.Visibility != Visibility.Visible)
             SetStatusText("Decoding…");
 
         try
@@ -681,8 +689,22 @@ public sealed partial class PreviewHostControl : UserControl
                 {
                     if (ct.IsCancellationRequested || UsesNativeVideo) return;
                     _lastPresentedSize = null;
-                    ShowPlaceholder();
-                    SetStatusText("No media under playhead");
+                    FindTimelinePendingEntryAtFrame(picture, out var generatingEntry, out var failedEntry);
+                    if (generatingEntry is not null)
+                    {
+                        ShowGeneratingPreview(generatingEntry);
+                        SetStatusText(MediaGenerationPresentation.PhaseLabel(generatingEntry.GenerationStatus) ?? "Generating…");
+                    }
+                    else if (failedEntry is not null)
+                    {
+                        ShowPlaceholder(MediaGenerationPresentation.FormatFailedLabel(failedEntry.GenerationStatus), isError: true);
+                        SetStatusText(failedEntry.Name);
+                    }
+                    else
+                    {
+                        ShowPlaceholder();
+                        SetStatusText("No media under playhead");
+                    }
                     UpdatePreviewResolutionLabel();
                     _displayFrame = frame;
                 }).ConfigureAwait(true);
@@ -767,6 +789,28 @@ public sealed partial class PreviewHostControl : UserControl
         }
 
         var type = tab.MediaType ?? ClipType.video;
+        var entry = _session?.Resolver.Entry(mediaRef);
+        var genState = MediaGenerationPresentation.Classify(entry);
+        if (genState == MediaGenerationState.Generating && entry is not null)
+        {
+            _lastPresentedSize = null;
+            ShowGeneratingPreview(entry);
+            SetStatusText(tab.Title);
+            UpdatePreviewResolutionLabel();
+            _displayFrame = frame;
+            return;
+        }
+
+        if (genState == MediaGenerationState.Failed && entry is not null)
+        {
+            _lastPresentedSize = null;
+            ShowPlaceholder(MediaGenerationPresentation.FormatFailedLabel(entry.GenerationStatus), isError: true);
+            SetStatusText(tab.Title);
+            UpdatePreviewResolutionLabel();
+            _displayFrame = frame;
+            return;
+        }
+
         var path = _session?.Resolver.ResolvePath(mediaRef);
         var fps = MonitorRate.FramesPerSecond;
 
@@ -774,16 +818,6 @@ public sealed partial class PreviewHostControl : UserControl
         {
             _lastPresentedSize = null;
             ShowPlaceholder("Audio source");
-            SetStatusText(tab.Title);
-            UpdatePreviewResolutionLabel();
-            _displayFrame = frame;
-            return;
-        }
-
-        if (type is ClipType.lottie)
-        {
-            _lastPresentedSize = null;
-            ShowPlaceholder("Lottie — plays after flatten on the timeline");
             SetStatusText(tab.Title);
             UpdatePreviewResolutionLabel();
             _displayFrame = frame;
@@ -828,12 +862,32 @@ public sealed partial class PreviewHostControl : UserControl
         if (type is ClipType.image)
         {
             _lastPresentedSize = null;
+            HideGeneratingPreview();
             ShowSoftwarePreview();
             PreviewImage.Source = new BitmapImage(new Uri(path));
             Placeholder.Visibility = Visibility.Collapsed;
             SetStatusText(tab.Title);
             UpdatePreviewResolutionLabel();
             _displayFrame = frame;
+            return;
+        }
+
+        if (type is ClipType.lottie)
+        {
+            var sourceSeconds = CaptionImporter.SecondsFromFrame(
+                TimelineGeometry.MonitorPictureFrame(frame, _sourceDurationFrames), fps);
+            var decodeCap = Math.Clamp(EffectiveDecodeMaxDimension(), 64, LottieTiming.MaxRenderDimension);
+            using var rendered = await Task.Run(() =>
+            {
+                ct.ThrowIfCancellationRequested();
+                var meta = ThorVgLottieEngine.Shared.Inspect(path);
+                var (w, h) = LottieTiming.FitWithin(meta.Width, meta.Height, decodeCap);
+                using var raw = ThorVgLottieEngine.Shared.RenderFrame(path, sourceSeconds, w, h);
+                return ThorVgLottieEngine.Shared.CompositeOverSolidPooled(raw, 0x0B, 0x0B, 0x0D);
+            }, ct).ConfigureAwait(false);
+            if (ct.IsCancellationRequested) return;
+
+            await PresentSoftwareFrameAsync(rendered, frame, ct, tab.Title).ConfigureAwait(true);
             return;
         }
 
@@ -888,12 +942,123 @@ public sealed partial class PreviewHostControl : UserControl
         _ = RefreshFrameAsync(pending);
     }
 
-    private void ShowPlaceholder(string? message = null)
+    private void ShowPlaceholder(string? message = null, bool isError = false)
     {
+        HideGeneratingPreview();
         ShowSoftwarePreview();
         PreviewImage.Source = null;
         Placeholder.Visibility = Visibility.Visible;
         PlaceholderText.Text = string.IsNullOrWhiteSpace(message) ? "No frame at playhead" : message;
+        PlaceholderText.Foreground = isError ? AppTheme.Status.ErrorBrush : AppTheme.Text.TertiaryBrush;
+        PlaceholderText.Opacity = isError ? AppTheme.Opacity.Opaque : AppTheme.Opacity.Strong;
+    }
+
+    private void ShowGeneratingPreview(MediaManifestEntry entry)
+    {
+        ShowSoftwarePreview();
+        PreviewImage.Source = null;
+        Placeholder.Visibility = Visibility.Collapsed;
+        PlaceholderText.Foreground = AppTheme.Text.TertiaryBrush;
+        PlaceholderText.Opacity = AppTheme.Opacity.Strong;
+
+        var label = MediaGenerationPresentation.PhaseLabel(entry.GenerationStatus) ?? "Generating…";
+        var startedAt = GeneratingOverlayControl.ResolveAnchor(entry.Id, MediaGenerationPresentation.AnchorTimestamp(entry));
+        PreviewGeneratingOverlay.Label = label;
+        PreviewGeneratingOverlay.StartedAt = startedAt;
+        PreviewGeneratingOverlay.IsActive = true;
+        PreviewGeneratingOverlay.Visibility = Visibility.Visible;
+        _previewGeneratingMediaRef = entry.Id;
+        _previewGeneratingStatus = entry.GenerationStatus;
+
+        var backdropPath = ResolvePreviewReferenceImagePath(entry);
+        if (string.Equals(_previewGeneratingBackdropPath, backdropPath, StringComparison.OrdinalIgnoreCase))
+            return;
+
+        _previewGeneratingBackdropPath = backdropPath;
+        var backdropGen = ++_previewBackdropGeneration;
+        if (backdropPath is null)
+        {
+            PreviewGeneratingOverlay.ReferenceBackdrop = null;
+            return;
+        }
+
+        if (GeneratingOverlayControl.TryGetCachedBlurredBackdrop(backdropPath) is { } cached)
+        {
+            PreviewGeneratingOverlay.ReferenceBackdrop = cached;
+            return;
+        }
+
+        PreviewGeneratingOverlay.ReferenceBackdrop = null;
+        _ = LoadPreviewBlurredBackdropAsync(backdropPath, backdropGen);
+    }
+
+    private void HideGeneratingPreview()
+    {
+        _previewBackdropGeneration++;
+        _previewGeneratingMediaRef = null;
+        _previewGeneratingStatus = null;
+        _previewGeneratingBackdropPath = null;
+        if (PreviewGeneratingOverlay is null) return;
+        PreviewGeneratingOverlay.IsActive = false;
+        PreviewGeneratingOverlay.Stop();
+        PreviewGeneratingOverlay.ReferenceBackdrop = null;
+        PreviewGeneratingOverlay.Visibility = Visibility.Collapsed;
+    }
+
+    private async Task LoadPreviewBlurredBackdropAsync(string path, int generation)
+    {
+        var backdrop = await GeneratingOverlayControl.LoadBlurredBackdropAsync(path).ConfigureAwait(true);
+        if (backdrop is null || generation != _previewBackdropGeneration) return;
+        if (PreviewGeneratingOverlay.Visibility != Visibility.Visible || !PreviewGeneratingOverlay.IsActive) return;
+        PreviewGeneratingOverlay.ReferenceBackdrop = backdrop;
+    }
+
+    private string? ResolvePreviewReferenceImagePath(MediaManifestEntry entry)
+    {
+        var session = _session;
+        if (session is null) return null;
+        var refIds = MediaGenerationPresentation.ReferenceImageAssetIds(entry);
+        foreach (var refId in refIds)
+        {
+            var refEntry = session.Resolver.Entry(refId);
+            if (refEntry is null || refEntry.Type != ClipType.image) continue;
+            if (MediaGenerationPresentation.IsFileNotExpectedYet(refEntry.GenerationStatus)) continue;
+            if (session.Resolver.IsBlocked(refEntry)) continue;
+            var path = session.Resolver.ResolvePath(refEntry);
+            if (string.IsNullOrEmpty(path) || MediaLibraryQuery.IsNetworkPath(path)) continue;
+            if (File.Exists(path))
+                return path;
+        }
+        return null;
+    }
+
+    private void FindTimelinePendingEntryAtFrame(
+        int pictureFrame,
+        out MediaManifestEntry? generatingEntry,
+        out MediaManifestEntry? failedEntry)
+    {
+        generatingEntry = null;
+        failedEntry = null;
+        var session = _session;
+        if (session is null) return;
+
+        foreach (var track in session.ActiveTimeline.Tracks)
+        {
+            if (track.Type == ClipType.audio || track.Hidden) continue;
+            foreach (var clip in track.Clips)
+            {
+                if (!clip.Enabled || clip.MediaType == ClipType.text || string.IsNullOrEmpty(clip.MediaRef))
+                    continue;
+                if (!clip.Contains(pictureFrame) || clip.OpacityAt(pictureFrame) <= 0.01)
+                    continue;
+                var entry = session.Resolver.Entry(clip.MediaRef);
+                var state = MediaGenerationPresentation.Classify(entry);
+                if (state == MediaGenerationState.Generating)
+                    generatingEntry ??= entry;
+                else if (state == MediaGenerationState.Failed)
+                    failedEntry ??= entry;
+            }
+        }
     }
 
     private Task EnqueueUiAsync(Action action)
@@ -962,6 +1127,7 @@ public sealed partial class PreviewHostControl : UserControl
             var tracing = TracingPlayback;
             if (tracing)
                 PlaybackTrace("marshal", frame);
+            HideGeneratingPreview();
             ShowSoftwarePreview();
             PreviewImage.Source = BgraToBitmap(bgra, length, width, height);
             Placeholder.Visibility = Visibility.Collapsed;

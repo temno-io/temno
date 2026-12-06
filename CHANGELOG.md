@@ -3,6 +3,44 @@
 What changes for people who use Temno, one section per release. Each version matches the installer
 on [temno.io](https://temno.io) and the tag of the same name in this repository.
 
+## 0.1.0.3
+
+- **Native Lottie animation playback and crisp export.** Import `.json` and `.lottie` animations and
+  play them natively via ThorVG 1.1.0 across Media Library thumbnails, timeline filmstrips, Source
+  monitor, Program preview, and video export. Animations render directly at clip output resolution
+  so scaled lower thirds stay sharp, time accurately to project seconds across 24/30/60 fps
+  timelines with trim, speed, and hold-last-frame, show size, frame rate, length, missing-font
+  warnings, and template slots in the Inspector, and sample frames in MCP `inspect_media`.
+- **Real-time GPU color grading playback.** All 11 color adjustments (`Exposure`, `Contrast`,
+  `Saturation`, `Temperature & Tint`, `Highlights & Shadows`, `Levels`, `Vibrance`, `Color Wheels`,
+  `Curves`, `Hue Curves`, and 3D `.cube` `LUT`) now execute in a single Direct3D 11 compute pass
+  with cached GPU buffers and pooled preview frames, holding full-frame-rate preview playback even
+  with every color adjustment stacked simultaneously.
+- **Timeline In/Out marks, range export, and still frame export.** Set optional per-timeline In and
+  Out marks (`I`, `O`, `X`, `Shift+X`, `Shift+I`/`Shift+O`, or draggable `[` / `]` ruler handles),
+  export exact `[In, Out)` ranges (including smart-render stream copies and synced audio), and
+  export color-matched PNG or JPEG still frames via **File → Export Frame…** (`Ctrl+Shift+E`) at
+  timeline size, `1280×720` Thumbnail, or custom dimensions.
+- **Audio crossfades, J-cut / L-cut split trims, and agent audio metering (91 MCP tools).** Add
+  constant-power or equal-gain crossfades between adjacent audio clips with Inspector controls and
+  identical preview/export mixing. Expands the MCP surface to **91 tools** (22 read-only), adding
+  `inspect_audio` (BS.1770-4 LUFS, true peak, clipping, silence spans, and dialogue-to-bed ratio),
+  `split_av_trim` (independent linked A/V J-cut and L-cut trims), `set_timeline_marks`, and
+  consent-gated `export_frame`.
+- **Direct preview rotation.** Hover just outside any corner of an armed 8-point preview overlay
+  (or hold `Ctrl` on a corner handle) to rotate video, image, text, and nested clips directly on
+  the canvas with magnetic cardinal snapping, `Shift` 15° snapping, `Alt` snap bypass, pivot
+  crosshair and live degree readout, live Inspector/keyframe sync, `Escape` rollback, and
+  single-step `Ctrl+Z` undo.
+- **Animated generating media states and live update progress.** Generating AI assets and queued
+  imports now display a live shimmer overlay with phase labels, monotonic progress, reduced-motion
+  support, and blurred reference backdrops across the Media Library, Preview, and Timeline (fixing
+  actively rendering hosted jobs from appearing Offline). In-app MSIX updates now show a live
+  stage-by-stage progress bar (download, verify, install) and reopen Temno automatically once
+  installation finishes.
+- **Consistent Undo/Redo for open Inspector edits.** Toolbar and Edit-menu Undo/Redo now commit open
+  Inspector field edits before undoing, matching `Ctrl+Z`/`Ctrl+Y`.
+
 ## 0.1.0.2
 
 - **Direct preview canvas editing.** Double-click any video, image, text or nested clip in the

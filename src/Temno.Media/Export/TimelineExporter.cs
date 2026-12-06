@@ -160,7 +160,7 @@ public sealed class TimelineExporter : IDisposable
         ExportPreset preset,
         string outputPath,
         CancellationToken cancellationToken = default)
-        => ExportAsync(timeline, preset, outputPath, overwrite: true, cancellationToken);
+        => ExportAsync(timeline, preset, outputPath, overwrite: true, range: null, cancellationToken);
 
     /// <summary>
     /// Exports the timeline to <paramref name="outputPath"/> using the given preset. With
@@ -168,11 +168,23 @@ public sealed class TimelineExporter : IDisposable
     /// fails before it renders if something is there, and the publish itself refuses anything that
     /// reached the destination while it rendered. Either way the error names the path.
     /// </summary>
+    public Task ExportAsync(
+        Timeline timeline,
+        ExportPreset preset,
+        string outputPath,
+        bool overwrite,
+        CancellationToken cancellationToken = default)
+        => ExportAsync(timeline, preset, outputPath, overwrite, range: null, cancellationToken);
+
+    /// <summary>
+    /// Exports the timeline (or half-open frame range <paramref name="range"/>) to <paramref name="outputPath"/>.
+    /// </summary>
     public async Task ExportAsync(
         Timeline timeline,
         ExportPreset preset,
         string outputPath,
         bool overwrite,
+        ExportRange? range,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(timeline);
@@ -195,9 +207,9 @@ public sealed class TimelineExporter : IDisposable
         var codedH = fitted.Height;
         var renderW = fitted.ContentWidth;
         var renderH = fitted.ContentHeight;
-        var totalFrames = timeline.TotalFrames;
-        if (totalFrames <= 0)
-            throw new InvalidOperationException("Timeline has no content to export.");
+        var exportRange = ExportRange.ResolveOrFull(timeline, range);
+        var rangeStart = exportRange.StartFrame;
+        var rangeFrames = exportRange.FrameCount;
 
         LastSmartRenderPlan = null;
         LastSmartRenderFallbackReason = null;
@@ -228,7 +240,7 @@ public sealed class TimelineExporter : IDisposable
         var codec = FfmpegEncoderCapabilities.RequireEncoder(effectiveCodec, preferHardware: preferHw);
         LastEncoderName = codec;
 
-        var decodedAudio = await DecodeExportAudioAsync(timeline, cancellationToken).ConfigureAwait(false);
+        var decodedAudio = await DecodeExportAudioAsync(timeline, exportRange, cancellationToken).ConfigureAwait(false);
         var hasAudio = decodedAudio is not null;
 
         var explicitBitrate = effectiveCodec != VideoCodec.ProRes && preset.BitrateMbps.HasValue;
@@ -283,7 +295,7 @@ public sealed class TimelineExporter : IDisposable
                 try
                 {
                     var analyzer = new SmartRenderAnalyzer(_streamProbe ?? new FfmpegStreamProbe(), _mediaResolver);
-                    plan = await analyzer.AnalyzeAsync(timeline, effectiveCodec, codedW, codedH, totalFrames, cancellationToken)
+                    plan = await analyzer.AnalyzeAsync(timeline, effectiveCodec, codedW, codedH, rangeStart, rangeFrames, cancellationToken)
                         .ConfigureAwait(false);
                     LastSmartRenderPlan = plan;
                 }
@@ -311,7 +323,7 @@ public sealed class TimelineExporter : IDisposable
                             tempVideoPath,
                             (startFrame, frameCount, framesDoneBefore, segPath, ct) => RenderVideoPassAsync(
                                 ffmpeg, timeline, renderW, renderH, codedW, codedH,
-                                startFrame, frameCount, totalFrames, framesDoneBefore,
+                                startFrame, frameCount, rangeFrames, framesDoneBefore,
                                 codec, bitrate, quality, explicitBitrate, effectiveCodec, proresProfile,
                                 writeFaststart: false, segPath, RecordSkipped, ct),
                             (done, total) => Progress?.Invoke(done, total),
@@ -344,7 +356,7 @@ public sealed class TimelineExporter : IDisposable
                 {
                     totalFramesWithContent = await RenderVideoPassAsync(
                         ffmpeg, timeline, renderW, renderH, codedW, codedH,
-                        0, totalFrames, totalFrames, 0,
+                        rangeStart, rangeFrames, rangeFrames, 0,
                         codec, bitrate, quality, explicitBitrate, effectiveCodec, proresProfile,
                         writeFaststart: !hasAudio, tempVideoPath, RecordSkipped, cancellationToken,
                         outputFps).ConfigureAwait(false);
@@ -365,7 +377,7 @@ public sealed class TimelineExporter : IDisposable
                     lock (skipped) skipped.Clear();
                     totalFramesWithContent = await RenderVideoPassAsync(
                         ffmpeg, timeline, renderW, renderH, codedW, codedH,
-                        0, totalFrames, totalFrames, 0,
+                        rangeStart, rangeFrames, rangeFrames, 0,
                         codec, bitrate, quality, explicitBitrate, effectiveCodec, proresProfile,
                         writeFaststart: !hasAudio, tempVideoPath, RecordSkipped, cancellationToken,
                         outputFps).ConfigureAwait(false);
@@ -408,7 +420,7 @@ public sealed class TimelineExporter : IDisposable
             {
                 LastAudioMeasurement = await MuxAudioPassAsync(
                     ffmpeg, timeline, decodedAudio!.Segments, tempVideoPath, tempFinalPath,
-                    totalFrames, preset.Audio, hdr: effectiveCodec == VideoCodec.HevcHdr, cancellationToken)
+                    exportRange, preset.Audio, hdr: effectiveCodec == VideoCodec.HevcHdr, cancellationToken)
                     .ConfigureAwait(false);
             }
 
@@ -420,6 +432,101 @@ public sealed class TimelineExporter : IDisposable
             DeleteIfExists(tempVideoPath);
             if (!string.Equals(tempFinalPath, tempVideoPath, StringComparison.OrdinalIgnoreCase))
                 DeleteIfExists(tempFinalPath);
+        }
+    }
+
+    /// <summary>Result of exporting a single frame through the export render pipeline (WP-282).</summary>
+    public sealed record ExportedStillFrame(
+        string OutputPath,
+        int Frame,
+        int Width,
+        int Height,
+        StillImageFormat Format,
+        long ByteSize);
+
+    /// <summary>
+    /// Renders a single timeline frame through the export compositor and full-resolution frame source
+    /// (never the preview proxy path) and encodes it as PNG or JPEG, matching exported video colour.
+    /// </summary>
+    public async Task<ExportedStillFrame> ExportFrameAsync(
+        Timeline timeline,
+        int frame,
+        string outputPath,
+        StillImageFormat format = StillImageFormat.Png,
+        int? customWidth = null,
+        int? customHeight = null,
+        bool overwrite = true,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(timeline);
+        if (frame < 0)
+            throw new ArgumentOutOfRangeException(nameof(frame), "Frame index cannot be negative.");
+        if (string.IsNullOrWhiteSpace(outputPath))
+            throw new ArgumentException("Output path is required.", nameof(outputPath));
+
+        if (!overwrite && ExportDestination.Inspect(outputPath) != ExportDestinationKind.Absent)
+            throw DestinationTaken(outputPath, rendered: false);
+
+        var fitted = StillFrameExport.ResolveSize(timeline, customWidth, customHeight);
+        var skipped = new Dictionary<string, TimelineFrameRenderer.SkippedLayer>(StringComparer.Ordinal);
+        void OnSkipped(TimelineFrameRenderer.SkippedLayer s)
+        {
+            lock (skipped) skipped.TryAdd(s.ClipId, s);
+        }
+
+        LastVideoDiagnostics = [];
+        VideoFrame? composed;
+        _timelineRenderer.LayerSkipped += OnSkipped;
+        try
+        {
+            composed = await _timelineRenderer.RenderAsync(
+                timeline, frame, fitted.ContentWidth, fitted.ContentHeight, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        finally
+        {
+            _timelineRenderer.LayerSkipped -= OnSkipped;
+        }
+
+        lock (skipped) LastVideoDiagnostics = skipped.Values.ToList();
+
+        if (_mediaResolver is not null && LastVideoDiagnostics.Count > 0
+            && (composed is null || !AllowPartialPicture))
+        {
+            composed?.Dispose();
+            var names = string.Join(", ", LastVideoDiagnostics.Take(5).Select(d =>
+            {
+                var label = _mediaResolver.Entry(d.MediaRef)?.Name;
+                return $"{(string.IsNullOrWhiteSpace(label) ? d.MediaRef : label)} ({d.Reason})";
+            }));
+            var more = LastVideoDiagnostics.Count > 5 ? $" and {LastVideoDiagnostics.Count - 5} more" : "";
+            var lead = composed is null
+                ? "Export produced no picture: every visual layer at this frame was skipped"
+                : $"Export would be missing picture: {LastVideoDiagnostics.Count} "
+                    + $"{(LastVideoDiagnostics.Count == 1 ? "clip" : "clips")} could not be drawn";
+            throw new InvalidOperationException(
+                $"{lead} — {names}{more}. Relink the media and export again.");
+        }
+
+        var tempImagePath = Path.Combine(Path.GetTempPath(),
+            $"temno_frame_{Guid.NewGuid():N}{StillFrameExport.ExtensionFor(format)}");
+        try
+        {
+            byte[] encoded;
+            using (var rendered = composed ?? _compositor.Render([], fitted.ContentWidth, fitted.ContentHeight))
+            {
+                encoded = await FfmpegPngEncoder.EncodeStillAsync(
+                    rendered, format, fitted.Width, fitted.Height, cancellationToken).ConfigureAwait(false);
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            await File.WriteAllBytesAsync(tempImagePath, encoded, cancellationToken).ConfigureAwait(false);
+            PublishResult(tempImagePath, outputPath, overwrite);
+            return new ExportedStillFrame(outputPath, frame, fitted.Width, fitted.Height, format, encoded.LongLength);
+        }
+        finally
+        {
+            DeleteIfExists(tempImagePath);
         }
     }
 
@@ -716,15 +823,15 @@ public sealed class TimelineExporter : IDisposable
 
     private static async Task<ExportAudioMeasurement> MuxAudioPassAsync(
         string ffmpeg, Timeline timeline, IReadOnlyList<AudioClipSegment> segments,
-        string videoPath, string outputPath, int totalFrames, ExportAudioSettings audio, bool hdr, CancellationToken ct)
+        string videoPath, string outputPath, ExportRange range, ExportAudioSettings audio, bool hdr, CancellationToken ct)
     {
         async Task WriteMix(Stream stream, CancellationToken token)
         {
             // Decode is always 48 kHz stereo. Convert layout and rate on the continuous stream.
-            for (var start = 0; start < totalFrames; start += timeline.Fps)
+            for (var start = range.StartFrame; start < range.EndFrame; start += timeline.Fps)
             {
                 token.ThrowIfCancellationRequested();
-                var count = Math.Min(timeline.Fps, totalFrames - start);
+                var count = Math.Min(timeline.Fps, range.EndFrame - start);
                 var pcm = MixAudioChunk(segments, start, count, timeline.Rate);
                 var bytes = new byte[pcm.Length * sizeof(float)];
                 Buffer.BlockCopy(pcm, 0, bytes, 0, bytes.Length);
@@ -757,7 +864,10 @@ public sealed class TimelineExporter : IDisposable
         }
     }
 
-    private async Task<TimelineAudioDecodeResult?> DecodeExportAudioAsync(Timeline timeline, CancellationToken cancellationToken)
+    private async Task<TimelineAudioDecodeResult?> DecodeExportAudioAsync(
+        Timeline timeline,
+        ExportRange range,
+        CancellationToken cancellationToken)
     {
         LastAudioDiagnostics = [];
         LastAudioEffects = [];
@@ -768,13 +878,18 @@ public sealed class TimelineExporter : IDisposable
             track.Type == ClipType.audio
             && !track.Muted
             && !track.Hidden
-            && track.Clips.Any(clip => clip.Enabled && clip.DurationFrames > 0 && !IsSequenceClip(clip)));
+            && track.Clips.Any(clip =>
+                clip.Enabled
+                && clip.DurationFrames > 0
+                && range.Overlaps(clip.StartFrame, clip.EndFrame)
+                && !IsSequenceClip(clip)));
         var hasSequenceClip = timeline.Tracks.Any(track =>
             !track.Muted
             && !track.Hidden
             && track.Clips.Any(clip =>
                 clip.Enabled
                 && clip.DurationFrames > 0
+                && range.Overlaps(clip.StartFrame, clip.EndFrame)
                 && IsSequenceClip(clip)));
         if (!hasDirectAudioClip && !hasSequenceClip)
             return null;
@@ -785,7 +900,9 @@ public sealed class TimelineExporter : IDisposable
             TimelineAudioDecoder.DefaultSampleRate,
             TimelineAudioDecoder.DefaultChannelCount,
             cancellationToken,
-            _timelineLookup).ConfigureAwait(false);
+            _timelineLookup,
+            rangeStartFrame: range.StartFrame,
+            rangeEndFrame: range.EndFrame).ConfigureAwait(false);
         LastAudioDiagnostics = decoded.Diagnostics;
         LastAudioEffects = decoded.Effects;
         if (decoded.Segments.Count > 0)

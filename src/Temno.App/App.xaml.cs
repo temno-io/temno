@@ -137,6 +137,29 @@ public partial class App : Application
 
     public static Window? MainAppWindow { get; internal set; }
 
+    /// <summary>
+    /// Exits this process cleanly after an in-app MSIX update succeeded without Windows shutting it down first,
+    /// releasing the single-instance lock and MCP port so the breakaway updater immediately opens the new version.
+    /// </summary>
+    public static void ExitForUpdate()
+    {
+        try
+        {
+            if (Current is App app)
+            {
+                CrashLog.MarkWindowClosed();
+                app.StopMcpListener();
+                AccountSessionService.Current.Stop();
+            }
+        }
+        catch
+        {
+            // Best effort before process exit.
+        }
+
+        Environment.Exit(0);
+    }
+
     /// <summary>Loopback MCP HTTP endpoint when in-process bind succeeded; otherwise null.</summary>
     public static string? McpEndpoint { get; private set; }
 

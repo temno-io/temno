@@ -35,6 +35,11 @@
         "resolved": "4.0.0",
         "contentHash": "kzLFyBYUnoidpGOXvpNOfIo8C92gVgVR6X8ncHwhcrDYugiOut5rrhDkr0L3cWHd7J2pKXf6LgaeXoBBDlx1ag=="
       },
+      "Evergine.Bindings.ThorVG": {
+        "type": "Transitive",
+        "resolved": "2026.8.16.2",
+        "contentHash": "YgqEM7wKLfbhPmz3HxGl4VVAmIODrEJXeGP/07tvJ9fkaOGsWWX+vrS6RVbtd8YP5wQiv2PMZE7h46GQnpDmVg=="
+      },
       "Microsoft.CodeCoverage": {
         "type": "Transitive",
         "resolved": "18.9.0",
@@ -221,6 +226,7 @@
       "temno.media": {
         "type": "Project",
         "dependencies": {
+          "Evergine.Bindings.ThorVG": "[2026.8.16.2, )",
           "Microsoft.ML.OnnxRuntime": "[1.30.0, )",
           "System.Drawing.Common": "[10.0.14, )",
           "Temno.Core": "[1.0.0, )",

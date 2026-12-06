@@ -6,12 +6,15 @@ using Microsoft.UI.Dispatching;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
+using Microsoft.UI.Xaml.Automation.Provider;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Shapes;
 using Temno.App.Audio;
+using Temno.App.Controls.Shared;
 using Temno.App.Services;
 using Temno.App.Theme;
 using Temno.Core.Captions;
@@ -26,7 +29,9 @@ using Temno.Media.Cache;
 using Temno.Media.Audio;
 using Temno.Media.Playback;
 using Windows.Foundation;
+using Windows.Graphics.Imaging;
 using Windows.Media.Playback;
+using Windows.Storage.Streams;
 using NativeMediaSource = Windows.Media.Core.MediaSource;
 
 using Temno.App.ViewModels;
@@ -254,10 +259,14 @@ public sealed partial class PreviewHostControl : UserControl
         }
     }
 
-    // --- WP-456: direct preview placement overlay & 8-point transform handles ---------------
+    // --- WP-456 / WP-475: direct preview placement, 8-point resize & outer-corner rotation --
 
     private const double TransformHandleVisualSize = AppTheme.Spacing.SmMd;
     private const double TransformHandleVisualRadius = TransformHandleVisualSize / 2.0;
+    private const double TransformPivotRingSize = AppTheme.Spacing.Md;
+    private const double TransformPivotTickSpan = AppTheme.Spacing.Lg;
+    private const double TransformAnglePillOffsetX = AppTheme.Spacing.LgXl;
+    private const double TransformAnglePillOffsetY = AppTheme.Spacing.XlXxl;
 
     /// <summary>True while a pointer drag on an armed preview clip is open (including its ClipLiveEdit).</summary>
     public bool IsTransformDragActive => _transformDragging || _transformDragLive.IsActive;
@@ -310,11 +319,16 @@ public sealed partial class PreviewHostControl : UserControl
         }
 
         _armedTransformClipId = null;
+        _transformDragKind = PreviewTransformHitKind.None;
         _transformDragHandle = PreviewTransformHandle.None;
+        _hoveredTransformKind = PreviewTransformHitKind.None;
         _hoveredTransformHandle = PreviewTransformHandle.None;
         _transformDragStartTextStyle = null;
         _transformSnapGuideX = null;
         _transformSnapGuideY = null;
+        _transformRotateSnappedAngle = null;
+        _hasLastPreviewHoverPoint = false;
+        DetachTransformModifierTracking();
         ResetPreviewCursor();
         HideTransformOverlayVisuals();
     }
@@ -369,10 +383,14 @@ public sealed partial class PreviewHostControl : UserControl
             FinishTransformDrag(commit: true, releasePointer: null, disarmAfter: false, notify: true);
 
         _armedTransformClipId = hitId;
+        _transformDragKind = PreviewTransformHitKind.None;
         _transformDragHandle = PreviewTransformHandle.None;
+        _hoveredTransformKind = PreviewTransformHitKind.None;
         _hoveredTransformHandle = PreviewTransformHandle.None;
         _transformSnapGuideX = null;
         _transformSnapGuideY = null;
+        _transformRotateSnappedAngle = null;
+        EnsureTransformModifierTracking();
         SyncTransformOverlay();
         UpdateTransformHover(pos);
         ClipTransformActivated?.Invoke(this, hitId);
@@ -389,7 +407,7 @@ public sealed partial class PreviewHostControl : UserControl
             e.Handled = true;
     }
 
-    private bool HandleTransformPointerPress(Point pos, Pointer? pointer)
+    private bool HandleTransformPointerPress(Point pos, Pointer? pointer, bool? ctrlOverride = null)
     {
         if (!_tabs.IsTimeline || IsCaptionOverlayActive || _session is null || string.IsNullOrEmpty(_armedTransformClipId))
             return false;
@@ -415,18 +433,21 @@ public sealed partial class PreviewHostControl : UserControl
             return false;
         }
 
-        var hitHandle = PreviewTransformHandles.HitTest(
+        var ctrlPressed = ctrlOverride ?? IsControlKeyDown();
+        var hit = PreviewTransformHandles.HitTestInteraction(
             activeBox,
             pos.X,
             pos.Y,
             PreviewTransformHandles.DefaultHitRadius,
+            PreviewTransformHandles.DefaultRotateOuterRadius,
             viewW,
             viewH,
-            TransformHandleVisualRadius);
+            TransformHandleVisualRadius,
+            ctrlPressed);
 
-        if (hitHandle == PreviewTransformHandle.None && !activeBox.ContainsViewPoint(pos.X, pos.Y))
+        if (hit.Kind == PreviewTransformHitKind.None)
         {
-            // Single-click outside the armed clip and its 8 handles disarms.
+            // Single-click outside the armed clip, its 8 handles, and outer-corner rotate bands disarms.
             // Keep e.Handled false so a double-click on another element still triggers DoubleTapped.
             DisarmTransformOverlay();
             return false;
@@ -458,25 +479,29 @@ public sealed partial class PreviewHostControl : UserControl
             return false;
         }
 
-        hitHandle = PreviewTransformHandles.HitTest(
+        hit = PreviewTransformHandles.HitTestInteraction(
             dragBox,
             pos.X,
             pos.Y,
             PreviewTransformHandles.DefaultHitRadius,
+            PreviewTransformHandles.DefaultRotateOuterRadius,
             viewW,
             viewH,
-            TransformHandleVisualRadius);
-        if (hitHandle == PreviewTransformHandle.None && !dragBox.ContainsViewPoint(pos.X, pos.Y))
+            TransformHandleVisualRadius,
+            ctrlPressed);
+        if (hit.Kind == PreviewTransformHitKind.None)
         {
             SyncTransformOverlay();
-            UpdateTransformHover(pos);
+            UpdateTransformHover(pos, ctrlOverride);
             return false;
         }
 
         var startTransform = clip.TransformAt(frame);
         _transformDragging = true;
-        _transformDragHandle = hitHandle;
-        _hoveredTransformHandle = hitHandle;
+        _transformDragKind = hit.Kind;
+        _transformDragHandle = hit.Handle;
+        _hoveredTransformKind = hit.Kind;
+        _hoveredTransformHandle = hit.Handle;
         _transformDragPointerId = pointer?.PointerId ?? 0;
         _transformDragStartPoint = pos;
         _transformDragStartCenterX = startTransform.CenterX;
@@ -492,16 +517,28 @@ public sealed partial class PreviewHostControl : UserControl
         _transformDragPictureFrame = frame;
         _transformSnapGuideX = null;
         _transformSnapGuideY = null;
+        _transformRotateSnappedAngle = null;
         _transformDragUsesTextFontScale = false;
         _transformDragStartFontScale = 1.0;
         _transformDragStartTextStyle = null;
         _transformDragMinScaleFactor = PreviewTransformResize.DefaultMinScale;
         _transformDragMaxScaleFactor = PreviewTransformResize.DefaultMaxScale;
 
-        if (hitHandle != PreviewTransformHandle.None)
+        if (hit.Kind == PreviewTransformHitKind.Rotate)
+        {
+            var (pivotX, pivotY) = PreviewTransformRotate.TransformPivot(dragBox);
+            _transformRotatePivotX = pivotX;
+            _transformRotatePivotY = pivotY;
+            _ = PreviewTransformRotate.TryComputePointerAngle(pivotX, pivotY, pos.X, pos.Y, out _transformRotateLastAngleRad);
+            _transformRotateUnwrappedDelta = 0.0;
+            _transformRotateCurrentDegrees = startTransform.Rotation;
+            _transformRotatePointerPos = pos;
+            ApplyRotatePreviewCursor(PreviewTransformHandles.RotateCursorBucketForCorner(hit.Handle, dragBox.RotationDegrees));
+        }
+        else if (hit.Kind == PreviewTransformHitKind.Resize)
         {
             ConfigureResizeStartState(clip, timeline, startTransform, dragBox, sourceSize);
-            ApplyPreviewCursor(PreviewTransformHandles.CursorForHandle(hitHandle, dragBox.RotationDegrees));
+            ApplyPreviewCursor(PreviewTransformHandles.CursorForHandle(hit.Handle, dragBox.RotationDegrees));
         }
         else
         {
@@ -534,11 +571,13 @@ public sealed partial class PreviewHostControl : UserControl
 
     private void PreviewCanvasGrid_PointerExited(object sender, PointerRoutedEventArgs e)
     {
+        _hasLastPreviewHoverPoint = false;
         if (_transformDragging)
             return;
 
-        if (_hoveredTransformHandle != PreviewTransformHandle.None)
+        if (_hoveredTransformKind != PreviewTransformHitKind.None || _hoveredTransformHandle != PreviewTransformHandle.None)
         {
+            _hoveredTransformKind = PreviewTransformHitKind.None;
             _hoveredTransformHandle = PreviewTransformHandle.None;
             SyncTransformOverlay();
         }
@@ -575,10 +614,23 @@ public sealed partial class PreviewHostControl : UserControl
         FinishTransformDrag(commit: false, releasePointer: null, disarmAfter: false, notify: true);
     }
 
-    private void ApplyTransformDragMove(Point position, bool? altBypassOverride = null)
+    private void ApplyTransformDragMove(Point position, bool? altBypassOverride = null, bool? shiftSnapOverride = null)
     {
         if (!_transformDragging || _session is null || string.IsNullOrEmpty(_armedTransformClipId))
             return;
+
+        var clip = FindTimelineClip(_armedTransformClipId);
+        if (clip is null)
+        {
+            FinishTransformDrag(commit: false, releasePointer: null, disarmAfter: true, notify: true);
+            return;
+        }
+
+        if (_transformDragKind == PreviewTransformHitKind.Rotate)
+        {
+            ApplyTransformRotate(clip, position, shiftSnapOverride, altBypassOverride);
+            return;
+        }
 
         var dx = position.X - _transformDragStartPoint.X;
         var dy = position.Y - _transformDragStartPoint.Y;
@@ -589,14 +641,7 @@ public sealed partial class PreviewHostControl : UserControl
             return;
         }
 
-        var clip = FindTimelineClip(_armedTransformClipId);
-        if (clip is null)
-        {
-            FinishTransformDrag(commit: false, releasePointer: null, disarmAfter: true, notify: true);
-            return;
-        }
-
-        if (_transformDragHandle != PreviewTransformHandle.None)
+        if (_transformDragKind == PreviewTransformHitKind.Resize)
         {
             ApplyTransformHandleResize(clip, dx, dy, altBypassOverride);
             return;
@@ -720,6 +765,49 @@ public sealed partial class PreviewHostControl : UserControl
         }
     }
 
+    private void ApplyTransformRotate(Clip clip, Point position, bool? shiftSnapOverride, bool? altBypassOverride)
+    {
+        var result = PreviewTransformRotate.Step(
+            startRotationDegrees: _transformDragRotation,
+            previousUnwrappedDeltaDegrees: _transformRotateUnwrappedDelta,
+            previousPointerAngleRadians: _transformRotateLastAngleRad,
+            pivotX: _transformRotatePivotX,
+            pivotY: _transformRotatePivotY,
+            pointerX: position.X,
+            pointerY: position.Y,
+            snapToIncrement: shiftSnapOverride ?? IsShiftKeyDown(),
+            bypassSnap: altBypassOverride ?? IsAltKeyDown());
+
+        _transformRotateUnwrappedDelta = result.UnwrappedDeltaDegrees;
+        _transformRotateLastAngleRad = result.LastPointerAngleRadians;
+        _transformRotatePointerPos = position;
+
+        if (!result.IsInDeadzone)
+            ApplyRotatePreviewCursor(PreviewTransformHandles.RotateCursorBucketForAngle(result.LastPointerAngleRadians * 180.0 / Math.PI));
+
+        var current = clip.TransformAt(_transformDragPictureFrame);
+        var rotationChanged = _transformDragLive.IsActive
+            ? Math.Abs(result.RotationDegrees - current.Rotation) > 1e-9
+            : Math.Abs(result.RotationDegrees - _transformDragRotation) > 1e-9;
+
+        _transformRotateCurrentDegrees = result.RotationDegrees;
+        _transformRotateSnappedAngle = result.SnappedAngleDegrees;
+
+        if (rotationChanged)
+        {
+            if (!_transformDragLive.IsActive)
+                _transformDragLive.Begin(_session!);
+
+            _transformDragLive.Mutate(() =>
+                KeyframeCommands.WriteRotationInPlace(clip, _transformDragPictureFrame, result.RotationDegrees));
+
+            TriggerLiveTransformPreview(clip.Id);
+        }
+
+        // Redraw overlay synchronously so the rotated box, pivot crosshair, and angle pill track at zero latency.
+        SyncTransformOverlay();
+    }
+
     private void TriggerLiveTransformPreview(string clipId)
     {
         var decodeWasBusy = _decodeBusy;
@@ -800,12 +888,13 @@ public sealed partial class PreviewHostControl : UserControl
         }
     }
 
-    private void UpdateTransformHover(Point pos)
+    private void UpdateTransformHover(Point pos, bool? ctrlOverride = null)
     {
         if (!_tabs.IsTimeline || IsCaptionOverlayActive || _session is null || string.IsNullOrEmpty(_armedTransformClipId))
         {
-            if (_hoveredTransformHandle != PreviewTransformHandle.None)
-                _hoveredTransformHandle = PreviewTransformHandle.None;
+            _hasLastPreviewHoverPoint = false;
+            _hoveredTransformKind = PreviewTransformHitKind.None;
+            _hoveredTransformHandle = PreviewTransformHandle.None;
             ResetPreviewCursor();
             return;
         }
@@ -815,8 +904,10 @@ public sealed partial class PreviewHostControl : UserControl
         if (viewW <= 0 || viewH <= 0
             || pos.X < 0 || pos.Y < 0 || pos.X > viewW || pos.Y > viewH)
         {
-            if (_hoveredTransformHandle != PreviewTransformHandle.None)
+            _hasLastPreviewHoverPoint = false;
+            if (_hoveredTransformKind != PreviewTransformHitKind.None || _hoveredTransformHandle != PreviewTransformHandle.None)
             {
+                _hoveredTransformKind = PreviewTransformHitKind.None;
                 _hoveredTransformHandle = PreviewTransformHandle.None;
                 SyncTransformOverlay();
             }
@@ -824,36 +915,44 @@ public sealed partial class PreviewHostControl : UserControl
             return;
         }
 
+        _hasLastPreviewHoverPoint = true;
+        _lastPreviewHoverPoint = pos;
+
         var timeline = _session.ActiveTimeline;
         var frame = CurrentPictureFrame(timeline);
         var sourceSize = CreateTransformSourceSizeResolver(_session);
         var box = PreviewHitTester.TryGetOverlayBox(timeline, _armedTransformClipId, frame, viewW, viewH, sourceSize);
         if (box is not { } activeBox)
         {
-            if (_hoveredTransformHandle != PreviewTransformHandle.None)
-                _hoveredTransformHandle = PreviewTransformHandle.None;
+            _hoveredTransformKind = PreviewTransformHitKind.None;
+            _hoveredTransformHandle = PreviewTransformHandle.None;
             ResetPreviewCursor();
             return;
         }
 
-        var hovered = PreviewTransformHandles.HitTest(
+        var hit = PreviewTransformHandles.HitTestInteraction(
             activeBox,
             pos.X,
             pos.Y,
             PreviewTransformHandles.DefaultHitRadius,
+            PreviewTransformHandles.DefaultRotateOuterRadius,
             viewW,
             viewH,
-            TransformHandleVisualRadius);
+            TransformHandleVisualRadius,
+            ctrlPressed: ctrlOverride ?? IsControlKeyDown());
 
-        if (hovered != _hoveredTransformHandle)
+        if (hit.Kind != _hoveredTransformKind || hit.Handle != _hoveredTransformHandle)
         {
-            _hoveredTransformHandle = hovered;
+            _hoveredTransformKind = hit.Kind;
+            _hoveredTransformHandle = hit.Handle;
             RenderTransformOverlayBox(activeBox);
         }
 
-        if (hovered != PreviewTransformHandle.None)
-            ApplyPreviewCursor(PreviewTransformHandles.CursorForHandle(hovered, activeBox.RotationDegrees));
-        else if (activeBox.ContainsViewPoint(pos.X, pos.Y))
+        if (hit.Kind == PreviewTransformHitKind.Resize)
+            ApplyPreviewCursor(PreviewTransformHandles.CursorForHandle(hit.Handle, activeBox.RotationDegrees));
+        else if (hit.Kind == PreviewTransformHitKind.Rotate)
+            ApplyRotatePreviewCursor(PreviewTransformHandles.RotateCursorBucketForCorner(hit.Handle, activeBox.RotationDegrees));
+        else if (hit.Kind == PreviewTransformHitKind.Move)
             ApplyPreviewCursor(PreviewTransformCursor.Move);
         else
             ResetPreviewCursor();
@@ -870,10 +969,13 @@ public sealed partial class PreviewHostControl : UserControl
             PreviewTransformCursor.ResizeNorthEastSouthWest => InputSystemCursorShape.SizeNortheastSouthwest,
             _ => InputSystemCursorShape.Arrow,
         };
-        if (_previewCursorShape == shape)
+        if (_activeRotateCursorBucket < 0 && _previewCursorShape == shape)
             return;
 
+        _activeRotateCursorBucket = -1;
+        _activeRotateCursorSizePx = 0;
         _previewCursorShape = shape;
+        _previewCursorDebugName = shape.ToString();
         if (shape == InputSystemCursorShape.Arrow || _resourcesDisposed)
         {
             // Restore default cursor inheritance so child controls outside PreviewCanvasGrid
@@ -890,16 +992,54 @@ public sealed partial class PreviewHostControl : UserControl
         ProtectedCursor = cached;
     }
 
+    private void ApplyRotatePreviewCursor(int bucket)
+    {
+        if (_resourcesDisposed)
+            return;
+
+        var normalizedBucket = ((bucket % PreviewTransformHandles.RotateCursorBucketCount)
+            + PreviewTransformHandles.RotateCursorBucketCount)
+            % PreviewTransformHandles.RotateCursorBucketCount;
+        var sizePx = CustomCursorFactory.PixelSizeForScale(XamlRoot?.RasterizationScale ?? 1.0);
+        if (_activeRotateCursorBucket == normalizedBucket
+            && _activeRotateCursorSizePx == sizePx
+            && string.Equals(_previewCursorDebugName, "Rotate", StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        var key = (normalizedBucket, sizePx);
+        if (!_rotateCursors.TryGetValue(key, out var cursor))
+        {
+            cursor = CustomCursorFactory.CreateRotateCursor(normalizedBucket, sizePx)
+                ?? InputSystemCursor.Create(InputSystemCursorShape.Hand);
+            _rotateCursors[key] = cursor;
+        }
+
+        _activeRotateCursorBucket = normalizedBucket;
+        _activeRotateCursorSizePx = sizePx;
+        _previewCursorShape = InputSystemCursorShape.Arrow;
+        _previewCursorDebugName = "Rotate";
+        ProtectedCursor = cursor;
+    }
+
     private void ResetPreviewCursor()
         => ApplyPreviewCursor(PreviewTransformCursor.Arrow);
 
     private void DisposePreviewCursors()
     {
+        DetachTransformModifierTracking();
         _previewCursorShape = InputSystemCursorShape.Arrow;
+        _activeRotateCursorBucket = -1;
+        _activeRotateCursorSizePx = 0;
+        _previewCursorDebugName = "Arrow";
         ProtectedCursor = null;
         foreach (var cursor in _previewCursors.Values)
             cursor.Dispose();
         _previewCursors.Clear();
+        foreach (var cursor in _rotateCursors.Values)
+            cursor.Dispose();
+        _rotateCursors.Clear();
     }
 
     private void ScheduleTransformDragRefresh()
@@ -959,11 +1099,13 @@ public sealed partial class PreviewHostControl : UserControl
         // Clear _transformDragging before releasing pointer capture so the synchronous
         // PointerCaptureLost callback does not misread a completed drag as a cancellation.
         _transformDragging = false;
+        _transformDragKind = PreviewTransformHitKind.None;
         _transformDragHandle = PreviewTransformHandle.None;
         _transformDragStartTextStyle = null;
         _transformDragPointerId = 0;
         _transformSnapGuideX = null;
         _transformSnapGuideY = null;
+        _transformRotateSnappedAngle = null;
         StopTransformDragRefreshTimer();
 
         if (releasePointer is not null)
@@ -975,10 +1117,15 @@ public sealed partial class PreviewHostControl : UserControl
             _transformDragLive.End(keep: commit);
 
         if (disarmAfter)
+        {
             _armedTransformClipId = null;
+            _hasLastPreviewHoverPoint = false;
+            DetachTransformModifierTracking();
+        }
 
         if (disarmAfter || resetHoverAndCursor)
         {
+            _hoveredTransformKind = PreviewTransformHitKind.None;
             _hoveredTransformHandle = PreviewTransformHandle.None;
             ResetPreviewCursor();
         }
@@ -1004,7 +1151,10 @@ public sealed partial class PreviewHostControl : UserControl
             if (!_transformDragging && !_transformDragLive.IsActive)
             {
                 _armedTransformClipId = null;
+                _hoveredTransformKind = PreviewTransformHitKind.None;
                 _hoveredTransformHandle = PreviewTransformHandle.None;
+                _hasLastPreviewHoverPoint = false;
+                DetachTransformModifierTracking();
                 ResetPreviewCursor();
             }
             HideTransformOverlayVisuals();
@@ -1029,11 +1179,15 @@ public sealed partial class PreviewHostControl : UserControl
             if (!_transformDragging && !_transformDragLive.IsActive)
             {
                 _armedTransformClipId = null;
+                _hoveredTransformKind = PreviewTransformHitKind.None;
                 _hoveredTransformHandle = PreviewTransformHandle.None;
+                _hasLastPreviewHoverPoint = false;
+                DetachTransformModifierTracking();
                 ResetPreviewCursor();
             }
             _transformSnapGuideX = null;
             _transformSnapGuideY = null;
+            _transformRotateSnappedAngle = null;
             HideTransformOverlayVisuals();
             return;
         }
@@ -1123,7 +1277,9 @@ public sealed partial class PreviewHostControl : UserControl
 
         // 8 perimeter control points (4 corners + 4 edge midpoints), drawn above the border line
         // so the crisp circular fills cleanly break the stroke at each point (Premiere reference).
-        var highlightedHandle = _transformDragging ? _transformDragHandle : _hoveredTransformHandle;
+        var highlightedHandle = _transformDragging
+            ? (_transformDragKind == PreviewTransformHitKind.Resize ? _transformDragHandle : PreviewTransformHandle.None)
+            : (_hoveredTransformKind == PreviewTransformHitKind.Resize ? _hoveredTransformHandle : PreviewTransformHandle.None);
         var handlePoints = PreviewTransformHandles.GetHandlePoints(
             box, viewW, viewH, TransformHandleVisualRadius);
         for (var i = 0; i < handlePoints.Length; i++)
@@ -1144,10 +1300,146 @@ public sealed partial class PreviewHostControl : UserControl
             TransformOverlay.Children.Add(dot);
         }
 
+        // WP-475: drag-only Premiere pivot crosshair and live degree pill (zero idle chrome).
+        if (_transformDragging && _transformDragKind == PreviewTransformHitKind.Rotate)
+            RenderTransformRotateFeedback(viewW, viewH);
+
         TransformOverlay.Visibility = Visibility.Visible;
         AutomationProperties.SetHelpText(
             TransformOverlay,
-            "Direct transform active. Drag to position, drag any of the 8 handles to resize, hold Alt to disable snapping, press Escape to dismiss. Not included in export or capture.");
+            "Direct transform active. Drag to position, drag any of the 8 handles to resize, drag outside any corner (or hold Ctrl on a corner) to rotate, hold Shift to snap rotation to 15 degrees, hold Alt to disable snapping, press Escape to dismiss. Not included in export or capture.");
+    }
+
+    private void RenderTransformRotateFeedback(double viewW, double viewH)
+    {
+        if (TransformOverlay is null)
+            return;
+
+        var px = _transformRotatePivotX;
+        var py = _transformRotatePivotY;
+        var isSnapped = _transformRotateSnappedAngle.HasValue;
+        var pivotBrush = isSnapped ? AppTheme.Accent.ReadableBrush : AppTheme.Text.PrimaryBrush;
+
+        if (double.IsFinite(px) && double.IsFinite(py)
+            && px >= -TransformPivotTickSpan && px <= viewW + TransformPivotTickSpan
+            && py >= -TransformPivotTickSpan && py <= viewH + TransformPivotTickSpan)
+        {
+            var haloThickness = AppTheme.BorderWidth.Thick + AppTheme.BorderWidth.Thin;
+            var tickThickness = AppTheme.BorderWidth.Thin;
+
+            // Subtle dark backing ticks so the crosshair stays readable over bright footage.
+            var hHalo = new Border
+            {
+                Width = TransformPivotTickSpan,
+                Height = haloThickness,
+                Background = AppTheme.Background.BaseBrush,
+                Opacity = AppTheme.Opacity.High,
+                IsHitTestVisible = false,
+            };
+            Canvas.SetLeft(hHalo, px - TransformPivotTickSpan / 2.0);
+            Canvas.SetTop(hHalo, py - haloThickness / 2.0);
+            TransformOverlay.Children.Add(hHalo);
+
+            var vHalo = new Border
+            {
+                Width = haloThickness,
+                Height = TransformPivotTickSpan,
+                Background = AppTheme.Background.BaseBrush,
+                Opacity = AppTheme.Opacity.High,
+                IsHitTestVisible = false,
+            };
+            Canvas.SetLeft(vHalo, px - haloThickness / 2.0);
+            Canvas.SetTop(vHalo, py - TransformPivotTickSpan / 2.0);
+            TransformOverlay.Children.Add(vHalo);
+
+            var ringHalo = new Border
+            {
+                Width = TransformPivotRingSize + AppTheme.Spacing.Xxs,
+                Height = TransformPivotRingSize + AppTheme.Spacing.Xxs,
+                CornerRadius = AppTheme.CornerRadius.Md,
+                BorderBrush = AppTheme.Background.BaseBrush,
+                BorderThickness = new Thickness(AppTheme.BorderWidth.Thick),
+                Opacity = AppTheme.Opacity.High,
+                IsHitTestVisible = false,
+            };
+            Canvas.SetLeft(ringHalo, px - (TransformPivotRingSize + AppTheme.Spacing.Xxs) / 2.0);
+            Canvas.SetTop(ringHalo, py - (TransformPivotRingSize + AppTheme.Spacing.Xxs) / 2.0);
+            TransformOverlay.Children.Add(ringHalo);
+
+            var hTick = new Border
+            {
+                Width = TransformPivotTickSpan,
+                Height = tickThickness,
+                Background = pivotBrush,
+                Opacity = AppTheme.Opacity.Prominent,
+                IsHitTestVisible = false,
+            };
+            Canvas.SetLeft(hTick, px - TransformPivotTickSpan / 2.0);
+            Canvas.SetTop(hTick, py - tickThickness / 2.0);
+            TransformOverlay.Children.Add(hTick);
+
+            var vTick = new Border
+            {
+                Width = tickThickness,
+                Height = TransformPivotTickSpan,
+                Background = pivotBrush,
+                Opacity = AppTheme.Opacity.Prominent,
+                IsHitTestVisible = false,
+            };
+            Canvas.SetLeft(vTick, px - tickThickness / 2.0);
+            Canvas.SetTop(vTick, py - TransformPivotTickSpan / 2.0);
+            TransformOverlay.Children.Add(vTick);
+
+            var ring = new Border
+            {
+                Width = TransformPivotRingSize,
+                Height = TransformPivotRingSize,
+                CornerRadius = AppTheme.CornerRadius.Md,
+                BorderBrush = pivotBrush,
+                BorderThickness = new Thickness(AppTheme.BorderWidth.Medium),
+                Opacity = AppTheme.Opacity.Opaque,
+                IsHitTestVisible = false,
+            };
+            Canvas.SetLeft(ring, px - TransformPivotRingSize / 2.0);
+            Canvas.SetTop(ring, py - TransformPivotRingSize / 2.0);
+            TransformOverlay.Children.Add(ring);
+        }
+
+        // Compact floating angle readout pill near pointer, clamped inside viewport bounds.
+        var badgeText = PreviewTransformRotate.FormatAngleBadge(_transformRotateCurrentDegrees, isSnapped);
+        var label = new TextBlock
+        {
+            Text = badgeText,
+            FontFamily = AppTheme.FontFamily.Mono,
+            FontSize = AppTheme.FontSize.Sm,
+            Foreground = isSnapped ? AppTheme.Accent.ReadableBrush : AppTheme.Text.PrimaryBrush,
+            IsHitTestVisible = false,
+        };
+        var pill = new Border
+        {
+            Background = AppTheme.Background.OverlayPillBrush,
+            BorderBrush = isSnapped ? AppTheme.Accent.BrandBrush : AppTheme.Border.PrimaryBrush,
+            BorderThickness = new Thickness(AppTheme.BorderWidth.Thin),
+            CornerRadius = AppTheme.CornerRadius.XsSm,
+            Padding = AppTheme.Padding.SmXxs,
+            Child = label,
+            IsHitTestVisible = false,
+        };
+        pill.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        var pillW = Math.Max(AppTheme.Spacing.XlXxl, pill.DesiredSize.Width);
+        var pillH = Math.Max(AppTheme.Spacing.LgXl, pill.DesiredSize.Height);
+        var margin = AppTheme.Spacing.Xs;
+        var pillX = Math.Clamp(
+            _transformRotatePointerPos.X + TransformAnglePillOffsetX,
+            margin,
+            Math.Max(margin, viewW - pillW - margin));
+        var pillY = Math.Clamp(
+            _transformRotatePointerPos.Y - TransformAnglePillOffsetY,
+            margin,
+            Math.Max(margin, viewH - pillH - margin));
+        Canvas.SetLeft(pill, pillX);
+        Canvas.SetTop(pill, pillY);
+        TransformOverlay.Children.Add(pill);
     }
 
     private void HideTransformOverlayVisuals()
@@ -1162,10 +1454,75 @@ public sealed partial class PreviewHostControl : UserControl
             "Direct clip placement overlay. Not included in export or capture.");
     }
 
+    private void EnsureTransformModifierTracking()
+    {
+        var host = XamlRoot?.Content;
+        if (host is null || ReferenceEquals(_transformModifierHost, host))
+            return;
+
+        DetachTransformModifierTracking();
+        _transformModifierKeyDownHandler ??= OnTransformModifierKeyChanged;
+        _transformModifierKeyUpHandler ??= OnTransformModifierKeyChanged;
+        host.AddHandler(UIElement.KeyDownEvent, _transformModifierKeyDownHandler, handledEventsToo: true);
+        host.AddHandler(UIElement.KeyUpEvent, _transformModifierKeyUpHandler, handledEventsToo: true);
+        _transformModifierHost = host;
+    }
+
+    private void DetachTransformModifierTracking()
+    {
+        if (_transformModifierHost is null)
+            return;
+
+        if (_transformModifierKeyDownHandler is not null)
+            _transformModifierHost.RemoveHandler(UIElement.KeyDownEvent, _transformModifierKeyDownHandler);
+        if (_transformModifierKeyUpHandler is not null)
+            _transformModifierHost.RemoveHandler(UIElement.KeyUpEvent, _transformModifierKeyUpHandler);
+        _transformModifierHost = null;
+    }
+
+    private void OnTransformModifierKeyChanged(object sender, KeyRoutedEventArgs e)
+    {
+        if (_resourcesDisposed || string.IsNullOrEmpty(_armedTransformClipId))
+            return;
+
+        if (e.Key is not (Windows.System.VirtualKey.Control
+            or Windows.System.VirtualKey.LeftControl
+            or Windows.System.VirtualKey.RightControl
+            or Windows.System.VirtualKey.Shift
+            or Windows.System.VirtualKey.LeftShift
+            or Windows.System.VirtualKey.RightShift
+            or Windows.System.VirtualKey.Menu
+            or Windows.System.VirtualKey.LeftMenu
+            or Windows.System.VirtualKey.RightMenu))
+        {
+            return;
+        }
+
+        if (_transformDragging)
+        {
+            if (_transformDragKind == PreviewTransformHitKind.Rotate)
+                ApplyTransformDragMove(_transformRotatePointerPos);
+            return;
+        }
+
+        if (_hasLastPreviewHoverPoint)
+            UpdateTransformHover(_lastPreviewHoverPoint);
+    }
+
     private static bool IsAltKeyDown()
         => IsTransformKeyDown(Windows.System.VirtualKey.Menu)
             || IsTransformKeyDown(Windows.System.VirtualKey.LeftMenu)
             || IsTransformKeyDown(Windows.System.VirtualKey.RightMenu);
+
+    private static bool IsShiftKeyDown()
+        => IsTransformKeyDown(Windows.System.VirtualKey.Shift)
+            || IsTransformKeyDown(Windows.System.VirtualKey.LeftShift)
+            || IsTransformKeyDown(Windows.System.VirtualKey.RightShift);
+
+    private static bool IsControlKeyDown()
+        => IsTransformKeyDown(Windows.System.VirtualKey.Control)
+            || IsTransformKeyDown(Windows.System.VirtualKey.LeftControl)
+            || IsTransformKeyDown(Windows.System.VirtualKey.RightControl);
 
     private static bool IsTransformKeyDown(Windows.System.VirtualKey key)
         => Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(key)
@@ -1198,9 +1555,9 @@ public sealed partial class PreviewHostControl : UserControl
         _previewProbeTimer = null;
     }
 
-    private void PreviewProbeTimer_Tick(DispatcherQueueTimer sender, object args)
+    private async void PreviewProbeTimer_Tick(DispatcherQueueTimer sender, object args)
     {
-        if (_resourcesDisposed || _session is null || XamlRoot is null || string.IsNullOrWhiteSpace(PreviewProbePrefix))
+        if (_resourcesDisposed || _previewProbeBusy || _session is null || XamlRoot is null || string.IsNullOrWhiteSpace(PreviewProbePrefix))
             return;
 
         var cmdPath = PreviewProbePrefix + ".cmd";
@@ -1218,20 +1575,26 @@ public sealed partial class PreviewHostControl : UserControl
             return;
         }
 
+        _previewProbeBusy = true;
         string? error = null;
         try
         {
-            ExecutePreviewProbeCommand(commandLine);
+            await ExecutePreviewProbeCommandAsync(commandLine);
         }
         catch (Exception ex)
         {
             error = ex.Message;
         }
+        finally
+        {
+            _previewProbeBusy = false;
+        }
 
-        WritePreviewProbeAck(error);
+        if (!_resourcesDisposed)
+            WritePreviewProbeAck(error);
     }
 
-    private void ExecutePreviewProbeCommand(string commandLine)
+    private async Task ExecutePreviewProbeCommandAsync(string commandLine)
     {
         if (_session is null || string.IsNullOrWhiteSpace(commandLine))
             return;
@@ -1246,44 +1609,59 @@ public sealed partial class PreviewHostControl : UserControl
             case "state":
                 return;
 
+            case "undo":
+                InvokeProbeToolbarButton("Undo");
+                return;
+
+            case "capture":
+            {
+                var path = commandLine.Length > verb.Length ? commandLine[verb.Length..].Trim().Trim('"') : string.Empty;
+                if (string.IsNullOrWhiteSpace(path))
+                    throw new ArgumentException("capture requires <outputPath>.");
+                await CaptureProbeVisualTreeAsync(path);
+                return;
+            }
+
             case "doubletap":
                 HandlePreviewDoubleTap(ProbeNormalizedToViewPoint(parts));
                 return;
 
             case "hover":
-                UpdateTransformHover(ProbeNormalizedToViewPoint(parts));
+                UpdateTransformHover(ProbeNormalizedToViewPoint(parts), HasProbeFlag(parts, 3, "ctrl"));
                 return;
 
             case "hover-view":
-                UpdateTransformHover(ProbeViewPoint(parts));
+                UpdateTransformHover(ProbeViewPoint(parts), HasProbeFlag(parts, 3, "ctrl"));
                 return;
 
             case "press":
-                HandleTransformPointerPress(ProbeNormalizedToViewPoint(parts), pointer: null);
+                HandleTransformPointerPress(ProbeNormalizedToViewPoint(parts), pointer: null, ctrlOverride: HasProbeFlag(parts, 3, "ctrl"));
                 return;
 
             case "press-view":
-                HandleTransformPointerPress(ProbeViewPoint(parts), pointer: null);
+                HandleTransformPointerPress(ProbeViewPoint(parts), pointer: null, ctrlOverride: HasProbeFlag(parts, 3, "ctrl"));
                 return;
 
             case "move":
-                ApplyTransformDragMove(ProbeNormalizedToViewPoint(parts), ParseProbeAltFlag(parts, 3));
+                ApplyTransformDragMove(ProbeNormalizedToViewPoint(parts), ParseProbeAltFlag(parts, 3), HasProbeFlag(parts, 3, "shift"));
                 return;
 
             case "move-view":
-                ApplyTransformDragMove(ProbeViewPoint(parts), ParseProbeAltFlag(parts, 3));
+                ApplyTransformDragMove(ProbeViewPoint(parts), ParseProbeAltFlag(parts, 3), HasProbeFlag(parts, 3, "shift"));
                 return;
 
             case "release":
             {
                 var pt = ProbeNormalizedToViewPoint(parts);
                 var alt = ParseProbeAltFlag(parts, 3);
+                var shift = HasProbeFlag(parts, 3, "shift");
+                var ctrl = HasProbeFlag(parts, 3, "ctrl");
                 if (_transformDragging)
                 {
-                    ApplyTransformDragMove(pt, alt);
+                    ApplyTransformDragMove(pt, alt, shift);
                     FinishTransformDrag(
                         commit: true, releasePointer: null, disarmAfter: false, notify: true, resetHoverAndCursor: false);
-                    UpdateTransformHover(pt);
+                    UpdateTransformHover(pt, ctrl);
                 }
                 return;
             }
@@ -1292,12 +1670,14 @@ public sealed partial class PreviewHostControl : UserControl
             {
                 var pt = ProbeViewPoint(parts);
                 var alt = ParseProbeAltFlag(parts, 3);
+                var shift = HasProbeFlag(parts, 3, "shift");
+                var ctrl = HasProbeFlag(parts, 3, "ctrl");
                 if (_transformDragging)
                 {
-                    ApplyTransformDragMove(pt, alt);
+                    ApplyTransformDragMove(pt, alt, shift);
                     FinishTransformDrag(
                         commit: true, releasePointer: null, disarmAfter: false, notify: true, resetHoverAndCursor: false);
-                    UpdateTransformHover(pt);
+                    UpdateTransformHover(pt, ctrl);
                 }
                 return;
             }
@@ -1353,6 +1733,89 @@ public sealed partial class PreviewHostControl : UserControl
         }
     }
 
+    private void InvokeProbeToolbarButton(string automationName)
+    {
+        if (XamlRoot?.Content is not DependencyObject root)
+            throw new InvalidOperationException("XamlRoot content unavailable.");
+
+        var button = FindVisualDescendant<Button>(
+            root,
+            b => string.Equals(AutomationProperties.GetName(b), automationName, StringComparison.Ordinal));
+        if (button is null)
+            throw new InvalidOperationException($"Toolbar button '{automationName}' not found.");
+
+        if (FrameworkElementAutomationPeer.CreatePeerForElement(button)?.GetPattern(PatternInterface.Invoke) is IInvokeProvider invoker)
+            invoker.Invoke();
+        else
+            throw new InvalidOperationException($"Toolbar button '{automationName}' does not expose Invoke.");
+    }
+
+    private string? ReadProbeInspectorRotation()
+    {
+        if (XamlRoot?.Content is not DependencyObject root)
+            return null;
+
+        var rotBox = FindVisualDescendant<UnitNumberField>(
+            root,
+            f => string.Equals(f.Name, "RotBox", StringComparison.Ordinal));
+        if (rotBox is null)
+            return null;
+
+        var tb = FindVisualDescendant<TextBox>(rotBox, _ => true);
+        var unit = FindVisualDescendant<TextBlock>(rotBox, t => !string.IsNullOrWhiteSpace(t.Text));
+        if (tb is not null)
+            return string.Concat(tb.Text?.Trim(), unit?.Text ?? string.Empty).Trim();
+
+        return string.Create(CultureInfo.InvariantCulture, $"{rotBox.Value:0}\u00B0");
+    }
+
+    private async Task CaptureProbeVisualTreeAsync(string outputPath)
+    {
+        if (XamlRoot?.Content is not UIElement root)
+            throw new InvalidOperationException("XamlRoot content unavailable.");
+
+        var rtb = new RenderTargetBitmap();
+        await rtb.RenderAsync(root);
+        var buffer = await rtb.GetPixelsAsync();
+        var bytes = buffer.ToArray();
+
+        using var mem = new InMemoryRandomAccessStream();
+        var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, mem);
+        encoder.SetPixelData(
+            BitmapPixelFormat.Bgra8,
+            BitmapAlphaMode.Premultiplied,
+            (uint)rtb.PixelWidth,
+            (uint)rtb.PixelHeight,
+            96.0,
+            96.0,
+            bytes);
+        await encoder.FlushAsync();
+
+        var dir = System.IO.Path.GetDirectoryName(outputPath);
+        if (!string.IsNullOrEmpty(dir))
+            Directory.CreateDirectory(dir);
+        using var readStream = mem.AsStreamForRead();
+        readStream.Position = 0;
+        using var file = File.Create(outputPath);
+        await readStream.CopyToAsync(file);
+    }
+
+    private static T? FindVisualDescendant<T>(DependencyObject root, Func<T, bool> predicate)
+        where T : DependencyObject
+    {
+        var count = VisualTreeHelper.GetChildrenCount(root);
+        for (var i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is T match && predicate(match))
+                return match;
+            var nested = FindVisualDescendant(child, predicate);
+            if (nested is not null)
+                return nested;
+        }
+        return null;
+    }
+
     private Point ProbeViewPoint(string[] parts)
     {
         if (parts.Length < 3)
@@ -1377,11 +1840,29 @@ public sealed partial class PreviewHostControl : UserControl
         return new Point(lb.X + nx * lb.Width, lb.Y + ny * lb.Height);
     }
 
-    private static bool ParseProbeAltFlag(string[] parts, int index)
-        => parts.Length > index
-            && (parts[index].Equals("alt", StringComparison.OrdinalIgnoreCase)
-                || parts[index].Equals("true", StringComparison.OrdinalIgnoreCase)
-                || parts[index].Equals("1", StringComparison.Ordinal));
+    private static bool ParseProbeAltFlag(string[] parts, int startIndex)
+    {
+        for (var i = startIndex; i < parts.Length; i++)
+        {
+            if (parts[i].Equals("alt", StringComparison.OrdinalIgnoreCase)
+                || parts[i].Equals("true", StringComparison.OrdinalIgnoreCase)
+                || parts[i].Equals("1", StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static bool HasProbeFlag(string[] parts, int startIndex, string flag)
+    {
+        for (var i = startIndex; i < parts.Length; i++)
+        {
+            if (parts[i].Equals(flag, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
 
     private void WritePreviewProbeAck(string? error)
     {
@@ -1434,6 +1915,9 @@ public sealed partial class PreviewHostControl : UserControl
                 var scaleKeyframes = clip.ScaleTrack?.Keyframes is { Count: > 0 } skfs
                     ? skfs.Select(kf => (object)new { frame = kf.Frame, w = kf.Value.A, h = kf.Value.B }).ToList()
                     : [];
+                var rotationKeyframes = clip.RotationTrack?.Keyframes is { Count: > 0 } rkfs
+                    ? rkfs.Select(kf => (object)new { frame = kf.Frame, deg = kf.Value }).ToList()
+                    : [];
                 double? fontScale = clip.MediaType == ClipType.text || !string.IsNullOrEmpty(clip.TextContent)
                     ? ReadClipTextStyle(clip).FontScale
                     : null;
@@ -1450,19 +1934,32 @@ public sealed partial class PreviewHostControl : UserControl
                     positionKeyframes = keyframes,
                     scaleTrackActive = clip.ScaleTrack is { IsActive: true },
                     scaleKeyframes,
+                    rotationTrackActive = clip.RotationTrack is { IsActive: true },
+                    rotationKeyframes,
                 });
             }
         }
 
+        var isRotateActive = _transformDragging && _transformDragKind == PreviewTransformHitKind.Rotate;
         var payload = new
         {
             armedClipId = _armedTransformClipId,
             isDragging = IsTransformDragActive,
+            interactionKind = _transformDragKind.ToString(),
+            hoveredKind = _hoveredTransformKind.ToString(),
             activeHandle = _transformDragHandle.ToString(),
             hoveredHandle = _hoveredTransformHandle.ToString(),
-            cursor = _previewCursorShape.ToString(),
+            cursor = _previewCursorDebugName,
+            rotateCursorBucket = _activeRotateCursorBucket,
+            rotateSnappedAngle = _transformRotateSnappedAngle,
+            angleBadgeText = isRotateActive
+                ? PreviewTransformRotate.FormatAngleBadge(_transformRotateCurrentDegrees, _transformRotateSnappedAngle.HasValue)
+                : null,
+            pivotCrosshairVisible = isRotateActive,
             overlayVisible = TransformOverlay is { Visibility: Visibility.Visible },
+            overlayChildCount = TransformOverlay?.Children.Count ?? 0,
             visualHandleCount,
+            inspectorRotation = ReadProbeInspectorRotation(),
             handles = handleList,
             snapGuideX = _transformSnapGuideX,
             snapGuideY = _transformSnapGuideY,

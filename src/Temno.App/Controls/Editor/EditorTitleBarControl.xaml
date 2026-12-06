@@ -1,0 +1,309 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<UserControl
+    x:Class="Temno.App.Controls.Editor.EditorTitleBarControl"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:shared="using:Temno.App.Controls.Shared"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    IsTabStop="False"
+    mc:Ignorable="d">
+
+    <!--
+      Mac TitleBar (Windows-inverted): this strip IS the window title bar (SetTitleBar).
+      Left: menus + agent bubble · Center: project name only · Right: Export + caption inset.
+      No "Temno Windows" brand strip — Mac uses system title for project name only.
+    -->
+    <Grid
+        x:Name="EditorTitleBar"
+        Height="{StaticResource AppTheme.ComponentSize.HeaderHeight}"
+        Background="{StaticResource AppTheme.Background.Surface}"
+        BorderBrush="{StaticResource AppTheme.Border.Subtle}"
+        BorderThickness="0,0,0,1">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto" />
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
+            <!-- Space under Windows min / max / close -->
+            <ColumnDefinition Width="{StaticResource AppTheme.Grid.CaptionButtonsWidth}" />
+        </Grid.ColumnDefinitions>
+
+        <StackPanel
+            Margin="{StaticResource AppTheme.Padding.LeftSmMd}"
+            VerticalAlignment="Center"
+            Orientation="Horizontal"
+            Spacing="{StaticResource AppTheme.Spacing.Xs}">
+            <Button
+                Click="Home_Click"
+                AutomationProperties.Name="Home"
+                ToolTipService.ToolTip="Home — projects"
+                Width="{StaticResource AppTheme.ComponentSize.ChromeButtonWidth}"
+                Background="Transparent"
+                BorderThickness="0"
+                Padding="{StaticResource AppTheme.Padding.None}">
+                <Image
+                    Width="{StaticResource AppTheme.IconSize.Standard}"
+                    Height="{StaticResource AppTheme.IconSize.Standard}"
+                    Source="ms-appx:///Assets/icons/home.svg" />
+            </Button>
+            <ToggleButton
+                x:Name="MenuDisclosureButton"
+                Click="MenuDisclosure_Click"
+                IsChecked="False"
+                Width="{StaticResource AppTheme.ComponentSize.KeyframeButtonSize}"
+                MinWidth="0"
+                Background="Transparent"
+                BorderThickness="0"
+                Padding="{StaticResource AppTheme.Padding.None}"
+                AutomationProperties.Name="Show application menus"
+                ToolTipService.ToolTip="Application menus (Alt or F10)">
+                <shared:FluentIcon
+                    x:Name="MenuChevron"
+                    Width="{StaticResource AppTheme.IconSize.Xxs}"
+                    Height="{StaticResource AppTheme.IconSize.Xxs}"
+                    Icon="{x:Bind shared:Icons.ChevronRight}"
+                    Fill="{StaticResource AppTheme.Text.Secondary}"
+                    RenderTransformOrigin="0.5,0.5">
+                    <shared:FluentIcon.RenderTransform>
+                        <CompositeTransform x:Name="MenuChevronTransform" />
+                    </shared:FluentIcon.RenderTransform>
+                </shared:FluentIcon>
+            </ToggleButton>
+            <Grid
+                x:Name="MenuRevealHost"
+                Width="{StaticResource AppTheme.BorderWidth.Thin}"
+                SizeChanged="MenuRevealHost_SizeChanged">
+                <Grid.Clip>
+                    <RectangleGeometry x:Name="MenuRevealClip" />
+                </Grid.Clip>
+                <MenuBar
+                    x:Name="EditorMenuBar"
+                    Padding="{StaticResource AppTheme.Padding.None}"
+                    Width="{StaticResource AppTheme.ComponentSize.MenuRevealWidth}"
+                    HorizontalAlignment="Left"
+                    Opacity="0"
+                    IsHitTestVisible="False"
+                    VerticalAlignment="Center"
+                    AutomationProperties.Name="Application menu">
+                    <MenuBar.RenderTransform>
+                        <CompositeTransform x:Name="MenuRevealTransform" TranslateX="-8" />
+                    </MenuBar.RenderTransform>
+                    <MenuBarItem Width="{StaticResource AppTheme.ComponentSize.MenuItemWidth}" Margin="{StaticResource AppTheme.Padding.None}" Title="File" AccessKey="F">
+                        <MenuFlyoutItem Click="MenuNewProject_Click" Text="New Project…" KeyboardAcceleratorTextOverride="Ctrl+N" />
+                        <MenuFlyoutItem Click="MenuNewFolder_Click" Text="New Folder…" />
+                        <MenuFlyoutItem Click="MenuOpenProject_Click" Text="Open Project…" KeyboardAcceleratorTextOverride="Ctrl+O" />
+                        <MenuFlyoutSeparator />
+                        <MenuFlyoutItem Click="Save_Click" Text="Save" KeyboardAcceleratorTextOverride="Ctrl+S" />
+                        <MenuFlyoutItem Click="SaveAs_Click" Text="Save As…" />
+                        <MenuFlyoutSeparator />
+                        <MenuFlyoutItem Click="ImportMedia_Click" Text="Import Media…" KeyboardAcceleratorTextOverride="Ctrl+I" />
+                        <MenuFlyoutItem Click="Export_Click" Text="Export…" KeyboardAcceleratorTextOverride="Ctrl+M" />
+                        <MenuFlyoutItem Click="ExportFrame_Click" Text="Export Frame…" KeyboardAcceleratorTextOverride="Ctrl+Shift+E" />
+                        <MenuFlyoutItem Click="MenuShareStub_Click" Text="Share…" />
+                        <MenuFlyoutSeparator />
+                        <MenuFlyoutItem Click="Reveal_Click" Text="Reveal Project in Explorer" />
+                        <MenuFlyoutItem Click="Close_Click" Text="Close Project" />
+                        <MenuFlyoutSeparator />
+                        <MenuFlyoutItem Click="MenuSettings_Click" Text="Settings…" />
+                        <MenuFlyoutSeparator />
+                        <MenuFlyoutItem Click="MenuQuit_Click" Text="Exit" />
+                    </MenuBarItem>
+                    <MenuBarItem Width="{StaticResource AppTheme.ComponentSize.MenuItemWidth}" Margin="{StaticResource AppTheme.Padding.None}" Title="Edit" AccessKey="E">
+                        <MenuFlyoutItem Click="MenuUndo_Click" Text="Undo" KeyboardAcceleratorTextOverride="Ctrl+Z" />
+                        <MenuFlyoutItem Click="MenuRedo_Click" Text="Redo" KeyboardAcceleratorTextOverride="Ctrl+Y" />
+                        <MenuFlyoutSeparator />
+                        <MenuFlyoutItem Click="MenuSelectForwardTrack_Click" Text="Select Forward on Track" KeyboardAcceleratorTextOverride="A" />
+                        <MenuFlyoutItem Click="MenuSelectForwardAll_Click" Text="Select Forward on All Tracks" KeyboardAcceleratorTextOverride="Shift+A" />
+                        <MenuFlyoutSeparator />
+                        <MenuFlyoutItem Click="MenuSplit_Click" Text="Split at Playhead" KeyboardAcceleratorTextOverride="B" />
+                        <MenuFlyoutItem Click="MenuAddMarker_Click" Text="Add Marker" KeyboardAcceleratorTextOverride="M" />
+                        <MenuFlyoutSubItem Text="Mark">
+                            <MenuFlyoutItem Click="MenuMarkIn_Click" Text="Mark In" KeyboardAcceleratorTextOverride="I" />
+                            <MenuFlyoutItem Click="MenuMarkOut_Click" Text="Mark Out" KeyboardAcceleratorTextOverride="O" />
+                            <MenuFlyoutItem Click="MenuMarkClip_Click" Text="Mark Clip" KeyboardAcceleratorTextOverride="X" />
+                            <MenuFlyoutSeparator />
+                            <MenuFlyoutItem Click="MenuClearIn_Click" Text="Clear In" />
+                            <MenuFlyoutItem Click="MenuClearOut_Click" Text="Clear Out" />
+                            <MenuFlyoutItem Click="MenuClearMarks_Click" Text="Clear In and Out" KeyboardAcceleratorTextOverride="Shift+X" />
+                            <MenuFlyoutSeparator />
+                            <MenuFlyoutItem Click="MenuGoToIn_Click" Text="Go to In" KeyboardAcceleratorTextOverride="Shift+I" />
+                            <MenuFlyoutItem Click="MenuGoToOut_Click" Text="Go to Out" KeyboardAcceleratorTextOverride="Shift+O" />
+                        </MenuFlyoutSubItem>
+                        <MenuFlyoutItem Click="MenuTrimStart_Click" Text="Trim Start to Playhead" KeyboardAcceleratorTextOverride="Q" />
+                        <MenuFlyoutItem Click="MenuTrimEnd_Click" Text="Trim End to Playhead" KeyboardAcceleratorTextOverride="W" />
+                        <MenuFlyoutSeparator />
+                        <MenuFlyoutItem Click="MenuDelete_Click" Text="Delete" KeyboardAcceleratorTextOverride="Delete" />
+                        <MenuFlyoutItem Click="MenuRippleDelete_Click" Text="Ripple Delete" />
+                        <MenuFlyoutSeparator />
+                        <MenuFlyoutItem Click="MenuToggleClipEnabled_Click" Text="Enable / Disable Clip" KeyboardAcceleratorTextOverride="Shift+E" />
+                        <MenuFlyoutSeparator />
+                        <MenuFlyoutItem Click="MenuLink_Click" Text="Link Selection" KeyboardAcceleratorTextOverride="Ctrl+L" />
+                        <MenuFlyoutItem Click="MenuUnlink_Click" Text="Unlink Selection" KeyboardAcceleratorTextOverride="Ctrl+Shift+L" />
+                        <MenuFlyoutItem Click="MenuRestoreLinkedAudio_Click" Text="Restore Linked Audio" />
+                        <MenuFlyoutSeparator />
+                        <MenuFlyoutItem Click="MenuAddVideoTrack_Click" Text="Add Video Track" />
+                        <MenuFlyoutItem Click="MenuAddAudioTrack_Click" Text="Add Audio Track" />
+                        <MenuFlyoutSeparator />
+                        <RadioMenuFlyoutItem
+                            x:Name="MenuToolSelectItem"
+                            Click="MenuToolSelect_Click"
+                            GroupName="EditorToolMode"
+                            KeyboardAcceleratorTextOverride="V"
+                            Text="Select" />
+                        <RadioMenuFlyoutItem
+                            x:Name="MenuToolTrimItem"
+                            Click="MenuToolTrim_Click"
+                            GroupName="EditorToolMode"
+                            KeyboardAcceleratorTextOverride="2"
+                            Text="Trim" />
+                        <RadioMenuFlyoutItem
+                            x:Name="MenuToolBladeItem"
+                            Click="MenuToolBlade_Click"
+                            GroupName="EditorToolMode"
+                            KeyboardAcceleratorTextOverride="C"
+                            Text="Blade" />
+                    </MenuBarItem>
+                    <MenuBarItem Width="{StaticResource AppTheme.ComponentSize.MenuItemWidth}" Margin="{StaticResource AppTheme.Padding.None}" Title="View" AccessKey="V">
+                        <ToggleMenuFlyoutItem x:Name="MenuItemMediaPanel" Click="MenuToggleMedia_Click" Text="Media Panel" />
+                        <ToggleMenuFlyoutItem x:Name="MenuItemInspectorPanel" Click="MenuToggleInspector_Click" Text="Inspector" />
+                        <ToggleMenuFlyoutItem x:Name="MenuItemAgentPanel" Click="MenuToggleAgent_Click" Text="Agent" />
+                        <MenuFlyoutItem Click="MenuShowHiddenPanels_Click" Text="Show Hidden Panels" />
+                        <MenuFlyoutSeparator />
+                        <MenuFlyoutItem Click="MenuMaximize_Click" Text="Maximize Focused Panel" KeyboardAcceleratorTextOverride="`" />
+                        <MenuFlyoutItem Click="MenuRestoreLayout_Click" Text="Restore Layout" KeyboardAcceleratorTextOverride="Esc" />
+                        <MenuFlyoutSeparator />
+                        <MenuFlyoutItem Click="MenuLayoutDefault_Click" Text="Layout: Default" />
+                        <MenuFlyoutItem Click="MenuLayoutMedia_Click" Text="Layout: Media" />
+                        <MenuFlyoutItem Click="MenuLayoutVertical_Click" Text="Layout: Vertical" />
+                        <MenuFlyoutItem Click="MenuLayoutPreview_Click" Text="Layout: Preview" />
+                        <MenuFlyoutSeparator />
+                        <MenuFlyoutItem Click="MenuZoomIn_Click" Text="Zoom In" KeyboardAcceleratorTextOverride="Ctrl+=" />
+                        <MenuFlyoutItem Click="MenuZoomOut_Click" Text="Zoom Out" KeyboardAcceleratorTextOverride="Ctrl+-" />
+                        <MenuFlyoutItem Click="MenuFitTimeline_Click" Text="Fit Timeline" KeyboardAcceleratorTextOverride="Ctrl+0" />
+                        <MenuFlyoutSeparator />
+                        <MenuFlyoutItem Click="MenuFullScreen_Click" Text="Enter Full Screen" />
+                    </MenuBarItem>
+                    <MenuBarItem Width="{StaticResource AppTheme.ComponentSize.MenuItemWidth}" Margin="{StaticResource AppTheme.Padding.None}" Title="Help" AccessKey="H">
+                        <MenuFlyoutItem Click="MenuTutorial_Click" Text="Tutorial" />
+                        <MenuFlyoutItem Click="MenuShortcuts_Click" Text="Keyboard Shortcuts" />
+                        <MenuFlyoutItem Click="MenuMcpInstructions_Click" Text="MCP Instructions" />
+                        <MenuFlyoutSeparator />
+                        <MenuFlyoutItem Click="MenuCheckUpdates_Click" Text="Check for Updates…" />
+                        <MenuFlyoutItem Click="MenuAbout_Click" Text="About Temno" />
+                        <MenuFlyoutSeparator />
+                        <MenuFlyoutItem Click="MenuFeedback_Click" Text="Send Feedback…" />
+                    </MenuBarItem>
+                </MenuBar>
+            </Grid>
+        </StackPanel>
+
+        <Border x:Name="EditorDragRegion" Grid.Column="1" Background="Transparent" />
+        <TextBlock
+            x:Name="ProjectTitleText"
+            Grid.Column="1"
+            Margin="{StaticResource AppTheme.Padding.LeftLgXl}"
+            IsHitTestVisible="False"
+            HorizontalAlignment="Left"
+            VerticalAlignment="Center"
+            FontSize="{StaticResource AppTheme.FontSize.Md}"
+            FontWeight="SemiBold"
+            Foreground="{StaticResource AppTheme.Text.Primary}"
+            Text="Project"
+            TextTrimming="CharacterEllipsis" />
+
+        <!-- Mac TitleBarTrailingView: Update chip, then Export, left of captions. -->
+        <StackPanel
+            Grid.Column="2"
+            Margin="{StaticResource AppTheme.Padding.RightXs}"
+            VerticalAlignment="Center"
+            Orientation="Horizontal"
+            Spacing="{StaticResource AppTheme.Spacing.Xxs}">
+            <!-- Mac TitleBarLeadingView: agent bubble -->
+            <ToggleButton
+                x:Name="ToggleAgent"
+                Width="{StaticResource AppTheme.ComponentSize.AgentButtonWidth}"
+                Height="{StaticResource AppTheme.ComponentSize.CompactButtonHeight}"
+                Padding="{StaticResource AppTheme.Padding.None}"
+                Background="Transparent"
+                BorderThickness="0"
+                AutomationProperties.Name="Toggle agent panel"
+                Click="ToggleAgent_Click"
+                IsChecked="False"
+                ToolTipService.ToolTip="Toggle agent panel">
+                <StackPanel Orientation="Horizontal" Spacing="{StaticResource AppTheme.Spacing.Xs}">
+                    <shared:FluentIcon
+                        x:Name="ToggleAgentIcon"
+                        Width="{StaticResource AppTheme.IconSize.Xs}"
+                        Height="{StaticResource AppTheme.IconSize.Xs}"
+                        Fill="{StaticResource AppTheme.Text.Secondary}"
+                        Icon="{x:Bind shared:Icons.Sparkle}" />
+                    <TextBlock Text="Agent" FontSize="{StaticResource AppTheme.FontSize.Md}" />
+                </StackPanel>
+            </ToggleButton>
+            <Button
+                x:Name="TitleBarUpdateButton"
+                Height="{StaticResource AppTheme.IconSize.Lg}"
+                MinWidth="0"
+                Padding="{StaticResource AppTheme.Padding.HSmMd}"
+                Margin="{StaticResource AppTheme.Padding.RightXs}"
+                Background="{StaticResource AppTheme.Update.ChipFill}"
+                BorderThickness="0"
+                CornerRadius="{StaticResource AppTheme.CornerRadius.Capsule}"
+                AutomationProperties.Name="Install update"
+                Click="TitleBarUpdate_Click"
+                ToolTipService.ToolTip="A newer build is available"
+                Visibility="Collapsed">
+                <StackPanel Orientation="Horizontal" Spacing="{StaticResource AppTheme.Spacing.Sm}">
+                    <shared:FluentIcon
+                        Width="{StaticResource AppTheme.IconSize.Xs}"
+                        Height="{StaticResource AppTheme.IconSize.Xs}"
+                        Fill="{StaticResource AppTheme.Accent.Timecode}"
+                        Icon="{x:Bind shared:Icons.ArrowDownload}" />
+                    <TextBlock
+                        x:Name="TitleBarUpdateLabel"
+                        VerticalAlignment="Center"
+                        FontSize="{StaticResource AppTheme.FontSize.Sm}"
+                        FontWeight="SemiBold"
+                        Foreground="{StaticResource AppTheme.Accent.Timecode}"
+                        Text="Update" />
+                </StackPanel>
+            </Button>
+            <Button
+                x:Name="ExportQueueButton"
+                Padding="{StaticResource AppTheme.Padding.Control}"
+                Style="{StaticResource AccentButtonStyle}"
+                BorderThickness="1"
+                AutomationProperties.Name="Export"
+                Click="ExportQueueButton_Click"
+                ToolTipService.ToolTip="Export queue (idle)">
+                <StackPanel Orientation="Horizontal" Spacing="{StaticResource AppTheme.Spacing.SmMd}">
+                    <Border
+                        x:Name="ExportQueueDot"
+                        Width="7"
+                        Height="7"
+                        VerticalAlignment="Center"
+                        Background="{StaticResource AppTheme.Text.Muted}"
+                        CornerRadius="{StaticResource AppTheme.CornerRadius.XsSm}" />
+                    <TextBlock
+                        x:Name="ExportQueueLabel"
+                        VerticalAlignment="Center"
+                        FontSize="{StaticResource AppTheme.FontSize.SmMd}"
+                        Foreground="{StaticResource AppTheme.Text.Secondary}"
+                        Text="Export" />
+                </StackPanel>
+            </Button>
+            <Button
+                x:Name="AccountButton"
+                Width="28"
+                Height="{StaticResource AppTheme.ComponentSize.CompactButtonHeight}"
+                Padding="{StaticResource AppTheme.Padding.None}"
+                AutomationProperties.Name="Account"
+                Background="Transparent"
+                BorderThickness="0"
+                Click="MenuAccount_Click"
+                ToolTipService.ToolTip="Account">
+                <shared:AccountAvatar x:Name="HeaderAccountAvatar" />
+            </Button>
+        </StackPanel>
+    </Grid>
+</UserControl>

@@ -1,10 +1,14 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Temno.Core.Editing;
 using Temno.Core.Export;
+using Temno.Core.IO;
 using Temno.Core.Models;
 using Temno.Core.Session;
+using Temno.Media.Compositing;
 using Temno.Media.Export;
+using Temno.Media.Hardware;
 using Temno.Media.Playback;
 
 namespace Temno.Mcp;
@@ -27,13 +31,15 @@ public static partial class ToolExecutor
     /// under the session gate, classify outside it. export_project is off the dispatcher, so the disk
     /// half runs on this thread.
     /// </summary>
-    private static ExportMediaPreflightReport RunExportPreflight(ProjectSession session, Timeline timeline)
+    private static ExportMediaPreflightReport RunExportPreflight(
+        ProjectSession session, Timeline timeline, ExportRange? range = null)
     {
         var plan = ProjectHub.RunSerialized(() => ExportMediaPreflight.Collect(
             timeline,
             session.Manifest,
             SessionTimelineLookup.For(session),
-            session.PackagePath));
+            session.PackagePath,
+            range));
         return ExportMediaPreflight.Classify(plan, session.Resolver, !string.IsNullOrEmpty(session.PackagePath));
     }
 
@@ -42,23 +48,271 @@ public static partial class ToolExecutor
     /// use it. The ranges read the session's timelines, so they are computed under the gate.
     /// </summary>
     private static List<object> OfflineMediaJson(
-        ProjectSession session, Timeline timeline, ExportMediaPreflightReport report)
+        ProjectSession session, Timeline timeline, ExportMediaPreflightReport report, ExportRange? range = null)
     {
         var problems = report.Problems;
         if (problems.Count == 0) return [];
         var lookup = SessionTimelineLookup.For(session);
         return ProjectHub.RunSerialized(() => problems
-            .Select(p => (object)new
+            .Select(p =>
             {
-                mediaRef = p.Reference,
-                name = p.Name,
-                state = char.ToLowerInvariant(p.State.ToString()[0]) + p.State.ToString()[1..],
-                reason = p.Explanation,
-                ranges = ExportMediaRanges.Where(timeline, p.Reference, lookup)
-                    .Select(r => new { startFrame = r.StartFrame, endFrame = r.EndFrame })
-                    .ToList(),
+                var spans = ExportMediaRanges.Where(timeline, p.Reference, lookup);
+                IEnumerable<ExportFrameRange> scoped = spans;
+                if (range is { } r)
+                {
+                    scoped = spans
+                        .Select(s => new ExportFrameRange(
+                            Math.Max(r.StartFrame, s.StartFrame),
+                            Math.Min(r.EndFrame, s.EndFrame)))
+                        .Where(s => s.EndFrame > s.StartFrame);
+                }
+                return (object)new
+                {
+                    mediaRef = p.Reference,
+                    name = p.Name,
+                    state = char.ToLowerInvariant(p.State.ToString()[0]) + p.State.ToString()[1..],
+                    reason = p.Explanation,
+                    ranges = scoped
+                        .Select(s => new { startFrame = s.StartFrame, endFrame = s.EndFrame })
+                        .ToList(),
+                };
             })
             .ToList());
+    }
+
+    /// <summary>
+    /// WP-282: sets or clears per-timeline In and Out range marks in one undoable action.
+    /// </summary>
+    private static object SetTimelineMarks(JsonObject args)
+    {
+        var session = GetSession();
+        var timelineId = args["timelineId"]?.GetValue<string>();
+        var inFrame = args["inFrame"]?.GetValue<int>();
+        var outFrame = args["outFrame"]?.GetValue<int>();
+        var clipId = args["clipId"]?.GetValue<string>();
+        var clear = args["clear"]?.GetValue<string>()?.Trim().ToLowerInvariant();
+
+        if (clear is not null && clear is not ("in" or "out" or "both"))
+            throw new InvalidOperationException($"set_timeline_marks: unknown clear value '{clear}'. Use 'in', 'out', or 'both'.");
+
+        EditResult editResult;
+        if (!string.IsNullOrWhiteSpace(clipId))
+        {
+            if (inFrame is not null || outFrame is not null || clear is not null)
+                throw new InvalidOperationException("set_timeline_marks: clipId cannot be combined with inFrame, outFrame, or clear.");
+            editResult = EditCommands.MarkClips(session, [clipId], timelineId);
+        }
+        else if (clear is not null)
+        {
+            if (clear == "both")
+            {
+                if (inFrame is not null || outFrame is not null)
+                    throw new InvalidOperationException("set_timeline_marks: clear='both' cannot be combined with inFrame or outFrame.");
+                editResult = EditCommands.ClearMarks(session, timelineId);
+            }
+            else if (clear == "in")
+            {
+                if (inFrame is not null)
+                    throw new InvalidOperationException("set_timeline_marks: clear='in' cannot be combined with inFrame.");
+                editResult = outFrame is int nextOut
+                    ? EditCommands.SetMarks(session, null, nextOut, timelineId)
+                    : EditCommands.ClearInMark(session, timelineId);
+            }
+            else
+            {
+                if (outFrame is not null)
+                    throw new InvalidOperationException("set_timeline_marks: clear='out' cannot be combined with outFrame.");
+                editResult = inFrame is int nextIn
+                    ? EditCommands.SetMarks(session, nextIn, null, timelineId)
+                    : EditCommands.ClearOutMark(session, timelineId);
+            }
+        }
+        else
+        {
+            if (inFrame is null && outFrame is null)
+                throw new InvalidOperationException("set_timeline_marks: specify at least one of inFrame, outFrame, clipId, or clear.");
+            editResult = (inFrame, outFrame) switch
+            {
+                (int i, int o) => EditCommands.SetMarks(session, i, o, timelineId),
+                (int i, null) => EditCommands.SetInMark(session, i, timelineId),
+                (null, int o) => EditCommands.SetOutMark(session, o, timelineId),
+                _ => EditResult.Fail("Invalid mark arguments."),
+            };
+        }
+
+        if (!editResult.Ok)
+            throw new InvalidOperationException(editResult.Error ?? "Failed to update timeline marks.");
+
+        var timeline = !string.IsNullOrWhiteSpace(timelineId)
+            ? session.ProjectFile.Timelines.First(t => string.Equals(t.Id, timelineId, StringComparison.Ordinal))
+            : session.ActiveTimeline;
+
+        var response = new Dictionary<string, object>
+        {
+            ["status"] = "success",
+            ["timelineId"] = timeline.Id,
+            ["hasMarks"] = timeline.HasMarks,
+        };
+        if (timeline.InFrame is int resIn) response["inFrame"] = resIn;
+        if (timeline.OutFrame is int resOut) response["outFrame"] = resOut;
+        if (ExportRange.TryFromMarks(timeline, out var effective, out _))
+            response["effectiveRange"] = new { startFrame = effective.StartFrame, endFrame = effective.EndFrame };
+        return response;
+    }
+
+    /// <summary>
+    /// WP-282: renders one composited timeline frame through the full-resolution export pipeline as PNG or JPEG.
+    /// Runs off the UI dispatcher (registered in <c>OffDispatcherTools</c>) and serializes only its short session read.
+    /// </summary>
+    private static object ExportFrame(JsonObject args)
+    {
+        var timelineId = args["timelineId"]?.GetValue<string>();
+        var requestedFrame = args["frame"]?.GetValue<int>();
+        if (requestedFrame is int rf && rf < 0)
+            throw new ArgumentOutOfRangeException("frame", "frame cannot be negative.");
+
+        var formatArg = args["format"]?.GetValue<string>();
+        var customWidth = args["width"]?.GetValue<int>();
+        var customHeight = args["height"]?.GetValue<int>();
+        var allowOfflineMedia = args["allowOfflineMedia"]?.GetValue<bool>() ?? false;
+        var requestedOutputPath = args["outputPath"]?.GetValue<string>();
+        var omittedPath = string.IsNullOrWhiteSpace(requestedOutputPath);
+        var overwrite = !omittedPath && (args["overwrite"]?.GetValue<bool>() ?? true);
+
+        StillImageFormat format;
+        if (!string.IsNullOrWhiteSpace(formatArg))
+        {
+            format = StillFrameExport.ParseFormat(formatArg);
+        }
+        else if (!omittedPath && StillFrameExport.FormatFromPath(requestedOutputPath) is { } inferred)
+        {
+            format = inferred;
+        }
+        else
+        {
+            format = StillImageFormat.Png;
+        }
+
+        if (!omittedPath)
+        {
+            var ext = Path.GetExtension(requestedOutputPath!);
+            if (!string.IsNullOrEmpty(ext))
+            {
+                var extFormat = StillFrameExport.FormatFromPath(requestedOutputPath);
+                if (extFormat is null)
+                    throw new InvalidOperationException(
+                        $"export_frame: unsupported file extension '{ext}'. Use .png, .jpg, or .jpeg.");
+                if (!string.IsNullOrWhiteSpace(formatArg) && extFormat.Value != format)
+                    throw new InvalidOperationException(
+                        $"export_frame: outputPath extension '{ext}' does not match format '{StillFrameExport.WireFormat(format)}'.");
+            }
+        }
+
+        var (session, timeline, frame, projectName, packagePath) = ProjectHub.RunSerialized(() =>
+        {
+            var s = GetSession();
+            var t = !string.IsNullOrWhiteSpace(timelineId)
+                ? s.ProjectFile.Timelines.FirstOrDefault(tl => tl.Id == timelineId)
+                    ?? throw new InvalidOperationException($"Timeline not found: {timelineId}")
+                : s.ActiveTimeline;
+            var defaultFrame = TimelineGeometry.MonitorPictureFrame(PlayheadFrame(s, t), t.TotalFrames);
+            var resolved = requestedFrame ?? defaultFrame;
+            var pkg = s.PackagePath ?? "";
+            var name = string.IsNullOrEmpty(pkg)
+                ? "Untitled Project"
+                : Path.GetFileNameWithoutExtension(pkg.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+            return (s, t, resolved, name, s.PackagePath);
+        });
+
+        if (timeline.TotalFrames <= 0)
+            throw new InvalidOperationException("Timeline has no content to export.");
+        if (frame >= timeline.TotalFrames)
+            throw new ArgumentOutOfRangeException("frame", $"Frame {frame} is past the end of the timeline ({timeline.TotalFrames} frames).");
+
+        // Validate output dimensions before settling or reserving any destination path.
+        _ = StillFrameExport.ResolveSize(timeline, customWidth, customHeight);
+
+        var outputPath = requestedOutputPath;
+        if (omittedPath)
+        {
+            var downloads = EnvCompat.Get("TEMNO_DOWNLOADS_DIR");
+            if (string.IsNullOrWhiteSpace(downloads))
+                downloads = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+            Directory.CreateDirectory(downloads);
+            var fileName = StillFrameExport.DefaultFileName(
+                projectName, frame, timeline.Fps, timeline.UsesDropFrame, format);
+            outputPath = Path.Combine(downloads, fileName);
+        }
+
+        lock (InFlightDestinations)
+        {
+            if (omittedPath)
+                outputPath = UniqueExportPath(outputPath!);
+            outputPath = SettleExportDestination("frame", ProjectHub.ResolvePath(outputPath!), overwrite, packagePath);
+            if (HeldByPendingExport(outputPath))
+            {
+                throw new InvalidOperationException(
+                    $"outputPath is the destination of a video export that is waiting or in progress: {outputPath}. "
+                    + "Choose another path, or wait for it or cancel it with manage_exports.");
+            }
+            if (!InFlightDestinations.Add(outputPath))
+                throw new InvalidOperationException($"An export to \"{Path.GetFileName(outputPath)}\" is already in progress.");
+        }
+
+        try
+        {
+            var frameRange = new ExportRange(frame, frame + 1);
+            var preflight = allowOfflineMedia ? RunExportPreflight(session, timeline, frameRange) : null;
+            var offlineMedia = preflight is null ? null : OfflineMediaJson(session, timeline, preflight, frameRange);
+
+            var preferHardware = UserPreferences.Load().ResolvePreferHardwareEncode();
+            var acceleration = preferHardware
+                ? HardwareAccelerationMode.PreferHardware
+                : HardwareAccelerationMode.Software;
+
+            using var exporter = new TimelineExporter(
+                CompositorFactory.Create(),
+                new ExportFrameSource(),
+                session.Resolver.ForTransfer(),
+                timelineLookup: SessionTimelineLookup.For(session),
+                acceleration: acceleration,
+                ownsFrameSource: true);
+            exporter.AllowPartialPicture = allowOfflineMedia;
+
+            var exported = exporter.ExportFrameAsync(
+                timeline,
+                frame,
+                outputPath,
+                format,
+                customWidth,
+                customHeight,
+                overwrite).GetAwaiter().GetResult();
+
+            var result = new Dictionary<string, object?>
+            {
+                ["status"] = "success",
+                ["frame"] = exported.Frame,
+                ["timecode"] = TimelineGeometry.FormatTimecodeFull(exported.Frame, timeline.Fps, timeline.UsesDropFrame),
+                ["outputPath"] = exported.OutputPath,
+                ["format"] = StillFrameExport.WireFormat(exported.Format),
+                ["width"] = exported.Width,
+                ["height"] = exported.Height,
+                ["byteSize"] = exported.ByteSize,
+            };
+
+            if (preflight is null)
+                return result;
+
+            var dropped = exporter.LastVideoDiagnostics;
+            var names = PreflightNames(preflight);
+            var warnings = OfflineWarnings(preflight, MissingPictureSentence(dropped, names)).ToList();
+            return WithOfflineReceipt(result, offlineMedia!, warnings, MissingPictureJson(dropped, names));
+        }
+        finally
+        {
+            lock (InFlightDestinations)
+                InFlightDestinations.Remove(outputPath);
+        }
     }
 
     /// <summary>
@@ -193,8 +447,8 @@ public readonly record struct ExportFrameRange(int StartFrame, int EndFrame);
 /// Like the renderer, the walk is bounded by that depth and not by revisiting a timeline, so a cycle is
 /// followed as far as the render follows it (WP-170 T1 finding 1). A nested sequence's frames are mapped back through its carrier clip with the renderer's own
 /// formula (<see cref="TimelineFrameResolver.SourceSecondsAt"/>, then the nested frame rate), so trim,
-/// speed and a different frame rate land where the render puts them. A transition that has an offline
-/// clip on either side blends that side from black for the whole of its window, so the window counts.
+/// speed and a different frame rate land where the render puts them. Active transitions extend the
+/// frames that need each source, including the decoded handles on either side of an audio cut.
 /// </para>
 /// <para>
 /// This is where the timeline places the reference. It does not model a clip hidden behind another on
@@ -209,8 +463,8 @@ public static class ExportMediaRanges
         ArgumentNullException.ThrowIfNull(timeline);
         ArgumentException.ThrowIfNullOrEmpty(reference);
         // One entry per timeline and depth: the depth cap then bounds the work, cycles included.
-        var memo = new Dictionary<(string, int), List<ExportFrameRange>>();
-        return Merge(Walk(timeline, reference, timelineLookup, 0, memo), 0, Math.Max(0, timeline.TotalFrames));
+        var memo = new Dictionary<(string, int, bool), List<ExportFrameRange>>();
+        return Merge(Walk(timeline, reference, timelineLookup, 0, false, memo), 0, Math.Max(0, timeline.TotalFrames));
     }
 
     private static List<ExportFrameRange> Walk(
@@ -218,10 +472,18 @@ public static class ExportMediaRanges
         string reference,
         Func<string, Timeline?>? lookup,
         int depth,
-        Dictionary<(string, int), List<ExportFrameRange>> memo)
+        bool audioOnly,
+        Dictionary<(string, int, bool), List<ExportFrameRange>> memo)
     {
         var ranges = new List<ExportFrameRange>();
-        var pictureClips = new HashSet<string>(StringComparer.Ordinal);
+        var starts = new Dictionary<string, int>(StringComparer.Ordinal);
+        var ends = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var cut in timeline.ResolvedTransitions)
+        {
+            if (!cut.ClipA.Enabled || !cut.ClipB.Enabled) continue;
+            starts.TryAdd(cut.ClipB.Id, cut.StartFrame);
+            ends.TryAdd(cut.ClipA.Id, cut.EndFrame);
+        }
         foreach (var track in timeline.Tracks)
         {
             if (track.Hidden) continue;
@@ -229,41 +491,38 @@ public static class ExportMediaRanges
             foreach (var clip in track.Clips)
             {
                 if (!clip.Enabled || clip.DurationFrames <= 0 || string.IsNullOrEmpty(clip.MediaRef)) continue;
-                var reachedByVideo = track.Type != ClipType.audio
+                var isCarrier = clip.MediaType == ClipType.sequence || clip.SourceClipType == ClipType.sequence;
+                var reachedByVideo = !audioOnly && track.Type != ClipType.audio
                     && clip.MediaType is not (ClipType.text or ClipType.audio);
                 var reachedByAudio = track.Type is ClipType.audio or ClipType.video
-                    && !track.Muted;
+                    && !track.Muted && (!audioOnly || track.Type == ClipType.audio || isCarrier);
                 if (!reachedByVideo && !reachedByAudio) continue;
+                var extent = new ExportFrameRange(
+                    starts.GetValueOrDefault(clip.Id, clip.StartFrame), ends.GetValueOrDefault(clip.Id, clip.EndFrame));
 
                 // Also how a nested sequence that does not resolve is reported: by its timeline id.
                 if (string.Equals(clip.MediaRef, reference, StringComparison.Ordinal))
                 {
-                    ranges.Add(new ExportFrameRange(clip.StartFrame, clip.EndFrame));
-                    if (reachedByVideo) pictureClips.Add(clip.Id);
+                    ranges.Add(extent);
                     continue;
                 }
 
                 // Both fields, as the preflight tests them: they are set independently.
-                if (clip.MediaType != ClipType.sequence && clip.SourceClipType != ClipType.sequence) continue;
+                if (!isCarrier) continue;
                 var nested = lookup?.Invoke(clip.MediaRef);
                 if (nested is null || depth + 1 > ExportMediaPreflight.MaxSequenceNestingDepth)
                     continue;
-                if (!memo.TryGetValue((nested.Id, depth + 1), out var inner))
+                var key = (nested.Id, Depth: depth + 1, AudioOnly: audioOnly || track.Type == ClipType.audio);
+                if (!memo.TryGetValue(key, out var inner))
                 {
-                    inner = Merge(Walk(nested, reference, lookup, depth + 1, memo), 0, int.MaxValue);
-                    memo[(nested.Id, depth + 1)] = inner;
+                    inner = Merge(Walk(nested, reference, lookup, key.Depth, key.AudioOnly, memo), 0, int.MaxValue);
+                    memo[key] = inner;
                 }
                 if (inner.Count > 0)
-                    ranges.AddRange(ThroughCarrier(clip, timeline.Rate, nested.Rate, inner));
+                    ranges.AddRange(ThroughCarrier(clip, extent, timeline.Rate, nested.Rate, inner));
             }
         }
 
-        // Transitions join two video or image clips (Timeline.AdjacentVideoClipPair), never a carrier.
-        foreach (var rt in timeline.ResolvedTransitions)
-        {
-            if (pictureClips.Contains(rt.ClipA.Id) || pictureClips.Contains(rt.ClipB.Id))
-                ranges.Add(new ExportFrameRange(rt.StartFrame, rt.EndFrame));
-        }
         return ranges;
     }
 
@@ -273,7 +532,7 @@ public static class ExportMediaRanges
     /// frame, times the nested frame rate, rounded.
     /// </summary>
     private static List<ExportFrameRange> ThroughCarrier(
-        Clip carrier, FrameRate parentFps, FrameRate nestedFps, List<ExportFrameRange> inner)
+        Clip carrier, ExportFrameRange extent, FrameRate parentFps, FrameRate nestedFps, List<ExportFrameRange> inner)
     {
         int NestedFrameAt(int frame) => Math.Max(0, (int)Math.Round(
             nestedFps.FramesForSeconds(TimelineFrameResolver.SourceSecondsAt(carrier, frame, parentFps))));
@@ -286,7 +545,7 @@ public static class ExportMediaRanges
             // a pass over every frame per offline file (WP-170 T1 lead).
             int FirstAtOrPast(int nestedFrame)
             {
-                int lo = carrier.StartFrame, hi = carrier.EndFrame;
+                int lo = extent.StartFrame, hi = extent.EndFrame;
                 while (lo < hi)
                 {
                     var mid = lo + ((hi - lo) >> 1);
@@ -306,7 +565,7 @@ public static class ExportMediaRanges
         }
 
         var runStart = -1;
-        for (var frame = carrier.StartFrame; frame < carrier.EndFrame; frame++)
+        for (var frame = extent.StartFrame; frame < extent.EndFrame; frame++)
         {
             var hit = Contains(inner, NestedFrameAt(frame));
             if (hit && runStart < 0) runStart = frame;
@@ -316,7 +575,7 @@ public static class ExportMediaRanges
                 runStart = -1;
             }
         }
-        if (runStart >= 0) runs.Add(new ExportFrameRange(runStart, carrier.EndFrame));
+        if (runStart >= 0) runs.Add(new ExportFrameRange(runStart, extent.EndFrame));
         return runs;
     }
 

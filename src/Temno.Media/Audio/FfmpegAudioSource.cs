@@ -123,34 +123,7 @@ public sealed class FfmpegAudioSource : IAudioSource
         double? durationSeconds,
         CancellationToken cancellationToken)
     {
-        var ffmpegPath = FFmpegResolver.GetFFmpegPath();
-        var arguments = "-y ";
-        if (seekSeconds > 0)
-        {
-            arguments += $"-ss {seekSeconds.ToString("0.000###", CultureInfo.InvariantCulture)} ";
-        }
-
-        arguments += $"-i \"{path}\" ";
-        if (durationSeconds is not null)
-        {
-            arguments += $"-t {durationSeconds.Value.ToString("0.000###", CultureInfo.InvariantCulture)} ";
-        }
-
-        // The first audio stream, as on Mac (AudioTrackReader), and the one the probe's start describes.
-        arguments += $"-map 0:a:0 -vn -f f32le -acodec pcm_f32le -ar {sampleRate} -ac {channelCount} -";
-
-        using var process = new Process();
-        process.StartInfo.FileName = ffmpegPath;
-        process.StartInfo.Arguments = arguments;
-        process.StartInfo.UseShellExecute = false;
-        process.StartInfo.RedirectStandardOutput = true;
-        process.StartInfo.RedirectStandardError = true;
-        process.StartInfo.CreateNoWindow = true;
-
-        if (!process.Start())
-        {
-            throw new InvalidOperationException($"Failed to start ffmpeg process: '{ffmpegPath}'");
-        }
+        using var process = StartDecoder(path, sampleRate, channelCount, seekSeconds, durationSeconds);
         using var cancellationRegistration = ProcessCancellation.KillOnCancellation(process, cancellationToken);
 
         using var ms = new MemoryStream();
@@ -173,6 +146,35 @@ public sealed class FfmpegAudioSource : IAudioSource
         // f32le matches host byte order on every supported platform (x64/arm64 are little-endian).
         Buffer.BlockCopy(data, 0, samples, 0, usableBytes);
         return samples;
+    }
+
+    internal static Process StartDecoder(string path, int sampleRate, int channelCount, double seekSeconds, double? durationSeconds)
+    {
+        var start = new ProcessStartInfo(FFmpegResolver.GetFFmpegPath())
+        {
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
+        };
+        var args = start.ArgumentList;
+        args.Add("-nostdin");
+        args.Add("-v");
+        args.Add("error");
+        if (seekSeconds > 0)
+        {
+            args.Add("-ss");
+            args.Add(seekSeconds.ToString("0.000###", CultureInfo.InvariantCulture));
+        }
+        args.Add("-i");
+        args.Add(path);
+        if (durationSeconds is double duration)
+        {
+            args.Add("-t");
+            args.Add(duration.ToString("0.000###", CultureInfo.InvariantCulture));
+        }
+        // The first audio stream, as on Mac (AudioTrackReader), and the one the probe's start describes.
+        foreach (var arg in new[] { "-map", "0:a:0", "-vn", "-f", "f32le", "-acodec", "pcm_f32le",
+                     "-ar", sampleRate.ToString(CultureInfo.InvariantCulture), "-ac", channelCount.ToString(CultureInfo.InvariantCulture), "-" })
+            args.Add(arg);
+        return Process.Start(start) ?? throw new InvalidOperationException("Could not start FFmpeg for audio decoding.");
     }
 }
 

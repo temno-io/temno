@@ -65,7 +65,7 @@ public static class McpExternalAccessPolicy
         "get_projects", "get_timeline", "inspect_timeline",
         "get_media", "inspect_media", "search_media",
         "list_markers", "list_transitions",
-        "get_transcript", "inspect_color", "detect_beats",
+        "get_transcript", "inspect_color", "inspect_audio", "detect_beats",
         "list_models", "validate_timeline",
         "list_text_styles", "list_export_presets", "list_project_templates",
         "read_skill", "get_multicam",

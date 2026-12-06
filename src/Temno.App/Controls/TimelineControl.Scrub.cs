@@ -37,7 +37,7 @@ public sealed partial class TimelineControl : UserControl
 
     private void Playhead_PointerPressed(object sender, PointerRoutedEventArgs e)
     {
-        if (_dragKind != DragKind.None || _marqueeSelecting || _draggingPlayhead || _seeking) return;
+        if (_dragKind != DragKind.None || _marqueeSelecting || _draggingPlayhead || _seeking || _markDragKind != MarkDragKind.None) return;
         if (!e.GetCurrentPoint(RulerHost).Properties.IsLeftButtonPressed) return;
         ClearBladeIndication();
         _draggingPlayhead = true;
@@ -80,8 +80,14 @@ public sealed partial class TimelineControl : UserControl
 
     private void RulerCanvas_PointerPressed(object sender, PointerRoutedEventArgs e)
     {
-        if (_dragKind != DragKind.None || _marqueeSelecting || _draggingPlayhead || _seeking) return;
+        if (_dragKind != DragKind.None || _marqueeSelecting || _draggingPlayhead || _seeking || _markDragKind != MarkDragKind.None) return;
         var current = e.GetCurrentPoint(RulerHost);
+        if (current.Properties.IsRightButtonPressed)
+        {
+            ShowRulerContextMenu(RulerHost, current.Position);
+            e.Handled = true;
+            return;
+        }
         if (!current.Properties.IsLeftButtonPressed) return;
         ClearBladeIndication();
         _seeking = true;
@@ -98,6 +104,11 @@ public sealed partial class TimelineControl : UserControl
 
     private void RulerCanvas_PointerMoved(object sender, PointerRoutedEventArgs e)
     {
+        if (_markDragKind != MarkDragKind.None)
+        {
+            HandleMarkDragMoved(e);
+            return;
+        }
         if (!_seeking) return;
         var point = e.GetCurrentPoint(RulerHost).Position;
         SeekFromViewportX(point.X);
@@ -107,6 +118,11 @@ public sealed partial class TimelineControl : UserControl
 
     private void RulerCanvas_PointerReleased(object sender, PointerRoutedEventArgs e)
     {
+        if (_markDragKind != MarkDragKind.None)
+        {
+            HandleMarkDragReleased(e);
+            return;
+        }
         if (!_seeking) return;
         _seeking = false;
         PersistPlayhead();
@@ -117,10 +133,137 @@ public sealed partial class TimelineControl : UserControl
 
     private void RulerCanvas_PointerCaptureLost(object sender, PointerRoutedEventArgs e)
     {
+        if (_markDragKind != MarkDragKind.None)
+        {
+            _markDragKind = MarkDragKind.None;
+            _markDragPreviewFrame = null;
+            _markDragGrabOffsetPx = 0;
+            Rebuild();
+            return;
+        }
         if (!_seeking) return;
         _seeking = false;
         PersistPlayhead();
         ScrubEnded?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void MarkHandle_PointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (_session is null || _dragKind != DragKind.None || _marqueeSelecting || _draggingPlayhead || _seeking) return;
+        if (sender is not FrameworkElement { Tag: MarkDragKind kind } || kind == MarkDragKind.None) return;
+        var current = e.GetCurrentPoint(RulerHost);
+        if (current.Properties.IsRightButtonPressed)
+        {
+            ShowRulerContextMenu(RulerHost, current.Position);
+            e.Handled = true;
+            return;
+        }
+        if (!current.Properties.IsLeftButtonPressed) return;
+
+        ClearBladeIndication();
+        _markDragKind = kind;
+        var timeline = _session.ActiveTimeline;
+        _markDragPreviewFrame = kind == MarkDragKind.In ? timeline.InFrame : timeline.OutFrame;
+        _markDragGrabOffsetPx = _markDragPreviewFrame is int startFrame
+            ? current.Position.X - (startFrame * _pixelsPerFrame - BodyScroll.HorizontalOffset)
+            : 0;
+        // Capture on RulerHost (not the transient handle rect) so redrawing RulerCanvas during drag keeps capture.
+        if (!RulerHost.CapturePointer(e.Pointer))
+        {
+            _markDragKind = MarkDragKind.None;
+            _markDragPreviewFrame = null;
+            _markDragGrabOffsetPx = 0;
+        }
+        e.Handled = true;
+    }
+
+    private void HandleMarkDragMoved(PointerRoutedEventArgs e)
+    {
+        if (_session is null) return;
+        var viewX = e.GetCurrentPoint(RulerHost).Position.X;
+        var rawFrame = TimelineGeometry.FrameAtViewportX(viewX - _markDragGrabOffsetPx, BodyScroll.HorizontalOffset, _pixelsPerFrame);
+        var clamped = ClampDraggedMarkFrame(_session.ActiveTimeline, _markDragKind, rawFrame);
+        if (clamped != _markDragPreviewFrame)
+        {
+            _markDragPreviewFrame = clamped;
+            RedrawRulerMarksOnly();
+        }
+        MaybeAutoScrollViewportX(viewX);
+        e.Handled = true;
+    }
+
+    private void HandleMarkDragReleased(PointerRoutedEventArgs e)
+    {
+        var kind = _markDragKind;
+        var previewFrame = _markDragPreviewFrame;
+        _markDragKind = MarkDragKind.None;
+        _markDragPreviewFrame = null;
+        _markDragGrabOffsetPx = 0;
+        RulerHost.ReleasePointerCapture(e.Pointer);
+        if (_session is not null && previewFrame is int targetFrame)
+        {
+            var result = kind == MarkDragKind.In
+                ? EditCommands.SetInMark(_session, targetFrame)
+                : EditCommands.SetOutMark(_session, targetFrame);
+            if (result.Ok) NotifyEdited();
+            else Rebuild();
+        }
+        else
+        {
+            Rebuild();
+        }
+        e.Handled = true;
+    }
+
+    private static int ClampDraggedMarkFrame(Timeline timeline, MarkDragKind kind, int rawFrame)
+    {
+        var maxFrame = Math.Max(1, timeline.TotalFrames);
+        if (kind == MarkDragKind.In)
+        {
+            var upper = timeline.OutFrame is int outF ? Math.Max(0, outF - 1) : maxFrame;
+            return Math.Clamp(rawFrame, 0, upper);
+        }
+        var lower = timeline.InFrame is int inF ? inF + 1 : 1;
+        return Math.Clamp(rawFrame, lower, Math.Max(lower, maxFrame));
+    }
+
+    private void RedrawRulerMarksOnly()
+    {
+        if (_session?.ActiveTimeline is not { } timeline) return;
+        RulerCanvas.Children.Clear();
+        DrawRuler(timeline.Fps);
+    }
+
+    private void ShowRulerContextMenu(FrameworkElement anchor, Point at)
+    {
+        var timeline = _session?.ActiveTimeline;
+        var hasIn = timeline?.InFrame.HasValue == true;
+        var hasOut = timeline?.OutFrame.HasValue == true;
+        var hasMarks = timeline?.HasMarks == true;
+        var hasSelectionOrClip = timeline is not null && (_selectedClipIds.Count > 0 || FindClipIdUnderPlayhead(timeline, _playheadFrame) is not null);
+
+        var flyout = new MenuFlyout();
+        void Add(string text, string action, string? accelerator = null, bool enabled = true)
+        {
+            var item = new MenuFlyoutItem { Text = text, IsEnabled = enabled };
+            if (accelerator is not null) item.KeyboardAcceleratorTextOverride = accelerator;
+            item.Click += (_, _) => ContextActionRequested?.Invoke(this, action);
+            flyout.Items.Add(item);
+        }
+
+        Add("Mark In", "mark-in", "I", timeline is not null);
+        Add("Mark Out", "mark-out", "O", timeline is not null && _playheadFrame > 0);
+        Add("Mark Clip", "mark-clip", "X", hasSelectionOrClip);
+        flyout.Items.Add(new MenuFlyoutSeparator());
+        Add("Clear In", "clear-in", enabled: hasIn);
+        Add("Clear Out", "clear-out", enabled: hasOut);
+        Add("Clear In and Out", "clear-marks", "Shift+X", hasMarks);
+        flyout.Items.Add(new MenuFlyoutSeparator());
+        Add("Go to In", "go-to-in", "Shift+I", hasIn);
+        Add("Go to Out", "go-to-out", "Shift+O", hasOut);
+        flyout.Items.Add(new MenuFlyoutSeparator());
+        Add("Export Marked Range…", "export-range", "Ctrl+M", hasMarks);
+        WindowPopout.ShowContextMenuAt(flyout, anchor, at);
     }
 
     private void SeekFromViewportX(double viewX)

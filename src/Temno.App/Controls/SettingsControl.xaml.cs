@@ -382,10 +382,11 @@ public sealed partial class SettingsControl : UserControl
         }
 
         Save();
-        SetUpdateBusy(true, "Checking…");
+        UpdateInstallProgressBar.Apply(UpdateInstallProgress.Checking());
+        SetUpdateBusy(true, installing: true);
         try
         {
-            var progress = new Progress<string>(text => UpdateStatusText.Text = text);
+            var progress = new Progress<UpdateInstallProgress>(UpdateInstallProgressBar.Apply);
             var outcome = await AppUpdateService.Current.DownloadAndInstallAsync(progress: progress);
             SetUpdateStatus(
                 outcome.Message,
@@ -399,13 +400,17 @@ public sealed partial class SettingsControl : UserControl
         }
     }
 
-    private void SetUpdateBusy(bool busy, string? status = null)
+    private void SetUpdateBusy(bool busy, string? status = null, bool installing = false)
     {
         _updateBusy = busy;
         CheckNowButton.IsEnabled = !busy;
         InstallUpdateButton.IsEnabled = !busy;
-        UpdateProgress.IsActive = busy;
-        UpdateProgress.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+        var showSpinner = busy && !installing;
+        UpdateProgress.IsActive = showSpinner;
+        UpdateProgress.Visibility = showSpinner ? Visibility.Visible : Visibility.Collapsed;
+        var showInstallBar = busy && installing;
+        UpdateInstallProgressBar.Visibility = showInstallBar ? Visibility.Visible : Visibility.Collapsed;
+        UpdateStatusText.Visibility = showInstallBar ? Visibility.Collapsed : Visibility.Visible;
         if (status is not null)
             SetUpdateStatus(status, AppTheme.Text.SecondaryBrush);
     }

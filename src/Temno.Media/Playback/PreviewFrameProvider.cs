@@ -26,6 +26,7 @@ public sealed class PreviewFrameProvider : IPreviewFrameProvider, IDisposable
     private readonly object _gate = new();
     private readonly Dictionary<(string Kind, string TimelineId, int Frame, long Version), object> _inflight = [];
     private readonly FrameBufferPool _canvasPool = new();
+    private readonly FrameBufferPool _effectsPool = new();
     private CancellationTokenSource _versionCts = new();
     private int _maxDimension; // 0 means Full (uncapped canvas size)
     private long _renderVersion;
@@ -55,14 +56,20 @@ public sealed class PreviewFrameProvider : IPreviewFrameProvider, IDisposable
         _mediaResolver = mediaResolver;
         _maxDimension = maxDimension ?? 0;
         _canvasPool.MaxRetainedBytes = CanvasPoolBudgetFor(maxDimension);
+        _effectsPool.MaxRetainedBytes = CanvasPoolBudgetFor(maxDimension);
         var compositor = CompositorFactory.Create();
         if (compositor is GpuCompositor gpu)
             gpu.OutputPool = _canvasPool;
+        var effectsRenderer = EffectsRendererFactory.Create(acceleration);
+        if (effectsRenderer is GpuEffectsRenderer gpuEffects)
+            gpuEffects.OutputPool = _effectsPool;
+        else if (effectsRenderer is CpuEffectsRenderer cpuEffects)
+            cpuEffects.OutputPool = _effectsPool;
         _timelineRenderer = new TimelineFrameRenderer(
             frameSource,
             mediaResolver,
             compositor,
-            EffectsRendererFactory.Create(acceleration),
+            effectsRenderer,
             timelineLookup: timelineLookup);
     }
 
@@ -84,6 +91,8 @@ public sealed class PreviewFrameProvider : IPreviewFrameProvider, IDisposable
             Invalidate();
             _canvasPool.MaxRetainedBytes = CanvasPoolBudgetFor(value);
             _canvasPool.Clear();
+            _effectsPool.MaxRetainedBytes = CanvasPoolBudgetFor(value);
+            _effectsPool.Clear();
         }
     }
 
@@ -327,5 +336,7 @@ public sealed class PreviewFrameProvider : IPreviewFrameProvider, IDisposable
         }
         try { cts.Cancel(); } catch (ObjectDisposedException) { }
         _timelineRenderer.Dispose();
+        _canvasPool.Clear();
+        _effectsPool.Clear();
     }
 }

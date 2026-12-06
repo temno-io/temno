@@ -1,5 +1,6 @@
 using System.Globalization;
 using Temno.Core.Models;
+using Temno.Core.Session;
 
 namespace Temno.Core.Editing;
 
@@ -138,10 +139,22 @@ public static class TransitionBlocks
 
     public const TransitionType DefaultType = TransitionType.CrossDissolve;
 
+    public static TransitionType DefaultTypeFor(ClipType mediaType)
+        => mediaType == ClipType.audio ? TransitionType.ConstantPower : DefaultType;
+
+    public static bool IsAudio(TransitionType type) => type is TransitionType.ConstantPower or TransitionType.EqualGain;
+
+    public static bool SupportsType(ClipType mediaType, TransitionType type)
+        => IsAudio(type) ? mediaType == ClipType.audio : SupportsCut(mediaType);
+
     public static bool SupportsFade(ClipType type)
         => type is ClipType.audio or ClipType.video or ClipType.image or ClipType.sequence or ClipType.text;
 
     public static bool SupportsCut(ClipType type) => type is ClipType.video or ClipType.image;
+
+    internal static bool SupportsCut(ClipType track, ClipType a, ClipType b)
+        => track == ClipType.audio ? a == ClipType.audio && b == ClipType.audio
+            : track == ClipType.video && SupportsCut(a) && SupportsCut(b);
 
     public static IReadOnlyList<TransitionBlock> ForTimeline(Timeline timeline)
         => ForTimeline(new TransitionIndex(timeline));
@@ -188,7 +201,7 @@ public static class TransitionBlocks
     /// Every top corner on the track that can hold a block, in time order. At a cut between two
     /// video or image clips both corners carry the other clip as <see cref="ClipCorner.Neighbour"/>.
     /// </summary>
-    public static IReadOnlyList<ClipCorner> Corners(Timeline timeline, int trackIndex)
+    public static IReadOnlyList<ClipCorner> Corners(Timeline timeline, int trackIndex, ProjectSession? session = null)
     {
         ArgumentNullException.ThrowIfNull(timeline);
         var corners = new List<ClipCorner>();
@@ -199,17 +212,17 @@ public static class TransitionBlocks
         {
             var clip = clips[i];
             if (!SupportsFade(clip.MediaType)) continue;
-            corners.Add(new ClipCorner(clip, trackIndex, FadeEdge.In, CutNeighbour(track, clips, i, before: true)));
-            corners.Add(new ClipCorner(clip, trackIndex, FadeEdge.Out, CutNeighbour(track, clips, i, before: false)));
+            corners.Add(new ClipCorner(clip, trackIndex, FadeEdge.In, CutNeighbour(track, clips, i, before: true, session)));
+            corners.Add(new ClipCorner(clip, trackIndex, FadeEdge.Out, CutNeighbour(track, clips, i, before: false, session)));
         }
         return corners;
     }
 
-    public static ClipCorner? Corner(Timeline timeline, string clipId, FadeEdge edge)
+    public static ClipCorner? Corner(Timeline timeline, string clipId, FadeEdge edge, ProjectSession? session = null)
     {
         ArgumentNullException.ThrowIfNull(timeline);
         if (!TryFindClip(timeline, clipId, out var clip, out var trackIndex)) return null;
-        foreach (var corner in Corners(timeline, trackIndex))
+        foreach (var corner in Corners(timeline, trackIndex, session))
         {
             if (ReferenceEquals(corner.Clip, clip) && corner.Edge == edge)
                 return corner;
@@ -278,12 +291,25 @@ public static class TransitionBlocks
     /// beside B's tail block, and the whole is capped at the shorter clip as
     /// <see cref="Timeline.ResolvedTransitions"/> caps it.
     /// </summary>
-    public static int MaxCut(TransitionIndex index, Clip a, Clip b)
+    public static int MaxCut(TransitionIndex index, Clip a, Clip b, int? outgoingSourceHandle = null)
     {
         ArgumentNullException.ThrowIfNull(index);
         var roomA = Math.Max(0, a.DurationFrames - HeadUsed(index, a));
         var roomB = Math.Max(0, b.DurationFrames - TailUsed(index, b));
-        return Math.Min(MaxCutFrames(roomA, roomB), Math.Min(a.DurationFrames, b.DurationFrames));
+        var limit = Math.Min(MaxCutFrames(roomA, roomB), Math.Min(a.DurationFrames, b.DurationFrames));
+        return a.MediaType == ClipType.audio
+            ? Math.Min(limit, AudioHandleLimit(a, b, outgoingSourceHandle ?? a.TrimEndFrame))
+            : limit;
+    }
+
+    internal static int AudioHandleLimit(Clip a, Clip b, int outgoingSourceHandle)
+    {
+        static int AtSpeed(int sourceFrames, double speed)
+            => double.IsFinite(speed) && speed > 0
+                ? (int)Math.Clamp(Math.Floor(sourceFrames / speed), 0, int.MaxValue)
+                : 0;
+
+        return MaxCutFrames(AtSpeed(b.TrimStartFrame, b.Speed), AtSpeed(outgoingSourceHandle, a.Speed));
     }
 
     /// <summary>Largest <c>f</c> with <c>f / 2 ≤ roomBefore</c> and <c>f − f / 2 ≤ roomAfter</c>.</summary>
@@ -291,9 +317,9 @@ public static class TransitionBlocks
     {
         roomBefore = Math.Max(0, roomBefore);
         roomAfter = Math.Max(0, roomAfter);
-        var even = 2 * Math.Min(roomBefore, roomAfter);
-        var odd = roomAfter >= 1 ? (2 * Math.Min(roomBefore, roomAfter - 1)) + 1 : 0;
-        return Math.Max(even, odd);
+        var even = 2L * Math.Min(roomBefore, roomAfter);
+        var odd = roomAfter >= 1 ? 2L * Math.Min(roomBefore, roomAfter - 1) + 1 : 0;
+        return (int)Math.Min(int.MaxValue, Math.Max(even, odd));
     }
 
     /// <summary>Fade length that puts the fade's inner edge at <paramref name="edgeFrame"/>.</summary>
@@ -332,12 +358,12 @@ public static class TransitionBlocks
     /// The free corner nearest <paramref name="playheadFrame"/> on the track. Ties go to the corner
     /// that creates a cut transition, then to the earlier corner.
     /// </summary>
-    public static ClipCorner? NearestFreeCorner(TransitionIndex index, int trackIndex, int playheadFrame)
+    public static ClipCorner? NearestFreeCorner(TransitionIndex index, int trackIndex, int playheadFrame, ProjectSession? session = null)
     {
         ArgumentNullException.ThrowIfNull(index);
         ClipCorner? best = null;
         var bestDistance = int.MaxValue;
-        foreach (var corner in Corners(index.Timeline, trackIndex))
+        foreach (var corner in Corners(index.Timeline, trackIndex, session))
         {
             if (!IsFree(index, corner)) continue;
             var distance = Math.Abs(corner.Frame - playheadFrame);
@@ -354,7 +380,7 @@ public static class TransitionBlocks
     /// The track <c>Ctrl+D</c> works on: the focused clip's track, else the first track, in stack
     /// order, that has a free corner.
     /// </summary>
-    public static int? TrackForDefault(TransitionIndex index, string? focusedClipId, int playheadFrame)
+    public static int? TrackForDefault(TransitionIndex index, string? focusedClipId, int playheadFrame, ProjectSession? session = null)
     {
         ArgumentNullException.ThrowIfNull(index);
         var timeline = index.Timeline;
@@ -365,7 +391,7 @@ public static class TransitionBlocks
         for (var i = 0; i < timeline.Tracks.Count; i++)
         {
             if (timeline.Tracks[i].Locked) continue;
-            if (NearestFreeCorner(index, i, playheadFrame) is not null)
+            if (NearestFreeCorner(index, i, playheadFrame, session) is not null)
                 return i;
         }
         return null;
@@ -381,6 +407,8 @@ public static class TransitionBlocks
         TransitionType.SlideUp => "Slide Up",
         TransitionType.SlideDown => "Slide Down",
         TransitionType.Wipe => "Wipe",
+        TransitionType.ConstantPower => "Constant Power",
+        TransitionType.EqualGain => "Equal Gain",
         _ => type.ToString(),
     };
 
@@ -439,17 +467,17 @@ public static class TransitionBlocks
     private static TransitionBlock CutBlock(ResolvedTransition rt)
         => new(TransitionBlockRef.Cut(rt.Transition.Id), rt.TrackIndex, rt.StartFrame, rt.EndFrame, rt.ClipA, rt.ClipB, rt.Transition);
 
-    private static Clip? CutNeighbour(Track track, List<Clip> ordered, int index, bool before)
+    private static Clip? CutNeighbour(Track track, List<Clip> ordered, int index, bool before, ProjectSession? session)
     {
-        if (track.Type != ClipType.video) return null;
         var clip = ordered[index];
-        if (!SupportsCut(clip.MediaType)) return null;
+        bool Pair(Clip a, Clip b) => SupportsCut(track.Type, a.MediaType, b.MediaType)
+            && (track.Type != ClipType.audio || AudioHandleLimit(a, b, TailHandle(session, a)) >= MinCutFrames);
         if (before)
         {
             for (var j = index - 1; j >= 0; j--)
             {
                 var other = ordered[j];
-                if (other.EndFrame == clip.StartFrame && SupportsCut(other.MediaType)) return other;
+                if (other.EndFrame == clip.StartFrame && Pair(other, clip)) return other;
             }
             return null;
         }
@@ -457,9 +485,13 @@ public static class TransitionBlocks
         for (var j = index + 1; j < ordered.Count; j++)
         {
             var other = ordered[j];
-            if (other.StartFrame == clip.EndFrame && SupportsCut(other.MediaType)) return other;
+            if (other.StartFrame == clip.EndFrame && Pair(clip, other)) return other;
             if (other.StartFrame > clip.EndFrame) break;
         }
         return null;
     }
+
+    internal static int TailHandle(ProjectSession? session, Clip clip)
+        => session is null || clip.MediaType != ClipType.audio ? clip.TrimEndFrame
+            : (int)Math.Clamp((long)EditCommands.SourceLengthFrames(session, clip) - clip.TrimStartFrame - clip.SourceFramesConsumed, 0, int.MaxValue);
 }

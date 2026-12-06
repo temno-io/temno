@@ -18,15 +18,17 @@ public static partial class EditCommands
                 return EditResult.Fail("add_transition: durationFrames must be > 0");
 
             var timeline = session.ActiveTimeline;
-            var pair = timeline.AdjacentVideoClipPair(clipIdA, clipIdB);
+            var pair = timeline.AdjacentClipPair(clipIdA, clipIdB);
             if (pair == null)
             {
-                return EditResult.Fail($"add_transition: clipIdA and clipIdB must be video/image clips on the same video track, with clipIdB starting exactly at clipIdA's end frame (clipIdA={clipIdA}, clipIdB={clipIdB}).");
+                return EditResult.Fail($"add_transition: clipIdA and clipIdB must touch on the same audio or video track (clipIdA={clipIdA}, clipIdB={clipIdB}).");
             }
             if (IsClipOnLockedTrack(timeline, clipIdA) || IsClipOnLockedTrack(timeline, clipIdB))
                 return EditResult.Fail(TrackLockedError);
 
-            var tType = ParseTransitionType(type);
+            var (trackIndex, a, b) = pair.Value;
+            var tType = string.IsNullOrWhiteSpace(type) ? TransitionBlocks.DefaultTypeFor(a.MediaType)
+                : TryParseTransitionTypeName(type, out var parsed) ? parsed : (TransitionType?)null;
             if (tType is null)
             {
                 var allowed = string.Join(", ", Enum.GetNames<TransitionType>()
@@ -34,8 +36,19 @@ public static partial class EditCommands
                 return EditResult.Fail($"add_transition: unknown type '{type}'. Use one of: {allowed}");
             }
 
-            timeline.Transitions.RemoveAll(t => t.ClipIdA == clipIdA && t.ClipIdB == clipIdB);
+            if (!TransitionBlocks.SupportsType(a.MediaType, tType.Value))
+                return EditResult.Fail($"add_transition: {type} is not available on a {timeline.Tracks[trackIndex].Type} track.");
+            if (TransitionBlocks.IsAudio(tType.Value))
+            {
+                var max = TransitionCommands.MaxCut(session, new TransitionIndex(timeline), a, b);
+                if (max < TransitionBlocks.MinCutFrames)
+                    return EditResult.Fail("add_transition: the cut needs outgoing and incoming media handles for an audio crossfade.");
+                TransitionCommands.PlaceCut(session, a, b, tType.Value, Math.Clamp(durationFrames, TransitionBlocks.MinCutFrames, max));
+                session.MarkDirty();
+                return EditResult.Success();
+            }
 
+            timeline.Transitions.RemoveAll(t => t.ClipIdA == clipIdA && t.ClipIdB == clipIdB);
             var transition = new Transition
             {
                 Id = Timeline.NewId(),
@@ -89,6 +102,8 @@ public static partial class EditCommands
             return EditResult.Fail($"update_transition: transition not found: {transitionId}");
         if (IsClipOnLockedTrack(timeline, transition.ClipIdA) || IsClipOnLockedTrack(timeline, transition.ClipIdB))
             return EditResult.Fail(TrackLockedError);
+        if (nextType.HasValue && TransitionBlocks.IsAudio(nextType.Value) != TransitionBlocks.IsAudio(transition.Type))
+            return EditResult.Fail("update_transition: that transition type does not match this cut.");
 
         int? clampedDuration = null;
         if (durationFrames is { } requested)
@@ -144,19 +159,6 @@ public static partial class EditCommands
     public static IReadOnlyList<Transition> ListTransitions(ProjectSession session)
     {
         return session.ActiveTimeline.Transitions;
-    }
-
-    /// <summary>
-    /// Parses a camelCase or PascalCase transition type string. Null/empty defaults to crossDissolve.
-    /// </summary>
-    private static TransitionType? ParseTransitionType(string? type)
-    {
-        if (string.IsNullOrWhiteSpace(type))
-            return TransitionType.CrossDissolve;
-
-        return TryParseTransitionTypeName(type, out var parsed)
-            ? parsed
-            : null;
     }
 
     private static bool TryParseTransitionTypeName(string type, out TransitionType parsed)

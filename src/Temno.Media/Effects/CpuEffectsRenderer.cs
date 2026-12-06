@@ -1,11 +1,12 @@
 ﻿using System.Diagnostics.CodeAnalysis;
+using System.Threading.Tasks;
 using Temno.Core.Editing;
 using Temno.Core.Models;
 
 namespace Temno.Media.Effects;
 
 /// <summary>
-/// Portable RGBA/BGRA reference renderer for the v1 color effects. It works in
+/// Portable RGBA/BGRA reference renderer for the v1 color and spatial effects. It works in
 /// straight-alpha pixel space and never mutates the decoded source frame.
 /// </summary>
 public sealed class CpuEffectsRenderer : IFrameEffectsRenderer
@@ -14,7 +15,28 @@ public sealed class CpuEffectsRenderer : IFrameEffectsRenderer
     private const double GreenLuma = 0.7152;
     private const double BlueLuma = 0.0722;
 
+    /// <summary>
+    /// WP-474: when set, rendered frames are written into a buffer rented from this pool instead
+    /// of allocating a fresh full-frame LOH array on every call. Only the preview provider sets
+    /// it; export and direct callers allocate unpooled frames as before.
+    /// </summary>
+    public FrameBufferPool? OutputPool { get; set; }
+
     public VideoFrame Apply(VideoFrame source, IReadOnlyList<Effect>? effects, int clipRelativeFrame)
+        => ApplyCore(source, effects, clipRelativeFrame, OutputPool);
+
+    internal VideoFrame Apply(
+        VideoFrame source,
+        IReadOnlyList<Effect>? effects,
+        int clipRelativeFrame,
+        FrameBufferPool? outputPool)
+        => ApplyCore(source, effects, clipRelativeFrame, outputPool);
+
+    private static VideoFrame ApplyCore(
+        VideoFrame source,
+        IReadOnlyList<Effect>? effects,
+        int clipRelativeFrame,
+        FrameBufferPool? outputPool)
     {
         ArgumentNullException.ThrowIfNull(source);
         if (clipRelativeFrame < 0)
@@ -34,90 +56,110 @@ public sealed class CpuEffectsRenderer : IFrameEffectsRenderer
             throw new NotSupportedException($"CPU effects require RGBA or BGRA frames, not '{source.PixelFormat}'.");
 
         // A stack with nothing enabled is a no-op, so hand the source frame straight back.
-        // Cloning here cost one full-frame large-object allocation per layer per tick on the
-        // preview clock and per frame on export. Callers treat returned frames as read-only and
-        // dispose the source only when Apply handed back a different instance.
+        // Callers treat returned frames as read-only and dispose the source only when Apply
+        // handed back a different instance.
         if (!HasEnabledEffect(effects))
             return source;
 
-        var output = (byte[])source.Data.Clone();
-        var redIndex = isRgba ? 0 : 2;
-        var blueIndex = isRgba ? 2 : 0;
         var w = source.Width;
         var h = source.Height;
+        var redIndex = isRgba ? 0 : 2;
+        var blueIndex = isRgba ? 2 : 0;
 
-        // Apply in stack order so spatial and color ops interleave correctly.
-        foreach (var effect in effects)
+        var outputFrame = outputPool?.Rent(w, h, source.PixelFormat)
+            ?? new VideoFrame(w, h, new byte[requiredLength], source.PixelFormat);
+        try
         {
-            if (!effect.Enabled) continue;
-            switch (effect.Type)
-            {
-                case "color.exposure":
-                case "color.contrast":
-                case "color.saturation":
-                case "color.temperature":
-                case "color.vibrance":
-                case "color.highlightsShadows":
-                case "color.blacksWhites":
-                case "color.curves":
-                case "color.wheels":
-                case "color.hueCurves":
-                case "color.lut":
-                    ApplyColorEffectInPlace(output, requiredLength, redIndex, blueIndex, effect, clipRelativeFrame);
-                    break;
-                case "blur.gaussian":
-                    CpuSpatialEffects.GaussianBlur(output, w, h, redIndex, blueIndex,
-                        ResolveParameter(effect, "radius", clipRelativeFrame));
-                    break;
-                case "blur.sharpen":
-                    CpuSpatialEffects.Sharpen(output, w, h, redIndex, blueIndex,
-                        ResolveParameter(effect, "amount", clipRelativeFrame));
-                    break;
-                case "blur.noiseReduction":
-                    CpuSpatialEffects.NoiseReduction(output, w, h, redIndex, blueIndex,
-                        ResolveParameter(effect, "amount", clipRelativeFrame));
-                    break;
-                case "blur.motion":
-                    CpuSpatialEffects.MotionBlur(output, w, h, redIndex, blueIndex,
-                        ResolveParameter(effect, "radius", clipRelativeFrame),
-                        ResolveParameter(effect, "angle", clipRelativeFrame));
-                    break;
-                case "stylize.grain":
-                    CpuSpatialEffects.Grain(output, w, h, redIndex, blueIndex,
-                        ResolveParameter(effect, "amount", clipRelativeFrame),
-                        ResolveParameter(effect, "size", clipRelativeFrame),
-                        clipRelativeFrame);
-                    break;
-                case "stylize.vignette":
-                    CpuSpatialEffects.Vignette(output, w, h, redIndex, blueIndex,
-                        ResolveParameter(effect, "amount", clipRelativeFrame),
-                        ResolveParameter(effect, "midpoint", clipRelativeFrame),
-                        ResolveParameter(effect, "roundness", clipRelativeFrame),
-                        ResolveParameter(effect, "feather", clipRelativeFrame));
-                    break;
-                case "stylize.glow":
-                    CpuSpatialEffects.Glow(output, w, h, redIndex, blueIndex,
-                        ResolveParameter(effect, "intensity", clipRelativeFrame),
-                        ResolveParameter(effect, "radius", clipRelativeFrame),
-                        ResolveParameter(effect, "threshold", clipRelativeFrame),
-                        ResolveParameter(effect, "warmth", clipRelativeFrame));
-                    break;
-                case "detail.clarity":
-                    CpuSpatialEffects.Clarity(output, w, h, redIndex, blueIndex,
-                        ResolveParameter(effect, "clarity", clipRelativeFrame),
-                        ResolveParameter(effect, "dehaze", clipRelativeFrame));
-                    break;
-                case "key.chroma":
-                    CpuSpatialEffects.ChromaKey(output, w, h, redIndex, blueIndex,
-                        ResolveParameter(effect, "keyHue", clipRelativeFrame),
-                        ResolveParameter(effect, "tolerance", clipRelativeFrame),
-                        ResolveParameter(effect, "softness", clipRelativeFrame),
-                        ResolveParameter(effect, "spill", clipRelativeFrame));
-                    break;
-            }
-        }
+            var output = outputFrame.Data;
+            Buffer.BlockCopy(source.Data, 0, output, 0, requiredLength);
 
-        return new VideoFrame(source.Width, source.Height, output, source.PixelFormat);
+            // Apply in stack order so spatial and color ops interleave accurately, while fusing
+            // contiguous color ops into a single pass (one byte quantization per color run).
+            List<ColorOperation>? colorRun = null;
+
+            foreach (var effect in effects)
+            {
+                if (!effect.Enabled) continue;
+                if (IsColorEffectType(effect.Type))
+                {
+                    if (TryResolveColorOperation(effect, clipRelativeFrame, out var op))
+                    {
+                        colorRun ??= new List<ColorOperation>(effects.Count);
+                        colorRun.Add(op);
+                    }
+                    continue;
+                }
+
+                if (colorRun is { Count: > 0 })
+                {
+                    ApplyColorRunInPlace(output, requiredLength, redIndex, blueIndex, colorRun);
+                    colorRun.Clear();
+                }
+
+                switch (effect.Type)
+                {
+                    case "blur.gaussian":
+                        CpuSpatialEffects.GaussianBlur(output, w, h, redIndex, blueIndex,
+                            ResolveParameter(effect, "radius", clipRelativeFrame));
+                        break;
+                    case "blur.sharpen":
+                        CpuSpatialEffects.Sharpen(output, w, h, redIndex, blueIndex,
+                            ResolveParameter(effect, "amount", clipRelativeFrame));
+                        break;
+                    case "blur.noiseReduction":
+                        CpuSpatialEffects.NoiseReduction(output, w, h, redIndex, blueIndex,
+                            ResolveParameter(effect, "amount", clipRelativeFrame));
+                        break;
+                    case "blur.motion":
+                        CpuSpatialEffects.MotionBlur(output, w, h, redIndex, blueIndex,
+                            ResolveParameter(effect, "radius", clipRelativeFrame),
+                            ResolveParameter(effect, "angle", clipRelativeFrame));
+                        break;
+                    case "stylize.grain":
+                        CpuSpatialEffects.Grain(output, w, h, redIndex, blueIndex,
+                            ResolveParameter(effect, "amount", clipRelativeFrame),
+                            ResolveParameter(effect, "size", clipRelativeFrame),
+                            clipRelativeFrame);
+                        break;
+                    case "stylize.vignette":
+                        CpuSpatialEffects.Vignette(output, w, h, redIndex, blueIndex,
+                            ResolveParameter(effect, "amount", clipRelativeFrame),
+                            ResolveParameter(effect, "midpoint", clipRelativeFrame),
+                            ResolveParameter(effect, "roundness", clipRelativeFrame),
+                            ResolveParameter(effect, "feather", clipRelativeFrame));
+                        break;
+                    case "stylize.glow":
+                        CpuSpatialEffects.Glow(output, w, h, redIndex, blueIndex,
+                            ResolveParameter(effect, "intensity", clipRelativeFrame),
+                            ResolveParameter(effect, "radius", clipRelativeFrame),
+                            ResolveParameter(effect, "threshold", clipRelativeFrame),
+                            ResolveParameter(effect, "warmth", clipRelativeFrame));
+                        break;
+                    case "detail.clarity":
+                        CpuSpatialEffects.Clarity(output, w, h, redIndex, blueIndex,
+                            ResolveParameter(effect, "clarity", clipRelativeFrame),
+                            ResolveParameter(effect, "dehaze", clipRelativeFrame));
+                        break;
+                    case "key.chroma":
+                        CpuSpatialEffects.ChromaKey(output, w, h, redIndex, blueIndex,
+                            ResolveParameter(effect, "keyHue", clipRelativeFrame),
+                            ResolveParameter(effect, "tolerance", clipRelativeFrame),
+                            ResolveParameter(effect, "softness", clipRelativeFrame),
+                            ResolveParameter(effect, "spill", clipRelativeFrame));
+                        break;
+                }
+            }
+
+            if (colorRun is { Count: > 0 })
+                ApplyColorRunInPlace(output, requiredLength, redIndex, blueIndex, colorRun);
+
+            return outputFrame;
+        }
+        catch
+        {
+            outputFrame.Dispose();
+            throw;
+        }
     }
 
     /// <summary>True when at least one effect in the stack is enabled, i.e. Apply is not identity.</summary>
@@ -132,187 +174,322 @@ public sealed class CpuEffectsRenderer : IFrameEffectsRenderer
         return false;
     }
 
-    // NOTE: splitting this loop across cores with Parallel.For was measured and reverted. On a
-    // 14-core machine it changed a 4K exposure pass from 134.3 ms to 131.3 ms (best of 5, idle) —
-    // the loop is bound by streaming 33 MB in and 33 MB out per frame, not by arithmetic, so more
-    // cores buy nothing. The real wins are upstream: stop allocating a fresh frame buffer per stage
-    // (16-127 MB per exported frame, all on the large-object heap) and move the work onto the GPU.
-    private static void ApplyColorEffectInPlace(
-        byte[] output, int requiredLength, int redIndex, int blueIndex, Effect effect, int clipRelativeFrame)
+    internal static bool IsColorEffectType(string? type) => type switch
     {
-        var ops = ResolveOperations([effect], clipRelativeFrame);
+        "color.exposure" or
+        "color.contrast" or
+        "color.saturation" or
+        "color.temperature" or
+        "color.vibrance" or
+        "color.highlightsShadows" or
+        "color.blacksWhites" or
+        "color.curves" or
+        "color.wheels" or
+        "color.hueCurves" or
+        "color.lut" => true,
+        _ => false,
+    };
+
+    private static void ApplyColorRunInPlace(
+        byte[] output,
+        int requiredLength,
+        int redIndex,
+        int blueIndex,
+        List<ColorOperation> ops)
+    {
         if (ops.Count == 0) return;
-        for (var offset = 0; offset < requiredLength; offset += 4)
+
+        // Fast path: when every op in the run acts independently on R, G, and B (exposure,
+        // contrast, temperature, blacks/whites, wheels, curves), evaluate the full double-precision
+        // chain once across the 256 possible byte levels per channel. Output is bit-identical to
+        // evaluating per pixel while avoiding millions of Math.Pow calls per frame.
+        if (AllChannelIndependent(ops))
+        {
+            Span<byte> lutR = stackalloc byte[256];
+            Span<byte> lutG = stackalloc byte[256];
+            Span<byte> lutB = stackalloc byte[256];
+            for (var i = 0; i < 256; i++)
+            {
+                var v = i / 255.0;
+                double r = v, g = v, b = v;
+                ApplyOpsToPixel(ref r, ref g, ref b, ops);
+                lutR[i] = ToByte(r);
+                lutG[i] = ToByte(g);
+                lutB[i] = ToByte(b);
+            }
+
+            for (var offset = 0; offset < requiredLength; offset += 4)
+            {
+                output[offset + redIndex] = lutR[output[offset + redIndex]];
+                output[offset + 1] = lutG[output[offset + 1]];
+                output[offset + blueIndex] = lutB[output[offset + blueIndex]];
+            }
+            return;
+        }
+
+        var pixelCount = requiredLength / 4;
+        // Cross-channel runs containing transcendental/LUT/HSL math (exposure, wheels, hueCurves,
+        // 3D LUT) are compute-bound on software fallback; fan out across cores in coarse stripes
+        // so large frames stay interactive when D3D11 is unavailable.
+        var useParallel = pixelCount >= 65536
+            && Environment.ProcessorCount > 1
+            && HasComputeHeavyOp(ops);
+
+        if (!useParallel)
+        {
+            ApplyColorRange(output, 0, requiredLength, redIndex, blueIndex, ops);
+            return;
+        }
+
+        const int pixelsPerChunk = 16384;
+        var chunks = (pixelCount + pixelsPerChunk - 1) / pixelsPerChunk;
+        Parallel.For(0, chunks, chunk =>
+        {
+            var start = chunk * pixelsPerChunk * 4;
+            var end = Math.Min(requiredLength, start + pixelsPerChunk * 4);
+            ApplyColorRange(output, start, end, redIndex, blueIndex, ops);
+        });
+    }
+
+    private static void ApplyColorRange(
+        byte[] output,
+        int startOffset,
+        int endOffset,
+        int redIndex,
+        int blueIndex,
+        List<ColorOperation> ops)
+    {
+        for (var offset = startOffset; offset < endOffset; offset += 4)
         {
             var red = output[offset + redIndex] / 255.0;
             var green = output[offset + 1] / 255.0;
             var blue = output[offset + blueIndex] / 255.0;
-            foreach (var operation in ops)
-            {
-                switch (operation.Kind)
-                {
-                    case ColorOperationKind.Exposure:
-                        ApplyExposure(ref red, ref green, ref blue, operation.Value);
-                        break;
-                    case ColorOperationKind.Contrast:
-                        ApplyContrast(ref red, ref green, ref blue, operation.Value);
-                        break;
-                    case ColorOperationKind.Saturation:
-                        ApplySaturation(ref red, ref green, ref blue, operation.Value);
-                        break;
-                    case ColorOperationKind.Temperature:
-                        ApplyTemperature(ref red, ref green, ref blue, operation.Value, operation.Value2);
-                        break;
-                    case ColorOperationKind.Vibrance:
-                        ApplyVibrance(ref red, ref green, ref blue, operation.Value);
-                        break;
-                    case ColorOperationKind.HighlightsShadows:
-                        ApplyHighlightsShadows(ref red, ref green, ref blue, operation.Value, operation.Value2);
-                        break;
-                    case ColorOperationKind.BlacksWhites:
-                        ApplyBlacksWhites(ref red, ref green, ref blue, operation.Value, operation.Value2);
-                        break;
-                    case ColorOperationKind.MasterCurve:
-                        if (operation.CurveLut is { Length: > 0 } lut)
-                            ApplyMasterCurveLut(ref red, ref green, ref blue, lut);
-                        break;
-                    case ColorOperationKind.Wheels:
-                        if (operation.Wheels is { } wheels)
-                            ColorWheelsMath.Apply(ref red, ref green, ref blue, wheels);
-                        break;
-                    case ColorOperationKind.HueCurves:
-                        operation.HueCurves?.Apply(ref red, ref green, ref blue);
-                        break;
-                    case ColorOperationKind.Lut:
-                        if (operation.CubeLut is { } cube)
-                            cube.Apply(ref red, ref green, ref blue, operation.Value);
-                        break;
-                }
-            }
+            ApplyOpsToPixel(ref red, ref green, ref blue, ops);
             output[offset + redIndex] = ToByte(red);
             output[offset + 1] = ToByte(green);
             output[offset + blueIndex] = ToByte(blue);
         }
     }
 
-    private static List<ColorOperation> ResolveOperations(IReadOnlyList<Effect>? effects, int clipRelativeFrame)
+    private static bool AllChannelIndependent(List<ColorOperation> ops)
     {
-        var operations = new List<ColorOperation>();
-        if (effects is null) return operations;
-
-        foreach (var effect in effects)
+        for (var i = 0; i < ops.Count; i++)
         {
-            if (!effect.Enabled) continue;
-
-            switch (effect.Type)
+            switch (ops[i].Kind)
             {
-                case "color.exposure":
-                    operations.Add(new ColorOperation(
-                        ColorOperationKind.Exposure,
-                        ResolveParameter(effect, "ev", clipRelativeFrame)));
-                    break;
-                case "color.contrast":
-                    operations.Add(new ColorOperation(
-                        ColorOperationKind.Contrast,
-                        ResolveParameter(effect, "amount", clipRelativeFrame)));
-                    break;
-                case "color.saturation":
-                    operations.Add(new ColorOperation(
-                        ColorOperationKind.Saturation,
-                        ResolveParameter(effect, "amount", clipRelativeFrame)));
-                    break;
-                case "color.temperature":
-                    operations.Add(new ColorOperation(
-                        ColorOperationKind.Temperature,
-                        ResolveParameter(effect, "temperature", clipRelativeFrame),
-                        ResolveParameter(effect, "tint", clipRelativeFrame)));
-                    break;
-                case "color.vibrance":
-                    operations.Add(new ColorOperation(
-                        ColorOperationKind.Vibrance,
-                        ResolveParameter(effect, "amount", clipRelativeFrame)));
-                    break;
-                case "color.highlightsShadows":
-                    operations.Add(new ColorOperation(
-                        ColorOperationKind.HighlightsShadows,
-                        ResolveParameter(effect, "highlights", clipRelativeFrame),
-                        ResolveParameter(effect, "shadows", clipRelativeFrame)));
-                    break;
-                case "color.blacksWhites":
-                    operations.Add(new ColorOperation(
-                        ColorOperationKind.BlacksWhites,
-                        ResolveParameter(effect, "blacks", clipRelativeFrame),
-                        ResolveParameter(effect, "whites", clipRelativeFrame)));
-                    break;
-                case "color.curves":
-                {
-                    if (effect.Params is not null
-                        && effect.Params.TryGetValue("curve", out var cv)
-                        && cv.String is { Length: > 0 } json)
-                    {
-                        var grade = GradeCurve.Decode(json);
-                        if (grade is not null && !grade.IsIdentity)
-                        {
-                            var lut = BakeMasterCurveLut(grade);
-                            if (lut is not null)
-                                operations.Add(new ColorOperation(ColorOperationKind.MasterCurve, 0, 0, lut));
-                        }
-                    }
-                    break;
-                }
-                case "color.wheels":
-                {
-                    var lx = ResolveParameter(effect, "lift_x", clipRelativeFrame);
-                    var ly = ResolveParameter(effect, "lift_y", clipRelativeFrame);
-                    var lm = ResolveParameter(effect, "lift_m", clipRelativeFrame);
-                    var gx = ResolveParameter(effect, "gamma_x", clipRelativeFrame);
-                    var gy = ResolveParameter(effect, "gamma_y", clipRelativeFrame);
-                    var gm = ResolveParameter(effect, "gamma_m", clipRelativeFrame);
-                    var hx = ResolveParameter(effect, "gain_x", clipRelativeFrame);
-                    var hy = ResolveParameter(effect, "gain_y", clipRelativeFrame);
-                    var hm = ResolveParameter(effect, "gain_m", clipRelativeFrame);
-                    if (!ColorWheelsMath.IsNeutral(lx, ly, lm, gx, gy, gm, hx, hy, hm))
-                    {
-                        var coef = ColorWheelsMath.FromParams(lx, ly, lm, gx, gy, gm, hx, hy, hm);
-                        operations.Add(new ColorOperation(ColorOperationKind.Wheels, 0, 0, null, coef));
-                    }
-                    break;
-                }
-                case "color.hueCurves":
-                {
-                    if (effect.Params is not null
-                        && effect.Params.TryGetValue("curves", out var hc)
-                        && hc.String is { Length: > 0 } hjson)
-                    {
-                        var curves = HueCurves.Decode(hjson);
-                        if (curves is not null && !curves.IsIdentity)
-                            operations.Add(new ColorOperation(ColorOperationKind.HueCurves, 0, 0, null, null, curves));
-                    }
-                    break;
-                }
-                case "color.lut":
-                {
-                    if (effect.Params is not null
-                        && effect.Params.TryGetValue("path", out var pathParam)
-                        && pathParam.String is { Length: > 0 } path)
-                    {
-                        var cube = CubeLutCache.Get(path);
-                        if (cube is not null)
-                        {
-                            var intensity = ResolveParameter(effect, "intensity", clipRelativeFrame);
-                            operations.Add(new ColorOperation(ColorOperationKind.Lut, intensity, 0, null, null, null, cube));
-                        }
-                    }
-                    break;
-                }
+                case ColorOperationKind.Exposure:
+                case ColorOperationKind.Contrast:
+                case ColorOperationKind.Temperature:
+                case ColorOperationKind.BlacksWhites:
+                case ColorOperationKind.MasterCurve:
+                case ColorOperationKind.Wheels:
+                    continue;
+                default:
+                    return false;
             }
         }
+        return true;
+    }
 
-        return operations;
+    private static bool HasComputeHeavyOp(List<ColorOperation> ops)
+    {
+        for (var i = 0; i < ops.Count; i++)
+        {
+            if (ops[i].Kind is ColorOperationKind.Exposure
+                or ColorOperationKind.Wheels
+                or ColorOperationKind.HueCurves
+                or ColorOperationKind.Lut)
+            {
+                return true;
+            }
+        }
+        return ops.Count >= 3;
+    }
+
+    private static void ApplyOpsToPixel(ref double red, ref double green, ref double blue, List<ColorOperation> ops)
+    {
+        for (var i = 0; i < ops.Count; i++)
+        {
+            var operation = ops[i];
+            switch (operation.Kind)
+            {
+                case ColorOperationKind.Exposure:
+                    ApplyExposureMultiplier(ref red, ref green, ref blue, operation.Value);
+                    break;
+                case ColorOperationKind.Contrast:
+                    ApplyContrast(ref red, ref green, ref blue, operation.Value);
+                    break;
+                case ColorOperationKind.Saturation:
+                    ApplySaturation(ref red, ref green, ref blue, operation.Value);
+                    break;
+                case ColorOperationKind.Temperature:
+                    ApplyTemperature(ref red, ref green, ref blue, operation.Value, operation.Value2);
+                    break;
+                case ColorOperationKind.Vibrance:
+                    ApplyVibrance(ref red, ref green, ref blue, operation.Value);
+                    break;
+                case ColorOperationKind.HighlightsShadows:
+                    ApplyHighlightsShadows(ref red, ref green, ref blue, operation.Value, operation.Value2);
+                    break;
+                case ColorOperationKind.BlacksWhites:
+                    ApplyBlacksWhites(ref red, ref green, ref blue, operation.Value, operation.Value2);
+                    break;
+                case ColorOperationKind.MasterCurve:
+                    if (operation.CurveLut is { Length: > 0 } lut)
+                        ApplyMasterCurveLut(ref red, ref green, ref blue, lut);
+                    break;
+                case ColorOperationKind.Wheels:
+                    if (operation.Wheels is { } wheels)
+                        ColorWheelsMath.Apply(ref red, ref green, ref blue, wheels);
+                    break;
+                case ColorOperationKind.HueCurves:
+                    operation.HueCurves?.Apply(ref red, ref green, ref blue);
+                    break;
+                case ColorOperationKind.Lut:
+                    if (operation.CubeLut is { } cube)
+                        cube.Apply(ref red, ref green, ref blue, operation.Value);
+                    break;
+            }
+        }
+    }
+
+    private static bool TryResolveColorOperation(Effect effect, int clipRelativeFrame, out ColorOperation op)
+    {
+        op = default;
+        switch (effect.Type)
+        {
+            case "color.exposure":
+            {
+                var ev = ResolveParameter(effect, "ev", clipRelativeFrame);
+                if (Math.Abs(ev) < 1e-9) return false;
+                op = new ColorOperation(ColorOperationKind.Exposure, Math.Pow(2.0, ev));
+                return true;
+            }
+            case "color.contrast":
+            {
+                var amount = ResolveParameter(effect, "amount", clipRelativeFrame);
+                if (Math.Abs(amount - 1.0) < 1e-9) return false;
+                op = new ColorOperation(ColorOperationKind.Contrast, amount);
+                return true;
+            }
+            case "color.saturation":
+            {
+                var amount = ResolveParameter(effect, "amount", clipRelativeFrame);
+                if (Math.Abs(amount - 1.0) < 1e-9) return false;
+                op = new ColorOperation(ColorOperationKind.Saturation, amount);
+                return true;
+            }
+            case "color.temperature":
+            {
+                var temp = ResolveParameter(effect, "temperature", clipRelativeFrame);
+                var tint = ResolveParameter(effect, "tint", clipRelativeFrame);
+                // ColorTemperature.ApplyRgb treats D65Kelvin (6500 K) as identity, NOT NeutralKelvin.
+                if (Math.Abs(temp - ColorTemperature.D65Kelvin) < 1e-9 && Math.Abs(tint) < 1e-9)
+                    return false;
+                op = new ColorOperation(ColorOperationKind.Temperature, temp, tint);
+                return true;
+            }
+            case "color.vibrance":
+            {
+                var amount = ResolveParameter(effect, "amount", clipRelativeFrame);
+                if (Math.Abs(amount) < 1e-9) return false;
+                op = new ColorOperation(ColorOperationKind.Vibrance, amount);
+                return true;
+            }
+            case "color.highlightsShadows":
+            {
+                var highlights = ResolveParameter(effect, "highlights", clipRelativeFrame);
+                var shadows = ResolveParameter(effect, "shadows", clipRelativeFrame);
+                if (Math.Abs(highlights) < 1e-9 && Math.Abs(shadows) < 1e-9) return false;
+                op = new ColorOperation(ColorOperationKind.HighlightsShadows, highlights, shadows);
+                return true;
+            }
+            case "color.blacksWhites":
+            {
+                var blacks = ResolveParameter(effect, "blacks", clipRelativeFrame);
+                var whites = ResolveParameter(effect, "whites", clipRelativeFrame);
+                if (Math.Abs(blacks) < 1e-9 && Math.Abs(whites) < 1e-9) return false;
+                var blackPoint = blacks * 0.15;
+                var whitePoint = 1.0 - whites * 0.15;
+                if (Math.Abs(whitePoint - blackPoint) < 1e-4) return false;
+                op = new ColorOperation(ColorOperationKind.BlacksWhites, blacks, whites);
+                return true;
+            }
+            case "color.curves":
+            {
+                if (effect.Params is not null
+                    && effect.Params.TryGetValue("curve", out var cv)
+                    && cv.String is { Length: > 0 } json)
+                {
+                    var lut = GradeCurveLutCache.Get(json);
+                    if (lut is not null)
+                    {
+                        op = new ColorOperation(ColorOperationKind.MasterCurve, 0, 0, lut);
+                        return true;
+                    }
+                }
+                return false;
+            }
+            case "color.wheels":
+            {
+                var lx = ResolveParameter(effect, "lift_x", clipRelativeFrame);
+                var ly = ResolveParameter(effect, "lift_y", clipRelativeFrame);
+                var lm = ResolveParameter(effect, "lift_m", clipRelativeFrame);
+                var gx = ResolveParameter(effect, "gamma_x", clipRelativeFrame);
+                var gy = ResolveParameter(effect, "gamma_y", clipRelativeFrame);
+                var gm = ResolveParameter(effect, "gamma_m", clipRelativeFrame);
+                var hx = ResolveParameter(effect, "gain_x", clipRelativeFrame);
+                var hy = ResolveParameter(effect, "gain_y", clipRelativeFrame);
+                var hm = ResolveParameter(effect, "gain_m", clipRelativeFrame);
+                if (!ColorWheelsMath.IsNeutral(lx, ly, lm, gx, gy, gm, hx, hy, hm))
+                {
+                    var coef = ColorWheelsMath.FromParams(lx, ly, lm, gx, gy, gm, hx, hy, hm);
+                    op = new ColorOperation(ColorOperationKind.Wheels, 0, 0, null, coef);
+                    return true;
+                }
+                return false;
+            }
+            case "color.hueCurves":
+            {
+                if (effect.Params is not null
+                    && effect.Params.TryGetValue("curves", out var hc)
+                    && hc.String is { Length: > 0 } hjson)
+                {
+                    var cached = HueCurvesCache.Get(hjson);
+                    if (cached is not null)
+                    {
+                        op = new ColorOperation(ColorOperationKind.HueCurves, 0, 0, null, null, cached);
+                        return true;
+                    }
+                }
+                return false;
+            }
+            case "color.lut":
+            {
+                if (effect.Params is not null
+                    && effect.Params.TryGetValue("path", out var pathParam)
+                    && pathParam.String is { Length: > 0 } path)
+                {
+                    var cube = CubeLutCache.Get(path);
+                    if (cube is not null)
+                    {
+                        var intensity = ResolveParameter(effect, "intensity", clipRelativeFrame);
+                        if (intensity > 0)
+                        {
+                            op = new ColorOperation(ColorOperationKind.Lut, intensity, 0, null, null, null, cube);
+                            return true;
+                        }
+                    }
+                }
+                return false;
+            }
+            default:
+                return false;
+        }
     }
 
     /// <summary>Per-channel 256 LUTs: [0]=R, [1]=G, [2]=B after master then channel curve.</summary>
-    private static float[]? BakeMasterCurveLut(GradeCurve grade)
+    internal static float[]? BakeMasterCurveLut(GradeCurve grade)
     {
         if (grade.IsIdentity) return null;
 
@@ -336,7 +513,6 @@ public sealed class CpuEffectsRenderer : IFrameEffectsRenderer
             blue = SampleLutChannel(lut, 2, blue);
             return;
         }
-        // Legacy single-channel LUT
         red = SampleLut(lut, red);
         green = SampleLut(lut, green);
         blue = SampleLut(lut, blue);
@@ -363,7 +539,7 @@ public sealed class CpuEffectsRenderer : IFrameEffectsRenderer
         return lut[i0] * (1 - t) + lut[i0 + 1] * t;
     }
 
-    private static double ResolveParameter(Effect effect, string key, int clipRelativeFrame)
+    internal static double ResolveParameter(Effect effect, string key, int clipRelativeFrame)
     {
         var descriptor = EffectRegistry.GetDescriptor(effect.Type)
             ?? throw new InvalidOperationException($"Missing effect descriptor for '{effect.Type}'.");
@@ -376,9 +552,8 @@ public sealed class CpuEffectsRenderer : IFrameEffectsRenderer
         return Math.Clamp(value, spec.Min, spec.Max);
     }
 
-    private static void ApplyExposure(ref double red, ref double green, ref double blue, double ev)
+    private static void ApplyExposureMultiplier(ref double red, ref double green, ref double blue, double multiplier)
     {
-        var multiplier = Math.Pow(2.0, ev);
         red = Clamp01(LinearToSrgb(SrgbToLinear(red) * multiplier));
         green = Clamp01(LinearToSrgb(SrgbToLinear(green) * multiplier));
         blue = Clamp01(LinearToSrgb(SrgbToLinear(blue) * multiplier));
@@ -426,7 +601,6 @@ public sealed class CpuEffectsRenderer : IFrameEffectsRenderer
 
     private static void ApplyBlacksWhites(ref double red, ref double green, ref double blue, double blacks, double whites)
     {
-        // Pivot levels: compress/expand near black and white.
         var blackPoint = blacks * 0.15;
         var whitePoint = 1.0 - whites * 0.15;
         if (Math.Abs(whitePoint - blackPoint) < 1e-4) return;
@@ -485,13 +659,231 @@ public sealed class CpuEffectsRenderer : IFrameEffectsRenderer
         double Value2 = 0,
         float[]? CurveLut = null,
         ColorWheelsMath.Coefficients? Wheels = null,
-        HueCurves? HueCurves = null,
+        PreparedHueCurves? HueCurves = null,
         CubeLut? CubeLut = null);
 }
 
-/// <summary>Process-wide .cube cache keyed by path + last write time.</summary>
-file static class CubeLutCache
+/// <summary>
+/// Pre-sorted immutable representation of <see cref="HueCurves"/> so neither CPU nor GPU re-parses
+/// JSON or re-sorts control points per frame or per pixel.
+/// </summary>
+internal sealed class PreparedHueCurves
 {
+    public readonly CurvePoint[] HueVsHue;
+    public readonly CurvePoint[] HueVsSat;
+    public readonly CurvePoint[] HueVsLum;
+
+    public PreparedHueCurves(HueCurves curves)
+    {
+        HueVsHue = SortPoints(curves.HueVsHue);
+        HueVsSat = SortPoints(curves.HueVsSat);
+        HueVsLum = SortPoints(curves.HueVsLum);
+    }
+
+    public void Apply(ref double red, ref double green, ref double blue)
+    {
+        RgbToHsl(red, green, blue, out var h, out var s, out var l);
+
+        if (HueVsHue.Length > 0)
+        {
+            var y = SampleSorted(HueVsHue, h);
+            h += (y - HueCurves.NeutralY) * 2.0;
+            h -= Math.Floor(h);
+        }
+        if (HueVsSat.Length > 0)
+        {
+            var y = SampleSorted(HueVsSat, h);
+            s = Math.Clamp(s * (y * 2.0), 0.0, 1.0);
+        }
+        if (HueVsLum.Length > 0)
+        {
+            var y = SampleSorted(HueVsLum, h);
+            l = Math.Clamp(l + (y - HueCurves.NeutralY), 0.0, 1.0);
+        }
+
+        HslToRgb(h, s, l, out red, out green, out blue);
+    }
+
+    private static CurvePoint[] SortPoints(List<CurvePoint>? points)
+    {
+        if (points is null || points.Count == 0) return [];
+        var copy = points.ToArray();
+        var needsSort = false;
+        for (var i = 1; i < copy.Length; i++)
+        {
+            if (copy[i].X < copy[i - 1].X)
+            {
+                needsSort = true;
+                break;
+            }
+        }
+        if (needsSort)
+            Array.Sort(copy, static (a, b) => a.X.CompareTo(b.X));
+        return copy;
+    }
+
+    private static double SampleSorted(CurvePoint[] sorted, double x)
+    {
+        x = Math.Clamp(x, 0.0, 1.0);
+        if (sorted.Length == 0) return x;
+        if (sorted.Length == 1 || x <= sorted[0].X)
+            return Math.Clamp(sorted[0].Y, 0.0, 1.0);
+        var last = sorted[^1];
+        if (x >= last.X)
+            return Math.Clamp(last.Y, 0.0, 1.0);
+
+        for (var i = 1; i < sorted.Length; i++)
+        {
+            var b = sorted[i];
+            if (x > b.X) continue;
+            var a = sorted[i - 1];
+            var span = b.X - a.X;
+            if (span < 1e-9)
+                return Math.Clamp(b.Y, 0.0, 1.0);
+            var t = (x - a.X) / span;
+            return Math.Clamp(a.Y + t * (b.Y - a.Y), 0.0, 1.0);
+        }
+        return x;
+    }
+
+    private static void RgbToHsl(double r, double g, double b, out double h, out double s, out double l)
+    {
+        var max = Math.Max(r, Math.Max(g, b));
+        var min = Math.Min(r, Math.Min(g, b));
+        l = (max + min) / 2.0;
+        if (Math.Abs(max - min) < 1e-9)
+        {
+            h = 0;
+            s = 0;
+            return;
+        }
+        var d = max - min;
+        s = l > 0.5 ? d / (2.0 - max - min) : d / (max + min);
+        if (max == r) h = ((g - b) / d + (g < b ? 6.0 : 0.0)) / 6.0;
+        else if (max == g) h = ((b - r) / d + 2.0) / 6.0;
+        else h = ((r - g) / d + 4.0) / 6.0;
+    }
+
+    private static void HslToRgb(double h, double s, double l, out double r, out double g, out double b)
+    {
+        if (s <= 1e-9)
+        {
+            r = g = b = l;
+            return;
+        }
+        static double Hue2Rgb(double p, double q, double t)
+        {
+            if (t < 0) t += 1;
+            if (t > 1) t -= 1;
+            if (t < 1.0 / 6.0) return p + (q - p) * 6.0 * t;
+            if (t < 0.5) return q;
+            if (t < 2.0 / 3.0) return p + (q - p) * (2.0 / 3.0 - t) * 6.0;
+            return p;
+        }
+        var q = l < 0.5 ? l * (1.0 + s) : l + s - l * s;
+        var p = 2.0 * l - q;
+        r = Math.Clamp(Hue2Rgb(p, q, h + 1.0 / 3.0), 0.0, 1.0);
+        g = Math.Clamp(Hue2Rgb(p, q, h), 0.0, 1.0);
+        b = Math.Clamp(Hue2Rgb(p, q, h - 1.0 / 3.0), 0.0, 1.0);
+    }
+}
+
+/// <summary>Bounded cache of baked 768-float master/RGB curve LUTs keyed by curve JSON.</summary>
+internal static class GradeCurveLutCache
+{
+    private const int MaxEntries = 64;
+    private static readonly object Gate = new();
+    private static readonly Dictionary<string, LinkedListNode<(string Key, float[]? Lut)>> Map = new(StringComparer.Ordinal);
+    private static readonly LinkedList<(string Key, float[]? Lut)> Lru = new();
+
+    public static float[]? Get(string json)
+    {
+        lock (Gate)
+        {
+            if (Map.TryGetValue(json, out var hit))
+            {
+                Lru.Remove(hit);
+                Lru.AddFirst(hit);
+                return hit.Value.Lut;
+            }
+        }
+
+        var grade = GradeCurve.Decode(json);
+        var lut = grade is not null && !grade.IsIdentity ? CpuEffectsRenderer.BakeMasterCurveLut(grade) : null;
+
+        lock (Gate)
+        {
+            if (Map.TryGetValue(json, out var existing))
+            {
+                Lru.Remove(existing);
+                Lru.AddFirst(existing);
+                return existing.Value.Lut;
+            }
+
+            var node = new LinkedListNode<(string, float[]?)>((json, lut));
+            Lru.AddFirst(node);
+            Map[json] = node;
+            while (Map.Count > MaxEntries && Lru.Last is { } oldest)
+            {
+                Lru.RemoveLast();
+                Map.Remove(oldest.Value.Key);
+            }
+        }
+
+        return lut;
+    }
+}
+
+/// <summary>Bounded cache of decoded, pre-sorted <see cref="PreparedHueCurves"/> keyed by JSON.</summary>
+internal static class HueCurvesCache
+{
+    private const int MaxEntries = 64;
+    private static readonly object Gate = new();
+    private static readonly Dictionary<string, LinkedListNode<(string Key, PreparedHueCurves? Curves)>> Map = new(StringComparer.Ordinal);
+    private static readonly LinkedList<(string Key, PreparedHueCurves? Curves)> Lru = new();
+
+    public static PreparedHueCurves? Get(string json)
+    {
+        lock (Gate)
+        {
+            if (Map.TryGetValue(json, out var hit))
+            {
+                Lru.Remove(hit);
+                Lru.AddFirst(hit);
+                return hit.Value.Curves;
+            }
+        }
+
+        var decoded = HueCurves.Decode(json);
+        var prepared = decoded is not null && !decoded.IsIdentity ? new PreparedHueCurves(decoded) : null;
+
+        lock (Gate)
+        {
+            if (Map.TryGetValue(json, out var existing))
+            {
+                Lru.Remove(existing);
+                Lru.AddFirst(existing);
+                return existing.Value.Curves;
+            }
+
+            var node = new LinkedListNode<(string, PreparedHueCurves?)>((json, prepared));
+            Lru.AddFirst(node);
+            Map[json] = node;
+            while (Map.Count > MaxEntries && Lru.Last is { } oldest)
+            {
+                Lru.RemoveLast();
+                Map.Remove(oldest.Value.Key);
+            }
+        }
+
+        return prepared;
+    }
+}
+
+/// <summary>Process-wide bounded .cube cache keyed by path + last write time.</summary>
+internal static class CubeLutCache
+{
+    private const int MaxEntries = 32;
     private static readonly object Gate = new();
     private static readonly Dictionary<string, (long Mtime, CubeLut Lut)> Map = new(StringComparer.OrdinalIgnoreCase);
 
@@ -510,6 +902,8 @@ file static class CubeLutCache
             if (lut is null) return null;
             lock (Gate)
             {
+                if (Map.Count >= MaxEntries && !Map.ContainsKey(path))
+                    Map.Clear();
                 Map[path] = (mtime, lut);
             }
             return lut;

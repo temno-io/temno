@@ -21,7 +21,7 @@ public static class SourceMonitorPlayback
     public static bool IsSequence(ClipType? type) => type is ClipType.sequence;
 
     /// <summary>Types that may start Play on a source tab.</summary>
-    public static bool CanPlay(ClipType? type) => type is ClipType.video or ClipType.audio;
+    public static bool CanPlay(ClipType? type) => type is ClipType.video or ClipType.audio or ClipType.lottie;
 
     /// <summary>
     /// Types that get a synthetic one-clip mix timeline in the source monitor.
