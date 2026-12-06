@@ -3,7 +3,7 @@
     "type": "function",
     "function": {
       "name": "get_projects",
-      "description": "List the user\u0027s known projects, most recently opened first. Returns projects, active project.",
+      "description": "List known Temno projects, most recently opened first. Read-only; shortcut equivalent to manage_project with action=\u0027list\u0027 (use open_project, new_project, or close_project to change projects). Returns openCount, projects (id, name, path), and the active project.",
       "parameters": {
         "type": "object"
       }
@@ -13,7 +13,7 @@
     "type": "function",
     "function": {
       "name": "open_project",
-      "description": "Open a project and make it the active one. Identify it by name, id, or path.",
+      "description": "Open an existing Temno project and make it active for this MCP session. Identify the project by id, name, or path (shortcut for manage_project action=\u0027open\u0027; use new_project to create one). Replaces the session\u0027s active project handle without deleting files (in the desktop app, binding a project with an unfinished hosted generation may auto-resume and download its remote result); fails if not found. Returns the active project snapshot.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -37,17 +37,17 @@
     "type": "function",
     "function": {
       "name": "new_project",
-      "description": "Create a new project in the user\u0027s Temno folder and make it active.",
+      "description": "Create a new project inside the user\u0027s configured Temno projects folder and make it active. Shortcut for manage_project action=\u0027create\u0027 (use open_project for existing projects). Supply a single folder name (no path separators); fails if an invalid name or unknown template is given. Passing template copies that template\u0027s initial state; fpsNumerator/fpsDenominator override fps when both are set. Returns the new active project snapshot.",
       "parameters": {
         "type": "object",
         "properties": {
           "name": {
             "type": "string",
-            "description": "Project name. Defaults to \u0027Untitled Project\u0027."
+            "description": "Project name (single folder name under the projects directory). Defaults to \u0027Untitled Project\u0027."
           },
           "template": {
             "type": "string",
-            "description": "Optional saved project template name. A name that is not a saved template fails without creating a project."
+            "description": "Optional saved project template name from list_project_templates. Fails without creating a project if unknown."
           },
           "fps": {
             "type": "number",
@@ -95,13 +95,13 @@
     "type": "function",
     "function": {
       "name": "close_project",
-      "description": "Save and close an open project. Omit all arguments to close the active project.",
+      "description": "Save and close an open project without deleting any files. Shortcut for manage_project action=\u0027close\u0027 (use open_project or new_project to switch projects). Omit all arguments to close the active project, or target it by id, name, or path; fails if no matching project is open. Always saves before closing and returns {status, name, openCount}.",
       "parameters": {
         "type": "object",
         "properties": {
           "name": {
             "type": "string",
-            "description": "Project name."
+            "description": "Project name, matched case-insensitively."
           },
           "id": {
             "type": "string",
@@ -119,7 +119,7 @@
     "type": "function",
     "function": {
       "name": "manage_project",
-      "description": "List, open, create, or close Temno projects for this MCP session. Set \u0060action\u0060 to: \u0060list\u0060 for known projects plus session-active and visible state; \u0060open\u0060 with a name, id from list, or .temno/.palmier path; \u0060create\u0060 with an optional name and initial fps/aspectRatio/quality; or \u0060close\u0060 to save and close the session project, optionally targeting another open project by name/id/path. Opening or creating changes only this session\u0027s target. Closing always completes a final save first. This tool never deletes projects or files.",
+      "description": "Combined router to list, open, create, or close Temno projects for this MCP session (single-action shortcuts: get_projects, open_project, new_project, close_project). Set action to \u0027list\u0027, \u0027open\u0027 (by id/name/path; in the desktop app, opening a project with an unfinished hosted generation may auto-resume/download it), \u0027create\u0027 (optional name, template, fps/aspectRatio/quality), or \u0027close\u0027 (saves first). Never deletes projects or files. Returns the project list or updated session snapshot.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -198,17 +198,17 @@
     "type": "function",
     "function": {
       "name": "get_timeline",
-      "description": "Always call at the start of a session. Returns project settings, optional inFrame/outFrame range marks, tracks and clips.",
+      "description": "Read the active timeline\u0027s structured state as JSON: project settings, inFrame/outFrame range marks, tracks, clips, gaps, and captionGroups. Read-only; use inspect_timeline to view rendered preview images or validate_timeline for pre-export health checks.",
       "parameters": {
         "type": "object",
         "properties": {
           "startFrame": {
             "type": "integer",
-            "description": "Optional window start frame."
+            "description": "Optional window start frame (inclusive)."
           },
           "endFrame": {
             "type": "integer",
-            "description": "Optional window end frame."
+            "description": "Optional window end frame (exclusive)."
           },
           "captionDetail": {
             "type": "boolean",
@@ -222,7 +222,7 @@
     "type": "function",
     "function": {
       "name": "inspect_timeline",
-      "description": "See the composited timeline - what the user actually sees in the preview. With no frame given, it renders the playhead frame.",
+      "description": "Render composited preview PNG frame(s) showing what the viewer displays on the active timeline. Read-only and free of credits; use get_timeline for structured clip/track data or export_frame to save a full-resolution still to disk. Omit startFrame and endFrame to render the current playhead frame, or supply endFrame and maxFrames to sample a range. Returns PNG image content blocks with frame timestamps.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -246,7 +246,7 @@
     "type": "function",
     "function": {
       "name": "validate_timeline",
-      "description": "Pre-export safety scan of the active timeline - pure read-only inspection.",
+      "description": "Run a read-only pre-export diagnostic scan of the active timeline (offline media, audio/video issues, preset compatibility). Use get_timeline for raw structure or inspect_timeline for visual preview frames. Returns structured warnings and blocking errors without modifying the project.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -262,17 +262,17 @@
     "type": "function",
     "function": {
       "name": "create_timeline",
-      "description": "Creates a timeline and switches to it.",
+      "description": "Create a new empty timeline (inheriting active project fps and resolution) or duplicate an existing timeline via \u0060from\u0060, and switch to it in one undoable step. Use set_active_timeline to switch between existing timelines without creating one. Duplicated timelines receive fresh clip and track IDs; re-read with get_timeline before editing. Returns {timelineId, name, active, note}.",
       "parameters": {
         "type": "object",
         "properties": {
           "name": {
             "type": "string",
-            "description": "Optional display name."
+            "description": "Optional display name. Auto-generated when omitted."
           },
           "from": {
             "type": "string",
-            "description": "Optional timelineId to duplicate."
+            "description": "Optional timelineId to duplicate (copies its tracks, clips, marks, and settings with fresh IDs)."
           }
         }
       }
@@ -282,7 +282,7 @@
     "type": "function",
     "function": {
       "name": "set_active_timeline",
-      "description": "Switches the active timeline.",
+      "description": "Switch which existing timeline in the open project receives subsequent timeline reads and edits. Use create_timeline to add a new timeline or get_media to list available timeline IDs. Keeps all other timelines untouched; fails if timelineId is unknown. Returns {timelineId, name, active}.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -301,7 +301,7 @@
     "type": "function",
     "function": {
       "name": "set_project_settings",
-      "description": "Change the project\u0027s frame rate, resolution, or aspect ratio.",
+      "description": "Update frame rate, canvas resolution, or aspect ratio across every timeline in the open project in one undoable step. Use set_clip_properties for per-clip framing instead. Canvas size changes automatically refit existing clip transforms; quality scales the short edge (720p-4K) preserving aspect ratio and overrides explicit width/height. Returns {fps, fpsNumerator, fpsDenominator, dropFrame, resolution, note}.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -323,11 +323,11 @@
           },
           "width": {
             "type": "integer",
-            "description": "Canvas width in pixels."
+            "description": "Canvas width in pixels (\u003E= 2). Ignored when quality is set."
           },
           "height": {
             "type": "integer",
-            "description": "Canvas height in pixels."
+            "description": "Canvas height in pixels (\u003E= 2). Ignored when quality is set."
           },
           "aspectRatio": {
             "type": "string",
@@ -343,7 +343,7 @@
           },
           "quality": {
             "type": "string",
-            "description": "Resolution quality preset.",
+            "description": "Resolution quality preset (overrides width/height).",
             "enum": [
               "720p",
               "1080p",
@@ -359,7 +359,7 @@
     "type": "function",
     "function": {
       "name": "set_timeline_marks",
-      "description": "Sets or clears the timeline\u0027s In and Out range marks [inFrame, outFrame) in one undoable action. Marks are saved per timeline and used by range export.",
+      "description": "Set or clear the active timeline\u0027s In and Out range marks [inFrame, outFrame) in one undoable step; used by export_project with range=\u0027inToOut\u0027. Use add_marker for named point/span annotations instead. Returns updated inFrame/outFrame marks.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -396,7 +396,7 @@
     "type": "function",
     "function": {
       "name": "export_project",
-      "description": "Exports from the current project: video (H.264/H.265/ProRes/HEVC HDR), FCPXML, XMEML (xml), or self-contained temno package (mode name \u0060palmier\u0060 reads both, writes .temno).",
+      "description": "Export the current timeline to disk as video (H.264, H.265, ProRes, HEVC 10-bit HDR), FCPXML, XMEML (xml), or a self-contained .temno package (mode \u0027palmier\u0027 writes .temno). Use export_frame for a single PNG/JPEG still or save_export_preset to save reusable settings. Requires user approval in Ask mode; refuses offline media unless allowOfflineMedia=true and overwrites existing destinations unless overwrite=false. Pass background=true to queue and poll with manage_exports. Returns output path/metrics or queued jobId.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -411,6 +411,7 @@
             ]
           },
           "audio": {
+            "description": "Optional audio export overrides (codec, bitrate, sample rate, channels, limiter, loudness normalization).",
             "type": "object",
             "properties": {
               "codec": {
@@ -564,7 +565,7 @@
     "type": "function",
     "function": {
       "name": "export_frame",
-      "description": "Exports a single composited timeline frame through the full-resolution export pipeline as PNG or JPEG, matching exported video colour. Defaults to the current playhead frame at timeline size and writes \u003Cproject\u003E_\u003Ctimecode\u003E.\u003Cext\u003E in ~/Downloads unless outputPath is given.",
+      "description": "Export a single composited timeline frame to disk as PNG or JPEG through the full-resolution export pipeline, matching exported video color. Use inspect_timeline for in-chat visual inspection without writing a file, or export_project for video/XML exports. Defaults to the current playhead frame at timeline size in ~/Downloads; overwrites existing paths unless overwrite=false. Returns the written file path and dimensions.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -612,7 +613,7 @@
     "type": "function",
     "function": {
       "name": "manage_exports",
-      "description": "List queued/running exports and their progress, or cancel one by jobId. An export queued with allowOfflineMedia also lists warnings, and missingPicture once it completes.",
+      "description": "List queued or running background exports and their progress, or cancel one by jobId. Use export_project with background=true to queue a render. action=\u0027list\u0027 is read-only; action=\u0027cancel\u0027 aborts the target job. Returns job records with jobId, status, progress, path, warnings, and missingPicture.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -639,21 +640,21 @@
     "type": "function",
     "function": {
       "name": "add_marker",
-      "description": "Adds a named marker to the active timeline at a given frame.",
+      "description": "Add a timeline marker at a given frame on the active timeline in one undoable step (name is optional). Use update_marker to edit an existing marker, remove_marker to delete a marker, or set_timeline_marks for export In/Out ranges. Multiple markers may share a frame. Returns {status, markerId, frame, name, color}.",
       "parameters": {
         "type": "object",
         "properties": {
           "frame": {
             "type": "integer",
-            "description": "Project frame to place the marker at."
+            "description": "Project frame to place the marker at (\u003E= 0)."
           },
           "name": {
             "type": "string",
-            "description": "Optional display name."
+            "description": "Optional display label."
           },
           "color": {
             "type": "string",
-            "description": "Optional color.",
+            "description": "Optional marker color (default blue).",
             "enum": [
               "red",
               "orange",
@@ -678,7 +679,7 @@
     "type": "function",
     "function": {
       "name": "list_markers",
-      "description": "Lists every marker on the active timeline, sorted by frame.",
+      "description": "List every marker on the active timeline, sorted by frame. Read-only; use add_marker, update_marker, or remove_marker to modify markers, or get_timeline for clips. Returns {markers: [{id, frame, name, color, comment}]}.",
       "parameters": {
         "type": "object"
       }
@@ -688,25 +689,25 @@
     "type": "function",
     "function": {
       "name": "update_marker",
-      "description": "Updates one or more fields of an existing marker on the active timeline.",
+      "description": "Update one or more fields of an existing marker on the active timeline in one undoable step. Use add_marker to create a new marker, list_markers to look up markerId, or remove_marker to delete it. Omitted fields keep their current values; fails if markerId is not found. Returns the updated marker fields.",
       "parameters": {
         "type": "object",
         "properties": {
           "markerId": {
             "type": "string",
-            "description": "Marker id."
+            "description": "Marker id from list_markers."
           },
           "frame": {
             "type": "integer",
-            "description": "Optional new frame."
+            "description": "Optional new project frame (\u003E= 0)."
           },
           "name": {
             "type": "string",
-            "description": "Optional new name."
+            "description": "Optional new display label."
           },
           "color": {
             "type": "string",
-            "description": "Optional color.",
+            "description": "Optional new marker color.",
             "enum": [
               "red",
               "orange",
@@ -718,7 +719,7 @@
           },
           "comment": {
             "type": "string",
-            "description": "Optional comment."
+            "description": "Optional new comment note."
           }
         },
         "required": [
@@ -731,13 +732,13 @@
     "type": "function",
     "function": {
       "name": "remove_marker",
-      "description": "Deletes a marker from the active timeline.",
+      "description": "Delete a marker by markerId from the active timeline in one undoable step. Use list_markers to look up markerId or update_marker to edit instead. Fails if markerId is not found or no project is open. Returns {status, markerId}.",
       "parameters": {
         "type": "object",
         "properties": {
           "markerId": {
             "type": "string",
-            "description": "Marker id."
+            "description": "Marker id from list_markers to delete."
           }
         },
         "required": [
@@ -750,21 +751,21 @@
     "type": "function",
     "function": {
       "name": "add_transition",
-      "description": "Adds a transition at a cut on one track. Video defaults to crossDissolve. Audio defaults to constantPower and needs source handles on both clips.",
+      "description": "Add a transition at an adjacent cut between two clips on one track in one undoable step. Use update_transition to adjust an existing transition or remove_transition to delete one. Video defaults to crossDissolve; audio defaults to constantPower and requires source handles on both clips. Refuses locked tracks or non-adjacent clips. Returns the updated timeline summary.",
       "parameters": {
         "type": "object",
         "properties": {
           "clipIdA": {
             "type": "string",
-            "description": "The outgoing clip."
+            "description": "Outgoing clip ID immediately before the cut."
           },
           "clipIdB": {
             "type": "string",
-            "description": "The incoming clip."
+            "description": "Incoming clip ID immediately after the cut."
           },
           "type": {
             "type": "string",
-            "description": "Optional transition type.",
+            "description": "Optional transition type (defaults to crossDissolve for video, constantPower for audio).",
             "enum": [
               "crossDissolve",
               "fadeToBlack",
@@ -780,7 +781,7 @@
           },
           "durationFrames": {
             "type": "integer",
-            "description": "Length of the transition in project frames."
+            "description": "Length of the transition in project frames (\u003E 0)."
           }
         },
         "required": [
@@ -795,7 +796,7 @@
     "type": "function",
     "function": {
       "name": "list_transitions",
-      "description": "Lists every transition on the active timeline.",
+      "description": "List every transition on the active timeline with its transitionId, type, durationFrames, and adjacent clip IDs. Read-only; use add_transition, update_transition, or remove_transition to modify transitions. Requires an open project and returns {transitions: [...]}.",
       "parameters": {
         "type": "object"
       }
@@ -805,7 +806,7 @@
     "type": "function",
     "function": {
       "name": "update_transition",
-      "description": "Updates the type and/or duration of an existing cut transition on the active timeline in one undoable action. Refuses locked tracks.",
+      "description": "Update the type and/or duration of an existing cut transition on the active timeline in one undoable step. Use list_transitions to look up transitionId, add_transition to create one, or remove_transition to delete it. Refuses locked tracks or unknown transitionId. Returns the updated timeline summary.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -844,13 +845,13 @@
     "type": "function",
     "function": {
       "name": "remove_transition",
-      "description": "Deletes a transition from the active timeline.",
+      "description": "Delete a transition from the active timeline in one undoable step, restoring a hard cut between its clips without removing the clips. Use update_transition to change a transition or list_transitions to find transitionId. Refuses locked tracks or unknown transitionId. Returns the updated timeline summary.",
       "parameters": {
         "type": "object",
         "properties": {
           "transitionId": {
             "type": "string",
-            "description": "Transition id."
+            "description": "Transition id from list_transitions."
           }
         },
         "required": [
@@ -863,7 +864,7 @@
     "type": "function",
     "function": {
       "name": "get_media",
-      "description": "The library inventory: media assets (with folder path, colorLabel, tags, offline state), folders, and timelines.",
+      "description": "List the open project\u0027s media library inventory: assets (id, name, type, duration, resolution, folder, tags, offline/generation status), folders, and timelines. Read-only query for normal assets (may also settle stale interrupted-import placeholders left by a prior crash); use search_media to find moments by visual or spoken content, or inspect_media to view frames and transcripts of one asset.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -890,13 +891,13 @@
     "type": "function",
     "function": {
       "name": "inspect_media",
-      "description": "Look at a media asset before referencing or editing it: metadata, sample frames of video and images, and a transcript of spoken audio (sentence segments; subtitle assets return their cues). startSeconds/endSeconds scope the frames, the overview and the transcript; clipId also scopes the transcript to what that clip shows. A scoped call on a file not yet transcribed whole transcribes only that span, so spot-checks of long recordings take seconds. overview=true on a video returns one storyboard PNG of distinct moments instead of sample frames.",
+      "description": "Inspect one media asset\u0027s metadata, sample frames (or storyboard overview), and spoken transcript before placing or editing it. Read-only; use get_media to list all assets or search_media to search across the library. startSeconds/endSeconds scope frames, overview, and transcript (transcribing only that span on demand); clipId maps times to project frames. overview=true returns one storyboard PNG of distinct moments.",
       "parameters": {
         "type": "object",
         "properties": {
           "mediaRef": {
             "type": "string",
-            "description": "Asset ID."
+            "description": "Asset ID from get_media."
           },
           "clipId": {
             "type": "string",
@@ -908,11 +909,11 @@
           },
           "startSeconds": {
             "type": "number",
-            "description": "Source-time window start."
+            "description": "Source-time window start in seconds."
           },
           "endSeconds": {
             "type": "number",
-            "description": "Window end."
+            "description": "Source-time window end in seconds."
           },
           "wordTimestamps": {
             "type": "boolean",
@@ -924,7 +925,7 @@
           },
           "language": {
             "type": "string",
-            "description": "Optional language tag."
+            "description": "Optional BCP-47 language tag (e.g. \u0027en\u0027)."
           }
         },
         "required": [
@@ -937,17 +938,17 @@
     "type": "function",
     "function": {
       "name": "search_media",
-      "description": "Search the media library by content: what\u0027s on screen (visual) and what\u0027s said (spoken).",
+      "description": "Search the open project\u0027s media library by on-screen visual content and/or spoken transcript text. Read-only; use get_media to list all assets by metadata/folder or inspect_media to inspect one asset\u0027s frames and transcript. Defaults to scope=\u0027both\u0027; spoken hits require prior transcription. Returns ranked matches with mediaRef, timestamps in source seconds, and snippets.",
       "parameters": {
         "type": "object",
         "properties": {
           "query": {
             "type": "string",
-            "description": "Search query."
+            "description": "Natural-language visual or spoken search query."
           },
           "scope": {
             "type": "string",
-            "description": "Search scope.",
+            "description": "Search scope (default \u0027both\u0027).",
             "enum": [
               "visual",
               "spoken",
@@ -956,11 +957,11 @@
           },
           "mediaRef": {
             "type": "string",
-            "description": "Optional media ref filter."
+            "description": "Optional mediaRef to restrict search to one asset."
           },
           "limit": {
             "type": "integer",
-            "description": "Optional limit."
+            "description": "Optional maximum number of matches to return."
           }
         },
         "required": [
@@ -973,13 +974,13 @@
     "type": "function",
     "function": {
       "name": "import_media",
-      "description": "Imports external media into the project\u0027s library. A local path is copied into the project by default, so the package stays self-contained; set source.reference true to record the file where it already is instead, which matters for very large sources. A url import, and the copy of a local file of 64 MB or more, run in the background and return {mediaRef, status:\u0027downloading\u0027}: poll get_media with ids:[mediaRef] until generationStatus clears (\u0027failed: \u003Creason\u003E\u0027 means it did not land). Every other import finishes in the call and returns status:\u0027ready\u0027.",
+      "description": "Import external media into the project\u0027s library (local path, HTTPS URL, base64 bytes, or solid color matte). Use relink_media to point an existing offline asset at a replacement file instead. Local paths copy into the project by default (set source.reference=true to link in place). URLs and local copies \u003E= 64 MB run asynchronously returning {mediaRef, status:\u0027downloading\u0027}; poll get_media with ids:[mediaRef] until generationStatus clears. Smaller local imports finish inline with status:\u0027ready\u0027.",
       "parameters": {
         "type": "object",
         "properties": {
           "source": {
             "type": "object",
-            "description": "Source details.",
+            "description": "Source details (supply one of url, path, bytes, or matte).",
             "properties": {
               "url": {
                 "type": "string",
@@ -999,7 +1000,7 @@
                 "properties": {
                   "hex": {
                     "type": "string",
-                    "description": "Hex color."
+                    "description": "Hex color (e.g. \u0027#0B0B0D\u0027)."
                   },
                   "aspectRatio": {
                     "type": "string",
@@ -1021,7 +1022,7 @@
               },
               "mimeType": {
                 "type": "string",
-                "description": "Mime type."
+                "description": "Optional MIME type override."
               },
               "reference": {
                 "type": "boolean",
@@ -1057,13 +1058,13 @@
     "type": "function",
     "function": {
       "name": "relink_media",
-      "description": "Relinks an existing library asset to a replacement local file path in one undoable action. Files inside the project\u0027s media/ folder stay portable (project-relative); files outside use an external reference. Re-probes metadata and rejects incompatible media types or non-existent/non-absolute paths. Requires user approval in In-App Chat and external MCP Ask mode.",
+      "description": "Relink an existing library asset to a replacement local file path in one undoable step. Use import_media to add a new asset instead. Files inside the project\u0027s media/ folder stay portable; files outside use an external reference. Re-probes metadata and rejects incompatible media types or missing/non-absolute paths. Requires user approval in In-App Chat and external MCP Ask mode. Returns updated asset metadata.",
       "parameters": {
         "type": "object",
         "properties": {
           "mediaRef": {
             "type": "string",
-            "description": "Library asset ID to relink."
+            "description": "Library asset ID from get_media to relink."
           },
           "path": {
             "type": "string",
@@ -1081,30 +1082,33 @@
     "type": "function",
     "function": {
       "name": "organize_media",
-      "description": "Reorganizes the library in one undoable action: create nested folder paths (\u0027A/B\u0027), move assets/timelines/folders (with cycle checks), rename, or delete (timelines inside deleted folders reparent to root).",
+      "description": "Reorganize the project\u0027s media library in one undoable step: create nested folders, move assets/timelines/folders, rename items, or delete unused items (timelines inside deleted folders reparent to root). Use import_media to add files or get_media to inspect existing IDs and paths. Returns updated library counts and folder paths.",
       "parameters": {
         "type": "object",
         "properties": {
           "createFolders": {
             "type": "array",
+            "description": "Nested folder paths to create (e.g. [\u0027B-roll/Aerials\u0027]).",
             "items": {
               "type": "string"
             }
           },
           "moves": {
             "type": "array",
+            "description": "Batch move instructions placing items into a target folder path.",
             "items": {
               "type": "object",
               "properties": {
                 "items": {
                   "type": "array",
+                  "description": "Asset, timeline, or folder IDs/paths to move.",
                   "items": {
                     "type": "string"
                   }
                 },
                 "into": {
                   "type": "string",
-                  "description": "Destination folder path."
+                  "description": "Destination folder path (empty string for root)."
                 }
               },
               "required": [
@@ -1114,16 +1118,17 @@
           },
           "renames": {
             "type": "array",
+            "description": "Items to rename in the library.",
             "items": {
               "type": "object",
               "properties": {
                 "item": {
                   "type": "string",
-                  "description": "Asset, timeline, or folder."
+                  "description": "Asset, timeline, or folder ID/path."
                 },
                 "name": {
                   "type": "string",
-                  "description": "New name."
+                  "description": "New display name."
                 }
               },
               "required": [
@@ -1134,6 +1139,7 @@
           },
           "deletes": {
             "type": "array",
+            "description": "Asset or folder IDs/paths to remove from the library.",
             "items": {
               "type": "string"
             }
@@ -1146,26 +1152,27 @@
     "type": "function",
     "function": {
       "name": "manage_tracks",
-      "description": "Track-level operations in one undoable action: reorder, set flags, and remove.",
+      "description": "Reorder tracks, toggle track flags (muted, hidden, syncLocked, locked), or remove tracks together with all clips on them in one undoable step. Use add_clips (omitting trackIndex) to auto-create new tracks, or remove_clips to delete individual clips without removing the track. trackId takes precedence over index when both are supplied; removing a locked track is refused. Returns the updated tracks list.",
       "parameters": {
         "type": "object",
         "properties": {
           "reorder": {
             "type": "array",
+            "description": "Track reorder moves (identify each track by trackId or current index).",
             "items": {
               "type": "object",
               "properties": {
                 "index": {
                   "type": "integer",
-                  "description": "Track to move."
+                  "description": "Current track index to move."
                 },
                 "trackId": {
                   "type": "string",
-                  "description": "Stable track id from get_timeline."
+                  "description": "Stable track id from get_timeline (preferred over index)."
                 },
                 "to": {
                   "type": "integer",
-                  "description": "Destination index."
+                  "description": "Destination track index."
                 }
               },
               "required": [
@@ -1175,28 +1182,29 @@
           },
           "set": {
             "type": "array",
+            "description": "Track flag updates (muted, hidden, syncLocked, locked).",
             "items": {
               "type": "object",
               "properties": {
                 "index": {
                   "type": "integer",
-                  "description": "Track to change."
+                  "description": "Track index to change."
                 },
                 "trackId": {
                   "type": "string",
-                  "description": "Stable track id from get_timeline."
+                  "description": "Stable track id from get_timeline (preferred over index)."
                 },
                 "muted": {
                   "type": "boolean",
-                  "description": "Mute/unmute."
+                  "description": "Mute/unmute track audio."
                 },
                 "hidden": {
                   "type": "boolean",
-                  "description": "Hide/unhide."
+                  "description": "Hide/unhide track video."
                 },
                 "syncLocked": {
                   "type": "boolean",
-                  "description": "Sync lock."
+                  "description": "Enable/disable sync lock."
                 },
                 "locked": {
                   "type": "boolean",
@@ -1240,7 +1248,7 @@
           },
           "type": {
             "type": "string",
-            "description": "Legacy track type for action=add."
+            "description": "Legacy track type for action=add (\u0027video\u0027 or \u0027audio\u0027)."
           },
           "trackIndex": {
             "type": "integer",
@@ -1254,12 +1262,13 @@
     "type": "function",
     "function": {
       "name": "add_clips",
-      "description": "Places one or more media assets on the timeline as a single undoable action; a clip overwrites what it covers on its track. When a video asset with audio is placed on a video track, a linked audio clip is automatically created on an audio track (an existing one if available, otherwise a new one); the pair shares a link group and one undo removes both. Set trackIndex on every entry, or omit it on every entry to auto-create one shared new video track (above the others) for visual entries and one shared new audio track for audio entries; mixing the two is refused. NESTING: mediaRef may also be a timelineId from get_timeline, which places that timeline as a nested clip (mediaType \u0027sequence\u0027) spanning the whole child, with a linked audio clip when the child has audio. A timeline that would contain itself, an empty timeline and an unknown id are refused.",
+      "description": "Place media assets (or nested timelineIds) on the timeline in one undoable step, overwriting anything covered on the target track. Use insert_clips to ripple-push later clips instead, or add_texts for text titles. Video with audio automatically creates a linked audio clip; set trackIndex on every entry or omit it on every entry to auto-create new tracks. Returns updated timeline summary and created clip IDs.",
       "parameters": {
         "type": "object",
         "properties": {
           "entries": {
             "type": "array",
+            "description": "Clips to place at explicit timeline start frames.",
             "items": {
               "type": "object",
               "properties": {
@@ -1281,6 +1290,7 @@
                 },
                 "source": {
                   "type": "array",
+                  "description": "Optional [inSeconds, outSeconds] source trim range.",
                   "items": {
                     "type": "number"
                   }
@@ -1303,13 +1313,13 @@
     "type": "function",
     "function": {
       "name": "insert_clips",
-      "description": "Inserts one or more media assets at a single point and RIPPLES. As in add_clips, a video asset with audio spawns a linked audio clip, and the push is applied to the audio track that clip lands on so the pair stays aligned. mediaRef may be a timelineId to nest that timeline, as in add_clips; an unknown id is refused. trackIndex is required: ripple needs an existing track.",
+      "description": "Insert media assets (or nested timelineIds) at atFrame on an existing track and ripple later clips right in one undoable step. Use add_clips for overwrite placement or auto-creating tracks. Video with audio spawns a linked audio clip and ripples its audio track to stay synced. Returns updated timeline summary.",
       "parameters": {
         "type": "object",
         "properties": {
           "trackIndex": {
             "type": "integer",
-            "description": "Track to insert into."
+            "description": "Existing track index to insert into."
           },
           "atFrame": {
             "type": "integer",
@@ -1317,6 +1327,7 @@
           },
           "entries": {
             "type": "array",
+            "description": "Ordered clips to ripple-insert sequentially at atFrame.",
             "items": {
               "type": "object",
               "properties": {
@@ -1326,13 +1337,14 @@
                 },
                 "source": {
                   "type": "array",
+                  "description": "Optional [inSeconds, outSeconds] source trim range.",
                   "items": {
                     "type": "number"
                   }
                 },
                 "durationFrames": {
                   "type": "integer",
-                  "description": "Duration in frames."
+                  "description": "Optional duration in project frames."
                 }
               },
               "required": [
@@ -1353,26 +1365,27 @@
     "type": "function",
     "function": {
       "name": "move_clips",
-      "description": "Moves clips to a track and/or frame. A time move shifts all linked members by the same delta, preserving split edits.",
+      "description": "Move one or more clips to a target track and/or start frame in one undoable step, overwriting anything covered at the destination. Use insert_clips to ripple-insert or trim_clips to adjust edges. Time moves shift all linked partners by the same delta to preserve split edits; refuses locked tracks. Returns updated timeline summary.",
       "parameters": {
         "type": "object",
         "properties": {
           "moves": {
             "type": "array",
+            "description": "Clip move operations specifying target track and/or frame.",
             "items": {
               "type": "object",
               "properties": {
                 "clipId": {
                   "type": "string",
-                  "description": "Clip to move."
+                  "description": "Clip ID to move."
                 },
                 "toTrack": {
                   "type": "integer",
-                  "description": "Destination track index."
+                  "description": "Optional destination track index."
                 },
                 "toFrame": {
                   "type": "integer",
-                  "description": "Destination start frame."
+                  "description": "Optional destination start frame."
                 }
               },
               "required": [
@@ -1391,12 +1404,13 @@
     "type": "function",
     "function": {
       "name": "split_av_trim",
-      "description": "Trims a linked video/audio pair at independent absolute frame edges in one undoable batch. An out edge is exclusive. A roll also moves the touching neighbour on each edited lane.",
+      "description": "Trim a linked video/audio pair\u0027s video and audio edges to independent absolute timeline frames (J/L cuts) in one undoable batch. Use trim_clips for ordinary single-clip edge trims or set_clip_properties for duration/speed edits. Out edges are exclusive; rollNeighbour=true also trims the touching neighbor. Returns updated timeline summary.",
       "parameters": {
         "type": "object",
         "properties": {
           "edits": {
             "type": "array",
+            "description": "Independent A/V edge trim operations applied atomically.",
             "items": {
               "type": "object",
               "properties": {
@@ -1442,12 +1456,13 @@
     "type": "function",
     "function": {
       "name": "remove_clips",
-      "description": "Removes one or more clips by ID.",
+      "description": "Delete one or more clips from the active timeline in one undoable step, leaving gaps in place. Use ripple_delete_ranges to remove time ranges and close gaps, or trim_clips to shorten clip edges. Automatically expands to linked partners (removing a video clip also removes its linked audio) while skipping locked tracks; fails if all targets are locked. Returns updated timeline summary.",
       "parameters": {
         "type": "object",
         "properties": {
           "clipIds": {
             "type": "array",
+            "description": "Clip IDs to remove from the timeline (expands to linked partners).",
             "items": {
               "type": "string"
             }
@@ -1463,12 +1478,13 @@
     "type": "function",
     "function": {
       "name": "restore_linked_audio",
-      "description": "Repairs timelines built before linked-audio partners existed: for every listed video clip whose media has audio and which has no linked audio clip yet, creates the audio partner add_clips would have made (same occupancy rule, never overwrites, one undo). Clips that need nothing are reported as skipped with a reason.",
+      "description": "Create missing linked audio partner clips for video clips whose source media has audio, in one undoable step without overwriting existing audio. Use link_clips to link existing clips instead. Clips that already have linked audio or lack source audio are skipped with a reason. Returns updated timeline summary and skipped notes.",
       "parameters": {
         "type": "object",
         "properties": {
           "clipIds": {
             "type": "array",
+            "description": "Video clip IDs to check and restore linked audio partners for.",
             "items": {
               "type": "string"
             }
@@ -1484,7 +1500,7 @@
     "type": "function",
     "function": {
       "name": "link_clips",
-      "description": "Links two or more clips into a shared link group in one undoable action (merges any prior groups). Refuses locked tracks.",
+      "description": "Link two or more clips into a shared link group in one undoable step (merging any prior groups) so moves and deletes stay synchronized. Use unlink_clips to separate them or restore_linked_audio to recreate missing audio partners. Refuses locked tracks. Returns updated timeline summary.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -1506,7 +1522,7 @@
     "type": "function",
     "function": {
       "name": "unlink_clips",
-      "description": "Unlinks the listed clips (and every unlocked clip sharing their link group) in one undoable action. Refuses locked tracks.",
+      "description": "Unlink the listed clips (and every unlocked clip sharing their link group) in one undoable step so video and audio edit independently. Use link_clips to re-link them or split_av_trim for J/L cuts while linked. Refuses locked tracks. Returns updated timeline summary.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -1528,7 +1544,7 @@
     "type": "function",
     "function": {
       "name": "trim_clips",
-      "description": "Trims the start or end edge of one or more clips to an absolute timeline frame in one undoable action. Refuses locked tracks and duplicate clipIds.",
+      "description": "Trim the start or end edge of one or more clips to an absolute timeline frame in one undoable step. Use split_av_trim for independent video/audio J/L cuts or split_clips to divide a clip into two. Refuses locked tracks and duplicate clipIds. Returns updated timeline summary.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -1573,22 +1589,23 @@
     "type": "function",
     "function": {
       "name": "split_clips",
-      "description": "Splits clips into two at one or more cut points.",
+      "description": "Split clips into two adjacent clips at one or more cut frames in one undoable step without deleting content. Pass either \u0060splits\u0060 (per-clip cuts) OR \u0060trackIndex\u0060 with \u0060frames\u0060 (cut every clip on that track at those frames). Use trim_clips to shorten edges, split_av_trim for J/L cuts, or ripple_delete_ranges to cut and remove spans. Refuses locked tracks or frames outside a clip. Returns updated timeline summary with new clip IDs.",
       "parameters": {
         "type": "object",
         "properties": {
           "splits": {
             "type": "array",
+            "description": "Explicit {clipId, atFrame} cuts. Supply either splits or (trackIndex \u002B frames).",
             "items": {
               "type": "object",
               "properties": {
                 "clipId": {
                   "type": "string",
-                  "description": "Clip ID."
+                  "description": "Clip ID to split."
                 },
                 "atFrame": {
                   "type": "integer",
-                  "description": "Split frame."
+                  "description": "Absolute project frame strictly inside the clip."
                 }
               },
               "required": [
@@ -1599,10 +1616,11 @@
           },
           "trackIndex": {
             "type": "integer",
-            "description": "Track to cut."
+            "description": "Track index to cut across when using \u0060frames\u0060 (omit when using \u0060splits\u0060)."
           },
           "frames": {
             "type": "array",
+            "description": "Absolute project frames at which to split clips on \u0060trackIndex\u0060.",
             "items": {
               "type": "integer"
             }
@@ -1615,7 +1633,7 @@
     "type": "function",
     "function": {
       "name": "ripple_delete_ranges",
-      "description": "Cuts one or more ranges out and closes the gaps in one undoable action. Give exactly one of clipId or trackIndex. Linked clips stay together: every clip the cut trims or moves takes its partners (a video clip\u0027s linked audio, a multicam group\u0027s other clips) with it, cut by the same frames on their tracks. If a partner\u0027s track holds an unrelated clip inside a range, nothing is cut and the error names that clip. Answers removedFrames.",
+      "description": "Cut one or more frame/second ranges out and close the resulting gaps in one undoable step. Give exactly one of clipId or trackIndex; use remove_clips to delete whole clips while leaving gaps, or remove_silence/remove_words for audio-driven cuts. Linked partners and multicam siblings are cut by the same frames; refuses before mutating if a partner track holds an unrelated clip inside the cut. Returns updated timeline summary and removedFrames.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -1665,12 +1683,13 @@
     "type": "function",
     "function": {
       "name": "set_clip_properties",
-      "description": "Apply the same property values to one or more clips in one undoable action. Omitted fields keep their current value. Timing changes (durationFrames, trimStartFrame, trimEndFrame, speed) on a linked clip carry over to its linked partner, so a video clip and its audio stay in sync; per-clip fields (volume, opacity, transform, crop, fades, enabled, blendMode) don\u0027t propagate, and trim and speed are skipped for text partners. Timing fields are refused on multicam clips (switch angles with change_cam). Setting static volume, opacity, crop, or transform.rotation clears any keyframe track on that property. transform merges field by field in 0-1 normalized canvas coordinates (rotation in degrees clockwise); crop merges side by side in 0-1 source insets. Clips on a locked track are refused. Answers the changed clips and notes.",
+      "description": "Apply property values to one or more clips in one undoable step; omitted fields keep their current values. Use set_keyframes for animated values or apply_color/apply_effect for grading and VFX. Timing changes (durationFrames, trimStartFrame, trimEndFrame, speed) propagate to linked partners (refused on multicam clips \u2014 use change_cam); static volume/opacity/crop/rotation clear their keyframe track. Refuses locked tracks; returns updated clips and notes.",
       "parameters": {
         "type": "object",
         "properties": {
           "clipIds": {
             "type": "array",
+            "description": "Clip IDs to update atomically.",
             "items": {
               "type": "string"
             }
@@ -1818,7 +1837,7 @@
     "type": "function",
     "function": {
       "name": "copy_clip_attributes",
-      "description": "Copies selected attribute domains (color, effects, transform, crop, fades, audio) from one source clip onto one or more target clips atomically in one undoable action. Deep-clones all mutable state and refuses locked target tracks.",
+      "description": "Copy selected attribute domains (color, effects, transform, crop, fades, audio) from one source clip onto one or more target clips in one undoable step. Use apply_color, apply_effect, or set_clip_properties to author attributes directly instead. Deep-clones mutable state, replaces the chosen domains on targets, and refuses locked target tracks. Returns updated timeline summary.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -1862,7 +1881,7 @@
     "type": "function",
     "function": {
       "name": "set_keyframes",
-      "description": "Set animated keyframes on one property of one clip, replacing that property\u0027s whole track. Frames are clip-relative (0 = the clip\u0027s first frame), so keyframes move with the clip. Each row is [frame, ...values, interpolation?]; interpolation, toward the next keyframe, is linear, hold or smooth (default smooth). A row with too few values is skipped; a later row for the same frame wins. Rows by property: volume [frame, dB], a gain multiplying the static volume (0 = unchanged); opacity [frame, 0-1], replacing the static opacity; rotation [frame, degrees clockwise]; position [frame, x, y], the TOP-LEFT corner of the clip box in 0-1 canvas units (set_clip_properties\u0027 transform is center-based); scale [frame, width, height], the box size as 0-1 canvas fractions, not a multiplier; crop [frame, top, right, bottom, left], edge insets as 0-1 fractions of the source. Active position, scale and rotation keyframes override the static transform.",
+      "description": "Set animated keyframes on one property of one clip in one undoable step, replacing that property\u0027s whole keyframe track (use set_clip_properties for static values). Frames are clip-relative (0 = the clip\u0027s first frame), so keyframes move with the clip. Each row is [frame, ...values, interpolation?]; interpolation, toward the next keyframe, is linear, hold or smooth (default smooth). A row with too few values is skipped; a later row for the same frame wins. Rows by property: volume [frame, dB], a gain multiplying the static volume (0 = unchanged); opacity [frame, 0-1], replacing the static opacity; rotation [frame, degrees clockwise]; position [frame, x, y], the TOP-LEFT corner of the clip box in 0-1 canvas units (set_clip_properties\u0027 transform is center-based); scale [frame, width, height], the box size as 0-1 canvas fractions, not a multiplier; crop [frame, top, right, bottom, left], edge insets as 0-1 fractions of the source. Active position, scale and rotation keyframes override the static transform; returns updated timeline summary.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -1872,7 +1891,7 @@
           },
           "property": {
             "type": "string",
-            "description": "Property.",
+            "description": "Property to animate.",
             "enum": [
               "volume",
               "opacity",
@@ -1912,13 +1931,13 @@
     "type": "function",
     "function": {
       "name": "apply_layout",
-      "description": "Arrange multiple clips into a common multi-video layout (split screen, picture-in-picture, grid).",
+      "description": "Arrange existing clips or media assets into a multi-video layout preset (split screen, picture-in-picture, grid) in one undoable step. Use set_clip_properties or set_keyframes for custom freeform positioning, or change_cam for multicam angle layouts. Replaces existing transforms on targeted clipIds (or creates new tracks and clips when slots use mediaRef; refuses locked tracks) and returns {layout, slots}.",
       "parameters": {
         "type": "object",
         "properties": {
           "layout": {
             "type": "string",
-            "description": "Layout.",
+            "description": "Multi-video layout preset.",
             "enum": [
               "full",
               "side_by_side",
@@ -1934,26 +1953,28 @@
           },
           "slots": {
             "type": "array",
+            "description": "Slot assignments mapping existing clipIds or mediaRef assets into the layout\u0027s cells.",
             "items": {
               "type": "object",
               "properties": {
                 "slot": {
                   "type": "string",
-                  "description": "Slot name."
+                  "description": "Layout slot name (e.g. \u0027left\u0027, \u0027right\u0027, \u0027main\u0027, \u0027pip\u0027)."
                 },
                 "mediaRef": {
                   "type": "string",
-                  "description": "Asset ID."
+                  "description": "Library asset ID to place into this slot (omit when targeting existing clipIds)."
                 },
                 "clipIds": {
                   "type": "array",
+                  "description": "Existing timeline clip IDs to position in this slot.",
                   "items": {
                     "type": "string"
                   }
                 },
                 "anchor": {
                   "type": "string",
-                  "description": "Coarse anchor.",
+                  "description": "Coarse crop/framing anchor inside the slot.",
                   "enum": [
                     "center",
                     "top",
@@ -1968,11 +1989,11 @@
                 },
                 "anchorX": {
                   "type": "number",
-                  "description": "Fine horizontal framing."
+                  "description": "Fine horizontal framing offset (0-1)."
                 },
                 "anchorY": {
                   "type": "number",
-                  "description": "Fine vertical framing."
+                  "description": "Fine vertical framing offset (0-1)."
                 }
               },
               "required": [
@@ -1982,15 +2003,15 @@
           },
           "startFrame": {
             "type": "integer",
-            "description": "Start frame."
+            "description": "Optional timeline start frame when placing mediaRef slots."
           },
           "endFrame": {
             "type": "integer",
-            "description": "End frame."
+            "description": "Optional timeline end frame when placing mediaRef slots."
           },
           "fit": {
             "type": "string",
-            "description": "Fit mode.",
+            "description": "How media fills each slot: \u0027fill\u0027 crops to cover, \u0027fit\u0027 letterboxes (default \u0027fill\u0027).",
             "enum": [
               "fill",
               "fit"
@@ -2008,21 +2029,21 @@
     "type": "function",
     "function": {
       "name": "suggest_crop",
-      "description": "Auto-reframe one clip for a different aspect ratio.",
+      "description": "Compute a centered aspect-ratio reframe crop for one video/image clip, and optionally write it to the clip when apply=true. Read-only preview by default (apply=false); set apply=true to overwrite the clip\u0027s existing crop in one undoable step (use set_clip_properties for custom asymmetric insets). targetAspect defaults to the active timeline\u0027s aspect ratio. Returns {crop, targetAspect, applied}.",
       "parameters": {
         "type": "object",
         "properties": {
           "clipId": {
             "type": "string",
-            "description": "Clip ID."
+            "description": "Video or image clip ID to analyze/reframe."
           },
           "targetAspect": {
             "type": "number",
-            "description": "Target aspect ratio."
+            "description": "Target width/height ratio (\u003E 0, e.g. 0.5625 for 9:16). Defaults to the active timeline\u0027s aspect ratio."
           },
           "apply": {
             "type": "boolean",
-            "description": "Apply automatically."
+            "description": "When true, writes the suggested crop onto the clip in one undo step (default false, preview only)."
           }
         },
         "required": [
@@ -2035,27 +2056,28 @@
     "type": "function",
     "function": {
       "name": "sync_clips",
-      "description": "Align one or more clips to a reference clip by shifting targets on the timeline.",
+      "description": "Align one or more target clips to a reference clip by shifting target start frames on the timeline in one undoable step (audio waveform correlation or timecode). Use move_clips for manual frame shifts, link_clips to lock clips together afterward, or manage_multicam to build a full multicam group. Linked partners move with each shifted clip; targets below minConfidence are reported in failed without moving. Returns {referenceClipId, synced, shiftedFrames, failed}.",
       "parameters": {
         "type": "object",
         "properties": {
           "referenceClipId": {
             "type": "string",
-            "description": "Reference clip ID."
+            "description": "Reference clip ID whose timing stays fixed."
           },
           "targetClipId": {
             "type": "string",
-            "description": "Single clip to align."
+            "description": "Single target clip ID to align (alternative to targetClipIds)."
           },
           "targetClipIds": {
             "type": "array",
+            "description": "Target clip IDs to align to referenceClipId (alternative to targetClipId).",
             "items": {
               "type": "string"
             }
           },
           "mode": {
             "type": "string",
-            "description": "Sync mode.",
+            "description": "Alignment method (default \u0027auto\u0027: tries timecode then audio).",
             "enum": [
               "auto",
               "audio",
@@ -2064,11 +2086,11 @@
           },
           "searchWindowSeconds": {
             "type": "number",
-            "description": "Search window size."
+            "description": "Maximum audio correlation search offset in seconds."
           },
           "minConfidence": {
             "type": "number",
-            "description": "Minimum confidence."
+            "description": "Minimum audio match confidence (0-1) required to shift a target clip."
           }
         },
         "required": [
@@ -2081,12 +2103,13 @@
     "type": "function",
     "function": {
       "name": "manage_multicam",
-      "description": "Create or ungroup a multicam group. create syncs session media into stamped timeline clips; ungroup strips multicam stamps.",
+      "description": "Create a synchronized multicam group from library media or ungroup an existing multicam group in one undoable step. Supply either \u0060create\u0060 or \u0060ungroup\u0060, not both; use get_multicam to inspect a group and change_cam to switch camera angles. \u0060ungroup\u0060 strips multicam metadata while preserving all underlying timeline clips. Returns the groupId, members, and track indexes (or ungrouped status).",
       "parameters": {
         "type": "object",
         "properties": {
           "create": {
             "type": "object",
+            "description": "Create a new synced multicam group from library assets (mutually exclusive with ungroup).",
             "properties": {
               "name": {
                 "type": "string",
@@ -2098,24 +2121,25 @@
               },
               "startFrame": {
                 "type": "integer",
-                "description": "Timeline start for placement."
+                "description": "Timeline start frame for placement (default 0)."
               },
               "searchWindowSeconds": {
                 "type": "number",
-                "description": "Audio sync window."
+                "description": "Audio sync search window in seconds."
               },
               "members": {
                 "type": "array",
+                "description": "Camera angle and/or audio mic assets to include in the multicam group.",
                 "items": {
                   "type": "object",
                   "properties": {
                     "mediaRef": {
                       "type": "string",
-                      "description": "Asset ID."
+                      "description": "Library asset ID."
                     },
                     "kind": {
                       "type": "string",
-                      "description": "Member kind.",
+                      "description": "Member role in the multicam group.",
                       "enum": [
                         "angle",
                         "mic",
@@ -2124,11 +2148,11 @@
                     },
                     "angleLabel": {
                       "type": "string",
-                      "description": "Label for change_cam."
+                      "description": "Angle label referenced by change_cam."
                     },
                     "offsetSeconds": {
                       "type": "number",
-                      "description": "Pinned sync offset."
+                      "description": "Optional pinned sync offset in seconds."
                     }
                   },
                   "required": [
@@ -2141,10 +2165,11 @@
           },
           "ungroup": {
             "type": "object",
+            "description": "Strip multicam grouping metadata without deleting timeline clips (mutually exclusive with create).",
             "properties": {
               "groupId": {
                 "type": "string",
-                "description": "Multicam group id."
+                "description": "Multicam group id from get_multicam."
               }
             },
             "required": [
@@ -2159,25 +2184,27 @@
     "type": "function",
     "function": {
       "name": "change_cam",
-      "description": "Switch a multicam group\u0027s camera angle over timeline frame ranges. Full-frame: {range, angle}. Multi-angle layout: {range, layout, angles} places primary in the main slot and extras as overlays (side_by_side, pip_*, grid_2x2, \u2026).",
+      "description": "Switch an existing multicam group\u0027s active camera angle (or multi-angle layout) over timeline frame ranges in one undoable step. Requires an existing group (create one with manage_multicam; read angle labels with get_multicam). Overwrites prior angle switches inside each range (and recreates multi-angle overlay clips); pass either groupId or any clipId in the group. Full-frame: {range, angle}; multi-angle overlay: {range, layout, angles}. Returns {groupId, switched, cutsMerged, overlayClipIds, program, clamped, skipped}.",
       "parameters": {
         "type": "object",
         "properties": {
           "groupId": {
             "type": "string",
-            "description": "Multicam group id."
+            "description": "Multicam group id from get_multicam (alternative to clipId)."
           },
           "clipId": {
             "type": "string",
-            "description": "Any clip in the group (alternative to groupId)."
+            "description": "Any clip ID in the multicam group (alternative to groupId)."
           },
           "entries": {
             "type": "array",
+            "description": "Ordered camera switch or multi-angle layout instructions over timeline frame ranges.",
             "items": {
               "type": "object",
               "properties": {
                 "range": {
                   "type": "array",
+                  "description": "Half-open [startFrame, endFrame] timeline range for this camera switch.",
                   "items": {
                     "type": "integer"
                   }
@@ -2226,25 +2253,25 @@
     "type": "function",
     "function": {
       "name": "get_multicam",
-      "description": "Read a multicam group: members, program cut rows, and track indexes.",
+      "description": "Inspect an existing multicam group\u0027s member angles, program cut rows, and track indexes. Read-only; use manage_multicam to create or ungroup, and change_cam to switch angles. Identify the group by groupId or clipId (groupId takes precedence if both are passed; omits default to the sole group when only one exists). Returns {groupId, name, members, program, trackIndexes}.",
       "parameters": {
         "type": "object",
         "properties": {
           "groupId": {
             "type": "string",
-            "description": "Multicam group id."
+            "description": "Multicam group id (takes precedence over clipId)."
           },
           "clipId": {
             "type": "string",
-            "description": "Any clip in the group."
+            "description": "Any clip ID belonging to the group (alternative to groupId)."
           },
           "startFrame": {
             "type": "integer",
-            "description": "Optional program window start."
+            "description": "Optional program window start frame."
           },
           "endFrame": {
             "type": "integer",
-            "description": "Optional program window end."
+            "description": "Optional program window end frame."
           }
         }
       }
@@ -2254,7 +2281,7 @@
     "type": "function",
     "function": {
       "name": "undo",
-      "description": "Undoes only edits the assistant made, most recent first: one call reverts everything the latest tool call changed. It never touches the user\u0027s own edits in the editor, and refuses if the latest change wasn\u0027t the assistant\u0027s. Answers undoneAction, the tool whose edit was reverted; re-read with get_timeline before editing again.",
+      "description": "Undo the most recent edit made by the assistant (one call reverts one full tool call). Never touches the user\u0027s own manual edits and refuses if the latest change wasn\u0027t the assistant\u0027s; use redo to re-apply an undone assistant edit. Returns undoneAction; re-read get_timeline before editing again.",
       "parameters": {
         "type": "object"
       }
@@ -2264,7 +2291,7 @@
     "type": "function",
     "function": {
       "name": "redo",
-      "description": "Re-applies the assistant\u0027s most recently undone tool call. Refuses if the most recently undone change was the user\u0027s.",
+      "description": "Re-apply the assistant\u0027s most recently undone tool call. Use undo to revert an assistant edit; refuses if the most recently undone change was the user\u0027s or no redo entry is available. Returns the re-applied action summary.",
       "parameters": {
         "type": "object"
       }
@@ -2274,29 +2301,29 @@
     "type": "function",
     "function": {
       "name": "get_transcript",
-      "description": "Returns the spoken transcript of the CURRENT timeline in project frames (on-device Whisper; cached).",
+      "description": "Return the spoken transcript of the active timeline in project frames using packaged on-device Whisper (cached on disk, read-only). Use inspect_media for a single library asset\u0027s source-seconds transcript, remove_words to cut speech, or add_captions to place caption clips. Returns timed segments or words with frame indices.",
       "parameters": {
         "type": "object",
         "properties": {
           "startFrame": {
             "type": "integer",
-            "description": "Start frame."
+            "description": "Optional window start frame."
           },
           "endFrame": {
             "type": "integer",
-            "description": "End frame."
+            "description": "Optional window end frame."
           },
           "clipId": {
             "type": "string",
-            "description": "Clip ID."
+            "description": "Optional clip ID filter."
           },
           "trackIndex": {
             "type": "integer",
-            "description": "Transcribe only this track index."
+            "description": "Transcribe only this audio/video track index."
           },
           "granularity": {
             "type": "string",
-            "description": "Words or segments.",
+            "description": "Return word-level or segment-level entries (default \u0027segments\u0027).",
             "enum": [
               "words",
               "segments"
@@ -2304,7 +2331,7 @@
           },
           "language": {
             "type": "string",
-            "description": "Language tag."
+            "description": "Optional BCP-47 language tag (e.g. \u0027en\u0027)."
           }
         }
       }
@@ -2314,7 +2341,7 @@
     "type": "function",
     "function": {
       "name": "remove_words",
-      "description": "Cut speech by the word, Descript-style.",
+      "description": "Ripple-delete spoken words from the active timeline by transcript word indices or text phrases in one undoable step. Call get_transcript with granularity=\u0027words\u0027 first to inspect indices; use remove_silence for quiet pauses or ripple_delete_ranges for arbitrary frame spans. Supply either \u0060words\u0060 or \u0060matches\u0060 (not both); linked audio/video partners are cut together and locked/conflicting tracks refuse before mutating. Returns {removedWords, removedFrames, removedText, cutAggressiveness, indicesIgnored}.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -2339,13 +2366,14 @@
           },
           "matches": {
             "type": "array",
+            "description": "Literal word or phrase strings to match in the transcript and ripple-cut (mutually exclusive with words).",
             "items": {
               "type": "string"
             }
           },
           "cutAggressiveness": {
             "type": "string",
-            "description": "Cut aggressiveness.",
+            "description": "How tightly to trim around removed words (default \u0027balanced\u0027).",
             "enum": [
               "tight",
               "balanced",
@@ -2354,7 +2382,7 @@
           },
           "language": {
             "type": "string",
-            "description": "Language tag."
+            "description": "Optional BCP-47 language tag for on-device Whisper."
           }
         }
       }
@@ -2364,7 +2392,7 @@
     "type": "function",
     "function": {
       "name": "remove_silence",
-      "description": "Remove dead air - quiet, speech-free sections - from the timeline\u0027s audio. All arguments are optional; pass dryRun: true to preview detected silence ranges and totalRemovedFrames without cutting.",
+      "description": "Ripple-delete quiet, speech-free dead-air spans from the active timeline\u0027s audio (and linked video partners) in one undoable step. Use remove_words to cut specific spoken phrases or ripple_delete_ranges for manual spans. Pass dryRun=true to preview detected silence ranges without modifying the timeline or undo stack; refuses if a linked partner track holds an unrelated clip inside a cut. Returns {ranges, totalRemovedFrames, sectionsFound, trackIndex}.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -2396,21 +2424,21 @@
     "type": "function",
     "function": {
       "name": "detect_beats",
-      "description": "Detect musical beats and downbeats in a media asset\u0027s audio, on-device.",
+      "description": "Detect musical tempo (BPM), beats, and downbeats in a media asset\u0027s audio on-device. Read-only and free of credits; use inspect_audio for loudness/peak metrics or remove_silence for quiet pauses. Requires an online audio or video asset (images and offline assets fail). Returns BPM, beat timestamps, and downbeat timestamps in source seconds (optionally windowed by startSeconds/endSeconds).",
       "parameters": {
         "type": "object",
         "properties": {
           "mediaRef": {
             "type": "string",
-            "description": "Audio or video asset ID."
+            "description": "Audio or video library asset ID from get_media."
           },
           "startSeconds": {
             "type": "number",
-            "description": "Start time."
+            "description": "Optional source-time window start in seconds."
           },
           "endSeconds": {
             "type": "number",
-            "description": "End time."
+            "description": "Optional source-time window end in seconds."
           }
         },
         "required": [
@@ -2423,33 +2451,35 @@
     "type": "function",
     "function": {
       "name": "add_texts",
-      "description": "Adds text clips as timeline layers.",
+      "description": "Create one or more styled title or overlay text clips on the active timeline in one undoable step. Use add_captions for speech-synced subtitles, update_text to edit existing text clips, or add_clips for video/audio/image media. Either set trackIndex on every entry (unlocked video tracks) or omit trackIndex on every entry to auto-create a shared new top video track; refuses mixed trackIndex or overlapping spans (never overwrites). Returns updated timeline summary and created clip IDs.",
       "parameters": {
         "type": "object",
         "properties": {
           "entries": {
             "type": "array",
+            "description": "One or more text clips to create atomically (each requires startFrame, endFrame, and content).",
             "items": {
               "type": "object",
               "properties": {
                 "trackIndex": {
                   "type": "integer",
-                  "description": "Track index."
+                  "description": "Optional unlocked video track index. Set on every entry or omit on every entry to auto-create a shared top video track."
                 },
                 "startFrame": {
                   "type": "integer",
-                  "description": "Start frame."
+                  "description": "Inclusive start frame in project frames (\u003E= 0)."
                 },
                 "endFrame": {
                   "type": "integer",
-                  "description": "End frame."
+                  "description": "Exclusive end frame in project frames (\u003E startFrame)."
                 },
                 "content": {
                   "type": "string",
-                  "description": "Text content."
+                  "description": "Visible text string to render."
                 },
                 "transform": {
                   "type": "object",
+                  "description": "Optional 0-1 normalized canvas box placement (centerX, centerY, width, height).",
                   "properties": {
                     "centerX": {
                       "type": "number",
@@ -2508,7 +2538,7 @@
                 },
                 "animation": {
                   "type": "string",
-                  "description": "Animation preset; off clears.",
+                  "description": "Optional entrance/word animation preset; \u0027off\u0027 clears.",
                   "enum": [
                     "off",
                     "fadeIn",
@@ -2525,7 +2555,7 @@
                 },
                 "highlightColor": {
                   "type": "string",
-                  "description": "Highlight color hex."
+                  "description": "Optional highlight color hex for word highlight animations (e.g. \u0027#5160FE\u0027)."
                 }
               },
               "required": [
@@ -2546,7 +2576,7 @@
     "type": "function",
     "function": {
       "name": "update_text",
-      "description": "Updates text clips or a captionGroupId in one undoable action. BATCH MODE (use this whenever translating, rewriting, fixing spelling, or restyling multiple caption/text clips): call get_timeline with captionDetail:true, then pass entries: [{clipId, content?, transform?, ...style, animation?, highlightColor?}] in ONE update_text call so 60-200\u002B caption clips update atomically in a single undo step instead of calling update_text per clip. Use either entries OR (clipIds / captionGroupId with top-level patch fields), not both.",
+      "description": "Update existing text clips or a captionGroupId in one undoable step; use add_texts to create new titles or apply_style to apply a saved style preset. BATCH MODE (for translating, rewriting, fixing spelling, or restyling multiple caption/text clips): call get_timeline with captionDetail:true, then pass entries: [{clipId, content?, transform?, ...style, animation?, highlightColor?}] in ONE update_text call so 60-200\u002B caption clips update atomically in a single undo step instead of per-clip calls. Use either entries OR (clipIds / captionGroupId with top-level patch fields), not both. Returns updated timeline summary.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -2566,6 +2596,7 @@
                 },
                 "transform": {
                   "type": "object",
+                  "description": "Optional 0-1 normalized canvas box placement (centerX, centerY, width, height).",
                   "properties": {
                     "centerX": {
                       "type": "number",
@@ -2651,20 +2682,22 @@
           },
           "clipIds": {
             "type": "array",
+            "description": "Text clip IDs to patch with the top-level fields (mutually exclusive with entries).",
             "items": {
               "type": "string"
             }
           },
           "captionGroupId": {
             "type": "string",
-            "description": "Caption group ID."
+            "description": "Caption group ID to patch all clips in that group (mutually exclusive with entries)."
           },
           "content": {
             "type": "string",
-            "description": "Replacement text."
+            "description": "Replacement text applied to targeted clips."
           },
           "transform": {
             "type": "object",
+            "description": "Optional 0-1 normalized canvas box placement applied to targeted clips.",
             "properties": {
               "centerX": {
                 "type": "number",
@@ -2750,24 +2783,25 @@
     "type": "function",
     "function": {
       "name": "add_captions",
-      "description": "Transcribes spoken audio with on-device Whisper and creates styled caption text clips.",
+      "description": "Generate timed caption text clips on the active timeline in one undoable step, either by transcribing spoken audio on-device with Whisper (free, no credits) or by placing cues from an imported SRT/VTT asset via subtitleMediaRef (exclusive with all other arguments). Use add_texts for manual titles, update_text to edit existing captions, or get_transcript to read speech without adding clips. Creates a new captionGroupId without replacing existing captions (trackIndex overrides speech-track auto-detection). Returns {captionsCreated, captionGroupId, transcriptionSource, skipped}.",
       "parameters": {
         "type": "object",
         "properties": {
           "language": {
             "type": "string",
-            "description": "Language tag."
+            "description": "Optional BCP-47 language tag for on-device Whisper (e.g. \u0027en\u0027)."
           },
           "transform": {
             "type": "object",
+            "description": "Optional caption box position and rotation on the 0-1 normalized canvas.",
             "properties": {
               "centerX": {
                 "type": "number",
-                "description": "centerX"
+                "description": "Horizontal center on the 0-1 normalized canvas (default 0.5)."
               },
               "centerY": {
                 "type": "number",
-                "description": "centerY"
+                "description": "Vertical center on the 0-1 normalized canvas (0 = top, 1 = bottom)."
               },
               "rotation": {
                 "type": "number",
@@ -2777,7 +2811,7 @@
           },
           "textCase": {
             "type": "string",
-            "description": "Text case.",
+            "description": "Caption letter casing (default \u0027auto\u0027).",
             "enum": [
               "auto",
               "upper",
@@ -2790,11 +2824,11 @@
           },
           "maxWords": {
             "type": "integer",
-            "description": "Max words per caption."
+            "description": "Maximum words per caption clip (\u003E= 1)."
           },
           "maxCharacters": {
             "type": "integer",
-            "description": "Max characters per caption."
+            "description": "Maximum characters per caption clip (\u003E= 1)."
           },
           "maximumGapSeconds": {
             "type": "number",
@@ -2802,11 +2836,11 @@
           },
           "trackIndex": {
             "type": "integer",
-            "description": "Caption only this track index instead of auto-detecting."
+            "description": "Caption only this audio/video track index instead of auto-detecting the track with the most speech."
           },
           "subtitleMediaRef": {
             "type": "string",
-            "description": "SRT/VTT library asset to place as captions. Cannot be combined with any other argument."
+            "description": "SRT/VTT library asset ID to place as captions. Cannot be combined with any other argument."
           },
           "fontName": {
             "type": "string",
@@ -2874,7 +2908,7 @@
     "type": "function",
     "function": {
       "name": "list_fonts",
-      "description": "Lists installed DirectWrite system font family names available for text clips and captions (fontName). Read-only.",
+      "description": "List installed DirectWrite system font family names available for text clips and captions (fontName in add_texts, update_text, add_captions, save_text_style). Read-only and machine-local. Returns {fonts: [...]}.",
       "parameters": {
         "type": "object"
       }
@@ -2884,22 +2918,24 @@
     "type": "function",
     "function": {
       "name": "apply_color",
-      "description": "Author/refine a color grade on video/image clips with named controls.",
+      "description": "Author, merge, or reset a color grade on one or more video/image clips in one undoable step. Use inspect_color to measure scopes first or apply_effect for non-color effects. Individual knobs merge into each clip\u0027s current grade (set reset=true to clear prior color adjustments first, or pass \u0060color\u0060 alone to replace the entire grade; hueCurves replaces existing hue curves). Refuses audio/text clips and locked tracks. Returns updated timeline summary.",
       "parameters": {
         "type": "object",
         "properties": {
           "clipIds": {
             "type": "array",
+            "description": "Video or image clip IDs to grade atomically.",
             "items": {
               "type": "string"
             }
           },
           "reset": {
             "type": "boolean",
-            "description": "Reset."
+            "description": "When true, clears existing color adjustments before applying any supplied knobs (cannot be combined with \u0060color\u0060)."
           },
           "color": {
-            "type": "object"
+            "type": "object",
+            "description": "Complete grade object to paste and replace the clip\u0027s existing color stack (cannot be combined with individual knobs or reset)."
           },
           "exposure": {
             "type": "number",
@@ -3023,6 +3059,7 @@
             "properties": {
               "targets": {
                 "type": "array",
+                "description": "Per-hue secondary color target adjustments.",
                 "items": {
                   "type": "object",
                   "properties": {
@@ -3052,6 +3089,7 @@
           },
           "lut": {
             "type": "object",
+            "description": "Optional .cube 3D LUT file and blend intensity.",
             "properties": {
               "path": {
                 "type": "string",
@@ -3074,18 +3112,20 @@
     "type": "function",
     "function": {
       "name": "apply_effect",
-      "description": "Apply non-color effects to video/image clips. Optional effect position sets the final stack index; omitting it does not reorder an effect already on the clip. Merges by type: each effect you pass is added or updated, others stay. Params are clamped to their range; omitted ones keep their current value, or the default on a new effect. An unknown param, or a color.* type (use apply_color), is refused. Effects, type (name): param min..max (default): detail.clarity (Clarity \u0026 Haze): clarity -1..1 (0), dehaze -1..1 (0); key.chroma (Chroma Key): keyHue 0..1 (0.333), tolerance 0..1 (0), softness 0..1 (0.5), spill 0..1 (0.5); blur.gaussian (Gaussian Blur): radius 0..100 (8); blur.sharpen (Sharpen): amount 0..2 (0.4); blur.noiseReduction (Noise Reduction): amount 0..1 (0); blur.motion (Motion Blur): radius 0..100 (0), angle -180..180 (0); stylize.grain (Film Grain): amount 0..1 (0), size 0.5..4 (1.5); stylize.vignette (Vignette): amount -1..1 (0), midpoint 0..1 (0.5), roundness -1..1 (0), feather 0..1 (0.5); stylize.glow (Glow): intensity 0..1 (0), radius 0..100 (20), threshold 0..1 (0.6), warmth 0..1 (0).",
+      "description": "Add, update, or remove non-color visual effects on video/image clips in one undoable step (use apply_color for color grading or list_effects to inspect schemas). Merges by type: each effect you pass is added or updated, others stay; optional position sets the final stack index. Params are clamped to their range; omitted ones keep their current value or default. An unknown param or a color.* type is refused. Effects, type (name): param min..max (default): detail.clarity (Clarity \u0026 Haze): clarity -1..1 (0), dehaze -1..1 (0); key.chroma (Chroma Key): keyHue 0..1 (0.333), tolerance 0..1 (0), softness 0..1 (0.5), spill 0..1 (0.5); blur.gaussian (Gaussian Blur): radius 0..100 (8); blur.sharpen (Sharpen): amount 0..2 (0.4); blur.noiseReduction (Noise Reduction): amount 0..1 (0); blur.motion (Motion Blur): radius 0..100 (0), angle -180..180 (0); stylize.grain (Film Grain): amount 0..1 (0), size 0.5..4 (1.5); stylize.vignette (Vignette): amount -1..1 (0), midpoint 0..1 (0.5), roundness -1..1 (0), feather 0..1 (0.5); stylize.glow (Glow): intensity 0..1 (0), radius 0..100 (20), threshold 0..1 (0.6), warmth 0..1 (0). Returns updated timeline summary.",
       "parameters": {
         "type": "object",
         "properties": {
           "clipIds": {
             "type": "array",
+            "description": "Video or image clip IDs to modify atomically.",
             "items": {
               "type": "string"
             }
           },
           "effects": {
             "type": "array",
+            "description": "Effect entries to add or update by type ID.",
             "items": {
               "type": "object",
               "properties": {
@@ -3129,7 +3169,7 @@
     "type": "function",
     "function": {
       "name": "list_effects",
-      "description": "Lists every built-in effect with its ID, display name, category, target tool (apply_effect or apply_color), and parameter schemas (key, min, max, default) from EffectRegistry. Read-only.",
+      "description": "List every built-in effect with its ID, display name, category, target tool (apply_effect or apply_color), and parameter schemas (key, min, max, default) from EffectRegistry. Read-only; call before apply_effect or apply_color when verifying supported parameter keys and ranges.",
       "parameters": {
         "type": "object"
       }
@@ -3139,25 +3179,25 @@
     "type": "function",
     "function": {
       "name": "inspect_color",
-      "description": "Measure color scopes of a timeline clip\u0027s current graded look.",
+      "description": "Measure numeric color scopes (lumaBlack, lumaWhite, lumaMean, warmCool, greenMagenta, saturation) of a graded timeline clip or raw media asset, and optionally compare against a reference asset. Read-only; use inspect_timeline to visually view a rendered PNG frame or apply_color to adjust the grade. Supply clipId or mediaRef (required; omit atFrame to sample the clip\u0027s midpoint). Returns {subject, lumaBlack, lumaWhite, lumaMean, warmCool, greenMagenta, saturation, referenceGap?}.",
       "parameters": {
         "type": "object",
         "properties": {
           "clipId": {
             "type": "string",
-            "description": "Clip ID."
+            "description": "Placed timeline clip ID to measure after its color grade (supply clipId or mediaRef)."
           },
           "mediaRef": {
             "type": "string",
-            "description": "Media reference ID."
+            "description": "Library media asset ID to measure ungraded source frames (supply clipId or mediaRef)."
           },
           "atFrame": {
             "type": "integer",
-            "description": "Frame index."
+            "description": "Optional project frame (with clipId) or source frame (with mediaRef); defaults to the subject\u0027s midpoint."
           },
           "reference": {
             "type": "string",
-            "description": "Reference asset ID."
+            "description": "Optional reference mediaRef to compute delta scope values in referenceGap."
           }
         }
       }
@@ -3167,7 +3207,7 @@
     "type": "function",
     "function": {
       "name": "inspect_audio",
-      "description": "Measures the audible timeline mix before master limiting, or one clip, audio track or source asset. Returns LUFS, loudness range, RMS, true peak, clipping and silence spans over a half-open frame range.",
+      "description": "Measure loudness and peak metrics of the audible timeline mix (before master limiting), or one clip, audio track, or source asset. Read-only; use detect_beats for musical tempo or duck_audio/denoise_audio to modify audio. Returns LUFS, loudness range, RMS, true peak, clipping, silence spans, and optional compareTrackIndex RMS difference over a half-open frame range.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -3203,23 +3243,24 @@
     "type": "function",
     "function": {
       "name": "denoise_audio",
-      "description": "Apply deterministic Windows denoise to audio clips during shared preview/export decoding.",
+      "description": "Enable, adjust, or disable non-destructive Windows audio noise reduction on one or more audio clips in one undoable step (applied at decode time; never modifies source files). Use duck_audio to lower background music under dialogue, inspect_audio to measure loudness, or remove_silence to cut dead air. Refuses non-audio clips (such as video clips), missing clipIds, or locked tracks. Returns {enabled, strength, clips} plus updated timeline summary.",
       "parameters": {
         "type": "object",
         "properties": {
           "clipIds": {
             "type": "array",
+            "description": "Audio clip IDs to apply or toggle non-destructive denoise on (audio clips only).",
             "items": {
               "type": "string"
             }
           },
           "strength": {
             "type": "number",
-            "description": "Strength (0-1)."
+            "description": "Noise-reduction amount from 0 (none) to 1 (strongest)."
           },
           "enabled": {
             "type": "boolean",
-            "description": "Enabled."
+            "description": "True activates denoise on the listed clips; false bypasses it without deleting the clip."
           }
         },
         "required": [
@@ -3232,29 +3273,29 @@
     "type": "function",
     "function": {
       "name": "duck_audio",
-      "description": "Writes attack/release volume envelopes on a background audio track under voice-clip coverage.",
+      "description": "Write non-destructive attack/release volume-ducking keyframes on clips in a background audio track wherever clips on voiceTrack are audible, in one undoable step. Use denoise_audio for noise cleanup or set_keyframes for custom volume curves. Replaces existing volume keyframes on the ducked background clips; fails if track indices are out of range or tracks are locked. Returns {voiceTrack, bgTrack, reductionDb, attack, release, source, voiceIntervals, clipsDucked}.",
       "parameters": {
         "type": "object",
         "properties": {
           "voiceTrack": {
             "type": "integer",
-            "description": "Voice track index."
+            "description": "Audio or video track index carrying the dialogue/voice clips."
           },
           "bgTrack": {
             "type": "integer",
-            "description": "Background track index."
+            "description": "Background music/ambience audio track index to attenuate under voice."
           },
           "reductionDb": {
             "type": "number",
-            "description": "Reduction in dB."
+            "description": "Attenuation depth during voice coverage in dB (negative or positive magnitude)."
           },
           "attack": {
             "type": "number",
-            "description": "Attack time in seconds (default 0.12)."
+            "description": "Fade-down attack time in seconds (default 0.12)."
           },
           "release": {
             "type": "number",
-            "description": "Release time in seconds (default 0.30)."
+            "description": "Fade-up release time in seconds (default 0.30)."
           },
           "source": {
             "type": "string",
@@ -3276,13 +3317,13 @@
     "type": "function",
     "function": {
       "name": "list_models",
-      "description": "Lists AI models with their capabilities.",
+      "description": "List configured AI generation models and their supported operations, option schemas (\u0060settings\u0060), input roles (\u0060inputs\u0060), and whether quote-first pricing is required. Read-only and free of credits; call before quote_image, quote_media, or BYOK generate_* tools to discover valid model IDs and setting values. Omit \u0060type\u0060 to list all categories. Returns {loaded, configured, models, note?, demo?}.",
       "parameters": {
         "type": "object",
         "properties": {
           "type": {
             "type": "string",
-            "description": "Model type.",
+            "description": "Optional model category filter; omit to list all categories.",
             "enum": [
               "video",
               "image",
@@ -3298,7 +3339,7 @@
     "type": "function",
     "function": {
       "name": "get_credit_balance",
-      "description": "Returns whether the user is signed in to a Temno hosted account and their available hosted credits (read-only; spends nothing).",
+      "description": "Return whether the user is signed in to a Temno hosted account and their cached hosted credit balance without triggering a network refresh or spending credits. Call before proposing hosted generations alongside quote_image or quote_media. Returns {signedIn, availableCredits, totalCredits, reservedCredits, nextExpiry?, note?}.",
       "parameters": {
         "type": "object"
       }
@@ -3308,7 +3349,7 @@
     "type": "function",
     "function": {
       "name": "generate_video",
-      "description": "Starts an async AI video generation. It costs the user real money with a real provider (Temno credits when hosted, their own provider\u0027s bill on their key), so call it only after the user says yes to your proposal. Hosted generation is quote-only: call quote_media first, show its credits in the proposal, and pass its quoteId; the quote binds prompt, settings and inputs. BYOK and demo take the direct arguments.",
+      "description": "Start an async AI video generation and add a placeholder asset to the project library. It costs the user real money with a real provider (Temno credits when hosted, their own provider\u0027s bill on their key), so call it only after the user says yes to your proposal. Hosted generation is quote-only: call quote_media first, show its credits in the proposal, and pass its quoteId; the quote binds prompt, settings and inputs. BYOK and demo take direct arguments (use generate_image for stills or generate_audio for audio). Returns {mediaRef, status}; poll get_media until generationStatus clears.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -3318,11 +3359,11 @@
           },
           "name": {
             "type": "string",
-            "description": "Display name."
+            "description": "Optional library display name."
           },
           "model": {
             "type": "string",
-            "description": "Model ID."
+            "description": "Model ID from list_models."
           },
           "duration": {
             "type": "integer",
@@ -3334,11 +3375,11 @@
           },
           "aspectRatio": {
             "type": "string",
-            "description": "Aspect ratio."
+            "description": "Aspect ratio (e.g. \u002716:9\u0027, \u00279:16\u0027)."
           },
           "resolution": {
             "type": "string",
-            "description": "Resolution."
+            "description": "Output resolution preset."
           },
           "startFrameMediaRef": {
             "type": "string",
@@ -3354,18 +3395,21 @@
           },
           "referenceImageMediaRefs": {
             "type": "array",
+            "description": "Optional library image asset IDs used as visual references (BYOK/demo).",
             "items": {
               "type": "string"
             }
           },
           "referenceVideoMediaRefs": {
             "type": "array",
+            "description": "Optional library video asset IDs used as motion/style references (BYOK/demo).",
             "items": {
               "type": "string"
             }
           },
           "referenceAudioMediaRefs": {
             "type": "array",
+            "description": "Optional library audio asset IDs used as audio references (BYOK/demo).",
             "items": {
               "type": "string"
             }
@@ -3405,7 +3449,7 @@
           },
           "folder": {
             "type": "string",
-            "description": "Folder path."
+            "description": "Optional destination library folder path."
           }
         }
       }
@@ -3415,7 +3459,7 @@
     "type": "function",
     "function": {
       "name": "quote_media",
-      "description": "Quotes a hosted video, audio, or upscale generation without spending. Pass the returned quoteId to generate_video, generate_audio, or upscale_media; any model, operation, prompt, settings, or input change needs a fresh quote. Free to cancel until rendering starts.",
+      "description": "Price a hosted video, audio, or upscale generation without spending credits (uploads referenced inputs to the hosted gateway to compute exact pricing). Call list_models first to pick valid model/operation/settings; use quote_image for image generation or edits. Pass the returned quoteId to generate_video, generate_audio, or upscale_media after the user agrees; any model, operation, prompt, settings, or input change needs a fresh quote. Free to cancel until rendering starts. Returns {quoteId, credits, expiresAt}.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -3486,7 +3530,7 @@
     "type": "function",
     "function": {
       "name": "generate_image",
-      "description": "Starts an async AI image generation. It costs the user real money with a real provider (Temno credits when hosted, their own provider\u0027s bill on their key), so call it only after the user says yes to your proposal. Hosted generation is quote-only: call quote_image first, show its credits in the proposal, and pass its quoteId. BYOK and demo take the direct arguments.",
+      "description": "Start an async AI image generation and add a placeholder asset to the project library. It costs the user real money with a real provider (Temno credits when hosted, their own provider\u0027s bill on their key), so call it only after the user says yes to your proposal. Hosted generation is quote-only: call quote_image first, show its credits in the proposal, and pass its quoteId. BYOK and demo take direct arguments (use edit_image for hosted image edits or generate_video for video). Returns {mediaRef, status}; poll get_media until generationStatus clears.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -3496,23 +3540,23 @@
           },
           "name": {
             "type": "string",
-            "description": "Display name."
+            "description": "Optional library display name."
           },
           "model": {
             "type": "string",
-            "description": "Model ID."
+            "description": "Model ID from list_models."
           },
           "aspectRatio": {
             "type": "string",
-            "description": "Aspect ratio."
+            "description": "Aspect ratio (e.g. \u002716:9\u0027, \u00271:1\u0027)."
           },
           "resolution": {
             "type": "string",
-            "description": "Resolution."
+            "description": "Output resolution preset."
           },
           "quality": {
             "type": "string",
-            "description": "Quality."
+            "description": "Quality tier."
           },
           "settings": {
             "type": "object",
@@ -3520,6 +3564,7 @@
           },
           "referenceMediaRefs": {
             "type": "array",
+            "description": "Optional library image asset IDs used as visual references.",
             "items": {
               "type": "string"
             }
@@ -3538,7 +3583,7 @@
           },
           "folder": {
             "type": "string",
-            "description": "Folder path."
+            "description": "Optional destination library folder path."
           }
         }
       }
@@ -3548,13 +3593,13 @@
     "type": "function",
     "function": {
       "name": "quote_image",
-      "description": "Quotes a hosted image generation or edit without spending. Pass the returned quoteId to generate_image or edit_image; any prompt, model, operation, settings, or source change needs a fresh quote. Free to cancel until rendering starts.",
+      "description": "Price a hosted image generation or image edit without spending credits (uploads any source images to compute exact pricing). Call list_models first for valid image models; use quote_media for video, audio, or upscaling. Pass the returned quoteId to generate_image or edit_image after the user agrees; any prompt, model, operation, settings, or source change needs a fresh quote. Free to cancel until rendering starts. Returns {quoteId, credits, expiresAt}.",
       "parameters": {
         "type": "object",
         "properties": {
           "prompt": {
             "type": "string",
-            "description": "Text description."
+            "description": "Text description of the image or edit."
           },
           "model": {
             "type": "string",
@@ -3586,6 +3631,7 @@
           },
           "referenceMediaRefs": {
             "type": "array",
+            "description": "Library image asset IDs used as source or reference images.",
             "items": {
               "type": "string"
             }
@@ -3606,7 +3652,7 @@
     "type": "function",
     "function": {
       "name": "edit_image",
-      "description": "Starts an async hosted AI image edit from a quote_image quote. It spends the user\u0027s Temno credits, so call it only after the user says yes to a proposal that showed the quote\u0027s credits. Edit needs at least one source image bound in the quote.",
+      "description": "Start an async hosted AI image edit from an accepted quote_image quote (use generate_image for text-to-image from scratch). It spends the user\u0027s Temno credits, so call it only after the user says yes to a proposal that showed the quote\u0027s credits. Edit needs at least one source image bound in the quote. Returns {mediaRef, status}; poll get_media until generationStatus clears.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -3628,7 +3674,7 @@
           },
           "name": {
             "type": "string",
-            "description": "Display name."
+            "description": "Optional library display name."
           },
           "settings": {
             "type": "object",
@@ -3636,6 +3682,7 @@
           },
           "referenceMediaRefs": {
             "type": "array",
+            "description": "Must match the quoted source/reference asset IDs when given.",
             "items": {
               "type": "string"
             }
@@ -3646,7 +3693,7 @@
           },
           "folder": {
             "type": "string",
-            "description": "Folder path."
+            "description": "Optional destination library folder path."
           }
         },
         "required": [
@@ -3659,7 +3706,7 @@
     "type": "function",
     "function": {
       "name": "resume_generation",
-      "description": "Resumes a hosted generation that is still pending, rendering, or recovering. It does not start a new job or spend again. Pass mediaRef to resume one placeholder; omit it to resume every unfinished generation for this account, including ones whose project is not open.",
+      "description": "Resume a hosted generation that is still pending, rendering, or recovering without starting a new job or spending credits again. Use cancel_generation to abort an in-flight job instead. Pass mediaRef to resume one placeholder, or omit it to resume every unfinished generation for this account, including ones whose project is not open. Returns resumed job status.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -3675,7 +3722,7 @@
     "type": "function",
     "function": {
       "name": "cancel_generation",
-      "description": "Cancels an in-flight AI generation job by its placeholder mediaRef. Hosted jobs are free to cancel while pending; jobs that are already rendering, recovering, or landed are reported honestly without pretending cancellation was free.",
+      "description": "Cancel an in-flight AI generation job by its placeholder mediaRef (use resume_generation to continue a paused/recovering job instead). Hosted jobs are free to cancel while pending; jobs already rendering, recovering, or landed are reported honestly without pretending cancellation was free. Returns cancellation status.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -3694,7 +3741,7 @@
     "type": "function",
     "function": {
       "name": "generate_audio",
-      "description": "Starts an async AI audio generation: text-to-speech, text-to-music, or video-to-music. It costs the user real money with a real provider (Temno credits when hosted, their own provider\u0027s bill on their key), so call it only after the user says yes to your proposal. Hosted generation is quote-only: call quote_media first, show its credits in the proposal, and pass its quoteId; the quote binds prompt, settings and inputs. BYOK and demo take the direct arguments.",
+      "description": "Start an async AI audio generation: text-to-speech, text-to-music, SFX, or video-to-music. It costs the user real money with a real provider (Temno credits when hosted, their own provider\u0027s bill on their key), so call it only after the user says yes to your proposal. Hosted generation is quote-only: call quote_media first, show its credits in the proposal, and pass its quoteId; the quote binds prompt, settings and inputs. BYOK and demo take direct arguments. Returns {mediaRef, status}; poll get_media until generationStatus clears.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -3704,11 +3751,11 @@
           },
           "name": {
             "type": "string",
-            "description": "Display name."
+            "description": "Optional library display name."
           },
           "model": {
             "type": "string",
-            "description": "Model ID."
+            "description": "Model ID from list_models."
           },
           "voice": {
             "type": "string",
@@ -3773,7 +3820,7 @@
           },
           "folder": {
             "type": "string",
-            "description": "Folder path."
+            "description": "Optional destination library folder path."
           }
         }
       }
@@ -3783,7 +3830,7 @@
     "type": "function",
     "function": {
       "name": "upscale_media",
-      "description": "Upscales an existing video or image asset. It costs the user real money with a real provider (Temno credits when hosted, their own provider\u0027s bill on their key), so call it only after the user says yes to your proposal. Hosted generation is quote-only: call quote_media first, show its credits in the proposal, and pass its quoteId; mediaRef must then be the quoted source. BYOK and demo take the direct arguments.",
+      "description": "Upscale an existing video or image asset to higher resolution. It costs the user real money with a real provider (Temno credits when hosted, their own provider\u0027s bill on their key), so call it only after the user says yes to your proposal. Hosted generation is quote-only: call quote_media first, show its credits in the proposal, and pass its quoteId; mediaRef must then be the quoted source. BYOK and demo take direct arguments. Returns {mediaRef, status}; poll get_media until generationStatus clears.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -3793,7 +3840,7 @@
           },
           "model": {
             "type": "string",
-            "description": "Upscaler model ID."
+            "description": "Upscaler model ID from list_models."
           },
           "operation": {
             "type": "string",
@@ -3840,7 +3887,7 @@
     "type": "function",
     "function": {
       "name": "generate_google",
-      "description": "Windows alias for generate_image or generate_video on BYOK (Convex/HTTP) or demo generation; hosted generation uses quote_image or quote_media instead. Not a Google cloud generation API. On BYOK it bills the user\u0027s own provider, so call it only after the user says yes to your proposal.",
+      "description": "Compatibility Windows alias routing to generate_image or generate_video ONLY for BYOK (Convex/HTTP) or demo generation \u2014 do NOT use for hosted Temno credits (prefer generate_image/generate_video with quote_image/quote_media instead). Not a Google cloud generation API. On BYOK it bills the user\u0027s own provider, so call it only after the user says yes to your proposal. Returns {mediaRef, status}.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -3876,7 +3923,7 @@
           },
           "name": {
             "type": "string",
-            "description": "Display name."
+            "description": "Optional display name."
           },
           "folder": {
             "type": "string",
@@ -3894,23 +3941,24 @@
     "type": "function",
     "function": {
       "name": "apply_style",
-      "description": "Applies a saved text style preset.",
+      "description": "Apply a saved text style preset from list_text_styles onto existing text clips (by clipIds) or a caption group (by captionGroupId) in one undoable step. Use update_text for custom ad-hoc text edits, save_text_style to store a preset, or apply_color/apply_effect for video styling. Overwrites style properties (font, size, weight, color, alignment, outline, fill) on targeted text clips while keeping their text content and timing; fails if styleId or target clips are not found. Returns {styleId, styleName} and updated timeline summary.",
       "parameters": {
         "type": "object",
         "properties": {
           "styleId": {
             "type": "string",
-            "description": "Preset name."
+            "description": "Saved text style preset ID or name from list_text_styles."
           },
           "clipIds": {
             "type": "array",
+            "description": "Text clip IDs to style (supply clipIds and/or captionGroupId).",
             "items": {
               "type": "string"
             }
           },
           "captionGroupId": {
             "type": "string",
-            "description": "Caption group ID."
+            "description": "Caption group ID whose text clips will receive the style (supply clipIds and/or captionGroupId)."
           }
         },
         "required": [
@@ -3923,23 +3971,24 @@
     "type": "function",
     "function": {
       "name": "save_text_style",
-      "description": "Saves a named, reusable text style preset.",
+      "description": "Save a named text style preset in persistent user storage (shared across all projects; not on the project undo stack). Use apply_style to apply a saved preset, update_text for one-off clip edits, or list_text_styles/remove_text_style to inspect or delete presets. Optionally pass clipIds or captionGroupId to copy an existing clip\u0027s style as the base before applying top-level overrides; overwrites any existing preset with the same name (case-insensitive). Returns {status, id, name}.",
       "parameters": {
         "type": "object",
         "properties": {
           "name": {
             "type": "string",
-            "description": "Preset name."
+            "description": "Preset name (overwrites any existing preset with the same name, case-insensitive)."
           },
           "clipIds": {
             "type": "array",
+            "description": "Optional existing text clip ID(s) to sample base styling from before applying field overrides.",
             "items": {
               "type": "string"
             }
           },
           "captionGroupId": {
             "type": "string",
-            "description": "Caption group ID."
+            "description": "Optional caption group ID to sample base styling from before applying field overrides."
           },
           "fontName": {
             "type": "string",
@@ -3989,7 +4038,7 @@
     "type": "function",
     "function": {
       "name": "list_text_styles",
-      "description": "Lists saved text style presets.",
+      "description": "List all saved reusable text style presets stored in user settings across projects. Read-only; call before apply_style or remove_text_style, or use save_text_style to create/update a preset. Returns {styles: [{id, name, fontName, fontSize}]}.",
       "parameters": {
         "type": "object"
       }
@@ -3999,13 +4048,13 @@
     "type": "function",
     "function": {
       "name": "remove_text_style",
-      "description": "Deletes a saved text style preset by ID or name.",
+      "description": "Permanently delete a saved text style preset from user storage by ID or name (not undoable via Ctrl\u002BZ). Use list_text_styles to find IDs or save_text_style to update a preset. Does not alter existing text clips already styled with the preset; fails if not found. Returns {status, removed}.",
       "parameters": {
         "type": "object",
         "properties": {
           "styleId": {
             "type": "string",
-            "description": "Preset name or ID."
+            "description": "Preset ID or name from list_text_styles to delete."
           }
         },
         "required": [
@@ -4018,15 +4067,16 @@
     "type": "function",
     "function": {
       "name": "save_export_preset",
-      "description": "Saves a named, reusable export configuration.",
+      "description": "Save a named export configuration in persistent user storage (shared across all projects; not on the project undo stack) for reuse with export_project or validate_timeline. Use export_project to render immediately or list_export_presets/remove_export_preset to inspect or delete presets. Overwrites any existing preset with the same name (case-insensitive). Returns {status, id, name, quality, proresProfile, bitrateMbps, customWidth, customHeight, warnings?}.",
       "parameters": {
         "type": "object",
         "properties": {
           "name": {
             "type": "string",
-            "description": "Preset name."
+            "description": "Preset name (overwrites any existing preset with the same name, case-insensitive)."
           },
           "audio": {
+            "description": "Optional audio export overrides (codec, bitrate, sample rate, channels, limiter, loudness normalization).",
             "type": "object",
             "properties": {
               "codec": {
@@ -4061,7 +4111,7 @@
           },
           "codec": {
             "type": "string",
-            "description": "Codec.",
+            "description": "Video codec.",
             "enum": [
               "H.264",
               "H.265",
@@ -4091,7 +4141,7 @@
           },
           "resolution": {
             "type": "string",
-            "description": "Resolution.",
+            "description": "Output resolution preset.",
             "enum": [
               "720p",
               "1080p",
@@ -4131,7 +4181,7 @@
     "type": "function",
     "function": {
       "name": "list_export_presets",
-      "description": "Lists saved export presets.",
+      "description": "List saved reusable export presets from user settings. Read-only; inspect saved settings before calling export_project or remove_export_preset, or use save_export_preset to store one. Returns {presets: [{id, name, codec, resolution, quality, proresProfile, customWidth, customHeight, audio, bitrateMbps}]}.",
       "parameters": {
         "type": "object"
       }
@@ -4141,13 +4191,13 @@
     "type": "function",
     "function": {
       "name": "remove_export_preset",
-      "description": "Deletes a saved export preset by ID or name.",
+      "description": "Permanently delete a saved export preset from user storage by ID or name (not undoable via Ctrl\u002BZ). Use list_export_presets to find IDs or save_export_preset to overwrite a preset. Does not affect prior exports; fails if not found. Returns {status, removed}.",
       "parameters": {
         "type": "object",
         "properties": {
           "presetId": {
             "type": "string",
-            "description": "Preset name or ID."
+            "description": "Preset ID or name from list_export_presets to delete."
           }
         },
         "required": [
@@ -4160,13 +4210,13 @@
     "type": "function",
     "function": {
       "name": "save_project_template",
-      "description": "Saves the current project as a named template.",
+      "description": "Save a frozen snapshot of the currently open project (timelines, settings, and manifest) as a reusable template in persistent user storage (not on the project undo stack). Use new_project with \u0060template\u0060 to create a project from it, or list_project_templates/remove_project_template to inspect or delete templates. Overwrites any existing template with the same name. Returns {status, name, path}.",
       "parameters": {
         "type": "object",
         "properties": {
           "name": {
             "type": "string",
-            "description": "Template name."
+            "description": "Template name (overwrites any existing template with the same sanitized name)."
           }
         },
         "required": [
@@ -4179,7 +4229,7 @@
     "type": "function",
     "function": {
       "name": "list_project_templates",
-      "description": "Lists saved project templates.",
+      "description": "List user-saved project templates stored on disk (does not include built-in presets). Read-only; call before new_project (with \u0060template\u0060) or remove_project_template, or use save_project_template to save one. Returns {templates: [{name, path, modifiedUtc}]}.",
       "parameters": {
         "type": "object"
       }
@@ -4189,13 +4239,13 @@
     "type": "function",
     "function": {
       "name": "remove_project_template",
-      "description": "Deletes a saved project template by name.",
+      "description": "Permanently delete a user-saved project template from disk by name (not undoable via Ctrl\u002BZ). Use list_project_templates to inspect saved names or save_project_template to update one. Does not affect existing projects already created from the template; fails if not found. Returns {status, removed}.",
       "parameters": {
         "type": "object",
         "properties": {
           "name": {
             "type": "string",
-            "description": "Template name."
+            "description": "Template name from list_project_templates to delete."
           }
         },
         "required": [
@@ -4208,13 +4258,13 @@
     "type": "function",
     "function": {
       "name": "send_feedback",
-      "description": "Report an agent limitation or bug to the Temno team.",
+      "description": "Record an agent limitation, bug report, or UX suggestion as a local JSON file under ~/.temno/feedback (no remote upload on Windows; never modifies the open project). Do not include secrets or user media. Returns {status, stored, note}.",
       "parameters": {
         "type": "object",
         "properties": {
           "category": {
             "type": "string",
-            "description": "Category.",
+            "description": "Feedback classification.",
             "enum": [
               "missing_capability",
               "wrong_result",
@@ -4225,15 +4275,15 @@
           },
           "summary": {
             "type": "string",
-            "description": "Summary line."
+            "description": "One-line summary of the issue or suggestion."
           },
           "details": {
             "type": "string",
-            "description": "Paraphrased details."
+            "description": "Optional paraphrased context and reproduction notes."
           },
           "severity": {
             "type": "string",
-            "description": "Severity.",
+            "description": "Optional impact severity.",
             "enum": [
               "low",
               "medium",
@@ -4252,13 +4302,13 @@
     "type": "function",
     "function": {
       "name": "read_skill",
-      "description": "Load the full instructions for one of the skills listed under # Skills in your system prompt.",
+      "description": "Load the full markdown instructions for one editing skill listed under # Skills in the system prompt. Read-only; call when a user request matches a listed skill before executing complex multi-step edits. Fails if the skill id is unknown. Returns the skill text.",
       "parameters": {
         "type": "object",
         "properties": {
           "id": {
             "type": "string",
-            "description": "The skill id."
+            "description": "Skill ID from the # Skills list."
           }
         },
         "required": [
