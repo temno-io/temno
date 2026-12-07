@@ -2,8 +2,8 @@
 # Caches the download under tools/whisper/ (gitignored). Does not commit weights.
 #
 # The model is fetched from one fixed Hugging Face revision, never a moving branch, and every copy is checked against the
-# pinned size and SHA-256 before it is used, as ensure-ffmpeg.ps1 checks FFmpeg (WP-402). The same pin is in
-# scripts/build-msix.ps1 and in the app (WhisperModelStore.VerifyPinned, WP-401): Temno loads no other file.
+# pinned size and SHA-256 before it is used, as ensure-ffmpeg.ps1 checks FFmpeg. The same pin is in
+# scripts/build-msix.ps1 and in the app (WhisperModelStore.VerifyPinned): Temno loads no other file.
 #
 # Usage:
 #   .\scripts\ensure-whisper-model.ps1

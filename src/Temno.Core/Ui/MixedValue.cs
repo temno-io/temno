@@ -1,7 +1,7 @@
 namespace Temno.Core.Ui;
 
 /// <summary>
-/// WP-166. Mac <c>sharedClipValue</c>: a selection of equal values is that value; any disagreement
+/// Mac <c>sharedClipValue</c>: a selection of equal values is that value; any disagreement
 /// is mixed and the Inspector shows <see cref="Marker"/>. WinUI-free so Core tests pin the rule
 /// the field shell renders.
 /// </summary>

@@ -8,12 +8,12 @@ using Xunit;
 
 namespace Temno.Core.Tests;
 
-// WP-337: remove_words and remove_silence share ripple_delete_ranges' rule. A partner track that holds an unrelated
+// Remove_words and remove_silence share ripple_delete_ranges' rule. A partner track that holds an unrelated
 // clip inside the cut is refused (D-1), where remove_silence used to leave that track out and cut the rest.
 [Collection("EnvRegistry")]
 public sealed class LinkedCutToolTests : IDisposable
 {
-    private readonly string _temp = Path.Combine(Path.GetTempPath(), "temno-wp337-" + Guid.NewGuid().ToString("N"));
+    private readonly string _temp = Path.Combine(Path.GetTempPath(), "temno-linked-cut-" + Guid.NewGuid().ToString("N"));
 
     public LinkedCutToolTests()
     {
@@ -117,7 +117,7 @@ public sealed class LinkedCutToolTests : IDisposable
     }
 
     // A multicam camera whose scratch audio is silent, and the group's mic: the camera's track has the most dead air,
-    // but a cut there also cuts the mic, so only the mic's own pauses may go (the WP-337 T1 finding, GPT-6 Astra).
+    // but a cut there also cuts the mic, so only the mic's own pauses may go (the finding, GPT-6 Astra).
     [Theory]
     [InlineData(false, 0)]
     [InlineData(true, 30)]

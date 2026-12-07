@@ -10,7 +10,7 @@ using Xunit.Abstractions;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-125: gallery composition and selection. WP-143: 4-per-row layout math.
+/// Gallery composition and selection. 4-per-row layout math.
 /// WinUI-free — the view-model is <see cref="TextAnimation"/> plus
 /// <see cref="CaptionPresetGalleryLayout"/>.
 /// </summary>
@@ -273,7 +273,7 @@ public sealed class CaptionPresetGalleryTests
         });
 
         _output.WriteLine(
-            $"WP-125 cost: 8 posters {posterMs:0} ms; 1 cell × {frames} frames {animateMs:0} ms ({animateMs / frames:0.0} ms/frame).");
+            $"Caption preset gallery cost: 8 posters {posterMs:0} ms; 1 cell × {frames} frames {animateMs:0} ms ({animateMs / frames:0.0} ms/frame).");
         Assert.True(posterMs < 8_000, $"8 posters took {posterMs:0} ms");
         Assert.True(animateMs < 15_000, $"54 animation frames took {animateMs:0} ms");
     }

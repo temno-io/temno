@@ -92,7 +92,7 @@ public sealed partial class TimelineControl : UserControl
     {
         var grid = new Grid
         {
-            // WP-197 exception: timeline track-header chrome (off-scale 3 px); WP-200 owns this surface.
+            // Timeline track-header chrome (off-scale 3 px)
             Margin = new Thickness(3, 0, 3, 0),
             VerticalAlignment = VerticalAlignment.Center,
         };
@@ -104,7 +104,7 @@ public sealed partial class TimelineControl : UserControl
         {
             Width = 18,
             Height = 18,
-            // WP-200: a null Background is not hit-testable — the press fell through to
+            // A null Background is not hit-testable — the press fell through to
             // HeaderCanvas and the drag never started (found driving the reorder receipt).
             Background = new SolidColorBrush(Colors.Transparent),
             Tag = track.Id,
@@ -117,7 +117,7 @@ public sealed partial class TimelineControl : UserControl
 
         var label = new StackPanel
         {
-            Margin = new Thickness(3, 0, 2, 0), // WP-197 exception: timeline track-header chrome (off-scale 3 px); WP-200 owns this surface.
+            Margin = new Thickness(3, 0, 2, 0), // Timeline track-header chrome (off-scale 3 px)
             Spacing = AppTheme.Spacing.Xxs,
             VerticalAlignment = VerticalAlignment.Center,
         };
@@ -206,8 +206,8 @@ public sealed partial class TimelineControl : UserControl
     }
 
     /// <summary>
-    /// WP-200. Eye / speaker / lock glyphs for the track-header buttons, replacing the H and S
-    /// letters. Hand paths on the 16-grid (the track header never got the WP-206 catalog pass —
+    /// Eye / speaker / lock glyphs for the track-header buttons, replacing the H and S
+    /// letters. Hand paths on the 16-grid (the track header never got the catalog pass —
     /// see that package for the shared icon rule). States keep the old button pattern: the accent
     /// brush at full opacity when on, the tertiary brush at 0.58 when off. Headers rebuild on
     /// every state change, so the eye-off / muted-speaker glyphs always match the track.
@@ -225,7 +225,7 @@ public sealed partial class TimelineControl : UserControl
 
     private static string TrackDisplayLabel(Timeline timeline, int trackIndex)
     {
-        // WP-188: the Mac's numbering — V counts up from the bottom of the video stack, A counts down
+        // The Mac's numbering — V counts up from the bottom of the video stack, A counts down
         // from the top of the audio stack, so V1 sits directly over A1. Rows, ids and file order are
         // unchanged: index 0 is still the top row and still composites on top.
         var types = new ClipType[timeline.Tracks.Count];
@@ -290,7 +290,7 @@ public sealed partial class TimelineControl : UserControl
     }
 
     /// <summary>
-    /// WP-200. Both header gestures drag vertically, which is also HeaderScroll's pan axis:
+    /// Both header gestures drag vertically, which is also HeaderScroll's pan axis:
     /// after a few pixels the ScrollViewer takes the pointer back (PointerCaptureLost cancels
     /// the gesture) and the drag silently does nothing — found driving the reorder receipt.
     /// Holding vertical scroll for the gesture's life fixes reorder and resize together.

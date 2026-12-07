@@ -6,7 +6,7 @@ using Xunit;
 
 namespace Temno.Core.Tests;
 
-/// <summary>WP-167. Custom export size is validated before encode; presets keep today's raster.</summary>
+/// <summary>Custom export size is validated before encode; presets keep today's raster.</summary>
 public sealed class ExportOutputSizeTests
 {
     [Fact]

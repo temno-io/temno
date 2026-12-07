@@ -6,7 +6,7 @@ namespace Temno.Core.Account;
 
 /// <summary>
 /// Tracks whether the optional one-time, unchecked email-updates prompt after first sign-in has already been
-/// offered for a given Supabase project and account ID (WP-326). Stores only account IDs, never emails or tokens.
+/// offered for a given Supabase project and account ID. Stores only account IDs, never emails or tokens.
 /// </summary>
 public interface IEmailUpdatesPromptStore
 {

@@ -24,10 +24,10 @@ public static class ToolIdShortener
         "groupId", "memberId",
         // Windows extras (Mac shortens these via the UUID regex on output).
         "id", "markerId", "transitionId", "multicamGroupId", "folderId",
-        // WP-337: add_transition, the image mask, add_captions' subtitle asset and manage_multicam's master. The
+        // Add_transition, the image mask, add_captions' subtitle asset and manage_multicam's master. The
         // Mac checkout has no add_transition, so its key list has none of these.
         "clipIdA", "clipIdB", "maskMediaRef", "subtitleMediaRef", "master",
-        // WP-461: copy_clip_attributes source clip.
+        // Copy_clip_attributes source clip.
         "fromClipId",
     };
 
@@ -36,7 +36,7 @@ public static class ToolIdShortener
         "clipIds", "targetClipIds", "items", "ids", "deletes",
         "referenceMediaRefs", "referenceImageMediaRefs",
         "referenceVideoMediaRefs", "referenceAudioMediaRefs",
-        // WP-461: copy_clip_attributes target clips.
+        // Copy_clip_attributes target clips.
         "toClipIds",
     };
 

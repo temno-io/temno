@@ -76,7 +76,7 @@ public static class CaptionGenerator
     /// <summary>
     /// Mac CaptionBuilder.specs uses minDurationFrames: 1 — the visible floor is one frame, applied
     /// in the frame domain by <see cref="BuildCaptionClip"/>. There is no seconds-domain phrase
-    /// floor (WP-115 removed the Windows-only 0.7 s constant).
+    /// floor (removed the Windows-only 0.7 s constant).
     /// </summary>
     private const double NoPhraseDurationFloorSeconds = 0;
 
@@ -291,7 +291,7 @@ public static class CaptionGenerator
                     skipped.Add(new TranscriptSkip(clip.Id, clip.MediaRef, "media has no audio stream"));
                     continue;
                 }
-                // WP-399: the audio may go to a hosted transcription provider, so an external file must be
+                // The audio may go to a hosted transcription provider, so an external file must be
                 // one the user allowed and must still lead where it did then.
                 if (transfer.IsBlocked(entry))
                 {

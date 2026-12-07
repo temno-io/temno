@@ -7,18 +7,18 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-399: a project's <c>external.absolutePath</c> resolves only after the user allowed that path for
+/// A project's <c>external.absolutePath</c> resolves only after the user allowed that path for
 /// that package, and an allowed path that now leads elsewhere is blocked again for any transfer.
 /// </summary>
 public sealed class ExternalMediaAccessTests : IDisposable
 {
-    private const string Marker = "WP399_FAKE_PRIVATE_CONTENT";
+    private const string Marker = "UNTRUSTED_FAKE_PRIVATE_CONTENT";
     private readonly string _root;
     private readonly List<string> _junctions = [];
 
     public ExternalMediaAccessTests()
     {
-        _root = Path.Combine(Path.GetTempPath(), "temno-wp399-" + Guid.NewGuid().ToString("N"));
+        _root = Path.Combine(Path.GetTempPath(), "temno-ext-media-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(_root);
     }
 
@@ -185,7 +185,7 @@ public sealed class ExternalMediaAccessTests : IDisposable
     public void InMemorySession_SavedThenOpened_GrantsNothingByItself()
     {
         // What a project author does on their own machine: their in-memory session resolves the path,
-        // and saving it records no grant, so the package opens blocked (the WP-321 F3 probe's shape).
+        // and saving it records no grant, so the package opens blocked (the probe's shape).
         var secret = WriteSecret("private.json");
         var session = ProjectSession.CreateNew();
         session.Manifest.Entries.Add(new MediaManifestEntry
@@ -486,7 +486,7 @@ public sealed class ExternalMediaAccessTests : IDisposable
 
         Assert.Equal(viaLink, session.Resolver.ResolvePath("L"));   // preview: unrestricted
         Assert.Null(session.Resolver.ResolvePathForTransfer(session.Manifest.Entries.Single()));
-        // WP-399 T2 round 1: the per-call transfer resolver (transcripts, frames, search, video export) too.
+        // T2 round 1: the per-call transfer resolver (transcripts, frames, search, video export) too.
         Assert.Null(session.Resolver.ForTransfer().ResolvePath("L"));
         Assert.False(session.Resolver.ForTransfer().AllowsLooseFile(viaLink));
         // A path the in-memory session holds no grant for is still allowed, unchecked.

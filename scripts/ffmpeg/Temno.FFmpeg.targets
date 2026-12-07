@@ -1,5 +1,5 @@
 <Project>
-  <!-- WP-406: Temno's FFmpeg (9.1-temno1 since WP-442) as a NuGet dependency, pinned file by file.
+  <!-- Temno's FFmpeg (9.1-temno1 currently) as a NuGet dependency, pinned file by file.
 
        This file is the only home of the pins. Temno.App and the Core tests import it, which adds the package
        reference; ensure-ffmpeg.ps1, build-ffmpeg.ps1, pack-ffmpeg-nuget.ps1 and build-msix.ps1 read the pins and
@@ -66,7 +66,7 @@
            Text="%(_TemnoFFmpegHashed.Identity) has SHA-256 %(_TemnoFFmpegHashed.FileHash), not the pinned %(_TemnoFFmpegHashed.Sha256). Delete $(_TemnoFFmpegPackageRoot) and restore again." />
   </Target>
 
-  <!-- ffmpeg.exe loads most of its DLLs from its own folder first (WP-401), so the build output's ffmpeg\ holds the
+  <!-- ffmpeg.exe loads most of its DLLs from its own folder first, so the build output's ffmpeg\ holds the
        pinned files and nothing else that can load: a stale or foreign copy is replaced, and an unpinned EXE or DLL
        is deleted. -->
   <Target Name="TemnoRefreshFFmpegOutput" AfterTargets="CopyFilesToOutputDirectory" DependsOnTargets="TemnoVerifyFFmpegRuntime"

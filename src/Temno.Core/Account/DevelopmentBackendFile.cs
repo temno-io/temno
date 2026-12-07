@@ -28,7 +28,7 @@ public static class DevelopmentBackendFile
             var own = Path.Combine(UserDataRoots.LocalAppDataRoot, FileName);
             if (File.Exists(own))
                 return own;
-            // WP-334: until a development build's first run copies it into its own root, the file is in the root every
+            // Until a development build's first run copies it into its own root, the file is in the root every
             // build shared before.
             var shared = Path.Combine(UserDataRoots.SharedLocalAppDataRoot, FileName);
             return File.Exists(shared) ? shared : own;

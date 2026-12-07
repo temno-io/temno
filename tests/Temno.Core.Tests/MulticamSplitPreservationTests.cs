@@ -6,7 +6,7 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-235: multicam splits must preserve styled clip state. The oracle is the
+/// Multicam splits must preserve styled clip state. The oracle is the
 /// pre-split clip itself: sampled opacity, transform channels, crop and volume
 /// at every timeline frame must match before vs after, on both sides of each cut.
 /// </summary>
@@ -422,7 +422,7 @@ public sealed class MulticamSplitPreservationTests
         Assert.Equal(3, redone.Count);
         AssertOracle(before, redone, "redo");
 
-        var dir = Path.Combine(Path.GetTempPath(), "temno-wp235-" + Guid.NewGuid().ToString("N") + ".palmier");
+        var dir = Path.Combine(Path.GetTempPath(), "temno-multicam-split-" + Guid.NewGuid().ToString("N") + ".palmier");
         try
         {
             fx.Session.Save(dir);

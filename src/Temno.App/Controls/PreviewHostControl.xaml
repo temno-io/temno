@@ -149,16 +149,16 @@
                     HorizontalAlignment="Center"
                     VerticalAlignment="Center"
                     Stretch="Uniform" />
-                <!-- WP-145: guides draw above the frame and below the placeholder. Hit-test
-                     transparent so the caption-overlay drag from WP-130 is unaffected. -->
+                <!-- Guides draw above the frame and below the placeholder. Hit-test
+                     transparent so the caption-overlay drag is unaffected. -->
                 <Canvas
                     x:Name="GuideOverlay"
                     HorizontalAlignment="Stretch"
                     VerticalAlignment="Stretch"
                     AutomationProperties.Name="Preview guides overlay"
                     IsHitTestVisible="False" />
-                <!-- WP-456: direct-placement selection box and snap hairlines. Sibling of
-                     PreviewImage (never captured or exported) and below WP-130 caption sample (Z=1). -->
+                <!-- Direct-placement selection box and snap hairlines. Sibling of
+                     PreviewImage (never captured or exported) and below caption sample (Z=1). -->
                 <Canvas
                     x:Name="TransformOverlay"
                     HorizontalAlignment="Stretch"
@@ -166,7 +166,7 @@
                     AutomationProperties.Name="Preview transform overlay"
                     IsHitTestVisible="False"
                     Visibility="Collapsed" />
-                <!-- WP-473: non-hit-testable sibling generating state above PreviewImage when
+                <!-- Non-hit-testable sibling generating state above PreviewImage when
                      no rendered frame exists yet (DESIGN.md §5: PreviewImage stays un-animated). -->
                 <shared:GeneratingOverlayControl
                     x:Name="PreviewGeneratingOverlay"
@@ -215,7 +215,7 @@
             </Grid>
         </Border>
 
-        <!-- Mac transport: TC left · controls center · Fit right. WP-185: the timecode and the
+        <!-- Mac transport: TC left · controls center · Fit right. the timecode and the
              buttons keep their minimums; the renderer label is the first thing to go when the
              row gets narrow (TransportBar_SizeChanged). -->
         <Grid
@@ -393,8 +393,8 @@
                             Icon="{x:Bind shared:Icons.ChevronDown}" />
                     </StackPanel>
                 </Button>
-                <!-- WP-145: capture frame + guides. Both named and tooltipped; the two unnamed
-                     transport buttons are a pre-existing gap recorded in the WP, not fixed here. -->
+                <!-- Capture frame + guides. Both named and tooltipped; the two unnamed
+                     transport buttons are a known layout gap tracked separately. -->
                 <Button
                     x:Name="BtnCaptureFrame"
                     MinWidth="32"

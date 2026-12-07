@@ -77,7 +77,7 @@ public sealed class TimelineTranscript
 /// Walks the active timeline's speech-capable clips, transcribes each unique media file once, and
 /// maps the words onto project frames through each clip's placement/trim/speed.
 /// Mac: ToolExecutor.timelineWords — minus speaker identity alignment, which needs the voice
-/// fingerprint models (see IMPLEMENTATION_PLAN, WP-95-era work).
+/// fingerprint models (see IMPLEMENTATION_PLAN era work).
 /// </summary>
 public static class TimelineTranscriptBuilder
 {
@@ -113,7 +113,7 @@ public static class TimelineTranscriptBuilder
                     skipped.Add(new TranscriptSkip(clip.Id, clip.MediaRef, "media has no audio stream"));
                     continue;
                 }
-                // WP-399: the transcript goes back to the caller (an agent's model, a hosted provider), so an
+                // The transcript goes back to the caller (an agent's model, a hosted provider), so an
                 // external file must be one the user allowed and must still lead where it did then.
                 if (transfer.IsBlocked(entry))
                 {
@@ -144,7 +144,7 @@ public static class TimelineTranscriptBuilder
             cancellationToken.ThrowIfCancellationRequested();
             try
             {
-                // Prefer disk cache (WP-95 spoken search + avoid re-transcribe).
+                // Prefer disk cache (spoken search + avoid re-transcribe).
                 if (TranscriptDiskCache.TryLoad(path, out var cached) && cached is not null)
                 {
                     transcripts[path] = cached;

@@ -1,10 +1,10 @@
-# What an app package must carry, checked on the finished archive (WP-264, WP-401, WP-427; shared since WP-451).
+# What an app package must carry, checked on the finished archive (shared currently).
 # An MSIX and Temno-win-x64.zip are both ZIP archives with the app at their root, so build-msix.ps1 and
 # build-zip.ps1 run the same checks: the pinned Whisper model, the pinned FFmpeg and nothing beside it, the notices,
 # and the Visual C++ runtime for every import. Dot-source it after lib\msix-common.ps1 and
 # lib\temno-environment.ps1; it is strict-mode clean, as they are.
 
-# The same pin is in scripts/ensure-whisper-model.ps1 and in the app (WhisperModelStore, WP-401); the Core tests
+# The same pin is in scripts/ensure-whisper-model.ps1 and in the app (WhisperModelStore); the Core tests
 # read these two lines and compare.
 $whisperModelBytes = 147964211
 $whisperModelSha256 = 'A03779C86DF3323075F5E796CB2CE5029F00EC8869EEE3FDFB897AFE36C6D002'
@@ -136,7 +136,7 @@ function Assert-TemnoFfmpegPackage {
         }
 
         # Windows loads a DLL from ffmpeg.exe's own folder before System32 for most imports, so an
-        # extra file there runs inside FFmpeg (WP-401). The folder holds the pinned files and nothing else.
+        # extra file there runs inside FFmpeg. The folder holds the pinned files and nothing else.
         $pinned = @($Pin.Files | ForEach-Object { $_.Entry.ToLowerInvariant() })
         $extra = @($archive.Entries | ForEach-Object { [System.Uri]::UnescapeDataString($_.FullName).Replace('\', '/') } |
             Where-Object { $_ -like 'ffmpeg/*' -and $_.ToLowerInvariant() -notin $pinned })
@@ -571,7 +571,7 @@ function Assert-TemnoPackageRootNotices {
         [Parameter(Mandatory)]
         [string]$RepoRoot,
 
-        # WP-427: the FFmpeg package's FFMPEG-SOURCE-NOTICES.md, which its build file places beside the app.
+        # The FFmpeg package's FFMPEG-SOURCE-NOTICES.md, which its build file places beside the app.
         [Parameter(Mandatory)]
         [string]$FfmpegNoticesPath
     )
@@ -601,7 +601,7 @@ function Assert-TemnoPackageRootNotices {
     }
 }
 
-# The restored FFmpeg package's FFMPEG-SOURCE-NOTICES.md, which the package root must carry unchanged (WP-427).
+# The restored FFmpeg package's FFMPEG-SOURCE-NOTICES.md, which the package root must carry unchanged.
 function Get-TemnoFfmpegNoticesPath {
     param(
         # What ensure-ffmpeg.ps1 returns.

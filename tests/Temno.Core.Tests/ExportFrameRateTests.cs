@@ -125,11 +125,11 @@ public sealed class ExportFrameRateTests
         }
     }
 
-    // WP-274. Long enough for the 0.1% drift of a 1001-rate source to pass a whole frame: 60 s put a
-    // 23.976 source one frame behind, 59.94 four behind (docs/verification/wp-274/finding/).
+    // Long enough for the 0.1% drift of a 1001-rate source to pass a whole frame: 60 s put a
+    // 23.976 source one frame behind, 59.94 four behind.
     private const int LongClipSeconds = 60;
 
-    // WP-274. Timeline instants of a minute-long clip with one second cut out at 30 s, the kind of
+    // Timeline instants of a minute-long clip with one second cut out at 30 s, the kind of
     // gap remove_silence leaves. A jump that short reads through the pipe instead of restarting it,
     // so it never reset the drift.
     private static IEnumerable<int> LongWalk(int timelineFps)
@@ -137,7 +137,7 @@ public sealed class ExportFrameRateTests
             .Where(m => m <= 30 * timelineFps || m >= 31 * timelineFps);
 
     /// <summary>
-    /// WP-274. The pipe decoded 1001-rate sources at the rounded rate but stepped its cursor by the
+    /// The pipe decoded 1001-rate sources at the rounded rate but stepped its cursor by the
     /// exact one, so the picture fell behind the exactly-timed audio by about 1 ms per second. Every
     /// timeline frame of a minute, across a one-second cut, must return the source frame nearest its
     /// instant from the one pipe; the integer row is the control.
@@ -188,7 +188,7 @@ public sealed class ExportFrameRateTests
     }
 
     /// <summary>
-    /// WP-274. A variable-rate phone clip averaging 29.7 fps took the same path, and stepping by that
+    /// A variable-rate phone clip averaging 29.7 fps took the same path, and stepping by that
     /// average against a 30 fps pipe drifted 1% (0.6 s after a minute). Each returned frame, across
     /// the same one-second cut, must be one that is on screen within half a pipe frame of the
     /// instant asked for.
@@ -247,7 +247,7 @@ public sealed class ExportFrameRateTests
     public void DecodeRate_AsksForNtscRatesExactlyAndRoundsTheRest(double sourceFps, int numerator, int denominator)
         => Assert.Equal((numerator, denominator), ExportFrameSource.DecodeRate(sourceFps));
 
-    /// <summary>WP-274. Preview passes no denominator, so its fps filter argument must not change.</summary>
+    /// <summary>Preview passes no denominator, so its fps filter argument must not change.</summary>
     [Theory]
     [InlineData(60, 1, "60")]
     [InlineData(24, 1, "24")]
@@ -327,7 +327,7 @@ internal static class FfmpegFixture
     public const string VariableRate = "vfr";
 
     /// <summary>
-    /// WP-274. Writes a lossless 128x16 H.264 clip whose frames carry their own index as 16
+    /// Writes a lossless 128x16 H.264 clip whose frames carry their own index as 16
     /// white/black bands, 8 px each, least significant bit on the left (<see cref="ReadFrameIndex"/>).
     /// <paramref name="rate"/> is an ffmpeg rate such as <c>60000/1001</c>, or
     /// <see cref="VariableRate"/> for a phone-style clip: about 29.7 fps on average, every interval

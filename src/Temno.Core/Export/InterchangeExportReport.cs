@@ -5,7 +5,7 @@ namespace Temno.Core.Export;
 /// <summary>
 /// What an interchange export (XMEML, FCPXML) left out. <see cref="Omissions"/> counts timeline
 /// content that is absent from the written file; <see cref="NotTransported"/> names the clip
-/// properties the format never carries, so no export reads as full fidelity. WP-236.
+/// properties the format never carries, so no export reads as full fidelity.
 /// </summary>
 public sealed class InterchangeExportReport
 {

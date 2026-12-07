@@ -21,7 +21,7 @@ public class PresetStore
     public List<TextStylePreset> TextStyles { get; private set; } = new();
     public List<ExportPreset> ExportPresets { get; private set; } = new();
 
-    /// <summary>Canonical base directory: <c>~/.temno</c> (WP-193).</summary>
+    /// <summary>Canonical base directory: <c>~/.temno</c>.</summary>
     public static string DefaultBaseDirectory => UserDataRoots.HomeRoot;
 
     /// <summary>Legacy base directory: <c>~/.palmier</c>. Read for one release, never written.</summary>

@@ -4,7 +4,7 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-190. The Export dialog's cancel button used to read "Cancel active" on an empty queue and
+/// The Export dialog's cancel button used to read "Cancel active" on an empty queue and
 /// cancel every Waiting job while promising the active one. These pin the label, the enabled
 /// state and the scope to the pending count.
 /// </summary>

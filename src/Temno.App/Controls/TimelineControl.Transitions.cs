@@ -20,7 +20,7 @@ using Colors = Microsoft.UI.Colors;
 namespace Temno.App.Controls;
 
 /// <summary>
-/// WP-252. Fades and cut transitions as blocks on their tracks (Premiere's transition blocks).
+/// Fades and cut transitions as blocks on their tracks (Premiere's transition blocks).
 /// Every block is drawn at all times, labelled with its name and length. A block's inner edge
 /// drags to resize it, with snapping, a readout and the frame under the edge in the monitor.
 /// Corner tabs on the hovered or selected clip start a new one, and right-click, Delete and
@@ -901,7 +901,7 @@ public sealed partial class TimelineControl
     }
 
     /// <summary>
-    /// WP-252: the clip menu's way in. A fade at either end of the right-clicked clip, or the default cut
+    /// The clip menu's way in. A fade at either end of the right-clicked clip, or the default cut
     /// transition where that end meets another picture clip; greyed when that edge already has a
     /// block. Then the <c>Ctrl+D</c> default at the playhead, with its shortcut shown.
     /// </summary>

@@ -1,5 +1,5 @@
 # Builds Temno.App as a single-project MSIX package. The default artifact is intentionally unsigned.
-# -Environment is compiled into Temno.Core (WP-260). With -Artifact the script builds nothing: it
+# Environment is compiled into Temno.Core. With -Artifact the script builds nothing: it
 # reads that MSIX's compiled environment, checks it against -Environment and the deploy profile,
 # and prints the backend it belongs to only when they agree.
 [CmdletBinding()]
@@ -132,13 +132,13 @@ if ($generateAppInstaller) {
     }
 
     if ($Environment -eq 'development') {
-        throw 'A development package is Temno-Dev, and App Installer metadata would name the identity it was built with. Publish it with scripts/publish-update.ps1 (WP-375).'
+        throw 'A development package is Temno-Dev, and App Installer metadata would name the identity it was built with. Build a production package for App Installer metadata.'
     }
 }
 
 & (Join-Path $PSScriptRoot 'verify-msix-config.ps1') -ProjectPath $projectPath -Quiet | Out-Null
 $sourceManifest = Read-TemnoAppxManifest -Path $manifestPath
-# WP-266: a signed production package is a release, and a release's publisher is permanent once anyone installs it,
+# A signed production package is a release, and a release's publisher is permanent once anyone installs it,
 # so it must be the validated legal name, not the development certificate's subject. An unsigned production build is
 # not a release: install-app.ps1 registers one from a folder on this machine.
 if ($Environment -eq 'production' -and $signingRequested -and
@@ -146,7 +146,7 @@ if ($Environment -eq 'production' -and $signingRequested -and
     throw "A signed production build needs the release publisher, but Package.appxmanifest still declares the development publisher 'CN=Temno'. Sign development builds with the development certificate; a release is signed with sign-msix.ps1 -ArtifactSigning (docs/MSIX_RELEASE.md)."
 }
 # No local certificate signs Temno itself: build it unsigned, then sign it with sign-msix.ps1 -ArtifactSigning, which
-# only the owner runs (WP-266 T1 review, 2026-12-01).
+# only the owner runs.
 if ($Environment -eq 'production' -and $signingRequested) {
     throw "A production package is signed only through Artifact Signing: build it unsigned, then run sign-msix.ps1 -ArtifactSigning on it (docs/MSIX_RELEASE.md). A local certificate signs development builds."
 }
@@ -170,7 +170,7 @@ $validation = [pscustomobject]@{
 }
 
 if ($Architecture -ne 'x64') {
-    throw "FFmpeg is pinned for win-x64 only (WP-264). Architecture '$Architecture' has no pinned GPL build."
+    throw "FFmpeg is pinned for win-x64 only. Architecture '$Architecture' has no pinned GPL build."
 }
 
 if ($ValidateOnly) {
@@ -182,13 +182,13 @@ $whisperModelInfo = Assert-TemnoWhisperModelFile -Path $whisperModelPath
 Write-Host "Whisper model verified: $($whisperModelInfo.Bytes) bytes, SHA-256 $($whisperModelInfo.Sha256)" -ForegroundColor DarkGray
 
 # The MSIX's ffmpeg/ comes from the NuGet package Temno.FFmpeg.Runtime.win-x64, which the app's build checks file by
-# file (WP-406). ensure-ffmpeg.ps1 runs the same files and returns the manifest the finished package must match:
+# file. ensure-ffmpeg.ps1 runs the same files and returns the manifest the finished package must match:
 # every file pinned in scripts/ffmpeg/Temno.FFmpeg.targets, and nothing else in ffmpeg/.
 $ffmpegPin = & (Join-Path $PSScriptRoot 'ensure-ffmpeg.ps1')
 if ($null -eq $ffmpegPin -or $null -eq $ffmpegPin.Files) {
     throw 'ensure-ffmpeg.ps1 did not return the pinned FFmpeg manifest.'
 }
-# The restored package's FFMPEG-SOURCE-NOTICES.md, which the MSIX root must carry unchanged (WP-427).
+# The restored package's FFMPEG-SOURCE-NOTICES.md, which the MSIX root must carry unchanged.
 $ffmpegNotices = Get-TemnoFfmpegNoticesPath -Pin $ffmpegPin
 
 $vcRuntimeDir = Join-Path $repoRoot 'tools\vcruntime'
@@ -231,7 +231,7 @@ $buildArguments = @(
     '-p:BuildAppxUploadPackageForUap=false',
     "-p:AppxPackageDir=$appxPackageDirectory",
     "-p:TemnoEnvironment=$Environment",
-    # WP-375: the About box shows the package's own version, so the two never disagree.
+    # The About box shows the package's own version, so the two never disagree.
     "-p:InformationalVersion=$($sourceManifest.Version)"
 )
 
@@ -269,7 +269,7 @@ if ($matchingPackages.Count -ne 1) {
 }
 
 $package = $matchingPackages[0]
-# WP-375: a development package is Temno-Dev, the app install-app.ps1 registers and the development update feed
+# A development package is Temno-Dev, the app install-app.ps1 registers and the development update feed
 # serves, so it carries that identity before any check or signature.
 $desktopApp = Get-TemnoDesktopApp -Environment $Environment
 if ($null -ne $desktopApp.Publisher) {
@@ -287,7 +287,7 @@ $packagedVcRuntime = Assert-TemnoVcRuntimePackaged -PackagePath $package.FullNam
 Assert-TemnoArtifactEnvironment -Path $package.FullName -Environment $Environment -Label 'Built MSIX' | Out-Null
 
 if ($signingRequested) {
-    # A hashtable binds by name. An array splat passes '-CertificateStore' and the rest by position (WP-266 item 6).
+    # A hashtable binds by name. An array splat passes '-CertificateStore' and the rest by position.
     $signArguments = @{
         PackagePath = $package.FullName
         CertificateStore = $CertificateStore

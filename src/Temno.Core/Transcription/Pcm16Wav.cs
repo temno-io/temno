@@ -13,7 +13,7 @@ public interface IPcmWavPreparer
 public static class Pcm16Wav
 {
     public const int SampleRate = 16_000;
-    // WP-393: the Gateway's hosted cap (WaveInput), refused here before any upload.
+    // The Gateway's hosted cap (WaveInput), refused here before any upload.
     public const int MaxSeconds = 1_800;
     public const int MaxBytes = 96_000_000;
     public const string TooLongMessage =

@@ -88,7 +88,7 @@ public sealed class UpdateInstallTests
     [Fact]
     public void FileUri_IsDecodedOnce()
     {
-        // Decoding twice turned %252F into a second slash, and so a share path (WP-356 review).
+        // Decoding twice turned %252F into a second slash, and so a share path.
         Assert.True(UpdateInstallPlan.TryCreate(
             "file:///%252Fattacker.example/share/Temno.App.msix", feedIsLocal: true, out var odd, out _));
         Assert.Equal(Path.GetFullPath("/%2Fattacker.example/share/Temno.App.msix"), odd!.LocalPath);
@@ -255,7 +255,7 @@ public sealed class UpdateInstallTests
         Assert.Contains("SmartScreen", UpdateChannelCopy.SideloadHonesty, StringComparison.Ordinal);
         Assert.Contains("no purchased certificate", UpdateChannelCopy.SideloadHonesty, StringComparison.Ordinal);
         Assert.Contains("unsigned", UpdateChannelCopy.UnsignedBlocked, StringComparison.OrdinalIgnoreCase);
-        // WP-375: development builds update from the development download host, so the copy no longer says there is no host.
+        // Development builds update from the development download host, so the copy no longer says there is no host.
         Assert.DoesNotContain("CDN", UpdateChannelCopy.SideloadHonesty, StringComparison.Ordinal);
         Assert.DoesNotContain("CDN", UpdateChannelCopy.UnsignedBlocked, StringComparison.Ordinal);
     }

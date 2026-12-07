@@ -63,7 +63,7 @@ public static partial class EditCommands
             if (linkAudio && videoClip.MediaType == ClipType.video)
             {
                 // Explicit opt-in: this caller is the drag-drop, which has already decided. The
-                // manifest HasAudio gate belongs to the tool path (WP-157), not here — adding it
+                // manifest HasAudio gate belongs to the tool path, not here — adding it
                 // would change what a drop does.
                 var partner = CreateLinkedAudioPartner(videoClip);
                 resolvedAudioTrack = ResolveLinkedAudioTrackIndex(
@@ -88,10 +88,10 @@ public static partial class EditCommands
     /// <c>availableAudioTrackIndex</c> (<c>EditorViewModel+Linking.swift:211</c>), which returns the
     /// first non-conflicting audio track and otherwise appends one.
     /// <para>
-    /// WP-157's first implementation was occupancy-blind, and MCP <c>add_clips</c> places with
+    /// the first implementation was occupancy-blind, and MCP <c>add_clips</c> places with
     /// <c>overwrite: true</c>. On the default V/V/A/A layout both video tracks resolved to Audio 1, so
     /// a partner could silently delete music the user had already put there, or delete the partner of
-    /// another clip in the same batch. Found by the WP-157 T1 spot-check (Grok 4.6 xhigh, 2026-09-04).
+    /// another clip in the same batch. Found by the spot-check (Grok 4.6 xhigh, 2026-09-04).
     /// Pass null only where the caller has already made room — <c>InsertClips</c> ripples the track
     /// open before it places anything.
     /// </para>
@@ -105,7 +105,7 @@ public static partial class EditCommands
         bool Qualifies(Track track)
         {
             if (track.Type != ClipType.audio || track.Locked) return false;
-            // WP-460 T1: an insert pushes only clips that start at or after the point, so a clip running across it
+            // An insert pushes only clips that start at or after the point, so a clip running across it
             // would stay and overlap the new partner, and the decoder would drop the partner's sound.
             if (noClipAcross is { } at && track.Clips.Any(c => c.StartFrame < at && c.EndFrame > at)) return false;
             if (freeRange is not { } range) return true;
@@ -129,7 +129,7 @@ public static partial class EditCommands
     /// <summary>
     /// Builds the audio half of a linked A/V pair and stamps the shared <see cref="Clip.LinkGroupId"/>
     /// onto <paramref name="videoClip"/>. One construction site so the drag-drop and tool paths cannot
-    /// drift apart (WP-157).
+    /// drift apart.
     /// </summary>
     private static Clip CreateLinkedAudioPartner(Clip videoClip)
     {
@@ -141,7 +141,7 @@ public static partial class EditCommands
         {
             MediaRef = videoClip.MediaRef,
             MediaType = ClipType.audio,
-            // WP-460, Mac placeClip: the partner's source is the placed asset's type, so a nested timeline's audio
+            // Mac placeClip: the partner's source is the placed asset's type, so a nested timeline's audio
             // half decodes that timeline's mix.
             SourceClipType = videoClip.MediaType == ClipType.sequence ? ClipType.sequence : ClipType.video,
             StartFrame = videoClip.StartFrame,
@@ -162,7 +162,7 @@ public static partial class EditCommands
         => clip.MediaType switch
         {
             ClipType.video => session.Manifest.Entries.FirstOrDefault(e => e.Id == clip.MediaRef)?.HasAudio == true,
-            // WP-460, Mac Timeline.hasAudioClips: a nested timeline has audio when any of its audio tracks has a clip.
+            // Mac Timeline.hasAudioClips: a nested timeline has audio when any of its audio tracks has a clip.
             ClipType.sequence => session.ProjectFile.Timelines.FirstOrDefault(t => t.Id == clip.MediaRef) is { } child
                 && TimelineHasAudio(child),
             _ => false,
@@ -310,7 +310,7 @@ public static partial class EditCommands
                     ClipSplitPreservation.ShiftRelativeTimings(right, -leftDuration);
 
                     clip.DurationFrames = leftDuration;
-                    // WP-252, Mac EditorViewModel+ClipMutations: the fade-in stays on the left
+                    // Mac EditorViewModel+ClipMutations: the fade-in stays on the left
                     // half and the fade-out on the right. Copying both made new fades at the split.
                     clip.FadeOutFrames = 0;
                     right.FadeInFrames = 0;
@@ -320,7 +320,7 @@ public static partial class EditCommands
                     i++;
                     any = true;
 
-                    // WP-252: the transition at this clip's tail now leaves from the right half.
+                    // The transition at this clip's tail now leaves from the right half.
                     foreach (var transition in timeline.Transitions)
                     {
                         if (string.Equals(transition.ClipIdA, clip.Id, StringComparison.Ordinal))
@@ -832,7 +832,7 @@ public static partial class EditCommands
         => ExecuteWithUndo(session, () => AddClipsInPlace(session, clips, overwrite));
 
     /// <summary>
-    /// WP-460, Mac <c>add_clips</c> with <c>trackIndex</c> omitted on every entry: one new video track above the
+    /// Mac <c>add_clips</c> with <c>trackIndex</c> omitted on every entry: one new video track above the
     /// visual stack for the visual clips and one new audio track at the top of the audio stack for the audio clips,
     /// created in the same undo step as the clips. Linked audio partners still go to a free audio track.
     /// </summary>
@@ -905,7 +905,7 @@ public static partial class EditCommands
 
             // Mac add_clips: "When a video asset with audio is placed on a video track, a linked
             // audio clip is automatically created on an audio track" (ToolDefinitions.swift:287).
-            // Inside this same ExecuteWithUndo, so one undo removes the pair (WP-157).
+            // Inside this same ExecuteWithUndo, so one undo removes the pair.
             if (!SourceHasAudio(session, item.Clip)) continue;
             var partner = CreateLinkedAudioPartner(item.Clip);
             // The partner goes somewhere it fits, and is placed with overwrite OFF. Carrying the
@@ -1164,7 +1164,7 @@ public static partial class EditCommands
     }
 
     /// <summary>
-    /// WP-461: sets <see cref="Clip.Enabled"/> on the listed clips (and optionally their link-group
+    /// Sets <see cref="Clip.Enabled"/> on the listed clips (and optionally their link-group
     /// partners) in a single undo step. Refuses locked tracks and missing clips cleanly; a no-op
     /// records no undo step.
     /// </summary>
@@ -1199,7 +1199,7 @@ public static partial class EditCommands
     }
 
     /// <summary>
-    /// WP-461: toggles <see cref="Clip.Enabled"/> for UI <c>Shift+E</c> / clip menu in a single undo
+    /// Toggles <see cref="Clip.Enabled"/> for UI <c>Shift+E</c> / clip menu in a single undo
     /// step. If any resolved target is currently enabled, disables all of them; if all are disabled,
     /// re-enables all of them. Refuses locked tracks and missing clips cleanly.
     /// </summary>
@@ -1297,8 +1297,8 @@ public static partial class EditCommands
     }
 
     /// <summary>
-    /// WP-460 / WP-461: the agent's <c>set_clip_properties</c>, with the Mac executor's semantics
-    /// (<c>ToolExecutor+Clips.swift</c> <c>setClipProperties</c>) plus WP-461 partial crop, fades/curves,
+    /// The agent's <c>set_clip_properties</c>, with the Mac executor's semantics
+    /// (<c>ToolExecutor+Clips.swift</c> <c>setClipProperties</c>) plus partial crop, fades/curves,
     /// rotation, and enabled. Transform and crop merge field by field, timing carries to linked partners,
     /// a speed change keeps the same source content, a static volume/opacity/crop/rotation clears that
     /// property's keyframes, and timing never moves a multicam clip. One undo step; nothing changes on refusal.
@@ -1510,7 +1510,7 @@ public static partial class EditCommands
     }
 
     /// <summary>
-    /// WP-461: copies selected attribute domains (<c>color</c>, <c>effects</c>, <c>transform</c>,
+    /// Copies selected attribute domains (<c>color</c>, <c>effects</c>, <c>transform</c>,
     /// <c>crop</c>, <c>fades</c>, <c>audio</c>) from <paramref name="fromClipId"/> to every clip in
     /// <paramref name="toClipIds"/> atomically in one undo step. Deep-clones all mutable state so
     /// targets never alias the source or each other, and refuses locked target tracks cleanly.
@@ -1898,7 +1898,7 @@ public readonly record struct SplitAvTrimEdit(
 public readonly record struct LinkedClipMove(string ClipId, int? TrackIndex = null, int? NewStartFrame = null);
 
 /// <summary>
-/// WP-460 / WP-461: one agent <c>set_clip_properties</c> call. A null field is left as it is. Timing is
+/// One agent <c>set_clip_properties</c> call. A null field is left as it is. Timing is
 /// <see cref="DurationFrames"/>, the trims and <see cref="Speed"/>; those carry to linked partners.
 /// </summary>
 public sealed record ClipPropertyEdit
@@ -1938,7 +1938,7 @@ public sealed record ClipPropertyEdit
 }
 
 /// <summary>
-/// WP-460 / WP-461: a partial transform. Omitted fields keep the clip's current value (including
+/// A partial transform. Omitted fields keep the clip's current value (including
 /// <see cref="Rotation"/> when omitted).
 /// </summary>
 public sealed record TransformEdit(
@@ -1976,7 +1976,7 @@ public sealed record TransformEdit(
 }
 
 /// <summary>
-/// WP-461: a partial crop. Omitted sides keep the clip's current inset; values are normalized
+/// A partial crop. Omitted sides keep the clip's current inset; values are normalized
 /// fractions of the source frame in <c>[0, 1]</c>.
 /// </summary>
 public sealed record CropEdit(
@@ -2000,7 +2000,7 @@ public sealed record CropEdit(
     }
 }
 
-/// <summary>Attribute domains copyable by <see cref="EditCommands.CopyClipAttributes(ProjectSession, string, IReadOnlyList{string}, IReadOnlyList{ClipAttributeDomain})"/> (WP-461).</summary>
+/// <summary>Attribute domains copyable by <see cref="EditCommands.CopyClipAttributes(ProjectSession, string, IReadOnlyList{string}, IReadOnlyList{ClipAttributeDomain})"/>.</summary>
 public enum ClipAttributeDomain
 {
     Color,

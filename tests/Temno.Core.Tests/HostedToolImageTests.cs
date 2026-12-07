@@ -8,7 +8,7 @@ using Xunit;
 
 namespace Temno.Core.Tests;
 
-// WP-436: the hosted agent sends the frames its tools render. The gateway here is a scripted local fixture.
+// The hosted agent sends the frames its tools render. The gateway here is a scripted local fixture.
 public sealed class HostedToolImageTests
 {
     private static readonly HostedImagePolicy Policy = new()
@@ -65,7 +65,7 @@ public sealed class HostedToolImageTests
         var catalog = await g.Client.GetCatalogAsync();
         Assert.Equal(196, catalog.Models.Single(m => m.Id == "sees").ImagePolicy!.PixelsPerToken);
         Assert.Null(catalog.Models.Single(m => m.Id == "blind").ImagePolicy);
-        // A gateway that predates WP-436 publishes neither.
+        // A gateway that predates publishes neither.
         g.CatalogJson = "{\"models\":[{\"id\":\"old\"}]}";
         Assert.Null((await g.Client.GetCatalogAsync()).Models.Single().ImagePolicy);
     }

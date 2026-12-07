@@ -4,8 +4,8 @@ using Temno.Core.Export;
 using Temno.Core.Models;
 
 /// <summary>
-/// Correlate multicam members to a master mediaRef via audio envelopes (WP-93),
-/// with source-timecode fallback when audio is unavailable (WP-107).
+/// Correlate multicam members to a master mediaRef via audio envelopes,
+/// with source-timecode fallback when audio is unavailable.
 /// </summary>
 public static class MulticamMemberSync
 {

@@ -9,7 +9,7 @@ namespace Temno.Media.Transcription;
 /// Locates or downloads the default English ggml weights.
 /// Search order: <c>TEMNO_WHISPER_MODEL</c>, app <c>whisper/</c>, %LocalAppData%\Temno\whisper\.
 /// Wherever a model is found, only the pinned bytes reach the native loader: whisper.cpp 1.7.4's
-/// <c>whisper_model_load</c> trusts the file it is given (CVE-2026-10298, CVE-2026-110810; WP-401).
+/// <c>whisper_model_load</c> trusts the file it is given (CVE-2026-10298, CVE-2026-110810).
 /// </summary>
 public static class WhisperModelStore
 {
@@ -25,7 +25,7 @@ public static class WhisperModelStore
 
     /// <summary>
     /// The ggerganov/whisper.cpp revision that last changed the pinned file (2023-03-22). The download comes from it,
-    /// never from a moving branch, as scripts/ensure-whisper-model.ps1's does (WP-402).
+    /// never from a moving branch, as scripts/ensure-whisper-model.ps1's does.
     /// </summary>
     public const string PinnedModelRevision = "80da2d8bfee42b0e836fc3a9890373e5defc00a6";
 

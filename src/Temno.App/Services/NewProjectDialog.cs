@@ -10,7 +10,7 @@ namespace Temno.App.Services;
 public sealed record NewProjectRequest(string Name, FrameRate Fps, int Width, int Height);
 
 /// <summary>
-/// WP-186: the New Project dialog shared by Home and File → New Project. Name-only creation still
+/// The New Project dialog shared by Home and File → New Project. Name-only creation still
 /// works — press Create with the defaults — and the canvas and frame-rate presets are optional.
 /// </summary>
 public static class NewProjectDialog

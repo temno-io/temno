@@ -1,7 +1,7 @@
 # Builds Temno from a clean clone the way CI does: the solution in Release x64, the Core tests, and an
 # unsigned MSIX. Every step writes its log under -OutputDirectory, and the script stops at the first
 # failure. Needs Windows x64, Git, the .NET 10 SDK and PowerShell 7, and no Docker: restore fetches the pinned
-# FFmpeg as the NuGet package Temno.FFmpeg.Runtime.win-x64 (WP-406), and the MSIX step fetches the pinned Whisper
+# FFmpeg as the NuGet package Temno.FFmpeg.Runtime.win-x64, and the MSIX step fetches the pinned Whisper
 # model.
 [CmdletBinding()]
 param(

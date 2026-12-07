@@ -42,7 +42,7 @@ public static partial class ToolExecutor
     private static readonly ExportJobQueue _exportQueue = new();
 
     /// <summary>The shared background export queue (Mac: ExportQueue.shared). Exposed for the app's
-    /// title-bar activity indicator (WP-74).</summary>
+    /// title-bar activity indicator.</summary>
     public static ExportJobQueue ExportQueue => _exportQueue;
     private static GenerationService? _generationService;
     private static string? _generationFingerprint;
@@ -136,13 +136,13 @@ public static partial class ToolExecutor
         // Generation
         "list_models", "get_credit_balance", "generate_video", "generate_image", "generate_audio", "upscale_media",
         "generate_google", "quote_image", "edit_image", "quote_media", "resume_generation", "cancel_generation",
-        // WP-96 presets / housekeeping
+        // Presets / housekeeping
         "validate_timeline", "suggest_crop", "inspect_audio", "denoise_audio", "duck_audio", "organize_media",
         "apply_style", "save_text_style", "list_text_styles", "remove_text_style",
         "save_export_preset", "list_export_presets", "remove_export_preset",
         "save_project_template", "list_project_templates", "remove_project_template",
         "send_feedback", "read_skill",
-        // Multicam (WP-93)
+        // Multicam
         "manage_multicam", "change_cam", "get_multicam",
     };
 
@@ -507,7 +507,7 @@ public static partial class ToolExecutor
     private static ToolCallResult ExecuteCore(string name, JsonObject? args)
     {
         args ??= [];
-        // WP-460: every undo record this call makes is the agent's, so the agent's undo reverts only those. Set here,
+        // Every undo record this call makes is the agent's, so the agent's undo reverts only those. Set here,
         // not in Execute: RunSerialized hands this body to the UI dispatcher, which does not carry the async context.
         using var agentEdits = ProjectSession.AgentEditScope(name);
         try
@@ -743,7 +743,7 @@ public static partial class ToolExecutor
                 case "manage_exports":
                     return Success(ManageExports(args));
 
-                // --- WP-96 presets / validation / audio housekeep ---
+                // presets / validation / audio housekeep ---
                 case "validate_timeline":
                     return Success(ValidateTimeline(args));
                 case "suggest_crop":
@@ -898,7 +898,7 @@ public static partial class ToolExecutor
     }
 
     /// <summary>
-    /// WP-435: the editor's playhead on <paramref name="timeline"/>, as <c>TimelineControl.PersistPlayhead</c>
+    /// The editor's playhead on <paramref name="timeline"/>, as <c>TimelineControl.PersistPlayhead</c>
     /// last saved it into the project's view state, clamped the way the timeline clamps it. 0 when the
     /// timeline has no view state yet. Mirrors the Mac's <c>editor.currentFrame</c>.
     /// </summary>
@@ -910,7 +910,7 @@ public static partial class ToolExecutor
         return Math.Clamp(frame, 0, Math.Max(0, timeline.TotalFrames));
     }
 
-    /// <summary>WP-435: a track's label as the timeline header shows it (WP-188), e.g. V2, V1, A1, A2.</summary>
+    /// <summary>A track's label as the timeline header shows it, e.g. V2, V1, A1, A2.</summary>
     private static string TrackLabel(Timeline timeline, int index)
         => Temno.Core.Ui.TrackLabels.LabelFor(timeline.Tracks.Select(t => t.Type).ToList(), index);
 
@@ -1016,7 +1016,7 @@ public static partial class ToolExecutor
         ProjectSession session;
         if (template is not null)
         {
-            // WP-399: a template is a file under the user's data folder that may have come from anywhere.
+            // A template is a file under the user's data folder that may have come from anywhere.
             session = ProjectSession.FromTemplate(template.Project, template.Manifest ?? new MediaManifest());
             if (requestedRate.HasValue || dropFrame.HasValue)
             {
@@ -1031,7 +1031,7 @@ public static partial class ToolExecutor
             {
                 var (width, height) = ResolveCanvas(aspectRatio, quality, session.ActiveTimeline.Width, session.ActiveTimeline.Height);
                 var timelines = session.ProjectFile.Timelines;
-                // WP-405: a template's clips keep their shape on the new canvas, as set_project_settings does.
+                // A template's clips keep their shape on the new canvas, as set_project_settings does.
                 foreach (var tl in timelines)
                 {
                     if (tl.Width != width || tl.Height != height)
@@ -2282,7 +2282,7 @@ public static partial class ToolExecutor
             if (entry.SourceHeight != null) meta["height"] = entry.SourceHeight.Value;
             if (entry.SourceFps != null) meta["fps"] = entry.SourceFps.Value;
 
-            // WP-399: decided from path text under the gate. Opening an allowed external path to check
+            // Decided from path text under the gate. Opening an allowed external path to check
             // where it now leads happens below, outside it.
             var blocked = session.Resolver.IsBlocked(entry);
             var path = blocked ? "" : session.Resolver.ResolvePath(entry) ?? "";
@@ -2304,7 +2304,7 @@ public static partial class ToolExecutor
                 Fps: session.ActiveTimeline.Rate.FramesPerSecond, Entry: entry, session.Resolver);
         });
 
-        // WP-399: what inspect_media returns goes to the caller, often a hosted model, so an allowed
+        // What inspect_media returns goes to the caller, often a hosted model, so an allowed
         // external file must still lead where it did when the user allowed it.
         if (snap.path.Length > 0 && snap.Resolver.ExternalState(snap.Entry) != ExternalMediaState.Allowed)
         {
@@ -2926,15 +2926,15 @@ public static partial class ToolExecutor
     }
 
     /// <summary>
-    /// WP-160: reference-in-place is only meaningful for a file the user already owns.
+    /// Reference-in-place is only meaningful for a file the user already owns.
     /// </summary>
     /// <remarks>
     /// <c>bytes</c> and <c>matte</c> return before this is reached, but <c>url</c> does not: a
     /// download sets <c>path</c> to a temp file under <c>temno-import-*</c>, and
     /// <see cref="DeleteDownloadedImportSource"/> removes that directory in the enclosing
     /// <c>finally</c>. Honouring the flag there wrote <c>external.absolutePath</c> pointing at a file
-    /// the same call was about to delete, and reported success — the WP-154 failure shape, in the
-    /// import path. Found by the WP-160 T1 spot-check (Grok 4.6 xhigh, 2026-09-04); the contracts
+    /// the same call was about to delete, and reported success — the failure shape, in the
+    /// import path. Found by the spot-check (Grok 4.6 xhigh, 2026-09-04); the contracts
     /// already said the flag is ignored for <c>url</c>, so this makes the code match them rather than
     /// changing what they promise.
     /// </remarks>
@@ -2999,7 +2999,7 @@ public static partial class ToolExecutor
             return (assets, cacheScope, spokenCandidates, external, session.Resolver);
         });
 
-        // WP-399: search returns what the files show and say, so an allowed external file must still lead
+        // Search returns what the files show and say, so an allowed external file must still lead
         // where it did. Checked here, outside the session gate, once per file; a file that fails is left out.
         var transfer = snapshot.Resolver.ForTransfer();
         var refused = snapshot.external
@@ -3434,7 +3434,7 @@ public static partial class ToolExecutor
             : (ExportQuality.Standard, ProResProfile.Hq, (double?)null, (string?)null);
         var outputPath = args["outputPath"]?.GetValue<string>();
         var omittedPath = string.IsNullOrWhiteSpace(outputPath);
-        // WP-398: an omitted outputPath never replaces anything, so it is judged as overwrite=false.
+        // An omitted outputPath never replaces anything, so it is judged as overwrite=false.
         var overwrite = !omittedPath && (args["overwrite"]?.GetValue<bool>() ?? true);
         if (omittedPath)
         {
@@ -3452,7 +3452,7 @@ public static partial class ToolExecutor
             if (omittedPath)
                 outputPath = UniqueExportPath(outputPath!);
             outputPath = SettleExportDestination(mode, ProjectHub.ResolvePath(outputPath!), overwrite, session.PackagePath);
-            // WP-403: a pending video export publishes to its destination when it finishes, so a file
+            // A pending video export publishes to its destination when it finishes, so a file
             // written there now would be replaced or would make that export fail. overwrite does not
             // change that. Video mode is refused by the queue itself.
             if (mode != "video" && HeldByPendingExport(outputPath))
@@ -3478,12 +3478,12 @@ public static partial class ToolExecutor
         }
     }
 
-    /// <summary>WP-398: destinations an export_project call is settling or writing right now.</summary>
+    /// <summary>Destinations an export_project call is settling or writing right now.</summary>
     private static readonly HashSet<string> InFlightDestinations = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
-    /// WP-403: true when a waiting or rendering export will publish to <paramref name="destination"/>
-    /// under any spelling: the same file name in the same folder, compared as WP-398 compares folders
+    /// True when a waiting or rendering export will publish to <paramref name="destination"/>
+    /// under any spelling: the same file name in the same folder, compared as compares folders
     /// (path text, resolved path, and the file system's identity of an existing folder), so an extended
     /// <c>\\?\</c> path, a junction or a loopback share does not get past it.
     /// </summary>
@@ -3561,7 +3561,7 @@ public static partial class ToolExecutor
                 // preferHardware arg overrides the saved pref; default comes from user preferences.
                 var preferHardware = args["preferHardware"]?.GetValue<bool>()
                     ?? UserPreferences.Load().ResolvePreferHardwareEncode();
-                // WP-215 R1: one selection seam for the compositor and the renderer beneath it.
+                // One selection seam for the compositor and the renderer beneath it.
                 var acceleration = preferHardware
                     ? HardwareAccelerationMode.PreferHardware
                     : HardwareAccelerationMode.Software;
@@ -3570,12 +3570,12 @@ public static partial class ToolExecutor
                 // would leave that device alive.
                 if (_exportQueue.IsDestinationReserved(outputPath))
                     throw new InvalidOperationException($"An export to \"{Path.GetFileName(outputPath)}\" is already waiting or in progress.");
-                // WP-170: the editor runs this preflight before it asks; an agent that opted in is
+                // The editor runs this preflight before it asks; an agent that opted in is
                 // told the same list, with where each file is used, instead of being asked.
                 var preflight = allowOfflineMedia ? RunExportPreflight(session, timeline, exportRange) : null;
                 var offlineMedia = preflight is null ? null : OfflineMediaJson(session, timeline, preflight, exportRange);
 
-                // WP-399: an agent's render lands in a file it chose, so an allowed external file must still
+                // An agent's render lands in a file it chose, so an allowed external file must still
                 // lead where it did when the user allowed it (checked once per file for this export).
                 var exporter = new TimelineExporter(
                     CompositorFactory.Create(),
@@ -3698,7 +3698,7 @@ public static partial class ToolExecutor
             }
             case "xml":
             {
-                // XMEML 4 (FCP7) for Premiere / Resolve (WP-112).
+                // XMEML 4 (FCP7) for Premiere / Resolve.
                 var report = XmemlExporter.Export(
                     timeline,
                     session.Resolver,
@@ -3716,10 +3716,10 @@ public static partial class ToolExecutor
             }
             case "palmier":
             {
-                // Self-contained package: copy/collect media into the destination package (WP-112).
+                // Self-contained package: copy/collect media into the destination package.
                 // The mode name stays "palmier" (MCP wire); a new package is written as .temno
-                // (WP-193). SettleExportDestination has already named the package and refused
-                // anything there that is not a project package (WP-398); the exporter checks again.
+                // SettleExportDestination has already named the package and refused
+                // anything there that is not a project package; the exporter checks again.
                 var report = TemnoProjectExporter.Export(
                     session.ProjectFile,
                     session.Manifest,
@@ -3736,7 +3736,7 @@ public static partial class ToolExecutor
                     collected = report.Collected,
                     copiedInternal = report.CopiedInternal,
                     missing = report.Missing.Select(m => new { id = m.Id, name = m.Name }).ToList(),
-                    // WP-399: files outside the project the user has not allowed stay out, by reference.
+                    // Files outside the project the user has not allowed stay out, by reference.
                     notAllowed = report.NotAllowed.Select(m => new { id = m.Id, name = m.Name }).ToList(),
                     totalBytes = report.TotalBytes,
                     warnings = report.Warnings,
@@ -3748,7 +3748,7 @@ public static partial class ToolExecutor
     }
 
     /// <summary>
-    /// What an XMEML/FCPXML export left out (WP-236): empty only when no marker, transition or
+    /// What an XMEML/FCPXML export left out: empty only when no marker, transition or
     /// clip was dropped. <c>notTransported</c> travels beside it so success never reads as lossless.
     /// </summary>
     private static List<object> InterchangeOmissionsJson(InterchangeExportReport report)
@@ -4017,7 +4017,7 @@ public static partial class ToolExecutor
             ? typeText
             : null;
 
-        // WP-460: an anyOf (manage_tracks.remove: an index or a selector object) checks the value against the branch
+        // An anyOf (manage_tracks.remove: an index or a selector object) checks the value against the branch
         // of its own kind, so a selector object's unknown keys are still refused.
         if (schemaType is null && schema["anyOf"] is JsonArray branches)
         {
@@ -4189,7 +4189,7 @@ public static partial class ToolExecutor
             throw new InvalidOperationException(
                 $"add_captions: subtitleMediaRef must reference an SRT or WebVTT asset (got {entry.Type}).");
 
-        // WP-399: the cues become caption text the caller reads back, so the file must be one the
+        // The cues become caption text the caller reads back, so the file must be one the
         // project may hand on.
         var path = TransferPath(session, entry, subtitleRef);
         if (string.IsNullOrEmpty(path) || !File.Exists(path))
@@ -4525,7 +4525,7 @@ public static partial class ToolExecutor
     }
 
     /// <summary>
-    /// WP-337: the tracks a ripple cut of <paramref name="ranges"/> on <paramref name="seedTracks"/> must cut, shared by
+    /// The tracks a ripple cut of <paramref name="ranges"/> on <paramref name="seedTracks"/> must cut, shared by
     /// ripple_delete_ranges, remove_words and remove_silence. A cut trims, removes or moves every clip that ends after
     /// the first range starts, and each such clip's partners must move with it, so their tracks are cut too, to a
     /// fixed point. Partners share a link group or a multicam group (multicam clips carry no link). The Mac reaches the
@@ -4700,7 +4700,7 @@ public static partial class ToolExecutor
             return (s, s.ActiveTimeline, PlayheadFrame(s, s.ActiveTimeline));
         });
         var endFrame = args["endFrame"]?.GetValue<int>();
-        // WP-435: with no frame given at all, "what the user sees in the preview" is the playhead frame (the Mac
+        // With no frame given at all, "what the user sees in the preview" is the playhead frame (the Mac
         // renders 0). A range with only endFrame still starts at 0, as before.
         var startFrame = Math.Max(0, args["startFrame"]?.GetValue<int>() ?? (endFrame is null ? playhead : 0));
         var maxFrames = Math.Clamp(args["maxFrames"]?.GetValue<int>() ?? 5, 1, 10);
@@ -4726,7 +4726,7 @@ public static partial class ToolExecutor
         var outW = Math.Max(1, (int)Math.Round(timeline.Width * scale));
         var outH = Math.Max(1, (int)Math.Round(timeline.Height * scale));
 
-        // WP-399: the frames go back to the caller, so an allowed external file must still lead where
+        // The frames go back to the caller, so an allowed external file must still lead where
         // it did when the user allowed it; checked once per file for this call, outside the gate.
         using var renderer = new TimelineFrameRenderer(
             new FfmpegFrameSource(),
@@ -5212,7 +5212,7 @@ public static partial class ToolExecutor
                 }
             }
 
-            // WP-172: carriers hold no manifest entry, so the loop above never sees nested
+            // Carriers hold no manifest entry, so the loop above never sees nested
             // audio. Plan the audible inner files here (same HasAudio/offline policy); the
             // decode+map pass runs below, off the gate, like the direct-clip detects.
             var nestedPlan = NestedSilenceScanner.Plan(
@@ -5259,7 +5259,7 @@ public static partial class ToolExecutor
             }
         }
 
-        // WP-172: fold the nested hits into the same per-track ranges. The carrier clip id is
+        // Fold the nested hits into the same per-track ranges. The carrier clip id is
         // the involved id, so link expansion and ripple cuts treat the carrier as one cuttable
         // clip on its parent track — exactly what the cut phase below expects.
         if (snap.nestedPlan.Count > 0)
@@ -5308,14 +5308,14 @@ public static partial class ToolExecutor
             var primaryIds = timeline.Tracks[primaryTrack].Clips.Select(c => c.Id).ToHashSet(StringComparer.Ordinal);
             var expanded = LinkGroup.Expand(timeline, hits.Where(h => primaryIds.Contains(h.ClipId)).Select(h => h.ClipId));
 
-            // WP-337: only dead air found in the primary clips and their linked partners is cut. A quiet stretch in an
+            // Only dead air found in the primary clips and their linked partners is cut. A quiet stretch in an
             // unrelated clip on a partner track is not theirs to remove.
             var merged = RippleEngine.MergeRanges(hits.Where(h => expanded.Contains(h.ClipId)).Select(h => h.Range).ToList());
             if (merged.Count == 0)
                 merged = mergedByTrack[primaryTrack];
 
             // A cut removes the same frames from every track it reaches, so dead air is only where every clip with sound
-            // on those tracks is quiet: a multicam camera's silent scratch audio must not cut the mic (WP-337 T1, Astra).
+            // on those tracks is quiet: a multicam camera's silent scratch audio must not cut the mic (Astra).
             // A clip scanned without result counts as sound everywhere; a muted track's clips are not heard.
             var sounding = snap.list.Select(c => c.ClipId).Concat(snap.nestedPlan.Select(s => s.CarrierClipId)).ToHashSet(StringComparer.Ordinal);
             var quiet = hits.GroupBy(h => h.ClipId, StringComparer.Ordinal)
@@ -5517,7 +5517,7 @@ public static partial class ToolExecutor
             ?? throw new InvalidOperationException($"Media asset not found: {mediaRef}");
         if (source.Type == ClipType.audio)
             throw new InvalidOperationException($"Media {mediaRef} is audio; upscale_media needs a video or image asset.");
-        // WP-399: refused before a placeholder or a job exists when the file is one the project may not hand on.
+        // Refused before a placeholder or a job exists when the file is one the project may not hand on.
         var sourcePath = TransferPath(session, source, mediaRef);
         if (sourcePath is null || !File.Exists(sourcePath))
             throw new InvalidOperationException($"Media {mediaRef} is offline; cannot upload it for upscaling.");
@@ -5807,7 +5807,7 @@ public static partial class ToolExecutor
     }
 
     /// <summary>
-    /// An omitted outputPath never replaces anything (WP-398, the Mac's <c>uniqueExportURL</c>):
+    /// An omitted outputPath never replaces anything (the Mac's <c>uniqueExportURL</c>):
     /// a taken name gains " 2", " 3", … before its extension.
     /// </summary>
     private static string UniqueExportPath(string path)
@@ -5833,7 +5833,7 @@ public static partial class ToolExecutor
     }
 
     /// <summary>
-    /// WP-398: settles the path export_project writes, then decides against what is there. In
+    /// Settles the path export_project writes, then decides against what is there. In
     /// palmier mode the package name is settled first (a new package gains .temno), so overwrite=false
     /// is judged on the folder that would be replaced. overwrite=false refuses anything that exists.
     /// No mode writes inside a .temno or .palmier folder, so an export cannot plant the project.json
@@ -6045,7 +6045,7 @@ public static partial class ToolExecutor
     }
 
     /// <summary>
-    /// Library-only asset types (WP-115: subtitle) must never become timeline clips. Without this the
+    /// Library-only asset types (subtitle) must never become timeline clips. Without this the
     /// placement paths would happily drop an SRT onto a video track and fail much later in decode.
     /// </summary>
     private static void RejectUnplaceableAsset(string mediaRef, ClipType entryType)
@@ -6057,7 +6057,7 @@ public static partial class ToolExecutor
     }
 
     /// <summary>
-    /// WP-460, Mac <c>clipSource</c>: what an add_clips or insert_clips <c>mediaRef</c> names. A library asset, or a
+    /// Mac <c>clipSource</c>: what an add_clips or insert_clips <c>mediaRef</c> names. A library asset, or a
     /// timeline id, which places that timeline as a nested sequence clip. Anything else is refused: the old path
     /// fabricated a 150-frame video clip pointing at nothing.
     /// </summary>
@@ -6095,7 +6095,7 @@ public static partial class ToolExecutor
     }
 
     /// <summary>
-    /// WP-460: whether <paramref name="child"/> is <paramref name="hostId"/> or nests it at any depth. A nest edge is any
+    /// Whether <paramref name="child"/> is <paramref name="hostId"/> or nests it at any depth. A nest edge is any
     /// clip whose mediaType or sourceClipType is sequence: a package written without sourceClipType still renders as a
     /// nest through mediaType, so the export walk's sourceClipType-only rule would miss it (T1 finding).
     /// </summary>
@@ -6167,7 +6167,7 @@ public static partial class ToolExecutor
         if (prepared.Count == 0)
             throw new InvalidOperationException("entries must not be empty");
 
-        // WP-460, Mac add_clips: trackIndex on every entry or on none. Omitted everywhere, the clips go on new tracks
+        // Mac add_clips: trackIndex on every entry or on none. Omitted everywhere, the clips go on new tracks
         // (the old path picked the first track of a matching type and overwrote whatever the user had there).
         var omitted = prepared.Count(p => p.TrackIndex is null);
         if (omitted > 0 && omitted < prepared.Count)
@@ -6409,7 +6409,7 @@ public static partial class ToolExecutor
         return GetMutationResult(session, snapshot);
     }
 
-    // Mac parity (WP-331): units default to project frames; seconds are the clip's source seconds, so they need
+    // Mac parity: units default to project frames; seconds are the clip's source seconds, so they need
     // clipId and map through its trim, speed and position. Values may be fractional; each end is rounded and
     // clamped to the clip (or the timeline), a range left empty is counted as rangesIgnored, and overlaps merge.
     private static object RippleDeleteRanges(JsonObject args)
@@ -6426,7 +6426,7 @@ public static partial class ToolExecutor
             throw new InvalidOperationException($"units must be 'seconds' or 'frames' (got '{units}')");
         if ((clipId is null) == (trackIndexToken is null))
             throw new InvalidOperationException("Provide exactly one of 'clipId' (cut within a single clip; allows 'seconds') or 'trackIndex' (cut project-frame ranges spanning a whole track in one call).");
-        // Mac parity (WP-460): validated as the Mac decodes it, [Int], then ignored; see LinkedCutTracks below.
+        // Mac parity: validated as the Mac decodes it, [Int], then ignored; see LinkedCutTracks below.
         if (args["ignoreSyncLockedTracks"] is { } ignoreSyncLocked)
         {
             if (ignoreSyncLocked is not JsonArray ignoredTracks)
@@ -6509,7 +6509,7 @@ public static partial class ToolExecutor
                 merged.Add(range);
         }
 
-        // WP-337: linked partners are cut by the same frames in the same undo step. ignoreSyncLockedTracks stays on the
+        // Linked partners are cut by the same frames in the same undo step. ignoreSyncLockedTracks stays on the
         // wire for Mac parity and changes nothing: Windows has no sync lock (D-2).
         var cutTracks = LinkedCutTracks(session, [resolvedTrackIdx], merged.Select(r => new FrameRange(r.Start, r.End)).ToList());
         var result = EditCommands.RippleDeleteRanges(session, cutTracks, merged);
@@ -6524,7 +6524,7 @@ public static partial class ToolExecutor
         return GetMutationResult(session, snapshot, extra: extra);
     }
 
-    // WP-460 / WP-461: Mac set_clip_properties semantics + crop, fades, rotation, and clip enable/disable.
+    // Mac set_clip_properties semantics + crop, fades, rotation, and clip enable/disable.
     private static object SetClipProperties(JsonObject args)
     {
         var session = GetSession();
@@ -6787,7 +6787,7 @@ public static partial class ToolExecutor
     }
 
     /// <summary>
-    /// Best-effort metadata re-probe after relinking an asset (WP-459 D-3). Updates duration,
+    /// Best-effort metadata re-probe after relinking an asset. Updates duration,
     /// dimensions, fps, and audio presence when ffprobe / subtitle / Lottie readers succeed,
     /// without rejecting synthetic test fixtures.
     /// </summary>
@@ -6805,7 +6805,7 @@ public static partial class ToolExecutor
         }
     }
 
-    /// <summary>Best-effort dimension probe for Relink Offline Media candidate cards (WP-459).</summary>
+    /// <summary>Best-effort dimension probe for Relink Offline Media candidate cards.</summary>
     public static (int? Width, int? Height) TryProbeCandidateDimensions(string sourcePath, ClipType type)
     {
         if (string.IsNullOrWhiteSpace(sourcePath) || !File.Exists(sourcePath)
@@ -7063,7 +7063,7 @@ public static partial class ToolExecutor
         }
     }
 
-    // WP-460, Mac ToolExecutor undo: the agent reverts only its own edits. A record made in the editor is the user's,
+    // Mac ToolExecutor undo: the agent reverts only its own edits. A record made in the editor is the user's,
     // and reverting it from a chat or an MCP client would silently throw away their work.
     private static object Undo()
     {
@@ -7933,7 +7933,7 @@ public static partial class ToolExecutor
             {
                 var entry = session.Manifest.Entries.FirstOrDefault(e => e.Id == mediaRef);
                 if (entry is null) return null;
-                // WP-399: a file outside the project the user has not allowed is refused by name.
+                // A file outside the project the user has not allowed is refused by name.
                 var resolvedPath = UsablePath(session, entry, mediaRef);
                 if (resolvedPath is null || !File.Exists(resolvedPath))
                     throw new FileNotFoundException($"Reference media file not found for {mediaRef}: {resolvedPath}");
@@ -7945,7 +7945,7 @@ public static partial class ToolExecutor
             .Select(reference => reference!.Value)
             .ToList());
 
-        // WP-399: every reference passes before any byte leaves, and an allowed external file must
+        // Every reference passes before any byte leaves, and an allowed external file must
         // still lead where it did when the user allowed it.
         foreach (var reference in references)
             TransferPath(session, reference.Entry, reference.MediaRef);
@@ -8154,7 +8154,7 @@ public static partial class ToolExecutor
                 entry.Source = MediaSource.Project("media/" + landedFilename);
                 entry.GenerationStatus = CompletedGenerationStatus();
                 applyMetadata?.Invoke(entry, landedPath);
-                // WP-405: the landed file's own size, never the canvas's.
+                // The landed file's own size, never the canvas's.
                 if (pictureSize is { } size && entry.Type is ClipType.video or ClipType.image && !HasSourceSize(entry))
                 {
                     entry.SourceWidth = size.Width;
@@ -8253,7 +8253,7 @@ public static partial class ToolExecutor
             resolution = $"{timeline.Width}x{timeline.Height}",
             mediaCount = session.Manifest.Entries.Count,
             canGenerate = true,
-            // WP-399: files outside the project the user has not allowed, from path text alone.
+            // Files outside the project the user has not allowed, from path text alone.
             blockedExternalMedia = session.ExternalMedia.Blocked(session.Manifest).Count,
             timelines = timelineEntriesList,
             openCount = 1
@@ -8261,7 +8261,7 @@ public static partial class ToolExecutor
     }
 
     /// <summary>
-    /// The file a tool reads for its result, or null (WP-399): an external file must be one the user allowed
+    /// The file a tool reads for its result, or null: an external file must be one the user allowed
     /// and must still lead where it did then, so this opens an allowed external path once. Every MCP read
     /// goes back to the caller, often a hosted model. Text-only uses (a cache key) and code under the session
     /// gate that may meet many files (search_media) use <c>session.Resolver.ResolvePath</c> there and a
@@ -8272,7 +8272,7 @@ public static partial class ToolExecutor
         return session.Resolver.ResolvePathForTransfer(entry);
     }
 
-    /// <summary>WP-399: what every tool says about a file outside the project the user has not allowed.</summary>
+    /// <summary>What every tool says about a file outside the project the user has not allowed.</summary>
     internal static string NotAllowedMessage(string mediaRef)
         => $"Media {mediaRef} is a file outside the project, and the user has not allowed Temno to use it. "
            + "Ask the user to review it in Temno's media panel and allow it if they recognise it.";
@@ -8282,7 +8282,7 @@ public static partial class ToolExecutor
            + "when the user allowed it (a link or junction changed). Ask the user to review it again in Temno's media panel.";
 
     /// <summary>
-    /// WP-399: the path of a file whose bytes this call hands on (an upload, a transcript, cues, frames),
+    /// The path of a file whose bytes this call hands on (an upload, a transcript, cues, frames),
     /// or a refusal that names why. An external file must be allowed and must still lead where it did
     /// when the user allowed it. Call it as close to the read as possible, outside the session gate:
     /// for an allowed external file it opens the path to resolve links.
@@ -8298,7 +8298,7 @@ public static partial class ToolExecutor
     }
 
     /// <summary>
-    /// WP-399: <see cref="ResolveAssetPath"/> that refuses a blocked external entry by name instead of
+    /// <see cref="ResolveAssetPath"/> that refuses a blocked external entry by name instead of
     /// calling it offline. Path text only, so it is safe under the session gate.
     /// </summary>
     private static string? UsablePath(ProjectSession session, MediaManifestEntry entry, string mediaRef)

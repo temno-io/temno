@@ -5,7 +5,7 @@ namespace Temno.Core.Tests;
 
 /// <summary>
 /// Points <see cref="HostedTurnOrigins"/> at a file of this test run before any test runs, so no test reads or
-/// writes the developer's real <c>%LOCALAPPDATA%\Temno-Dev\hosted-turn-origins.json</c> (WP-400). Records are keyed
+/// writes the developer's real <c>%LOCALAPPDATA%\Temno-Dev\hosted-turn-origins.json</c>. Records are keyed
 /// by a fresh retry key per turn, so tests sharing this file never match each other's turns.
 /// </summary>
 internal static class HostedTurnOriginsProcessDefault

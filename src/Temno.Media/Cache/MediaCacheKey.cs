@@ -12,7 +12,7 @@ namespace Temno.Media.Cache;
 /// What a cached derivation was made from: the source path, its byte length, its full-precision
 /// modification time, and a bounded digest of its bytes.
 ///
-/// <para><b>Why the content tag exists.</b> Until WP-179 identity was path + size + <i>whole-second</i>
+/// <para><b>Why the content tag exists.</b> Until identity was path + size + <i>whole-second</i>
 /// mtime, so two writes to one path inside the same second at the same byte length produced the same
 /// key and a stale proxy or thumbnail was served with no invalidation - reachable whenever a render
 /// pipeline rewrites a file in place. <see cref="MtimeTicksUtc"/> fixes that wherever the filesystem
@@ -24,7 +24,7 @@ namespace Temno.Media.Cache;
 /// <see cref="FullDigestMaxBytes"/> are hashed entirely. Larger ones are hashed over four
 /// <see cref="SampleWindowBytes"/> windows at the head, two interior offsets and the tail, so the
 /// read is bounded at 64 KiB no matter how large the media is and the call stays cheap enough for the
-/// decode path. The residual is stated in docs/verification/wp-179/EVIDENCE.md: a same-length
+/// decode path. The residual is a same-length
 /// in-place rewrite that leaves the head, both interior windows and the tail byte-identical - and
 /// also lands on the same 100 ns mtime - is still indistinguishable.</para>
 /// </summary>

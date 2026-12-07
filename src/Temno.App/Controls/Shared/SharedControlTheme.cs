@@ -1,6 +1,6 @@
 namespace Temno.App.Controls.Shared;
 
-/// <summary>Icon glyphs shared by the editor controls. Accent colours are dictionary-level in AppTheme.xaml (WP-180).</summary>
+/// <summary>Icon glyphs shared by the editor controls. Accent colours are dictionary-level in AppTheme.xaml.</summary>
 internal static class SharedControlTheme
 {
     /// <summary>

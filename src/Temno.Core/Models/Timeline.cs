@@ -263,7 +263,7 @@ public sealed class Clip
     [JsonPropertyName("textContent")]
     public string? TextContent { get; set; }
 
-    // Complex text models: preserve as raw JSON until full port (WP-42).
+    // Complex text models: preserve as raw JSON until full port.
     [JsonPropertyName("textStyle")]
     public System.Text.Json.JsonElement? TextStyle { get; set; }
 
@@ -301,7 +301,7 @@ public sealed class Clip
 
     /// <summary>
     /// When <c>false</c>, the clip is temporarily muted/disabled (skipped by video/audio renderers
-    /// and dimmed on the timeline) without clobbering its authored opacity or volume (WP-461).
+    /// and dimmed on the timeline) without clobbering its authored opacity or volume.
     /// </summary>
     [JsonIgnore]
     public bool Enabled
@@ -527,7 +527,7 @@ public sealed class ResolvedTransition
     public int CutFrame => ClipB.StartFrame;
 
     /// <summary>
-    /// WP-252. The window is centred on the cut: <c>CutFrame − Frames / 2</c> to
+    /// The window is centred on the cut: <c>CutFrame − Frames / 2</c> to
     /// <see cref="EndFrame"/>, end exclusive. The renderer, smart render and the timeline
     /// blocks all read these two, so the drawn block is the rendered blend.
     /// </summary>

@@ -52,7 +52,7 @@ public sealed partial class InspectorControl : UserControl
             ? $"batch · focused {clip.MediaType}"
             : _pairAudioId is not null ? $"{clip.MediaType} · A/V linked" : clip.MediaType.ToString())
             + disabledSuffix;
-        ToolTipService.SetToolTip(ClipTypeLabel, $"Clip id {clip.Id}"); // WP-183: the id is for tools, not the header
+        ToolTipService.SetToolTip(ClipTypeLabel, $"Clip id {clip.Id}"); // The id is for tools, not the header
 
         ClipEnabledSwitch.IsOn = clip.Enabled;
         ClipEnabledRow.CanReset = !allEnabled;
@@ -93,7 +93,7 @@ public sealed partial class InspectorControl : UserControl
         TimingTimecodeText.Text = multi ? "" :
             $"{TimelineGeometry.FormatTimecodeFull(clip.StartFrame, rate.Nominal, dropFrame)} → {TimelineGeometry.FormatTimecodeFull(clip.EndFrame, rate.Nominal, dropFrame)}";
 
-        // WP-183: for a linked pair the Levels rows read and edit the audio partner.
+        // For a linked pair the Levels rows read and edit the audio partner.
         var levels = _pairAudioId is { } partnerId && FindClip(partnerId) is { } partner ? partner : clip;
         var volumeClips = multi ? clips : [levels];
         BindNumeric(FadeInBox, rate.SecondsForFrames(levels.FadeInFrames), volumeClips, c => rate.SecondsForFrames(c.FadeInFrames));
@@ -125,7 +125,7 @@ public sealed partial class InspectorControl : UserControl
         var canvasW = Math.Max(1, _session?.ActiveTimeline.Width ?? 1920);
         var canvasH = Math.Max(1, _session?.ActiveTimeline.Height ?? 1080);
 
-        // WP-183: every value carries the unit a user thinks in — percent, degrees, canvas pixels.
+        // Every value carries the unit a user thinks in — percent, degrees, canvas pixels.
         // Sample at PlayheadFrame so keyframed clips always display their live value at the playhead.
         BindNumeric(OpacityBox, clip.RawOpacityAt(frame) * 100, clips, c => c.RawOpacityAt(frame) * 100);
         BindNumeric(ScaleBox, ScalePercentAt(clip, frame), clips, c => ScalePercentAt(c, frame));
@@ -149,7 +149,7 @@ public sealed partial class InspectorControl : UserControl
     }
 
     /// <summary>
-    /// WP-456 / WP-475: refreshes Pos X / Pos Y / Scale / Rotation (and transform keyframe state)
+    /// Refreshes Pos X / Pos Y / Scale / Rotation (and transform keyframe state)
     /// live during a direct preview drag, handle resize, or rotation without rebuilding the Inspector
     /// or opening a competing live edit.
     /// </summary>
@@ -195,7 +195,7 @@ public sealed partial class InspectorControl : UserControl
         }
     }
 
-    /// <summary>Legacy alias retained for callers expecting the WP-456 position-only name.</summary>
+    /// <summary>Legacy alias retained for callers expecting the position-only name.</summary>
     public void RefreshLivePositionReadout(string clipId) => RefreshLiveTransformReadout(clipId);
 
     private void UpdateVolumeLinearLabel(ClipModel levels, bool isMixed, int frame)
@@ -485,7 +485,7 @@ public sealed partial class InspectorControl : UserControl
     private void LoadTextFields(ClipModel clip, IReadOnlyList<ClipModel> clips)
     {
         TextContentBox.Text = clip.TextContent ?? "";
-        // WP-201: the style rows are the shared control; LoadTextFields only feeds it the clip's
+        // The style rows are the shared control; LoadTextFields only feeds it the clip's
         // style (or a fresh default) and the animate rows below keep their own widgets.
         var style = ReadTextStyle(clip) ?? new TextStyle();
         TextStyleRows.Defaults = new TextStyle();

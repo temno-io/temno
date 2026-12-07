@@ -8,7 +8,7 @@ namespace Temno.Core.Tests;
 /// Gap-closing and overlap-ownership vectors for <see cref="CaptionSpecBuilder"/>.
 /// Policy source: docs/audits/captions-speech.md (Mac CaptionSpecBuilder / CaptionGapSettings).
 /// The macOS checkout on this workstation predates that type, so these vectors encode the audit's
-/// written contract rather than transcribed Swift assertions — see WP-115.
+/// written contract rather than transcribed Swift assertions —.
 /// </summary>
 public sealed class CaptionSpecBuilderTests
 {

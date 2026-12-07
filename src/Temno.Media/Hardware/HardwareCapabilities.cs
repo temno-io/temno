@@ -9,7 +9,7 @@ using Vortice.DXGI;
 namespace Temno.Media.Hardware;
 
 /// <summary>
-/// Detected GPU / encoder capabilities for WP-114. Probe is cached; never throws for missing HW.
+/// Detected GPU / encoder capabilities. Probe is cached; never throws for missing HW.
 /// </summary>
 public sealed class HardwareCapabilities
 {

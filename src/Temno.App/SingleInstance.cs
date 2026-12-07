@@ -11,7 +11,7 @@ namespace Temno.App;
 /// <summary>
 /// One process per environment. A second launch of the same build signals the first and leaves, so two watchers never
 /// land the same job. Temno and Temno-Dev use different names and still run side by side. A build from source and the
-/// installed Temno share one lock, data folder, sign-in and MCP port (WP-402 D-1), so a launch of the other build says
+/// installed Temno share one lock, data folder, sign-in and MCP port, so a launch of the other build says
 /// which copy is open and leaves without switching to it.
 /// </summary>
 internal static class SingleInstance

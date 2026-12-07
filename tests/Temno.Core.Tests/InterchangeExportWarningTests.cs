@@ -10,13 +10,13 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-236 E-3: interchange exports never drop markers, transitions or clips silently. What the
+/// Interchange exports never drop markers, transitions or clips silently. What the
 /// file does not contain is counted in the returned report; the file itself is checked to agree.
 /// </summary>
 [Collection("EnvRegistry")]
 public sealed class InterchangeExportWarningTests : IDisposable
 {
-    private readonly string _tempDir = Path.Combine(Path.GetTempPath(), "wp236-" + Guid.NewGuid().ToString("N"));
+    private readonly string _tempDir = Path.Combine(Path.GetTempPath(), "temno-interchange-warn-" + Guid.NewGuid().ToString("N"));
 
     public InterchangeExportWarningTests()
     {
@@ -154,7 +154,7 @@ public sealed class InterchangeExportWarningTests : IDisposable
     }
 
     /// <summary>
-    /// WP-236 T1 finding 1: a carrier trimmed past its child's end has nothing to show — a 60-frame
+    /// T1 finding 1: a carrier trimmed past its child's end has nothing to show — a 60-frame
     /// 30 fps child is 48 frames of a 24 fps parent, and this carrier starts reading at 50. Both
     /// formats leave it out and say so; XMEML used to write it with its end before its start.
     /// </summary>
@@ -195,7 +195,7 @@ public sealed class InterchangeExportWarningTests : IDisposable
     }
 
     /// <summary>
-    /// WP-236 T1 finding 2: neither format writes speed on a nested carrier (Mac refuses to retime a
+    /// T1 finding 2: neither format writes speed on a nested carrier (Mac refuses to retime a
     /// nest; Windows lets it happen), so the carrier is written at normal speed and the change is
     /// reported rather than lost.
     /// </summary>
@@ -227,7 +227,7 @@ public sealed class InterchangeExportWarningTests : IDisposable
     [InlineData("fcpxml", null)]
     public void ExportProject_InterchangeResult_CarriesOmissionsAndNotTransported(string mode, string? format)
     {
-        var created = ToolExecutor.Execute("new_project", new JsonObject { ["name"] = "Wp236 " + mode, ["fps"] = 30 });
+        var created = ToolExecutor.Execute("new_project", new JsonObject { ["name"] = "InterchangeWarn " + mode, ["fps"] = 30 });
         Assert.False(created.IsError, created.Content?.FirstOrDefault()?.Text);
         var session = ProjectHub.ActiveSession!;
         session.ActiveTimeline.Markers.Add(new Marker { Frame = 15, Name = "hit" });

@@ -11,7 +11,7 @@ public sealed record AudioSpan(double StartSeconds, double DurationSeconds);
 /// <summary>
 /// Writes one window of a source's first audio stream to a 16 kHz mono 16-bit WAV, so a windowed
 /// transcription (inspect_media startSeconds/endSeconds or clipId) hears only that window instead of
-/// the whole file. The window is planned exactly as <see cref="FfmpegAudioSource"/> reads it (WP-336):
+/// the whole file. The window is planned exactly as <see cref="FfmpegAudioSource"/> reads it:
 /// the seek lands where the stream has audio, so a window that starts in a leading gap starts at the
 /// stream's first sample, and <see cref="AudioSpan.StartSeconds"/> says where that is.
 /// </summary>

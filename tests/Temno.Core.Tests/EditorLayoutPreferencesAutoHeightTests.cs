@@ -4,7 +4,7 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-185. The timeline auto-height flag has to survive the clamp, the live-size merge and the
+/// The timeline auto-height flag has to survive the clamp, the live-size merge and the
 /// JSON round trip, and default to on for layouts written before the flag existed.
 /// </summary>
 public sealed class EditorLayoutPreferencesAutoHeightTests

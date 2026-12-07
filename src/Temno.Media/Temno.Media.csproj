@@ -14,7 +14,7 @@
     <ProjectReference Include="..\Temno.Core\Temno.Core.csproj" />
   </ItemGroup>
   <ItemGroup>
-    <!-- WP-216 T2 P1: the post-connect failure classifier decides whether a fallback raises the
+    <!-- The post-connect failure classifier decides whether a fallback raises the
          alarm, and the only honest way to test that decision is against real exit codes rather
          than against whichever failure mode the installed ffmpeg happens to produce. -->
     <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">

@@ -1,17 +1,17 @@
-# Builds the FFmpeg that Temno ships (WP-401), from source, in a Linux build image pinned by digest, and fails
-# unless every file it writes equals its pin in Temno.FFmpeg.targets (WP-406): the build is reproducible. Needs
+# Builds the FFmpeg that Temno ships, from source, in a Linux build image pinned by digest, and fails
+# unless every file it writes equals its pin in Temno.FFmpeg.targets: the build is reproducible. Needs
 # Docker with Linux containers, on Windows or Linux. Temno's source builds do not run this: they restore the
 # same files as the NuGet package Temno.FFmpeg.Runtime.win-x64. The public CI's Linux job runs it to check that
 # package, and pack-ffmpeg-nuget.ps1 packs its output.
 #
 # Source:  the FFmpeg release tarball named in the pins (signed by the FFmpeg release key), hash-checked here,
-#          plus any upstream fixes in patches\. Since 9.1 (WP-442) there are none: 9.1 carries WP-401's six.
+# plus any upstream fixes in patches\. Since 9.1 there are none: 9.1 carries the six.
 # Image:   BtbN/FFmpeg-Builds win64-gpl-shared: the mingw-w64 cross toolchain and the static
 #          x264, x265, zimg, dav1d, libvpl, nv-codec-headers, AMF, zlib and liblzma it links. Pulled by
 #          digest from ghcr.io/btbn, or from the owner's copy of the same digest if that one is gone.
 # Recipe:  build-in-container.sh (configure line, exclusions).
 #
-# Linux:   -Rid linux-x64 builds the Gateway's FFmpeg (WP-425) the same way, from the same source and patches, in
+# Linux:   -Rid linux-x64 builds the Gateway's FFmpeg the same way, from the same source and patches, in
 #          BtbN's linux64-gpl-shared image, with build-in-container-linux.sh and the pins in
 #          Temno.FFmpeg.linux-x64.targets. Its output keeps bin/ and lib/, and this script writes its source.txt.
 #
@@ -135,7 +135,7 @@ if ($linux) {
 [System.IO.File]::WriteAllText((Join-Path $OutDir "patches.txt"), ((@(Get-TemnoFFmpegPatchLines) -join "`n") + "`n"))
 
 # compiler.txt is the toolchain's version line, compiled-sources.txt the files the compiler read, which
-# source-notices.ps1 turns into the package's notices, compiled-headers-external.txt (Windows, WP-427) the image's
+# source-notices.ps1 turns into the package's notices, compiled-headers-external.txt (Windows) the image's
 # headers it read, and patches.txt the patches applied; all are kept for the record, never pinned or shipped. Names
 # are relative to the output folder with forward slashes: the Windows build is flat, the Linux one keeps bin/ and lib/.
 $diagnostics = @("compiler.txt", "compiled-sources.txt", "compiled-headers-external.txt", "patches.txt")

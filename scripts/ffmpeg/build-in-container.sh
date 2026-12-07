@@ -1,13 +1,13 @@
 #!/bin/bash
-# Builds the FFmpeg that Temno ships (WP-401). build-ffmpeg.ps1 runs this inside
+# Builds the FFmpeg that Temno ships. build-ffmpeg.ps1 runs this inside
 # ghcr.io/btbn/ffmpeg-builds/win64-gpl-shared, pinned by digest, which provides the mingw-w64
 # cross toolchain and the static libraries named below. Inputs are staged in /work; the
 # runtime files land in /out.
 #
 # Source: the signed FFmpeg 9.1 release tarball, plus any upstream fixes in /work/patches. 9.1
-# carries the six that 9.0.2-temno1 added (WP-442), so there are none today.
+# carries the six that 9.0.2-temno1 added, so there are none today.
 # Excluded: every network protocol and network demuxer, and the demuxers and decoders named
-# by the advisories in docs/verification/wp-321/native-disposition.md that Temno's supported
+# by the advisories that Temno's supported
 # imports do not need.
 set -euo pipefail
 
@@ -55,7 +55,7 @@ make -j"${TEMNO_FFMPEG_JOBS:-8}"
 make install
 
 # Every source file and header this configuration compiled, read from the compiler's dependency files: the input to
-# the notices for FFmpeg's permissively licensed files (scripts/ffmpeg/source-notices.ps1, WP-427). It reads the
+# the notices for FFmpeg's permissively licensed files (scripts/ffmpeg/source-notices.ps1). It reads the
 # build tree only, so the binaries are unchanged. Kept, never shipped.
 find . -name '*.d' -print0 | xargs -0 cat | tr -s ' \t\\' '\n\n\n' | sed -n '/:$/d; /^\//d; /^$/d; s|^\./||; p' \
     | sort -u > /work/compiled-sources.txt

@@ -26,7 +26,7 @@ public enum GeneratingOverlayDensity
 }
 
 /// <summary>
-/// WP-473: Token-driven R3 animated generating overlay shared across Media Library (Grid and List),
+/// Token-driven R3 animated generating overlay shared across Media Library (Grid and List),
 /// Preview Monitor (Source and Timeline), and Timeline clips. Uses GPU-independent animations
 /// (<see cref="CompositeTransform.TranslateX"/>, <see cref="CompositeTransform.ScaleX"/>,
 /// <see cref="UIElement.Opacity"/>), honors <see cref="Motion.ReduceMotion"/>, and stops all

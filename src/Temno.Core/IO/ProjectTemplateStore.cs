@@ -4,7 +4,7 @@ using Temno.Core.Project;
 
 namespace Temno.Core.IO;
 
-/// <summary>Named project templates under ~/.temno/templates (WP-96; WP-193 dual-read).</summary>
+/// <summary>Named project templates under ~/.temno/templates (dual-read).</summary>
 public sealed class ProjectTemplateStore
 {
     private static readonly JsonSerializerOptions TemplateJson = new() { WriteIndented = true };

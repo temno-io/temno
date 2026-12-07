@@ -79,10 +79,10 @@
     <x:Double x:Key="AppTheme.ComponentSize.AgentButtonWidth">72</x:Double>
     <x:Double x:Key="AppTheme.ComponentSize.ProjectSearchWidth">400</x:Double>
     <x:Double x:Key="AppTheme.ComponentSize.CodePreviewMinHeight">96</x:Double>
-    <!--  WP-309: the SKILL.md editor in Settings > Skills, about fourteen lines at 12 pt mono.  -->
+    <!-- The SKILL.md editor in Settings > Skills, about fourteen lines at 12 pt mono. -->
     <x:Double x:Key="AppTheme.ComponentSize.SkillEditorHeight">280</x:Double>
     <x:Double x:Key="AppTheme.ComponentSize.LibraryTimelinesMaxHeight">144</x:Double>
-    <!--  WP-257: about three lines of the chat composer (Mac AgentInputBox maxHeight 64 at 13 pt), then it scrolls.  -->
+    <!-- About three lines of the chat composer (Mac AgentInputBox maxHeight 64 at 13 pt), then it scrolls. -->
     <x:Double x:Key="AppTheme.ComponentSize.ChatComposerMaxHeight">76</x:Double>
     <x:Double x:Key="AppTheme.ComponentSize.StatusDotSize">8</x:Double>
     <x:Double x:Key="AppTheme.BorderWidth.Thin">1</x:Double>
@@ -96,7 +96,7 @@
     <GridLength x:Key="AppTheme.Grid.TrackHeaderWidth">152</GridLength>
     <GridLength x:Key="AppTheme.Grid.TimelineTabsWidth">200</GridLength>
     <x:Double x:Key="AppTheme.ComponentSize.MenuItemWidth">48</x:Double>
-    <!--  WP-470: one row rhythm for menus, dropdown lists and pick lists; dense rows are for long lists.  -->
+    <!-- One row rhythm for menus, dropdown lists and pick lists; dense rows are for long lists. -->
     <x:Double x:Key="AppTheme.ComponentSize.MenuRowHeight">28</x:Double>
     <x:Double x:Key="AppTheme.ComponentSize.MenuRowDenseHeight">24</x:Double>
     <x:Double x:Key="AppTheme.Opacity.Strong">0.55</x:Double>
@@ -192,7 +192,7 @@
     <x:Double x:Key="AppTheme.FontSize.Title2">28</x:Double>
     <x:Double x:Key="AppTheme.FontSize.Display">36</x:Double>
 
-    <!-- Motion (WP-136). Mirrors AppTheme.Anim — do not invent a third timing. -->
+    <!-- Motion. Mirrors AppTheme.Anim — do not invent a third timing. -->
     <Duration x:Key="AppTheme.Anim.Hover">0:0:0.15</Duration>
     <Duration x:Key="AppTheme.Anim.Transition">0:0:0.2</Duration>
 
@@ -228,7 +228,7 @@
     <Thickness x:Key="AppTheme.Padding.Page">24,20</Thickness>
     <Thickness x:Key="AppTheme.Padding.Control">10,4</Thickness>
 
-    <!-- WP-137: asymmetric Thickness tokens for exact 0-diff sweep (all values matched to raw geometry) -->
+    <!-- Asymmetric Thickness tokens for exact 0-diff sweep (all values matched to raw geometry) -->
     <Thickness x:Key="AppTheme.Padding.None">0</Thickness>
     <Thickness x:Key="AppTheme.Padding.Xxs">2</Thickness>
     <Thickness x:Key="AppTheme.Padding.Xs">4</Thickness>
@@ -260,7 +260,7 @@
     <Thickness x:Key="AppTheme.Padding.LeftXxsBottomXxs">2,0,0,2</Thickness>
     <Thickness x:Key="AppTheme.Padding.HXxsBottomXxs">2,0,2,2</Thickness>
     <Thickness x:Key="AppTheme.Padding.SmMdXxsTop">8,2,8,0</Thickness>
-    <!--  WP-470: menu-row geometry. The placeholders are the 16-DIP glyph slot plus the 10-DIP gap, once and twice.  -->
+    <!-- Menu-row geometry. The placeholders are the 16-DIP glyph slot plus the 10-DIP gap, once and twice. -->
     <Thickness x:Key="AppTheme.Padding.VXs">0,4,0,4</Thickness>
     <Thickness x:Key="AppTheme.Padding.LeftMd">10,0,0,0</Thickness>
     <Thickness x:Key="AppTheme.Padding.RightMd">0,0,10,0</Thickness>
@@ -268,8 +268,8 @@
     <Thickness x:Key="AppTheme.Padding.MenuGlyphPlaceholder">26,0,0,0</Thickness>
     <Thickness x:Key="AppTheme.Padding.MenuGlyphDoublePlaceholder">52,0,0,0</Thickness>
     <Thickness x:Key="AppTheme.Padding.TransportTab">6,0,10,0</Thickness>
-    <!-- WP-197: exact-geometry tokens for the raw values the ux-remaining audit counted (owner
-         precedent from WP-137: add the token rather than rounding the geometry). -->
+    <!-- Exact-geometry tokens for the raw values the ux-remaining audit counted (owner
+         precedent: add the token rather than rounding the geometry). -->
     <Thickness x:Key="AppTheme.Padding.SmMd">8</Thickness>
     <Thickness x:Key="AppTheme.Padding.MdSmMd">10,8,10,8</Thickness>
     <Thickness x:Key="AppTheme.Padding.XsXxs">4,2,4,2</Thickness>
@@ -279,7 +279,7 @@
     <Thickness x:Key="AppTheme.Padding.TopSmMdBottomLgXl">0,8,0,16</Thickness>
     <Thickness x:Key="AppTheme.Padding.HXxs">2,0,2,0</Thickness>
     <Thickness x:Key="AppTheme.Padding.LeftXxs">2,0,0,0</Thickness>
-    <!-- WP-459: media library & inspector padding tokens -->
+    <!-- Media library & inspector padding tokens -->
     <Thickness x:Key="AppTheme.Padding.MdLg">12</Thickness>
     <Thickness x:Key="AppTheme.Padding.SmMdXs">8,4,8,4</Thickness>
     <Thickness x:Key="AppTheme.Padding.TopSm">0,6,0,0</Thickness>
@@ -287,9 +287,9 @@
     <Thickness x:Key="AppTheme.Padding.BottomSm">0,0,0,6</Thickness>
     <Thickness x:Key="AppTheme.Padding.BottomSmMd">0,0,0,8</Thickness>
 
-    <!-- WP-134: every ToggleButton paints its checked state in the app amber
+    <!-- Every ToggleButton paints its checked state in the app amber
          (AppTheme.Accent.Timecode) — not the Windows system accent. This is the
-         fix described in WP-134 §3. The WP names it as an implicit
+         ToggleSwitch hover fix. An implicit
          Style TargetType="ToggleButton" whose Resources override the checked
          brushes. WinUI's Style type has no Resources member, so the equivalent
          lightweight-styling form is used: dictionary-level theme overrides with
@@ -297,9 +297,9 @@
          every ToggleButton — XAML (EditorPage, TimelineControl,
          InspectorControl) and the 5 trait buttons built in code by
          EditorPage.Captions.cs (TraitButton) — so no per-site call and no
-         SharedControlTheme overload are needed. Without this, WP-128's Style
+         SharedControlTheme overload are needed. Without this, the Style
          traits (B/I/L/C/R) render pink beside an amber ToggleSwitch/toggle
-         in the same panel. An empty implicit Style is kept so the WP's
+         in the same panel. An empty implicit Style is kept so the
          "Style TargetType" description remains literally present. -->
     <SolidColorBrush x:Key="ToggleButtonBackgroundChecked" Color="{StaticResource AppTheme.Accent.SelectedColor}" />
     <SolidColorBrush x:Key="ToggleButtonBackgroundCheckedPointerOver" Color="{StaticResource AppTheme.Accent.SelectedColor}" />
@@ -310,14 +310,14 @@
     <SolidColorBrush x:Key="ToggleButtonForegroundChecked" Color="{StaticResource AppTheme.Accent.ReadableColor}" />
     <SolidColorBrush x:Key="ToggleButtonForegroundCheckedPointerOver" Color="{StaticResource AppTheme.Accent.ReadableColor}" />
     <SolidColorBrush x:Key="ToggleButtonForegroundCheckedPressed" Color="{StaticResource AppTheme.Accent.ReadableColor}" />
-    <!-- WP-180: one accent system. Every stock accent-bearing control the app uses reads its colour
+    <!-- One accent system. Every stock accent-bearing control the app uses reads its colour
          from these dictionary-level keys instead of the Windows system accent, which is whatever the
          user picked in Settings and is not a token. Amber (Accent.Timecode) is app state and
          selection; cream (Accent.Primary) is the primary action, which is what a ContentDialog's
          default button becomes through AccentButtonStyle; on-state glyphs sit on Background.Base.
          These are plain keys in a dictionary merged after XamlControlsResources, so every
          {ThemeResource} lookup in the control templates finds them first — the same mechanism
-         WP-134 proved for ToggleButton. SharedControlTheme.ApplyAccent, which repainted ToggleSwitch
+         Proved for ToggleButton. SharedControlTheme.ApplyAccent, which repainted ToggleSwitch
          per site, is gone: this block is the single source. -->
     <Color x:Key="SystemAccentColor">#FF6366F1</Color>
     <Color x:Key="SystemAccentColorLight1">#FF8183F4</Color>
@@ -422,7 +422,7 @@
     <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="{StaticResource AppTheme.Background.ProminentColor}" />
     <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="{StaticResource AppTheme.Background.RaisedColor}" />
     <SolidColorBrush x:Key="TextControlBorderBrush" Color="{StaticResource AppTheme.Border.SubtleColor}" />
-    <!-- WP-470: menus, dropdowns and popovers. One standard for everything that opens from a trigger
+    <!-- Menus, dropdowns and popovers. One standard for everything that opens from a trigger
          (docs/DESIGN.md §3): a Surface panel with a Border.Primary hairline and a 6-DIP corner; 28-DIP
          rows (24 dense) with 13 px labels; Prominent under the pointer; the tonal selection and the
          readable accent for the chosen row of a pick list; a brand check or dot for a checked command.
@@ -570,7 +570,7 @@
         <Setter Property="CornerRadius" Value="{StaticResource AppTheme.CornerRadius.XsSm}" />
     </Style>
 
-    <!-- WP-470: the floating surfaces. A menu and a list popover hold rows and pad them by 4; a popover
+    <!-- The floating surfaces. A menu and a list popover hold rows and pad them by 4; a popover
          that holds controls pads them by 8. TemnoMenu (Controls/Shared) hands these out by name;
          WindowPopout builds a menu's height cap on the first. No control makes its own. -->
     <Style x:Key="TemnoMenuFlyoutPresenterStyle" TargetType="MenuFlyoutPresenter">
@@ -594,7 +594,7 @@
     </Style>
     <Style TargetType="FlyoutPresenter" BasedOn="{StaticResource TemnoFlyoutPresenterStyle}" />
 
-    <!-- WP-470: menu rows. WinUI's stock rows take their height from a padding the row's own Padding cannot
+    <!-- Menu rows. WinUI's stock rows take their height from a padding the row's own Padding cannot
          change (a visual state swaps it), so these templates set a row from its type: a 13 px label in a
          28-DIP row, a 16-DIP slot for a check, a dot or an icon, shortcuts in 11 px at the right. They keep
          every part and state name WinUI drives (check and icon placeholders, shortcut text, submenu open). -->
@@ -1136,7 +1136,7 @@
         </Setter>
     </Style>
 
-    <!-- WP-470: a dropdown's rows. The same row as a menu's; the chosen one carries the tonal selection,
+    <!-- A dropdown's rows. The same row as a menu's; the chosen one carries the tonal selection,
          the readable accent and a check at its right, in place of WinUI's grey fill and edge pill. The
          check's slot is always there, so the list does not change width when the choice moves. The side
          padding is 8, not a menu row's 10: with the list's hairline and its 4 of padding that puts a row's
@@ -1270,7 +1270,7 @@
         </Setter>
     </Style>
 
-    <!-- WP-470: a row of a pick list in a popover (TemnoMenu.SelectRow). The same height, hover and
+    <!-- A row of a pick list in a popover (TemnoMenu.SelectRow). The same height, hover and
          selection as a dropdown row, on a ToggleButton whose checked state is "this is the choice". -->
     <Style x:Key="TemnoMenuSelectRowStyle" TargetType="ToggleButton">
         <Setter Property="Background" Value="{ThemeResource ComboBoxItemBackground}" />

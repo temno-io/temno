@@ -22,8 +22,8 @@ using Temno.Media.Search;
 namespace Temno.App.Controls.MediaPanel;
 
 /// <summary>
-/// Encapsulated Media Library panel (WP-459): owns selection, filter/sort/view state,
-/// thumbnail cache, breadcrumbs, inline F2 rename, busy/error overlays, and WP-399 external-media bar.
+/// Encapsulated Media Library panel: owns selection, filter/sort/view state,
+/// thumbnail cache, breadcrumbs, inline F2 rename, busy/error overlays, and external-media bar.
 /// </summary>
 public sealed partial class MediaLibraryControl : UserControl, IEditorPanelSurface
 {
@@ -49,7 +49,7 @@ public sealed partial class MediaLibraryControl : UserControl, IEditorPanelSurfa
     private List<MediaEntryItem> _visibleOrderedMedia = [];
     private IReadOnlyList<MediaFolderItem> _visibleSubfolders = [];
 
-    // WP-144: loaded at construction so BindSession before Loaded sees persisted view mode.
+    // Loaded at construction so BindSession before Loaded sees persisted view mode.
     private MediaLibraryViewState _mediaViewState = MediaLibraryViewStore.Load();
     private MediaLibraryFilter _mediaFilter = MediaLibraryFilter.Empty;
     private string? _currentMediaFolderId;
@@ -75,7 +75,7 @@ public sealed partial class MediaLibraryControl : UserControl, IEditorPanelSurfa
     private Action? _mediaBusyCancel;
     private bool _scrollSizeWired;
 
-    // WP-399 external media bar state
+    // External media bar state
     private ProjectSession? _externalMediaDismissedSession;
     private string? _externalMediaDismissedSignature;
     private bool _externalMediaReviewOpen;
@@ -218,7 +218,7 @@ public sealed partial class MediaLibraryControl : UserControl, IEditorPanelSurfa
         RefreshMediaWorkspace();
     }
 
-    // --- WP-459: View controls, slider, filter & sort flyouts ---
+    // View controls, slider, filter & sort flyouts ---
 
     private void SyncMediaViewOptions()
     {
@@ -748,7 +748,7 @@ public sealed partial class MediaLibraryControl : UserControl, IEditorPanelSurfa
         _ = LoadMediaThumbnailsAsync(_visibleOrderedMedia);
     }
 
-    // --- WP-399: External media bar & review ---
+    // External media bar & review ---
 
     private void RefreshExternalMediaBar()
     {

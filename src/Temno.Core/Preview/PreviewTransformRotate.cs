@@ -19,7 +19,7 @@ public readonly record struct PreviewTransformRotateResult(
 
 /// <summary>
 /// Pure-math unwrapped preview rotation around an explicit <c>(pivotX, pivotY)</c> (defaulting to
-/// the clip's uncropped transform center, ready for WP-317 off-center anchors). Supports soft
+/// the clip's uncropped transform center, ready off-center anchors). Supports soft
 /// cardinal magnetic snapping (<c>0°</c>, <c>±90°</c>, <c>±180°</c>, <c>±270°</c>, <c>±360°</c>),
 /// <c>Shift</c> 15° hard snapping, <c>Alt</c> snap bypass, pivot deadzone protection, and Inspector
 /// range clamping (<c>[-360°, +360°]</c> without jumping out-of-range starts).

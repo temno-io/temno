@@ -155,7 +155,7 @@ public sealed partial class InspectorControl : UserControl
         ClipPreviewing?.Invoke(this, EventArgs.Empty);
     }
 
-    // --- WP-269 responsive layout: three pads side by side when they fit, stacked below ---
+    // responsive layout: three pads side by side when they fit, stacked below ---
     //
     // The wheels live in a VariableSizedWrapGrid with three static children in fixed
     // 96 px cells (ItemWidth): pad 88 + caption/M rows wrap inside the cell. The grid's own

@@ -3,7 +3,7 @@ using Temno.Core.Account;
 namespace Temno.Core.Agent;
 
 /// <summary>
-/// WP-254. What a hosted turn verifiably did, built only from Temno's own records: the tool calls it
+/// What a hosted turn verifiably did, built only from Temno's own records: the tool calls it
 /// started, the results it saved, and the settlement the gateway returned. Model text is never a source,
 /// so the report stays true when the model ran out of output, returned nothing, or was cancelled.
 /// </summary>

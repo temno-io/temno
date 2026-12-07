@@ -19,7 +19,7 @@ namespace Temno.Core.Session;
 /// race and pay for it with a blocking round-trip to the UI thread per layer per frame. Instead this
 /// enumerates <em>once</em> under the gate into an immutable map, and reuses it until
 /// <see cref="ProjectSession.Revision"/> moves. Revision is bumped by every content mutation
-/// whatever the caller (WP-153), and by undo, redo and rollback, which replace <c>ProjectFile</c>
+/// whatever the caller, and by undo, redo and rollback, which replace <c>ProjectFile</c>
 /// wholesale — so the map cannot outlive the object graph it came from. That is a statement about
 /// <em>freshness</em> only: those three do not themselves take the gate (see
 /// <c>docs/WORK_LEDGER.md</c> §4a.4), they just cannot leave a stale map behind.</para>

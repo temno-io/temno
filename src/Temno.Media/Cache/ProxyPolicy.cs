@@ -8,7 +8,7 @@ namespace Temno.Media.Cache;
 /// large frames (short side above direct-playback height) always warrant one; decode-expensive
 /// codecs warrant one whenever the proxy would actually be smaller than the source.
 /// The Mac app has no scrub proxies (its proxies normalize stills/lottie/alpha); this policy is the
-/// Windows analogue for smooth timeline scrubbing per WP-25.
+/// Windows analogue for smooth timeline scrubbing.
 /// </summary>
 public sealed class ProxyPolicy
 {
@@ -53,8 +53,8 @@ public sealed class ProxyPolicy
     }
 
     /// <summary>
-    /// WP-164. True when decoding a proxy would be cheaper than the original *for preview*.
-    /// <see cref="ShouldProxy"/> answers WP-25's general question ("is this file heavy?"); preview
+    /// True when decoding a proxy would be cheaper than the original *for preview*.
+    /// <see cref="ShouldProxy"/> answers the general question ("is this file heavy?"); preview
     /// asks a narrower one, because it already decodes at <paramref name="previewMaxDimension"/>:
     /// anything whose long edge exceeds that is paying for pixels it throws away, and an expensive
     /// codec is worth re-wrapping as H.264 even at the same size.
@@ -86,7 +86,7 @@ public sealed class ProxyPolicy
     }
 
     /// <summary>
-    /// WP-164. Proxy height for a source, chosen so the proxy lands on the exact raster preview
+    /// Proxy height for a source, chosen so the proxy lands on the exact raster preview
     /// already decodes at. <see cref="FfmpegVideoFilter.Convert"/> then emits no <c>scale</c> at
     /// all for the proxy — the decode is a format conversion and nothing more. Sizing by
     /// <see cref="ProxyHeight"/> instead would under-serve portrait video, where scaling *height*

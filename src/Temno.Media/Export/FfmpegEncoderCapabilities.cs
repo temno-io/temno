@@ -5,7 +5,7 @@ using Temno.Core.Models;
 namespace Temno.Media.Export;
 
 /// <summary>
-/// Probes which video encoders the installed FFmpeg build exposes (WP-112 unsupported-codec messaging).
+/// Probes which video encoders the installed FFmpeg build exposes (unsupported-codec messaging).
 /// </summary>
 public static class FfmpegEncoderCapabilities
 {
@@ -109,7 +109,7 @@ public static class FfmpegEncoderCapabilities
     public static string SoftwareEncodeReason(int width, int height)
         => $"software, hardware stops at {HardwareEncoderMaxSide} px ({width}×{height})";
 
-    /// <summary>Hardware-first candidate order (WP-114 PreferHardware encode path).</summary>
+    /// <summary>Hardware-first candidate order (PreferHardware encode path).</summary>
     public static IReadOnlyList<string> EncoderCandidatesHardwareFirst(VideoCodec codec) => codec switch
     {
         VideoCodec.H264 => ["h264_nvenc", "h264_qsv", "h264_amf", "libx264", "libopenh264"],

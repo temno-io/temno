@@ -47,7 +47,7 @@ public sealed class ImageGenerationStatusLabelTests
             expected,
             ImageGenerationStatusLabel.Format("video", linked: false, operation: null, status: status, hasGenerationContext: true));
 
-    // WP-169: the view model passes "import_media" while a queued import's importInput is set.
+    // The view model passes "import_media" while a queued import's importInput is set.
     [Theory]
     [InlineData("downloading", "Downloading…")]
     [InlineData("failed: Import interrupted", "Failed: Import interrupted")]

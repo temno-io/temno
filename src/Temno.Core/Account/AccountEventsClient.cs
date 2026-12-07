@@ -132,7 +132,7 @@ public sealed class AccountEventsClient : IAsyncDisposable
         get { lock (_gate) return _state; }
     }
 
-    /// <summary>The socket is live and the server says job events are published (from WP-348 on).</summary>
+    /// <summary>The socket is live and the server says job events are published (on).</summary>
     public bool JobEventsLive
     {
         get { lock (_gate) return _state == AccountEventsState.Live && _jobs; }

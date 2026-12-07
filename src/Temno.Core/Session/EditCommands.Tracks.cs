@@ -627,8 +627,8 @@ public static partial class EditCommands
     public sealed record SkippedLinkedAudio(string ClipId, string Reason);
 
     /// <summary>
-    /// Repair path for timelines built before WP-157: gives existing video clips the linked audio
-    /// partner <c>add_clips</c> now creates going forward (WP-162). For every listed clip on a video
+    /// Repair path for timelines built in legacy builds: gives existing video clips the linked audio
+    /// partner <c>add_clips</c> now creates going forward. For every listed clip on a video
     /// track whose manifest entry has audio and which has no audio-track clip sharing its link group,
     /// places a partner with the same occupancy-aware rule as the tool path, in one undo step.
     /// Never overwrites: partners always place with <c>overwrite: false</c> on a track that is free

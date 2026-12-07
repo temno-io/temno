@@ -43,7 +43,7 @@ public sealed class CompositorMinificationTests(ITestOutputHelper output)
     [InlineData(224,126,64,36,true,false,false)]
     [InlineData(100,80,64,52,true,true,true)]
     [InlineData(128,96,160,120,false,true,true)]
-    // WP-405: a picture keeps its aspect inside its box, so both axes share one ratio (3.5x here).
+    // A picture keeps its aspect inside its box, so both axes share one ratio (3.5x here).
     [InlineData(224,112,64,32,true,true,false)]
     public void ArbitraryRatios_AgreeWithIndependentIntegral(int sw,int sh,int w,int h,bool flipH,bool flipV,bool fractional)
     {

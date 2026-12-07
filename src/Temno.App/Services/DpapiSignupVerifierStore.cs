@@ -4,7 +4,7 @@ using Temno.Core.IO;
 namespace Temno.App.Services;
 
 /// <summary>
-/// WP-390: the pending sign-up verifier under DPAPI for the current user, beside the project's session:
+/// The pending sign-up verifier under DPAPI for the current user, beside the project's session:
 /// <c>account\&lt;key&gt;\signup-verifier.dpapi</c> (<see cref="ProjectSignupVerifierStore"/>).
 /// </summary>
 public sealed class DpapiSignupVerifierStore : ISignupVerifierStore

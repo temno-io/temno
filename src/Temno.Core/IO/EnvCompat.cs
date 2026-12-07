@@ -1,7 +1,7 @@
 namespace Temno.Core.IO;
 
 /// <summary>
-/// Dual-read for the Palmier → Temno env-var rename (WP-193): every process-environment lookup goes
+/// Dual-read for the Palmier → Temno env-var rename: every process-environment lookup goes
 /// through here. The canonical name is <c>TEMNO_X</c>; when it is absent, a set
 /// <c>PALMIER_X</c> is honoured and one deprecation line per variable per process is logged.
 /// </summary>

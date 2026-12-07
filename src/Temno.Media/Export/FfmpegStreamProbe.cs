@@ -118,7 +118,7 @@ public sealed class FfmpegStreamProbe : IVideoStreamProbe
         return info;
     }
 
-    // WP-405: the decode path turns and un-stretches such a picture; a copied packet would not be.
+    // The decode path turns and un-stretches such a picture; a copied packet would not be.
     private static bool IsReshaped(FFprobeStream stream)
     {
         double? rotation = stream.SideDataList?.FirstOrDefault(s => s.Rotation is not null)?.Rotation;

@@ -12,11 +12,11 @@ using Temno.Core.Updates;
 namespace Temno.App.Views;
 
 /// <summary>
-/// Debug-only surface showing every WP-127 shared control in every state. Not reachable from the
+/// Debug-only surface showing every shared control in every state. Not reachable from the
 /// product UI: launch with <c>TEMNO_DEV_GALLERY=1</c>.
 /// </summary>
 /// <remarks>
-/// This is the click-through surface for the control layer. WP-115 shipped a Captions tab that
+/// This is the click-through surface for the control layer. shipped a Captions tab that
 /// fail-fasted on show because nothing ever drove it; a gallery makes "does it actually run" a
 /// one-command check instead of an act of faith.
 /// </remarks>
@@ -48,7 +48,7 @@ public sealed class DevControlGallery : Window
 
     public DevControlGallery()
     {
-        Title = "Temno — shared control gallery (WP-127)";
+        Title = "Temno — shared control gallery";
 
         var stack = new StackPanel
         {

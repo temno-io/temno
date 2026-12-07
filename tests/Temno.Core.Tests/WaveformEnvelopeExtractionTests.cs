@@ -4,7 +4,7 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-213: streaming envelope extraction. Long sources must generate real waveforms with bounded
+/// Streaming envelope extraction. Long sources must generate real waveforms with bounded
 /// per-call PCM working memory (no 180-second cutoff, no full-file buffer), and cancellation /
 /// failures must surface instead of settling as false completions.
 /// </summary>
@@ -46,7 +46,7 @@ public sealed class WaveformEnvelopeExtractionTests
 
     private static string TouchTempFile()
     {
-        var path = Path.Combine(Path.GetTempPath(), "wp213-" + Guid.NewGuid().ToString("N") + ".bin");
+        var path = Path.Combine(Path.GetTempPath(), "temno-waveform-" + Guid.NewGuid().ToString("N") + ".bin");
         File.WriteAllBytes(path, [1, 2, 3, 4]);
         return path;
     }
@@ -81,7 +81,7 @@ public sealed class WaveformEnvelopeExtractionTests
     [Fact]
     public async Task PastOldFourHourBoundary_DecodesToEndOfStream()
     {
-        // The first WP-213 candidate truncated at 4 h; this repo has exercised 8.09 h
+        // The first candidate truncated at 4 h; this repo has exercised 8.09 h
         // sources. A spike just past the old boundary must survive to its true bucket.
         const double duration = 4 * 3600 + 20;
         const double spikeAt = 4 * 3600 + 10;
@@ -226,7 +226,7 @@ public sealed class WaveformEnvelopeExtractionTests
         var source = new ScriptedAudioSource(durationSeconds: 10);
         await Assert.ThrowsAsync<FileNotFoundException>(
             () => new WaveformExtractor(source).ExtractEnvelopeAsync(
-                Path.Combine(Path.GetTempPath(), "wp213-does-not-exist-" + Guid.NewGuid().ToString("N"))));
+                Path.Combine(Path.GetTempPath(), "temno-waveform-missing-" + Guid.NewGuid().ToString("N"))));
         await Assert.ThrowsAsync<ArgumentException>(
             () => new WaveformExtractor(source).ExtractEnvelopeAsync(""));
     }

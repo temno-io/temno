@@ -101,7 +101,7 @@ public sealed class UpdateInstallPlan
     /// <summary>
     /// One <c>Add-AppxPackage</c> statement. The path is never part of the script: PowerShell reads it from
     /// <see cref="PackagePathVariable"/>, so no character in a file name can end a quoted string. PowerShell also
-    /// treats the curly quotes U+2018 to U+201B as quotes, and WP-356's review ended a quoted path with one.
+    /// treats the curly quotes U+2018 to U+201B as quotes, and the review ended a quoted path with one.
     /// </summary>
     public static string PowerShell(bool forceApplicationShutdown)
     {

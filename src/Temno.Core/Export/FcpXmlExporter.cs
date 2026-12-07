@@ -934,7 +934,7 @@ public static class FcpXmlExporter
 
         private string ScaleValue(double width, double height, Clip clip)
         {
-            // WP-405: the scale of what Temno draws, the picture fitted inside its box, so a box of
+            // The scale of what Temno draws, the picture fitted inside its box, so a box of
             // another shape exports one uniform scale instead of a stretch.
             var entry = _resolver.Entry(clip.MediaRef);
             if (entry?.SourceWidth is int sw && entry.SourceHeight is int sh && sw > 0 && sh > 0)
@@ -1125,7 +1125,7 @@ public static class FcpXmlExporter
                 var entry = _resolver.Entry(clip.MediaRef);
                 if (entry == null) continue;
 
-                // WP-399: the location is written as text and never read, so a file the session may
+                // The location is written as text and never read, so a file the session may
                 // not use still keeps its clip in the interchange file.
                 var path = _resolver.ReferencePath(entry);
                 if (path == null) continue;

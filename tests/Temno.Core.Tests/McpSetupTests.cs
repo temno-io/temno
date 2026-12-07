@@ -215,7 +215,7 @@ public class McpSetupTests
     [Fact]
     public void ExternalAccess_EveryModeHasALabelAndExplanation()
     {
-        // WP-460: Settings → MCP lists every mode with its label and shows the explanation of the one picked.
+        // Settings → MCP lists every mode with its label and shows the explanation of the one picked.
         var labels = new HashSet<string>(StringComparer.Ordinal);
         foreach (var mode in Enum.GetValues<McpExternalAccess>())
         {
@@ -229,7 +229,7 @@ public class McpSetupTests
     [Fact]
     public void Defaults_EndpointMatchesLoopbackContract()
     {
-        // WP-334: the Mac contract's port is the production app's; a development build (Temno-Dev, and every test
+        // The Mac contract's port is the production app's; a development build (Temno-Dev, and every test
         // build) binds the next port, so both apps answer at once.
         Assert.Equal(19789, McpDefaults.PortFor(TemnoEnvironment.Production));
         Assert.Equal(19790, McpDefaults.PortFor(TemnoEnvironment.Development));

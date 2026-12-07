@@ -118,7 +118,7 @@ public sealed class FfmpegMediaProbe : IMediaProbe
     }
 
     /// <summary>
-    /// WP-405: the shown size of a coded picture. ffmpeg autorotates by default, so a phone's portrait
+    /// The shown size of a coded picture. ffmpeg autorotates by default, so a phone's portrait
     /// video coded 1920x1080 with a 90 degree display matrix decodes as 1080x1920; a non-square
     /// <paramref name="sampleAspectRatio"/> widens the shown picture (720x576 at 16:15 shows as 768x576).
     /// The decoded size is the coded size turned, before any pixel-aspect correction.

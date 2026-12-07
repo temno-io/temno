@@ -6,7 +6,7 @@ namespace Temno.Media;
 /// <summary>
 /// Represents a decoded video frame.
 /// <para>
-/// WP-248: a frame may be one handle on a pooled buffer (<see cref="FrameBufferPool"/>). Such a
+/// A frame may be one handle on a pooled buffer (<see cref="FrameBufferPool"/>). Such a
 /// frame must be disposed exactly by whoever holds it, and <see cref="Data"/> must not be read
 /// after that — the buffer may by then be someone else's frame. Anyone who hands the same pixels
 /// to a second holder gives that holder its own handle with <see cref="Share"/>. A frame that is

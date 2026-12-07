@@ -118,7 +118,7 @@ public sealed partial class PreviewHostControl : UserControl
     }
 
     /// <summary>
-    /// WP-248. Starts the decoder for each clip that becomes visible within
+    /// Starts the decoder for each clip that becomes visible within
     /// <see cref="PlaybackPreroll.LeadSeconds"/>, so a cut finds its first frame already decoded.
     /// Without this every clip boundary restarted ffmpeg on demand and the picture froze for
     /// 377–685 ms while audio played on. Starts run on the pool: spawning a process is synchronous
@@ -363,7 +363,7 @@ public sealed partial class PreviewHostControl : UserControl
     }
 
     /// <summary>
-    /// WP-164. Reflects one media file's proxy state into the preview status line. Only the file
+    /// Reflects one media file's proxy state into the preview status line. Only the file
     /// the playhead is actually decoding matters, so the newest non-trivial state wins rather than
     /// the control keeping a per-file list: the label is one line of transport chrome, not a
     /// manifest. "Proxy" tells the owner the picture is coming from the optimised copy; "building"
@@ -423,7 +423,7 @@ public sealed partial class PreviewHostControl : UserControl
     /// <summary>
     /// Diagnostics-only mirror of <c>EditCommands.RestoreLinkedAudio</c>'s predicate: is there a video
     /// clip on a video track whose media has audio but which has no audio-track partner yet? Lets the
-    /// empty-mix message name the fix instead of stating a technically-true useless fact (WP-162).
+    /// empty-mix message name the fix instead of stating a technically-true useless fact.
     /// </summary>
     private static bool TimelineHasRepairableVideo(ProjectSession session, Timeline timeline)
     {
@@ -483,7 +483,7 @@ public sealed partial class PreviewHostControl : UserControl
     }
 
     /// <summary>
-    /// WP-163 (step c). The 30 Hz transport timer fired on a steady ~47 ms grid (73% of
+    /// (step c). The 30 Hz transport timer fired on a steady ~47 ms grid (73% of
     /// intervals in 45–50 ms on traces with and without decode load) — the repeating
     /// <c>DispatcherQueueTimer</c> due time quantizes up to the process timer tick, so the
     /// preview could never be asked for more than ~21 demands/s whatever the decode cost.
@@ -541,11 +541,11 @@ public sealed partial class PreviewHostControl : UserControl
     }
 
     /// <summary>
-    /// WP-161. Env-gated playback trace: one line per clock tick, decode request, UI marshal,
+    /// Env-gated playback trace: one line per clock tick, decode request, UI marshal,
     /// presented frame and coalesced frame — only when <c>TEMNO_PLAYBACK_TRACE</c> names a file,
     /// and only while the timeline is playing (scrubbing and native playback leave their own
     /// shapes: scrub has no ticks, native has ticks but no decode lines). Same measurement seam
-    /// as <c>TEMNO_REFRESH_TRACE</c> (WP-153): a dropped-frame claim that cannot be counted
+    /// as <c>TEMNO_REFRESH_TRACE</c>: a dropped-frame claim that cannot be counted
     /// from outside the process is unfalsifiable. Timestamps are Stopwatch ticks; the file opens
     /// with a <c>freq</c> line. <c>TimelineControl</c> feeds lane redraws and strip extractions
     /// into the same file through this method. A diagnostic must never break playback, so every
@@ -554,7 +554,7 @@ public sealed partial class PreviewHostControl : UserControl
     internal static void PlaybackTrace(string evt, int value)
     {
         if (string.IsNullOrEmpty(PlaybackTracePath)) return;
-        // WP-163: restart events arrive on pool threads from concurrent pipes; the UI-thread
+        // Restart events arrive on pool threads from concurrent pipes; the UI-thread
         // sites never contend, but two restarts racing must not interleave one line.
         lock (_traceLock)
         {
@@ -572,7 +572,7 @@ public sealed partial class PreviewHostControl : UserControl
     }
 
     /// <summary>
-    /// WP-248. Cumulative GC pause and gen-2 count, written only when they move, so a UI-thread
+    /// Cumulative GC pause and gen-2 count, written only when they move, so a UI-thread
     /// stall in the trace can be told apart from a GC suspending every thread.
     /// </summary>
     private static void TraceGcPause()
@@ -617,7 +617,7 @@ public sealed partial class PreviewHostControl : UserControl
 
     /// <summary>
     /// The decode task is deliberately not awaited, so a fault in it is invisible until the finalizer
-    /// rethrows it as an unobserved task exception. That is how WP-156 stayed hidden: every scrub that
+    /// rethrows it as an unobserved task exception. That is how stayed hidden: every scrub that
     /// superseded an in-flight decode threw <c>RPC_E_WRONG_THREAD</c> into this task and dropped the
     /// pending frame, and nothing said so.
     /// </summary>
@@ -751,7 +751,7 @@ public sealed partial class PreviewHostControl : UserControl
     }
 
     /// <summary>
-    /// WP-156. The compositor await keeps <c>ConfigureAwait(false)</c> on purpose:
+    /// The compositor await keeps <c>ConfigureAwait(false)</c> on purpose:
     /// <see cref="PresentSoftwareFrameAsync"/> runs <see cref="EncodeDisplayBgra"/> — a full-frame
     /// BGRA conversion, 14.7 MB at 2560×1440 — before it marshals, and resuming on the UI thread
     /// would move that copy onto it once per decoded frame. The cost of that choice is that a
@@ -834,7 +834,7 @@ public sealed partial class PreviewHostControl : UserControl
             return;
         }
 
-        // WP-173: this branch used to sit *after* the file-exists check and then composite
+        // This branch used to sit *after* the file-exists check and then composite
         // a nested timeline. A real sequence clip's mediaRef is a timeline id, which has no
         // manifest path, so that compositor never ran. A contract-invalid type=sequence
         // media entry would play picture (or a blank) with no audio and no status. The

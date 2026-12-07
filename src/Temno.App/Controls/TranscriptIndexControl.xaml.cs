@@ -318,7 +318,7 @@ public sealed partial class TranscriptIndexControl : UserControl
 
     private FrameworkElement BuildMarkerRow(Marker marker, int fps, bool dropFrame)
     {
-        // WP-205 (Premiere pass): the swatch is the same diamond as the ruler head so the
+        // (Premiere pass): the swatch is the same diamond as the ruler head so the
         // colour reads identically in both places.
         const double half = 6;
         var swatch = new Polygon
@@ -430,7 +430,7 @@ public sealed partial class TranscriptIndexControl : UserControl
                 return;
             SeekRequested?.Invoke(this, marker.Frame);
         };
-        // WP-205: double-click the row (name or anywhere but the action buttons) edits.
+        // Double-click the row (name or anywhere but the action buttons) edits.
         border.DoubleTapped += (_, e) =>
         {
             if (e.OriginalSource is DependencyObject origin
@@ -459,7 +459,7 @@ public sealed partial class TranscriptIndexControl : UserControl
     }
 
     /// <summary>
-    /// WP-205 (Premiere pass): edit name, colour and comments through the shared Edit Marker
+    /// (Premiere pass): edit name, colour and comments through the shared Edit Marker
     /// dialog. Cancel (or an empty name) changes nothing; a committed edit is one undo step and
     /// refreshes through <see cref="TimelineEdited"/> so the ruler glyph follows the row.
     /// </summary>

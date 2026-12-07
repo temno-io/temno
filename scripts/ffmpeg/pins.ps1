@@ -1,4 +1,4 @@
-# Reads the FFmpeg pins and source facts from Temno.FFmpeg.targets, their only home (WP-406). Dot-source it:
+# Reads the FFmpeg pins and source facts from Temno.FFmpeg.targets, their only home. Dot-source it:
 #   . (Join-Path $PSScriptRoot 'pins.ps1')        # from scripts\ffmpeg
 #   $pins = Read-TemnoFFmpegPins
 
@@ -29,7 +29,7 @@ function Read-TemnoFFmpegPins {
         PackageId = $properties.TemnoFFmpegPackageId
         # The build's version, which ffmpeg -version reports and the pinned files carry.
         Version = $properties.TemnoFFmpegVersion
-        # The NuGet package's version. A later package may carry the same pinned files with new notices (WP-427), so it
+        # The NuGet package's version. A later package may carry the same pinned files with new notices, so it
         # can differ from Version; it equals Version unless TemnoFFmpegPackageVersion says otherwise.
         PackageVersion = $(if ($properties.TemnoFFmpegPackageVersion) { $properties.TemnoFFmpegPackageVersion } else { $properties.TemnoFFmpegVersion })
         SourceUrl = $properties.TemnoFFmpegSourceUrl
@@ -46,7 +46,7 @@ function Read-TemnoFFmpegPins {
     }
 }
 
-# The upstream fixes applied on top of the release tarball, in order. None since 9.1 (WP-442): the folder may be absent.
+# The upstream fixes applied on top of the release tarball, in order. None since 9.1: the folder may be absent.
 function Get-TemnoFFmpegPatches {
     $dir = Join-Path $PSScriptRoot 'patches'
     if (-not (Test-Path -LiteralPath $dir)) { return @() }
@@ -65,7 +65,7 @@ function Get-TemnoFFmpegPatchLines {
 
 # True when the build in $Directory was made with the patches scripts/ffmpeg/patches holds now: build-ffmpeg.ps1 writes
 # its patch lines to patches.txt (a diagnostic, never pinned or shipped). A cached build is reused only then, so new
-# patches can never be packed beside binaries built without them (WP-442 T1).
+# patches can never be packed beside binaries built without them.
 function Test-TemnoFFmpegBuildPatches([string]$Directory) {
     $record = Join-Path $Directory 'patches.txt'
     if (-not (Test-Path -LiteralPath $record)) { return $false }

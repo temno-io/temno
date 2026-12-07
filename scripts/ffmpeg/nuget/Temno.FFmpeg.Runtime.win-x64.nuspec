@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- WP-406. Packed by scripts/ffmpeg/pack-ffmpeg-nuget.ps1, which stages the files below and supplies $version$
+<!-- Packed by scripts/ffmpeg/pack-ffmpeg-nuget.ps1, which stages the files below and supplies $version$
      from scripts/ffmpeg/Temno.FFmpeg.targets. -->
 <package xmlns="http://schemas.microsoft.com/packaging/2013/05/nuspec.xsd">
   <metadata minClientVersion="5.10">

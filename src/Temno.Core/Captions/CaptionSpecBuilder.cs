@@ -8,7 +8,7 @@ namespace Temno.Core.Captions;
 /// phrases.
 ///
 /// Mac: MediaPanel/CaptionsTab/CaptionSpecBuilder.swift + CaptionGapSettings. That revision is not
-/// present in the macOS checkout on this workstation (see WP-115 "Mac revision" note); the policy
+/// present in the macOS checkout on this workstation ("Mac revision" note); the policy
 /// below is implemented from the behaviour recorded in docs/audits/captions-speech.md:
 ///   * maximum gap default 0.5 s, accepted range 0…2 s (0.5 s at 30 fps = 15 frames);
 ///   * gaps at or under the maximum are closed by extending the earlier caption;

@@ -5,7 +5,7 @@ using Temno.Core.Lottie;
 namespace Temno.Media.Lottie;
 
 /// <summary>
-/// WP-311 D-3: prevents ThorVG's process-wide font cache from silently substituting an unrelated
+/// Prevents ThorVG's process-wide font cache from silently substituting an unrelated
 /// loaded font into text layers whose declared font is neither embedded in <c>chars[]</c> nor
 /// installed on the machine. Layers with embedded glyphs or resolved system fonts pass through
 /// untouched; missing fonts remain reported in <see cref="LottieMetadata.MissingFonts"/> and never

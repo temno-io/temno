@@ -42,7 +42,7 @@ public sealed class CpuCompositor : ICompositor
         var src = layer.Frame;
         if (src.Width <= 0 || src.Height <= 0 || src.Data.Length < src.Width * src.Height * 4) return;
 
-        // WP-405: the picture keeps its own aspect inside the transform box; it is never stretched.
+        // The picture keeps its own aspect inside the transform box; it is never stretched.
         var t = layer.PlacementIsFinal
             ? layer.Transform
             : ClipPlacement.FitInBox(layer.Transform, src.Width, src.Height, canvasW, canvasH);
@@ -251,7 +251,7 @@ public sealed class CpuCompositor : ICompositor
     /// Fixed-point bilinear weight scale: 16 fractional bits. Weight 0, weight 32768 (exact 2x)
     /// and weight 65536 are exact, so integer-aligned samples render bit-identically to the
     /// <c>double</c> path; every other weight is within half a step (~0.002 LSB of channel value).
-    /// Pixel-exactness decision: <c>docs/verification/wp-214/DECISION.md</c>.
+    /// Pixel-exactness decision.
     /// </summary>
     private const int BilinearWeightScale = 65536;
     private const int BilinearWeightShift = 16;

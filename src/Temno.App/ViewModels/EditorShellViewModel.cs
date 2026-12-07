@@ -283,18 +283,18 @@ public sealed class MediaEntryItem : INotifyPropertyChanged
     public string FolderPath { get; }
 
     /// <summary>
-    /// WP-160: true when the manifest points at the file where it already lives
+    /// True when the manifest points at the file where it already lives
     /// (<c>external.absolutePath</c>) rather than at a copy inside the package.
     /// </summary>
     public bool IsLinked { get; }
     public bool IsProjectSource => !IsLinked;
 
     /// <summary>
-    /// WP-399: a linked file outside the project that the user has not allowed this project to use.
+    /// A linked file outside the project that the user has not allowed this project to use.
     /// </summary>
     public bool IsBlocked { get; }
 
-    /// <summary>WP-459: true when the backing file is missing on disk or blocked.</summary>
+    /// <summary>True when the backing file is missing on disk or blocked.</summary>
     public bool IsOffline { get; }
     public bool IsAiGenerated { get; }
     public bool HasGenerationContext { get; }

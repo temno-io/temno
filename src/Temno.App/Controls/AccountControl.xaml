@@ -6,11 +6,11 @@
     xmlns:shared="using:Temno.App.Controls.Shared">
 
     <UserControl.Resources>
-        <!--  WP-446: Google's pre-approved "Sign in with Google" button (signin-assets.zip, Light pill, the 4x PNG),
+        <!-- Google's pre-approved "Sign in with Google" button (signin-assets.zip, Light pill, the 4x PNG),
               shown whole at Google's own 180 x 40. Google's branding rules fix its size, colours and G, so these are
               Google's numbers and not Temno tokens, and nothing here restyles the image: the template adds only
               Google's state layer on hover and press, the focus ring, and the 38% Google gives a disabled button.
-              Light on a dark surface, as on the sign-in page (WP-353).  -->
+              Light on a dark surface, as on the sign-in page. -->
         <x:Double x:Key="GoogleSignInButton.Width">180</x:Double>
         <x:Double x:Key="GoogleSignInButton.Height">40</x:Double>
         <CornerRadius x:Key="GoogleSignInButton.CornerRadius">20</CornerRadius>
@@ -153,7 +153,7 @@
                     FontSize="{StaticResource AppTheme.FontSize.SmMd}"
                     Foreground="{StaticResource AppTheme.Text.Secondary}"
                     TextWrapping="WrapWholeWords" />
-                <!-- WP-354: what this sign-in did about the signup credits, and why not. -->
+                <!-- What this sign-in did about the signup credits, and why not. -->
                 <TextBlock
                     x:Name="SignupGrantText"
                     FontSize="{StaticResource AppTheme.FontSize.SmMd}"
@@ -238,7 +238,7 @@
                     x:Name="PlanList"
                     Spacing="{StaticResource AppTheme.Spacing.Sm}"
                     Visibility="Collapsed" />
-                <!-- WP-326: optional one-time two-button prompt shown once after first sign-in (nothing pre-checked).
+                <!-- Optional one-time two-button prompt shown once after first sign-in (nothing pre-checked).
                      Ongoing preference lives in Settings -> Privacy (EmailUpdatesControl). -->
                 <Border
                     x:Name="FirstSignInUpdatesCard"

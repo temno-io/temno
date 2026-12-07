@@ -10,7 +10,7 @@ namespace Temno.Media.Playback;
 public readonly record struct PrerollTarget(string MediaPath, double SourceSeconds, int NeededAtFrame);
 
 /// <summary>
-/// WP-248. The decodes that playback is about to need and is not making yet: the first source
+/// The decodes that playback is about to need and is not making yet: the first source
 /// position of every video clip that becomes visible inside the lookahead window. The preview starts
 /// a decoder at each one ahead of time, because a decoder started at the cut (probe, spawn, D3D11
 /// init, seek) held the picture for 377–685 ms in the running app while audio played on.

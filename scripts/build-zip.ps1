@@ -1,4 +1,4 @@
-# Builds Temno-win-x64.zip: Temno as a folder to extract and run (WP-451). It is the production app, self-contained,
+# Builds Temno-win-x64.zip: Temno as a folder to extract and run. It is the production app, self-contained,
 # with the pinned FFmpeg, the pinned Whisper model, the Visual C++ runtime and the notices inside. The finished ZIP
 # passes the checks build-msix.ps1 runs on the MSIX (lib\app-payload.ps1), or the script fails and leaves no ZIP.
 #

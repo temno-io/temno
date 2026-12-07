@@ -31,7 +31,7 @@ public sealed class VisualSearchCache
     public string RootDirectory { get; }
 
     /// <summary>
-    /// WP-397: bytes the index holds on disk under <see cref="RootDirectory"/>, for Settings → Search.
+    /// Bytes the index holds on disk under <see cref="RootDirectory"/>, for Settings → Search.
     /// A missing folder is 0, and a file that vanishes or is locked mid-walk is skipped.
     /// </summary>
     public long MeasureBytes()

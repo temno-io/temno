@@ -99,7 +99,7 @@ public sealed class GenerationComposerStateTests
         finally { ProjectHub.ActiveSession = previous; }
     }
 
-    // WP-329: hosted generation is quote-only, so the panel has no fixed hosted offer: no forced
+    // Hosted generation is quote-only, so the panel has no fixed hosted offer: no forced
     // MiniMax parameters, no fixed price table, and a hosted catalog that fails to load is the
     // panel's error state rather than a fall back to list_models. Read from source, like
     // SessionMutationSignalTests, because Temno.App is not referenced here.

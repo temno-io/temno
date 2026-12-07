@@ -29,7 +29,7 @@ public static class UpdateChannelCopy
         "Temno updates come as a single .msix package.";
 
     /// <summary>
-    /// Where a copy that runs from a folder gets a new release (WP-451). The site, not a file: its Download leads to the
+    /// Where a copy that runs from a folder gets a new release. The site, not a file: its Download leads to the
     /// current release in whatever form that takes, and this sentence ships in builds that can never be corrected.
     /// </summary>
     public const string DownloadPageUrl = "https://temno.io";
@@ -38,7 +38,7 @@ public static class UpdateChannelCopy
     public const string DownloadPageLabel = "Open temno.io";
 
     /// <summary>
-    /// What an official build that runs from a folder says instead of offering an install (WP-451). It has no package for
+    /// What an official build that runs from a folder says instead of offering an install. It has no package for
     /// Windows to replace, so an Install button could only download the release and then refuse it.
     /// </summary>
     public static string FolderBuildRelease(string? feedVersion)
@@ -57,7 +57,7 @@ public static class UpdateChannelCopy
     public static string ReleaseTag(string version) => "v" + version.Trim();
 
     /// <summary>
-    /// What a build from source says instead of offering an install (WP-402). It never downloads the official package: the
+    /// What a build from source says instead of offering an install. It never downloads the official package: the
     /// updater would refuse another publisher's package anyway, and merging the release keeps the build's own changes.
     /// </summary>
     public static string SourceBuildRelease(string? feedVersion)
@@ -92,7 +92,7 @@ public static class UpdateChannelCopy
 
     /// <summary>
     /// A package that passed Temno's checks and still failed in Windows' installer. Windows' own text can name
-    /// certificates, so production shows one sentence; a development build shows what Windows said (WP-356 review).
+    /// certificates, so production shows one sentence; a development build shows what Windows said.
     /// </summary>
     public static string InstallFailedFor(TemnoEnvironment environment, string detail)
         => environment == TemnoEnvironment.Production || string.IsNullOrWhiteSpace(detail)
@@ -101,7 +101,7 @@ public static class UpdateChannelCopy
 
     /// <summary>
     /// Why an update was refused, in words a user can act on. Production names no signing, certificate or
-    /// SmartScreen (WP-264's owner close); a development build adds what the check saw.
+    /// SmartScreen (the owner close); a development build adds what the check saw.
     /// </summary>
     public static string Refused(UpdateRefusal refusal, TemnoEnvironment environment, string detail = "")
     {

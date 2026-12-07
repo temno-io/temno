@@ -45,7 +45,7 @@ public sealed class HostedAgentClient
         var body = await ReadAsync(response, cancellationToken).ConfigureAwait(false);
         var catalog = JsonSerializer.Deserialize<HostedAgentCatalog>(body, Json)
                ?? throw new HostedApiException("The hosted chat catalog was empty.");
-        // WP-436: a model that takes images carries the Gateway's image rules, which a turn freezes.
+        // A model that takes images carries the Gateway's image rules, which a turn freezes.
         foreach (var model in catalog.Models)
             model.ImagePolicy = model.ImageInput ? catalog.ToolResultImages : null;
         return catalog;
@@ -96,7 +96,7 @@ public sealed class HostedAgentClient
                ?? throw new HostedApiException("The cancel response was empty.");
     }
 
-    /// <summary>WP-436: the UTF-8 size of the tool-results body <see cref="SubmitToolResultsAsync"/> sends, escapes included.</summary>
+    /// <summary>The UTF-8 size of the tool-results body <see cref="SubmitToolResultsAsync"/> sends, escapes included.</summary>
     public static long ToolResultsBytes(IReadOnlyList<HostedToolResult> results) =>
         Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(new { results }, Json));
 
@@ -135,7 +135,7 @@ public sealed class HostedAgentClient
         }
     }
 
-    /// <summary>WP-431: the optional subscription header the relay reads. It grants nothing; the bearer token still does.</summary>
+    /// <summary>The optional subscription header the relay reads. It grants nothing; the bearer token still does.</summary>
     public const string StreamReaderHeader = "X-Temno-Stream-Reader";
 
     /// <summary>A new subscription key: 32 lowercase hex characters from 16 random bytes.</summary>
@@ -171,7 +171,7 @@ public sealed class HostedAgentClient
 
     /// <summary>
     /// The turn's events from <paramref name="after"/>, reconnecting within the recovery window. Every reconnect sends the
-    /// same <paramref name="streamReader"/> key (WP-431) beside the integer cursor; null sends none, as older desktops did.
+    /// same <paramref name="streamReader"/> key beside the integer cursor; null sends none, as older desktops did.
     /// </summary>
     public async IAsyncEnumerable<HostedSseEvent> StreamEventsAsync(
         Guid turnId,
@@ -346,9 +346,9 @@ public sealed class HostedAgentCatalog
     public HostedBillingPolicy? BillingPolicy { get; set; }
     public List<HostedAgentProfile> Models { get; set; } = [];
     public string[] Tools { get; set; } = [];
-    // WP-254: UTF-8 size of each approved tool's schema, for the composer's estimate.
+    // UTF-8 size of each approved tool's schema, for the composer's estimate.
     public Dictionary<string, int>? ToolSchemaBytes { get; set; }
-    // WP-436: what a tool result's images may be. Absent from gateways that predate it.
+    // What a tool result's images may be. Absent from gateways that predate it.
     public HostedImagePolicy? ToolResultImages { get; set; }
 
     public string[] SelectTools(IEnumerable<string> localToolNames)
@@ -362,7 +362,7 @@ public sealed class HostedBillingPolicy
 {
     public long MinimumBillableTurnCredits { get; set; } = 5;
     public long CreditsPerUpstreamUsd { get; set; } = 300;
-    // WP-254: "estimated" when the gateway sizes each hold itself from spendingCapCredits 0.
+    // "estimated" when the gateway sizes each hold itself from spendingCapCredits 0.
     public string? Hold { get; set; }
     public long AutoHoldLimitCredits { get; set; }
     public int HoldSteps { get; set; }
@@ -384,18 +384,18 @@ public sealed class HostedAgentProfile
     public bool Qualified { get; set; }
     public decimal InputUsdPerMillion { get; set; }
     public decimal OutputUsdPerMillion { get; set; }
-    // WP-254: server-authoritative completion tokens per effort. Absent from gateways that predate it.
+    // Server-authoritative completion tokens per effort. Absent from gateways that predate it.
     public Dictionary<string, HostedCompletionCapacity>? Completion { get; set; }
-    // WP-254: the capacity when reasoning is off, for models that allow it.
+    // The capacity when reasoning is off, for models that allow it.
     public HostedCompletionCapacity? CompletionOff { get; set; }
-    // WP-331: the gateway's prompt cache policy and prices, for a likely range that matches its own.
+    // The gateway's prompt cache policy and prices, for a likely range that matches its own.
     public HostedPromptCache? PromptCache { get; set; }
     public decimal CacheReadUsdPerMillion { get; set; }
     public decimal CacheWrite5mUsdPerMillion { get; set; }
     public decimal CacheWrite1hUsdPerMillion { get; set; }
     // Long-context rates: a request whose prompt reaches a tier's threshold bills entirely at it. Absent from older gateways.
     public List<HostedPriceTier>? PriceTiers { get; set; }
-    // WP-436: the model takes tool-result images, under the catalog's rules (set when the catalog is read).
+    // The model takes tool-result images, under the catalog's rules (set when the catalog is read).
     public bool ImageInput { get; set; }
     [JsonIgnore]
     public HostedImagePolicy? ImagePolicy { get; set; }
@@ -472,7 +472,7 @@ public sealed class HostedQuoteEstimate
     public string? ReportEffort { get; set; }
     public int MaxCalls { get; set; }
     public int MaxTools { get; set; }
-    // WP-254 estimated hold: the likely charge, what is held, and what limited the hold (estimate, policy, balance or cap).
+    // Estimated hold: the likely charge, what is held, and what limited the hold (estimate, policy, balance or cap).
     public long? LikelyLowCredits { get; set; }
     public long? LikelyHighCredits { get; set; }
     public long? HoldCredits { get; set; }
@@ -500,7 +500,7 @@ public sealed class HostedToolResult
 {
     public string Id { get; set; } = "";
     public string Content { get; set; } = "";
-    // WP-436: omitted when null, so a text-only result is the request it always was.
+    // Omitted when null, so a text-only result is the request it always was.
     public List<HostedToolImage>? Images { get; set; }
 }
 

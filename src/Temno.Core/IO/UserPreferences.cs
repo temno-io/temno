@@ -10,16 +10,16 @@ namespace Temno.Core.IO;
 /// User-local app prefs (not MCP token, not project package).
 /// Path: %LocalAppData%\Temno\user-preferences.json
 /// Env vars overlay file values when set (see Resolve* helpers).
-/// A build from source and the installed Temno share this file (WP-402 D-1), so fields this build does not know are kept
+/// A build from source and the installed Temno share this file, so fields this build does not know are kept
 /// through a Save, at the top level and in each section. Only keys this build retired on purpose are dropped.
 /// </summary>
 public sealed class UserPreferences
 {
-    /// <summary>Fields this build does not know, kept so a Save by another build does not erase them (WP-402 D-1).</summary>
+    /// <summary>Fields this build does not know, kept so a Save by another build does not erase them.</summary>
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? ExtensionData { get; set; }
 
-    // Another build's writer may write a section as null (WP-402 D-1); it reads as the defaults.
+    // Another build's writer may write a section as null; it reads as the defaults.
     public AgentPrefs Agent { get => _agent; set => _agent = value ?? new(); }
     public GenerationPrefs Generation { get => _generation; set => _generation = value ?? new(); }
     public SearchPrefs Search { get => _search; set => _search = value ?? new(); }
@@ -101,7 +101,7 @@ public sealed class UserPreferences
         File.Move(tmp, file, overwrite: true);
     }
 
-    /// <summary>The copy kept of a file this build could not read, before a Save replaces it (WP-402 D-1).</summary>
+    /// <summary>The copy kept of a file this build could not read, before a Save replaces it.</summary>
     public static string UnreadableCopyPath(string file) => file + ".unreadable";
 
     /// <summary>
@@ -181,8 +181,8 @@ public sealed class UserPreferences
 
     /// <summary>
     /// The feed the update check reads: <c>TEMNO_UPDATE_FEED_URL</c>, then the Settings field, then the build's
-    /// own (WP-375, <see cref="HostedEndpoints.ResolveUpdateFeedUrl"/>). A production build shows no field
-    /// (WP-376), so a value saved there before is not read: nobody could see or clear it.
+    /// own (<see cref="HostedEndpoints.ResolveUpdateFeedUrl"/>). A production build shows no field
+    /// so a value saved there before is not read: nobody could see or clear it.
     /// </summary>
     public string? ResolveUpdateFeedUrl()
         => ResolveUpdateFeedUrl(HostedEndpoints.ResolveUpdateFeedUrl(), HostedEndpoints.BuildEnvironment);
@@ -235,7 +235,7 @@ public sealed class UserPreferences
 
 public sealed class AgentPrefs
 {
-    /// <summary>Fields this build does not know, kept so a Save by another build does not erase them (WP-402 D-1).</summary>
+    /// <summary>Fields this build does not know, kept so a Save by another build does not erase them.</summary>
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? ExtensionData { get; set; }
 
@@ -247,7 +247,7 @@ public sealed class AgentPrefs
     public string Model { get; set; } = DefaultModel;
 
     /// <summary>
-    /// WP-422: the hosted model ID a new project's first chat starts on (<c>HostedAgentProfile.Id</c>, not the own-key <see cref="Model"/>
+    /// The hosted model ID a new project's first chat starts on (<c>HostedAgentProfile.Id</c>, not the own-key <see cref="Model"/>
     /// above). Empty means the default model. A build without this field keeps it through Save in <see cref="ExtensionData"/>.
     /// Not named for "hosted": the preferences tests refuse that word, which would mark a hosted-infrastructure setting.
     /// </summary>
@@ -268,7 +268,7 @@ public sealed class AgentPrefs
 
 public sealed class GenerationPrefs
 {
-    /// <summary>Fields this build does not know, kept so a Save by another build does not erase them (WP-402 D-1).</summary>
+    /// <summary>Fields this build does not know, kept so a Save by another build does not erase them.</summary>
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? ExtensionData { get; set; }
 
@@ -278,7 +278,7 @@ public sealed class GenerationPrefs
 
 public sealed class SearchPrefs
 {
-    /// <summary>Fields this build does not know, kept so a Save by another build does not erase them (WP-402 D-1).</summary>
+    /// <summary>Fields this build does not know, kept so a Save by another build does not erase them.</summary>
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? ExtensionData { get; set; }
 
@@ -290,17 +290,17 @@ public sealed class SearchPrefs
 
 public sealed class UpdatePrefs
 {
-    /// <summary>Fields this build does not know, kept so a Save by another build does not erase them (WP-402 D-1).</summary>
+    /// <summary>Fields this build does not know, kept so a Save by another build does not erase them.</summary>
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? ExtensionData { get; set; }
 
-    /// <summary>An https or local JSON feed. Empty = the build's own feed, when it has one (WP-375).</summary>
+    /// <summary>An https or local JSON feed. Empty = the build's own feed, when it has one.</summary>
     public string FeedUrl { get; set; } = "";
 }
 
 public sealed class TelemetryPrefs
 {
-    /// <summary>Fields this build does not know, kept so a Save by another build does not erase them (WP-402 D-1).</summary>
+    /// <summary>Fields this build does not know, kept so a Save by another build does not erase them.</summary>
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? ExtensionData { get; set; }
 
@@ -310,7 +310,7 @@ public sealed class TelemetryPrefs
 
 public sealed class ExportPrefs
 {
-    /// <summary>Fields this build does not know, kept so a Save by another build does not erase them (WP-402 D-1).</summary>
+    /// <summary>Fields this build does not know, kept so a Save by another build does not erase them.</summary>
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? ExtensionData { get; set; }
 
@@ -324,7 +324,7 @@ public sealed class ExportPrefs
 
 public sealed class PreviewPrefs
 {
-    /// <summary>Fields this build does not know, kept so a Save by another build does not erase them (WP-402 D-1).</summary>
+    /// <summary>Fields this build does not know, kept so a Save by another build does not erase them.</summary>
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? ExtensionData { get; set; }
 

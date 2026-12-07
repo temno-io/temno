@@ -5,7 +5,7 @@ using Xunit;
 
 namespace Temno.Core.Tests;
 
-/// <summary>WP-350: where the app finds the events Worker, and how push changes the job watcher's cadence.</summary>
+/// <summary>Where the app finds the events Worker, and how push changes the job watcher's cadence.</summary>
 [Collection(nameof(HostedJobPushCollection))]
 public sealed class AccountEventsWiringTests
 {
@@ -132,7 +132,7 @@ public sealed class AccountEventsWiringTests
     [Fact]
     public async Task A_job_tickle_wakes_every_watcher_and_losing_push_wakes_them_too()
     {
-        var root = Path.Combine(Path.GetTempPath(), "wp350-" + Guid.NewGuid().ToString("N"));
+        var root = Path.Combine(Path.GetTempPath(), "temno-acct-events-" + Guid.NewGuid().ToString("N"));
         var store = new HostedPendingStore(Path.Combine(root, "pending.json"));
         var registry = HostedWatcherRegistry.Shared;
         var waits = 0;
@@ -146,7 +146,7 @@ public sealed class AccountEventsWiringTests
             }
         }
 
-        var account = "wp350-" + Guid.NewGuid().ToString("N");
+        var account = "temno-acct-events-" + Guid.NewGuid().ToString("N");
         var watcher = registry.Ensure(account, "development",
             () => new HostedJobWatcher(store, new IdleTransport(), "development", account, Delay));
         try

@@ -6,7 +6,7 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-162. Repair path for timelines built before WP-157: <c>add_clips</c> spawns the linked audio
+/// Repair path for timelines built in legacy builds: <c>add_clips</c> spawns the linked audio
 /// partner going forward, but clips already on a timeline stay permanently silent with no way out
 /// short of re-adding them. <c>RestoreLinkedAudio</c> manufactures the missing audio half.
 /// </summary>
@@ -56,7 +56,7 @@ public class RestoreLinkedAudioTests
         => session.ActiveTimeline.Tracks.First(t => t.Type == ClipType.audio);
 
     [Fact]
-    public void Restore_PreWp157Video_CreatesLinkedPartner()
+    public void Restore_LegacyVideoWithoutLinkedAudio_CreatesLinkedPartner()
     {
         var session = SessionWithMedia();
         var video = VideoClip(VodRef, start: 10, duration: 50);

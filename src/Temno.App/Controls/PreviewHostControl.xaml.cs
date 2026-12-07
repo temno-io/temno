@@ -35,13 +35,13 @@ public sealed partial class PreviewHostControl : UserControl
 
     private readonly PreviewTabController _tabs = new();
 
-    // WP-164: scrub proxies for preview only. The budget is stated here rather than inherited so
+    // Scrub proxies for preview only. The budget is stated here rather than inherited so
     // the on-disk cost is visible at the call site: proxies get 4 GiB, on top of the thumbnail
     // cache's own 2 GiB default under the same root.
     private const long ProxyCacheBudgetBytes = 4L * 1024 * 1024 * 1024;
 
     /// <summary>
-    /// WP-164 measurement seam, the same kind as <c>TEMNO_PLAYBACK_TRACE</c> and
+    /// Measurement seam, the same kind as <c>TEMNO_PLAYBACK_TRACE</c> and
     /// <c>TEMNO_REGISTRY_PATH</c>: set it to run preview on the original media so the
     /// with-proxies and without-proxies numbers come off the same build and the same project.
     /// Unset in normal use, which is the only state the product ships in.
@@ -50,7 +50,7 @@ public sealed partial class PreviewHostControl : UserControl
         !string.IsNullOrEmpty(EnvCompat.Get("TEMNO_DISABLE_PROXIES"));
 
     /// <summary>
-    /// WP-456 verification seam, matching <c>TEMNO_TIMELINE_TRACE</c> (WP-320) and
+    /// Verification seam, matching <c>TEMNO_TIMELINE_TRACE</c> and
     /// <c>TEMNO_PLAYBACK_TRACE</c>: unset in normal use (zero timer, zero I/O).
     /// </summary>
     private static readonly string? PreviewProbePrefix = EnvCompat.Get("TEMNO_PREVIEW_PROBE");
@@ -60,13 +60,13 @@ public sealed partial class PreviewHostControl : UserControl
 
     private readonly ProxySourceSelector? _proxies;
 
-    // WP-163 + adjustable frame preview: preview decodes at the user's chosen cap (1280 default, or
+    // + adjustable frame preview: preview decodes at the user's chosen cap (1280 default, or
     // full canvas / preset / custom). Export decodes through ExportFrameSource at output size and never sees this.
-    // WP-164: and only this source is given the proxy selector - ExportFrameSource has no
+    // And only this source is given the proxy selector - ExportFrameSource has no
     // parameter to hand one to, which is what keeps proxies out of the exported file.
     private readonly SequentialFrameSource _playbackFrames;
 
-    /// <summary>WP-164: proxy state for the media under the playhead, or null when none applies.</summary>
+    /// <summary>Proxy state for the media under the playhead, or null when none applies.</summary>
     private string? _proxyStatus;
     private string? _statusMessage;
     private (int Width, int Height)? _lastPresentedSize;
@@ -91,7 +91,7 @@ public sealed partial class PreviewHostControl : UserControl
     private int? _pendingNativeSeekFrame;
     private bool _pendingNativePlay;
     private bool _nativeSourceOpened;
-    /// <summary>Desired native rate, applied once the engine exists (WP-155).</summary>
+    /// <summary>Desired native rate, applied once the engine exists.</summary>
     private double _nativePlaybackRate = 1.0;
     private bool _awaitingNativeClipSettle;
     private int _transportGeneration;
@@ -200,10 +200,10 @@ public sealed partial class PreviewHostControl : UserControl
             maxDimension: initialMaxDimension, proxies: _proxies, preferHardware: true);
         InitializeComponent();
         UpdatePreviewResolutionLabel();
-        // WP-164: proxy transcodes finish on a background thread; the label is UI-thread only.
+        // Proxy transcodes finish on a background thread; the label is UI-thread only.
         if (_proxies is not null)
             _proxies.StateChanged += status => DispatcherQueue.TryEnqueue(() => OnProxyStateChanged(status));
-        // WP-163: count decoder restarts inside the playback window to test the restart-cycle
+        // Count decoder restarts inside the playback window to test the restart-cycle
         // theory (single-flight + latest-wins forcing a probe+spawn per frame). Gated the same
         // way as every other trace site: nothing is written unless a trace file is armed.
         _playbackFrames.DecoderRestarted += () =>
@@ -214,7 +214,7 @@ public sealed partial class PreviewHostControl : UserControl
         {
             if (TracingPlayback) PlaybackTrace("preroll", _clock?.CurrentFrame ?? -1);
         };
-        // WP-145: _guides is already loaded (field initialiser); this reflects it into the menu and
+        // _guides is already loaded (field initialiser); this reflects it into the menu and
         // draws the first frame of overlay once the XAML elements exist.
         SyncGuideMenu();
         // Space on these buttons must play, not click the button again. The page handles it
@@ -338,7 +338,7 @@ public sealed partial class PreviewHostControl : UserControl
         CancelPrerolls();
         _audioCts?.Cancel();
         // T2 round 2 (non-blocking): leaving the editor released everything here except the
-        // provider, which since WP-215 owns a D3D11 device. Same reason as the rebind path.
+        // provider, which currently owns a D3D11 device. Same reason as the rebind path.
         _provider?.Dispose();
         _provider = null;
         _audioPlayback.Dispose();
@@ -353,7 +353,7 @@ public sealed partial class PreviewHostControl : UserControl
     }
 
     /// <summary>
-    /// WP-252. Renders <paramref name="frame"/> without moving the playhead, for a timeline gesture
+    /// Renders <paramref name="frame"/> without moving the playhead, for a timeline gesture
     /// that wants a trim-monitor view (a transition edge drag). Requests coalesce like a scrub;
     /// <see cref="InvalidateCurrentFrame"/> goes back to the playhead.
     /// </summary>

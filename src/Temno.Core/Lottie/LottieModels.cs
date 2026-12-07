@@ -1,6 +1,6 @@
 namespace Temno.Core.Lottie;
 
-/// <summary>Kind of customizable template slot discovered in a Lottie file (WP-311 D-4, WP-318 foundation).</summary>
+/// <summary>Kind of customizable template slot discovered in a Lottie file (foundation).</summary>
 public enum LottieSlotKind
 {
     Unknown = 0,
@@ -11,7 +11,7 @@ public enum LottieSlotKind
     Image,
 }
 
-/// <summary>Font reference declared in a Lottie file and its resolution status on this machine (WP-311 D-3).</summary>
+/// <summary>Font reference declared in a Lottie file and its resolution status on this machine.</summary>
 public sealed record LottieFontInfo(
     string Name,
     string Family,
@@ -22,7 +22,7 @@ public sealed record LottieFontInfo(
 
 /// <summary>
 /// Read-only slot descriptor extracted from Lottie v1.0 <c>slots</c> or named text/color layers
-/// so the Inspector can display them today and WP-318 can bind them as editable template fields.
+/// so the Inspector can display them today and can bind them as editable template fields.
 /// </summary>
 public sealed record LottieSlotInfo(
     string Id,

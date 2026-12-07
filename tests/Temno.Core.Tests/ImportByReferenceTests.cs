@@ -13,14 +13,14 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-160. The owner's project holds a 25.9 GB byte-for-byte copy of a source that already existed on
+/// The owner's project holds a 25.9 GB byte-for-byte copy of a source that already existed on
 /// disk, because <c>import_media</c> could only copy. <c>MediaSource.External</c> has been in the
 /// on-disk format and readable by <c>MediaResolver</c> the whole time; nothing could write one.
 /// </summary>
 public sealed class ImportByReferenceTests : IDisposable
 {
     private readonly string _root = Path.Combine(
-        Path.GetTempPath(), "temno-wp160-" + Guid.NewGuid().ToString("N"));
+        Path.GetTempPath(), "temno-import-ref-" + Guid.NewGuid().ToString("N"));
 
     private readonly string _package;
     private readonly string _source;
@@ -151,7 +151,7 @@ public sealed class ImportByReferenceTests : IDisposable
     public void AReferencedSourceThatMovesGoesOffline_NotMissing()
     {
         // The read side has always handled this; the point is that the resolver reports it as offline
-        // rather than throwing, so the WP-154 export preflight and the media panel's offline state
+        // rather than throwing, so the export preflight and the media panel's offline state
         // both see it.
         var session = ProjectSession.CreateNew();
         var prepared = Prepare(_package, _source, reference: true);
@@ -170,7 +170,7 @@ public sealed class ImportByReferenceTests : IDisposable
     [Fact]
     public void AReferencedSourceThatMoved_IsRefusedByTheExportPreflight()
     {
-        // WP-154 built the preflight for exactly this; WP-160 is what makes it reachable by a
+        // Built the preflight for exactly this; is what makes it reachable by a
         // referenced entry. Asserting the resolver alone would not show the export actually refuses.
         var session = ProjectSession.CreateNew();
         var prepared = Prepare(_package, _source, reference: true);
@@ -197,7 +197,7 @@ public sealed class ImportByReferenceTests : IDisposable
         Assert.Contains("will not appear in the export", offline.Sentence);
     }
 
-    // --- WP-160 T1 spot-check finding (Grok 4.6 xhigh, 2026-09-04) --------------------
+    // spot-check finding (Grok 4.6 xhigh, 2026-09-04) --------------------
     // Both contracts said source.reference is ignored for url/bytes/matte. bytes and matte return
     // before the flag is read, so they did. url did not: the download set `path` to a temp file under
     // temno-import-*, the flag was honoured, and DeleteDownloadedImportSource removed that directory

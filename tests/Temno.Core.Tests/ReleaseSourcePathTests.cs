@@ -26,7 +26,7 @@ public class ReleaseSourcePathTests
             text = ex.ToString();
         }
 
-        var dest = Environment.GetEnvironmentVariable("TEMNO_WP264_STACK_OUT");
+        var dest = Environment.GetEnvironmentVariable("TEMNO_RELEASE_STACK_OUT");
         if (!string.IsNullOrWhiteSpace(dest))
         {
             var record = string.Join(Environment.NewLine, new[]

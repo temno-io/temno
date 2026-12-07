@@ -5,7 +5,7 @@ using Xunit;
 
 namespace Temno.Core.Tests;
 
-/// <summary>WP-248: which upcoming decodes playback starts ahead of the cut.</summary>
+/// <summary>Which upcoming decodes playback starts ahead of the cut.</summary>
 public sealed class PlaybackPrerollTests
 {
     private static Clip MakeClip(

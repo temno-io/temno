@@ -13,7 +13,7 @@ public partial class App : Application
 {
     private Window? _window;
     private McpServer? _mcp;
-    // WP-460: one prompt host for every listener this process builds, so prompts stay one at a time.
+    // One prompt host for every listener this process builds, so prompts stay one at a time.
     private readonly ExternalAgentConsent _externalConsent = new();
 
     public App()
@@ -30,13 +30,13 @@ public partial class App : Application
             return;
         }
 
-        // WP-193: first run copies the legacy Palmier Pro user-data roots to the Temno roots
+        // First run copies the legacy Palmier Pro user-data roots to the Temno roots
         // (copy, never move; old roots left intact). Runs before anything reads the new roots.
         // A migration failure must never stop the app launching (fix round 1: an
         // UnauthorizedAccessException out of the copy used to propagate from OnLaunched).
         try
         {
-            // WP-334: a development build seeds its own root first, so the newer shared state wins over Palmier Pro's.
+            // A development build seeds its own root first, so the newer shared state wins over Palmier Pro's.
             UserDataMigration.EnsureDevelopmentRootSeeded();
             UserDataMigration.EnsureMigrated();
         }
@@ -45,13 +45,13 @@ public partial class App : Application
             System.Diagnostics.Debug.WriteLine($"[temno] User-data migration failed; continuing: {ex.Message}");
         }
 
-        // WP-128: section expand/collapse survives app restarts via user-preferences.json.
+        // Section expand/collapse survives app restarts via user-preferences.json.
         SectionExpandState.Store = new PreferencesSectionStore();
 
-        // WP-309: the user's skills and the built-ins, for the agent's instructions in every mode and read_skill.
+        // The user's skills and the built-ins, for the agent's instructions in every mode and read_skill.
         Temno.Core.Agent.Skills.SkillLibrary.Current = Temno.Core.Agent.Skills.SkillStore.ForUser();
 
-        // Debug-only: TEMNO_DEV_GALLERY=1 opens the WP-127 shared-control gallery instead of the
+        // Debug-only: TEMNO_DEV_GALLERY=1 opens the shared-control gallery instead of the
         // editor, so the control layer has a click-through surface. Default behaviour is unchanged.
         if (Views.DevControlGallery.Requested)
         {

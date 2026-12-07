@@ -28,15 +28,15 @@ public sealed class ProjectItemViewModel
         AutomationName = IsAccessible ? $"Open {Name}" : $"{Name}, missing from disk";
     }
 
-    /// <summary>WP-186: canvas, frame rate and duration, e.g. "1920 × 1080 · 30 fps · 1:23"; empty when unknown.</summary>
+    /// <summary>Canvas, frame rate and duration, e.g. "1920 × 1080 · 30 fps · 1:23"; empty when unknown.</summary>
     public string MetadataLabel { get; }
 
-    /// <summary>WP-186: the poster fallback line under the glyph.</summary>
+    /// <summary>The poster fallback line under the glyph.</summary>
     public string FallbackLabel { get; }
 
     public string AutomationName { get; }
 
-    /// <summary>WP-186: the glyph-and-line fallback shows only when there is no poster.</summary>
+    /// <summary>The glyph-and-line fallback shows only when there is no poster.</summary>
     public Visibility FallbackVisibility => Thumbnail is null ? Visibility.Visible : Visibility.Collapsed;
 
     public ProjectEntry Entry { get; }
@@ -44,10 +44,10 @@ public sealed class ProjectItemViewModel
     public string Path { get; }
     public string LastOpenedLabel { get; }
 
-    /// <summary>WP-203: sort key for the "Last opened" order (the registry timestamp, not the label).</summary>
+    /// <summary>Sort key for the "Last opened" order (the registry timestamp, not the label).</summary>
     public DateTimeOffset LastOpened { get; }
 
-    /// <summary>WP-203: sort key for the "Duration" order — longest timeline end in seconds, 0 when unknown.</summary>
+    /// <summary>Sort key for the "Duration" order — longest timeline end in seconds, 0 when unknown.</summary>
     public double DurationSeconds { get; }
     public string Subtitle { get; }
     public bool IsAccessible { get; }
@@ -64,9 +64,9 @@ public sealed class ProjectItemViewModel
     }
 
     /// <summary>
-    /// WP-186. Reads canvas, frame rate and the last clip end from project.json once per card. The
+    /// Reads canvas, frame rate and the last clip end from project.json once per card. The
     /// registry format is untouched. Anything odd (legacy shape, huge file, bad JSON) yields "".
-    /// WP-203: also returns the duration in seconds as the sort key (0 when unknown).
+    /// Also returns the duration in seconds as the sort key (0 when unknown).
     /// </summary>
     private static (string Label, double Seconds) ReadMetadata(string packagePath)
     {

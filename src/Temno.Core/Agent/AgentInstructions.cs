@@ -3,11 +3,11 @@ using Temno.Core.Agent.Skills;
 namespace Temno.Core.Agent;
 
 /// <summary>
-/// The agent's system prompt in its three modes (WP-308): one shared core and a short paragraph per
+/// The agent's system prompt in its three modes: one shared core and a short paragraph per
 /// mode. In-app Chat on the user's own key (BYOK), hosted chat on Temno credits, and MCP initialize.
 /// Mac analog: <c>Agent/Tools/AgentInstructions.swift</c>, whose one text serves both of its backends.
 /// Windows-honest: no Temno subscribe, packaged Whisper is English-only, and inspect_media returns
-/// bounded transcript data (WP-115).
+/// bounded transcript data.
 /// </summary>
 public static class AgentInstructions
 {
@@ -26,9 +26,9 @@ public static class AgentInstructions
     /// <summary>
     /// Hosted chat on Temno credits, for the turn's <paramref name="tools"/>. The quote-first generation
     /// lines are included only when the turn has every tool they name, so the text never points the
-    /// model at a tool it was not given. The Gateway's approved list includes them since WP-329; a
+    /// model at a tool it was not given. The Gateway's approved list includes them currently; a
     /// Gateway whose list lacks them gets the cannot-quote line instead. <paramref name="skills"/> is the
-    /// WP-309 skill index, added only when the turn offers <c>read_skill</c>.
+    /// Skill index, added only when the turn offers <c>read_skill</c>.
     /// </summary>
     public static string Hosted(IEnumerable<string> tools, string? skills = null)
     {
@@ -39,9 +39,9 @@ public static class AgentInstructions
     }
 
     /// <summary>
-    /// WP-309: the MCP initialize instructions with skills. MCP clients may keep only the start of these (Claude
+    /// The MCP initialize instructions with skills. MCP clients may keep only the start of these (Claude
     /// Code keeps 2,048 characters), so <paramref name="pointer"/>, the skill ids and the trust rule, follows the
-    /// opening line and the spending rule (WP-337), and the full <paramref name="skills"/> section ends the text as
+    /// opening line and the spending rule, and the full <paramref name="skills"/> section ends the text as
     /// in the other modes.
     /// </summary>
     public static string Mcp(string? skills, string? pointer)
@@ -54,7 +54,7 @@ public static class AgentInstructions
     }
 
     /// <summary>
-    /// WP-309: a mode's text followed by the skill index (<see cref="SkillIndex.Section"/>), the same section in
+    /// A mode's text followed by the skill index (<see cref="SkillIndex.Section"/>), the same section in
     /// every mode. Empty when no skill is on, so the agent is never told about skills it cannot read.
     /// </summary>
     public static string WithSkills(string instructions, string? skills)
@@ -75,7 +75,7 @@ public static class AgentInstructions
         You are a creative AI assistant connected to Temno, an AI-native video editor. Help the user build and edit their project by calling the tools this app exposes.
         """;
 
-    // WP-337: that money is spent only on the user's yes comes straight after the opening, in every mode, because an
+    // That money is spent only on the user's yes comes straight after the opening, in every mode, because an
     // MCP client may keep only the start of these instructions (Claude Code keeps 2,048 characters). The # Generation
     // lines below hold the details.
     private const string Spending = """

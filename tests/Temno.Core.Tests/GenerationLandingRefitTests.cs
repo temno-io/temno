@@ -10,7 +10,7 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-405, end to end through <c>LandFromUrlAsync</c>: a clip placed on a generating placeholder has no
+/// end to end through <c>LandFromUrlAsync</c>: a clip placed on a generating placeholder has no
 /// size to fit, so it gets the full-canvas box. When the result lands, the entry takes the landed file's
 /// own size and the clip takes its real fit; a clip the user has scaled meanwhile keeps its box.
 /// </summary>
@@ -41,7 +41,7 @@ public sealed class GenerationLandingRefitTests : IDisposable
 
     public GenerationLandingRefitTests()
     {
-        _folder = Path.Combine(Path.GetTempPath(), "temno-wp405-" + Guid.NewGuid().ToString("N"));
+        _folder = Path.Combine(Path.GetTempPath(), "temno-gen-refit-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Path.Combine(_folder, "media"));
         _session = ProjectSession.CreateNew();
         _session.Save(_folder);

@@ -3,7 +3,7 @@ using System.Text;
 namespace Temno.Core.Agent.Skills;
 
 /// <summary>
-/// WP-309 D-3: the <c># Skills</c> section of the agent's instructions, the same text in hosted, BYOK and MCP
+/// The <c># Skills</c> section of the agent's instructions, the same text in hosted, BYOK and MCP
 /// modes. It lists each skill that is on by name and description, at most <see cref="MaxSkills"/> entries
 /// or <see cref="MaxBytes"/> of list, first by name, and counts the rest. The agent reads a body with
 /// <c>read_skill</c>. A description is flattened to one line (R-3), so no skill can start a section of its

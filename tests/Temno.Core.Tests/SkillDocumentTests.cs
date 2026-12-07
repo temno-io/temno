@@ -4,7 +4,7 @@ using Xunit;
 
 namespace Temno.Core.Tests;
 
-// WP-309 D-1: SKILL.md follows the Agent Skills spec, and every refusal says what to fix.
+// SKILL.md follows the Agent Skills spec, and every refusal says what to fix.
 public sealed class SkillDocumentTests
 {
     private static string Skill(string front, string body = "Do the thing.") => "---\n" + front + "\n---\n\n" + body + "\n";

@@ -10,7 +10,7 @@
              CopyToOutputDirectory="PreserveNewest"
              CopyToPublishDirectory="PreserveNewest"
              Visible="false" />
-    <!-- WP-427: the notices for FFmpeg's permissively licensed files and the libraries it links travel with the app,
+    <!-- The notices for FFmpeg's permissively licensed files and the libraries it links travel with the app,
          beside its THIRD-PARTY-NOTICES.md, which names this file. -->
     <Content Include="$(MSBuildThisFileDirectory)..\FFMPEG-SOURCE-NOTICES.md"
              Link="FFMPEG-SOURCE-NOTICES.md"

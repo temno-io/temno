@@ -6,7 +6,7 @@ using System.Text.Json.Nodes;
 namespace Temno.Core.Account;
 
 /// <summary>
-/// A signed-in account's status on the Temno email-updates list (WP-326, docs/contracts/email-updates.md).
+/// A signed-in account's status on the Temno email-updates list (docs/contracts/email-updates.md).
 /// Only <see cref="Confirmed"/> is an active subscription; <see cref="Pending"/> is never shown as confirmed.
 /// </summary>
 public enum AccountEmailUpdatesStatus
@@ -34,13 +34,13 @@ public sealed record AccountEmailUpdatesState(
 }
 
 /// <summary>
-/// Sentences the Account panel and first-sign-in prompt show for email updates (WP-323 / WP-326).
+/// Sentences the Account panel and first-sign-in prompt show for email updates.
 /// </summary>
 public static class EmailUpdatesSurfaceCopy
 {
     public const string ToggleLabel = "Email me Temno news and updates";
 
-    /// <summary>Owner-approved consent and purpose line (WP-323).</summary>
+    /// <summary>Owner-approved consent and purpose line.</summary>
     public const string PurposeLine = "Temno news and launch updates. Unsubscribe anytime.";
 
     public const string AccountMailNote = "Account emails are not affected.";

@@ -110,7 +110,7 @@ public static class CaptionPreview
 
     /// <summary>
     /// One renderer per preview frame, released before the task completes. The renderer owns a
-    /// compositor, and since WP-215 that compositor can own a D3D11 device; a caption gallery draws
+    /// compositor, and currently that compositor can own a D3D11 device; a caption gallery draws
     /// one of these per item.
     /// </summary>
     private static async Task<VideoFrame?> RenderOnceAsync(

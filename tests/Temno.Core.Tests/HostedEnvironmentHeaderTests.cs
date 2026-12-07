@@ -9,7 +9,7 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-260: every request to the Gateway (and later Billing) names the build's environment, so a
+/// Every request to the Gateway (and later Billing) names the build's environment, so a
 /// production service can refuse a development build. Supabase requests never carry it.
 /// </summary>
 public sealed class HostedEnvironmentHeaderTests

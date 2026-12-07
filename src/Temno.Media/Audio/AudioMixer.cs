@@ -18,7 +18,7 @@ namespace Temno.Media.Audio;
 /// - Overlapping segments SUM linearly (float accumulation, as AVFoundation
 ///   does). Preview clamps to [-1, 1] at its output. Export preserves headroom
 ///   for its continuous master gain and limiter.
-/// - WP-165: that clamp belongs to the OUTPUT stage only. A nested sequence is
+/// that clamp belongs to the OUTPUT stage only. A nested sequence is
 ///   mixed once to build its submix and then gained again by its carrier clip,
 ///   so clamping the submix would flat-top it before the carrier's fader ever
 ///   ran — something no top-level clip suffers. Callers building an

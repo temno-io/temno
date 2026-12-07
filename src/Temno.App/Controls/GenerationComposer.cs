@@ -346,7 +346,7 @@ public sealed partial class GenerationComposer : UserControl
         try
         {
             await AccountSessionService.Current.RefreshBalanceAsync();
-            // Hosted generation is quote-only (WP-329): a hosted catalog that fails to load leaves the
+            // Hosted generation is quote-only: a hosted catalog that fails to load leaves the
             // panel unavailable with Retry, never on a fixed offer from list_models.
             var imageTask = ToolExecutor.IsHostedImagesConfigured() ? ToolExecutor.GetImageCatalogAsync() : null;
             var mediaTask = ToolExecutor.IsHostedMediaConfigured() ? ToolExecutor.GetMediaCatalogAsync() : null;
@@ -435,7 +435,7 @@ public sealed partial class GenerationComposer : UserControl
 
     private void ShowModels()
     {
-        // A pick list built from the shared parts (TemnoMenu, WP-470): title, search, section labels and dense rows.
+        // A pick list built from the shared parts (TemnoMenu): title, search, section labels and dense rows.
         var body = new StackPanel();
         body.Children.Add(TemnoMenu.Title("Choose " + _kind.ToString().ToLowerInvariant() + " model"));
         var search = TemnoMenu.SearchBox("Search models", "Search generation models");
@@ -494,7 +494,7 @@ public sealed partial class GenerationComposer : UserControl
 
     private void ShowSettings() => ShowPopover(_settings, _settingsContent);
 
-    // Every popover of the composer is the app's one popover (TemnoMenu, WP-470). A list of rows takes the
+    // Every popover of the composer is the app's one popover (TemnoMenu). A list of rows takes the
     // tighter padding a menu has; a sheet of controls takes the wider one.
     private Flyout ShowPopover(FrameworkElement anchor, FrameworkElement body, bool list = false)
     {

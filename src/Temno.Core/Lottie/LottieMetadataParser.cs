@@ -182,7 +182,7 @@ public static class LottieMetadataParser
                 }
             }
 
-            // 4. Parse explicit Lottie v1.0 slots (and supplement with text/color slots for WP-318).
+            // 4. Parse explicit Lottie v1.0 slots (and supplement with text/color slots for template controls).
             var slots = new List<LottieSlotInfo>();
             var explicitSlotIds = new HashSet<string>(StringComparer.Ordinal);
             if (root.TryGetProperty("slots", out var slotsEl) && slotsEl.ValueKind == JsonValueKind.Object)
@@ -197,7 +197,7 @@ public static class LottieMetadataParser
                 }
             }
 
-            // Also surface text layers that do not already carry an explicit slot ID so WP-318
+            // Also surface text layers that do not already carry an explicit slot ID so the editor
             // can expose every text layer as a template field.
             foreach (var tl in textLayers)
             {

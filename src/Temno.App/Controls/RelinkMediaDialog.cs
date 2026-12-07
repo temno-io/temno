@@ -21,7 +21,7 @@ using Path = System.IO.Path;
 namespace Temno.App.Controls;
 
 /// <summary>
-/// WP-459: Relink Offline Media dialog matching Figma 03-relink-dialog (11:2214).
+/// Relink Offline Media dialog matching Figma 03-relink-dialog (11:2214).
 /// Supports folder-wide filename matching, single-file locate with automatic sibling match,
 /// unreferenced package-media suggestions, portability indicators, and optional display-name updates.
 /// </summary>

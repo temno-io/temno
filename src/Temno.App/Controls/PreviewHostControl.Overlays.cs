@@ -55,7 +55,7 @@ public sealed partial class PreviewHostControl : UserControl
         int canvasWidth,
         int canvasHeight)
     {
-        // WP-130 Captions sample overlay keeps precedence over direct clip placement.
+        // Captions sample overlay keeps precedence over direct clip placement.
         DisarmTransformOverlay();
 
         var overlay = _captionOverlay;
@@ -241,9 +241,9 @@ public sealed partial class PreviewHostControl : UserControl
         CaptionOverlayPositionChanged?.Invoke(this, new CaptionOverlayPositionEventArgs(nx, ny, isFinal));
     }
 
-    // --- WP-145: preview guides -------------------------------------------------------------
+    // preview guides -------------------------------------------------------------
 
-    // Loaded at construction, not in OnLoaded. WP-144 shipped that bug: state loaded in OnLoaded
+    // Loaded at construction, not in OnLoaded. shipped that bug: state loaded in OnLoaded
     // arrived after the surface was built and silently never applied.
     private PreviewGuideState _guides = PreviewGuideStore.Load();
 
@@ -259,7 +259,7 @@ public sealed partial class PreviewHostControl : UserControl
         }
     }
 
-    // --- WP-456 / WP-475: direct preview placement, 8-point resize & outer-corner rotation --
+    // / direct preview placement, 8-point resize & outer-corner rotation --
 
     private const double TransformHandleVisualSize = AppTheme.Spacing.SmMd;
     private const double TransformHandleVisualRadius = TransformHandleVisualSize / 2.0;
@@ -1300,7 +1300,7 @@ public sealed partial class PreviewHostControl : UserControl
             TransformOverlay.Children.Add(dot);
         }
 
-        // WP-475: drag-only Premiere pivot crosshair and live degree pill (zero idle chrome).
+        // Drag-only Premiere pivot crosshair and live degree pill (zero idle chrome).
         if (_transformDragging && _transformDragKind == PreviewTransformHitKind.Rotate)
             RenderTransformRotateFeedback(viewW, viewH);
 
@@ -1528,10 +1528,10 @@ public sealed partial class PreviewHostControl : UserControl
         => Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(key)
             .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
 
-    // --- WP-456: env-gated verification probe (TEMNO_PREVIEW_PROBE) -------------------------
+    // env-gated verification probe (TEMNO_PREVIEW_PROBE) -------------------------
     // Strictly inactive when TEMNO_PREVIEW_PROBE is unset (no timer, no filesystem polling).
     // Drives the exact shared handlers above for isolated-desktop live verification receipts,
-    // matching WP-320's TimelineControl.TrimProbe.cs pattern.
+    // matching the TimelineControl.TrimProbe.cs pattern.
 
     private void StartPreviewProbePoll()
     {

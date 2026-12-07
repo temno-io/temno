@@ -1,5 +1,5 @@
 # FFmpeg 9.1 files, among those Temno's builds compile, that name the licence of code they derive from without
-# carrying its grant (WP-425; 9.1 since WP-442). source-notices.ps1 stops when a compiled file names a licence that is neither granted
+# carrying its grant (9.1 currently). source-notices.ps1 stops when a compiled file names a licence that is neither granted
 # in the file nor resolved here, so a new FFmpeg version cannot drop one silently. Each text below is copied from the
 # named source; the attribution lines are FFmpeg's own.
 @{
@@ -195,7 +195,7 @@ MATERIALS OR THE USE OR OTHER DEALINGS IN THE MATERIALS.
         }
         @{
             Library = 'dav1d 1.5.4 (b8b2d726)'
-            # Windows adds src/win32/thread.c, whose two lines are among those below (WP-427).
+            # Windows adds src/win32/thread.c, whose two lines are among those below.
             Files = @{
                 'linux-x64' = @('COPYING', 'the 153 files libdav1d.a compiles or includes')
                 'win-x64' = @('COPYING', 'the files libdav1d.a compiles or includes: the Linux build''s 153 and src/win32/thread.c')
@@ -811,7 +811,7 @@ Copyright (c) 2026 mingw-w64 project
         }
         @{
             Library = 'GCC 16.2.0 libstdc++ headers'
-            # Both builds: the Linux toolchain's headers are the same files (WP-428).
+            # Both builds: the Linux toolchain's headers are the same files.
             Files = @('bits/stl_*.h and the standard headers that carry these notices')
             Attribution = @'
 libstdc++ is GPL-3.0 with the GCC Runtime Library Exception. Its standard headers keep 10

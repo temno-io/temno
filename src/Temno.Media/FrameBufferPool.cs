@@ -1,7 +1,7 @@
 namespace Temno.Media;
 
 /// <summary>
-/// WP-248. Recycles full-frame pixel buffers for the preview path, handed out as
+/// Recycles full-frame pixel buffers for the preview path, handed out as
 /// <see cref="VideoFrame"/>s whose buffer comes back here when the last handle on it is disposed
 /// (<see cref="VideoFrame.Share"/>).
 ///

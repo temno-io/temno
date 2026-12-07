@@ -12,7 +12,7 @@ using Windows.UI.ViewManagement;
 namespace Temno.App.Controls.Shared;
 
 /// <summary>
-/// WP-136 motion primitives. Every tween duration is <see cref="AppTheme.Anim"/> —
+/// Motion primitives. Every tween duration is <see cref="AppTheme.Anim"/> —
 /// <see cref="AppTheme.Anim.HoverSeconds"/> or <see cref="AppTheme.Anim.TransitionSeconds"/>.
 /// WinUI <c>ThemeTransition</c> has no Duration; implicit <see cref="ScalarTransition"/> and
 /// storyboards carry the two constants instead, and skip when the system animation switch is off.

@@ -53,7 +53,7 @@ public sealed class SmartRenderAnalyzer
     private readonly MediaResolver? _mediaResolver;
 
     /// <summary>
-    /// WP-399: a clip's <c>mediaRef</c> used as a file only when it has no manifest entry (an entry that did
+    /// A clip's <c>mediaRef</c> used as a file only when it has no manifest entry (an entry that did
     /// not resolve stays unresolved, even if its id is a path) and, in a restricted session, only when the
     /// user allowed that path. Decided from text before <c>File.Exists</c>, so a host the project names is
     /// never contacted.
@@ -271,7 +271,7 @@ public sealed class SmartRenderAnalyzer
                 continue;
             }
 
-            // WP-405: a turned or anamorphic source decodes upright with square pixels; its packets do not.
+            // A turned or anamorphic source decodes upright with square pixels; its packets do not.
             if (probeInfo.Reshaped)
             {
                 firstIneligibilityReason ??= "source is stored turned or with non-square pixels, so a stream copy would not match its decoded picture";
@@ -339,7 +339,7 @@ public sealed class SmartRenderAnalyzer
                 continue;
             }
 
-            // Step 3: place copies on keyframes and end each one exactly (WP-234).
+            // Step 3: place copies on keyframes and end each one exactly.
             //
             // A stream copy of N frames is the first N packets after the keyframe in DECODE order.
             // With B-frames that is not the first N frames in display order: cutting an I B B P
@@ -575,7 +575,7 @@ public sealed class SmartRenderAnalyzer
     /// <summary>
     /// Why the export frame source cannot seek this source exactly to any frame, or null when it can.
     /// <para>
-    /// Measured 2026-09-23 (WP-234): ffmpeg's <c>-ss</c>, as <see cref="ExportFrameSource"/> uses it,
+    /// Measured 2026-09-23: ffmpeg's <c>-ss</c>, as <see cref="ExportFrameSource"/> uses it,
     /// landed on the intended frame at every position of every closed-GOP MP4, MOV and Matroska
     /// fixture. MPEG-TS has no index and landed on the next keyframe from a few frames into each GOP;
     /// open-GOP MP4 landed on the keyframe instead of the leading pictures before it. Every keyframe

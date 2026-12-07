@@ -1,4 +1,4 @@
-# Pins Microsoft's Artifact Signing plugin for SignTool (WP-266): the NuGet package
+# Pins Microsoft's Artifact Signing plugin for SignTool: the NuGet package
 # Microsoft.ArtifactSigning.Client 1.0.146, published 2026-10-07. SignTool loads its
 # bin\x64\Azure.CodeSigning.Dlib.dll with /dlib; the plugin needs the .NET 8 runtime.
 # The package hash is the SHA-512 nuget.org publishes in the package's catalog entry:
@@ -6,7 +6,7 @@
 #
 # Every file in bin\x64 is checked against that package on every run, not only the native plugin: SignTool loads
 # Azure.CodeSigning.Dlib.dll, which loads the managed assemblies beside it, and they choose the Azure credential
-# (WP-266 T1 review, 2026-12-01). -VerifyOnly checks a folder and never downloads or extracts.
+# -VerifyOnly checks a folder and never downloads or extracts.
 #
 # Usage:
 #   .\scripts\ensure-artifact-signing.ps1

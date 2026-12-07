@@ -301,7 +301,7 @@ public sealed class ExportPreset
     public double? BitrateMbps { get; set; }
 
     /// <summary>
-    /// Deprecated Premiere-named alias retained for loading stored presets (WP-280).
+    /// Deprecated Premiere-named alias retained for loading stored presets.
     /// When a legacy preset sets this true without a <see cref="Quality"/> field, it loads as
     /// <see cref="ExportQuality.Maximum"/>. Omitted from JSON when false.
     /// </summary>
@@ -319,7 +319,7 @@ public sealed class ExportPreset
     }
 
     /// <summary>
-    /// Deprecated Premiere-named flag retained only so older preset files deserialize cleanly (WP-280).
+    /// Deprecated Premiere-named flag retained only so older preset files deserialize cleanly.
     /// No longer promotes the codec silently; choose <see cref="VideoCodec.HevcHdr"/> explicitly.
     /// </summary>
     [JsonPropertyName("maxBitDepth")]
@@ -327,7 +327,7 @@ public sealed class ExportPreset
     public bool MaxBitDepth { get; set; }
 
     /// <summary>
-    /// WP-167. When both are set, the exporter uses this raster instead of
+    /// When both are set, the exporter uses this raster instead of
     /// <see cref="Resolution"/>. Null keeps today's preset ladder (JSON omits the keys).
     /// </summary>
     [JsonPropertyName("customWidth")]

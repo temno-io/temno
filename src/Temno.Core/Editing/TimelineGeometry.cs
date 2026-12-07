@@ -193,7 +193,7 @@ public sealed class TimelineGeometry
     }
 
     /// <summary>
-    /// WP-184. Always <c>HH:MM:SS:FF</c>, the Mac transport's shape. <see cref="FormatTimecode"/>
+    /// Always <c>HH:MM:SS:FF</c>, the Mac transport's shape. <see cref="FormatTimecode"/>
     /// drops the hours below one hour, so "01:15:00" read as an hour and a quarter to anyone
     /// arriving from another editor; the transport now uses this and keeps one shape. The ruler and
     /// every existing caller keep <see cref="FormatTimecode"/>.
@@ -224,19 +224,19 @@ public sealed class TimelineGeometry
     }
 
     /// <summary>
-    /// WP-200. Consolas advance at the ruler's <c>AppTheme.FontSize.Xs</c> (10), used only to
+    /// Consolas advance at the ruler's <c>AppTheme.FontSize.Xs</c> (10), used only to
     /// decide which label form fits — never for layout, which WinUI still owns.
     /// </summary>
     public const double RulerLabelCharPx = 6.0;
 
-    /// <summary>WP-200. <c>DrawRuler</c> draws each label at tick x + this offset.</summary>
+    /// <summary><c>DrawRuler</c> draws each label at tick x + this offset.</summary>
     public const double RulerLabelOffsetPx = 3.0;
 
-    /// <summary>WP-200. Breathing room kept before the next tick or the viewport edge.</summary>
+    /// <summary>Breathing room kept before the next tick or the viewport edge.</summary>
     public const double RulerLabelGapPx = 4.0;
 
     /// <summary>
-    /// WP-200. Ruler label that abbreviates by available spacing: the full timecode when it fits,
+    /// Ruler label that abbreviates by available spacing: the full timecode when it fits,
     /// then the time without frames, then total seconds, then no label at all. The tick still
     /// draws in every case, so labels never overlap and never drop to one every N ticks.
     /// </summary>
@@ -257,7 +257,7 @@ public sealed class TimelineGeometry
     private static bool LabelFits(string text, double availablePx)
         => text.Length * RulerLabelCharPx + RulerLabelGapPx <= availablePx;
 
-    /// <summary>WP-200. <see cref="FormatTimecode"/> without frames and without padded leaders.</summary>
+    /// <summary><see cref="FormatTimecode"/> without frames and without padded leaders.</summary>
     public static string CompactTimecode(int frame, int fps, bool dropFrame = false)
     {
         if (fps <= 0) fps = 30;

@@ -89,7 +89,7 @@
 
                         <controls:GridResizeThumb x:Name="MediaSplitter" Grid.Column="1" MinSize="200" MaxSize="700" Orientation="Vertical" />
 
-                        <!-- PREVIEW (Grid.Column required — WP-71; may reparent to side column for Vertical) -->
+                        <!-- PREVIEW (Grid.Column required —; may reparent to side column for Vertical) -->
                         <Border
                             x:Name="PreviewPanel"
                             Grid.Column="2"

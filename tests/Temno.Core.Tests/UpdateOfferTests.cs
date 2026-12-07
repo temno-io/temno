@@ -5,8 +5,8 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-402: a packaged official build offers Install; a build from source names the release and how to merge it.
-/// WP-451: an official build that runs from a folder names the release and where to download it.
+/// A packaged official build offers Install; a build from source names the release and how to merge it.
+/// An official build that runs from a folder names the release and where to download it.
 /// </summary>
 public sealed class UpdateOfferTests
 {

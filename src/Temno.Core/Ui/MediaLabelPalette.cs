@@ -1,7 +1,7 @@
 namespace Temno.Core.Ui;
 
 /// <summary>
-/// WP-459: canonical 8-color NLE label palette mirroring WP-205 <c>MarkerPalette</c>.
+/// Canonical 8-color NLE label palette mirroring <c>MarkerPalette</c>.
 /// Stored in <c>media.json</c> as lowercase palette names (<c>green</c>, <c>red</c>, …) and
 /// omitted when empty for Mac compatibility.
 /// </summary>
@@ -25,7 +25,7 @@ public static class MediaLabelPalette
     public const string NoneFilterToken = "none";
 
     /// <summary>
-    /// Normalizes a label name or matching WP-205 hex to its canonical lowercase id, or <c>null</c>
+    /// Normalizes a label name or matching hex to its canonical lowercase id, or <c>null</c>
     /// for empty / <c>"none"</c>. Returns false for unrecognized non-empty values.
     /// </summary>
     public static bool TryNormalize(string? raw, out string? canonical)

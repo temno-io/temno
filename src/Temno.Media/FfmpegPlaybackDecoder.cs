@@ -4,7 +4,7 @@ using System.IO.Pipes;
 
 namespace Temno.Media;
 
-/// <summary>How the decoded bytes cross from ffmpeg into this process (WP-216).</summary>
+/// <summary>How the decoded bytes cross from ffmpeg into this process.</summary>
 public enum FrameTransport
 {
     /// <summary>
@@ -15,7 +15,7 @@ public enum FrameTransport
 
     /// <summary>
     /// A named pipe created with a frame-scale buffer. Same bytes, ~93 reads per 4K frame,
-    /// measured at 16.0 ms/frame. See <c>docs/verification/wp-216/DECISION.md</c> §1.
+    /// measured at 16.0 ms/frame.
     /// </summary>
     NamedPipe,
 }
@@ -31,10 +31,10 @@ public sealed class FfmpegPlaybackDecoder : IDisposable
     /// <summary>
     /// Named-pipe buffer. 1 MiB was the fastest of 1/16/64 MiB and the cheapest in non-paged pool;
     /// past 1 MiB the three are inside run-to-run spread. The win is having a buffer at all, not
-    /// its size — <c>docs/verification/wp-216/DECISION.md</c> §1.
+    /// its size
     /// </summary>
     /// <summary>Internal so the Settings row can state the size it actually is, not a literal
-    /// that silently stops matching when this changes (WP-216 audit).</summary>
+    /// that silently stops matching when this changes (audit).</summary>
     internal const int NamedPipeBufferBytes = 1024 * 1024;
 
     /// <summary>
@@ -105,7 +105,7 @@ public sealed class FfmpegPlaybackDecoder : IDisposable
     /// exits clean). Both cases take the stdout path, because there is nothing to carry either way,
     /// but only the first is a fault. Recording the second as a fallback would leave a healthy
     /// machine permanently reporting "Fell back at least once" — a diagnostic that cries wolf is
-    /// worse than none, which is the whole point of WP-215's Scope 4.
+    /// worse than none, which is the whole point of the Scope 4.
     /// </para>
     /// </summary>
     public bool TransportFellBack { get; }
@@ -115,14 +115,14 @@ public sealed class FfmpegPlaybackDecoder : IDisposable
     public int FrameSize => checked(Width * Height * 4);
 
     /// <summary>
-    /// WP-248. When set, <see cref="ReadFrameAsync"/> reads into a buffer rented from this pool
+    /// When set, <see cref="ReadFrameAsync"/> reads into a buffer rented from this pool
     /// instead of allocating a new full frame (a large-object allocation) per read. Given to
     /// <see cref="StartAsync"/>, it also takes the frame prefetched at start.
     /// </summary>
     public FrameBufferPool? FramePool { get; set; }
 
     /// <param name="outputFpsDenominator">
-    /// WP-274. The output rate is <paramref name="outputFps"/> / this, so export can ask for a
+    /// The output rate is <paramref name="outputFps"/> / this, so export can ask for a
     /// 60000/1001 source's own rate instead of 60. The default of 1 leaves the command line exactly
     /// as it was for a whole-number clock. Preview passes its exact project rate.
     /// </param>
@@ -189,7 +189,7 @@ public sealed class FfmpegPlaybackDecoder : IDisposable
     }
 
     /// <summary>
-    /// WP-216. Starts the decoder over a named pipe we size ourselves when <paramref name="sizedTransport"/>
+    /// Starts the decoder over a named pipe we size ourselves when <paramref name="sizedTransport"/>
     /// asks for it, and over the redirected stdout pipe otherwise — or when the named pipe cannot be
     /// had. The fallback records why in <see cref="TransportDetail"/>: a transport that silently
     /// reverts costs 69 ms/frame at 4K and looks exactly like one that worked.
@@ -275,7 +275,7 @@ public sealed class FfmpegPlaybackDecoder : IDisposable
                 {
                     // Classify BEFORE disposing. Dispose takes the process with it, and the exit
                     // code is the only thing that tells an exhausted stream apart from an ffmpeg
-                    // that opened the pipe and then failed. WP-216 T2 P1: without this, every
+                    // that opened the pipe and then failed. without this, every
                     // post-connect failure — including the measured `-y` shape, where ffmpeg opens
                     // the pipe, writes nothing and exits non-zero — was filed as "no frames at this
                     // position", so the machine fell back to a 4x slower transport with no alarm.
@@ -311,7 +311,7 @@ public sealed class FfmpegPlaybackDecoder : IDisposable
                 KillQuietly(process);
                 server?.Dispose();
                 fellBack = true;
-                // WP-216 T2 P2: this used to read "did not open the pipe within 10s" for a
+                // This used to read "did not open the pipe within 10s" for a
                 // first-frame timeout as well, which is a lie in the log and in Settings — the pipe
                 // had opened. Only a cancellation that reaches here *without* having connected is
                 // the connect timeout; everything else carries its own message.
@@ -338,7 +338,7 @@ public sealed class FfmpegPlaybackDecoder : IDisposable
     }
 
     /// <summary>
-    /// WP-216 T2 P1 and P2. The pipe connected and then produced no frame. Three very different
+    /// T2 P1 and P2. The pipe connected and then produced no frame. Three very different
     /// things look identical at that point, and only ffmpeg's exit code separates them:
     /// <list type="bullet">
     /// <item>a seek past the end of the media — ffmpeg writes no packets and exits <b>0</b>. Not a
@@ -433,7 +433,7 @@ public sealed class FfmpegPlaybackDecoder : IDisposable
 
     /// <summary>
     /// The fps filter's rate argument. An integer rate formats exactly as it always has, which is
-    /// what keeps preview's command line byte-identical (WP-274).
+    /// what keeps preview's command line byte-identical.
     /// </summary>
     internal static string FormatOutputRate(int numerator, int denominator)
         => denominator == 1
@@ -443,7 +443,7 @@ public sealed class FfmpegPlaybackDecoder : IDisposable
     /// <summary>
     /// Formats an input <c>-ss</c> seek argument when <paramref name="seconds"/> is strictly positive.
     /// At 0 s, omitting <c>-ss</c> starts video at frame 0 while avoiding FFmpeg's <c>image2</c> demuxer
-    /// seeking JPEG stills past their single frame to EOF (same root cause as WP-420 in thumbnails).
+    /// seeking JPEG stills past their single frame to EOF (same root cause as in thumbnails).
     /// </summary>
     internal static bool ShouldEmitInputSeek(double seconds, out string formatted)
     {
@@ -550,7 +550,7 @@ public sealed class FfmpegPlaybackDecoder : IDisposable
             prefetched.Dispose();
             return Task.CompletedTask;
         }
-        // WP-248: made on the first discard, not at start. A preview decoder started ahead of a cut
+        // Made on the first discard, not at start. A preview decoder started ahead of a cut
         // usually never discards, and a full frame per start was enough large-object allocation to
         // set off a gen-2 collection in the middle of playback.
         return ReadExactAsync(_discard ??= new byte[FrameSize], FrameSize, cancellationToken);

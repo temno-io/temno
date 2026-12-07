@@ -14,7 +14,7 @@ public sealed record PreviewResolution(
     int? MaxDimension,
     bool IsCustom = false)
 {
-    /// <summary>Default interactive preview long-edge limit (WP-163 baseline).</summary>
+    /// <summary>Default interactive preview long-edge limit (baseline).</summary>
     public const int DefaultMaxDimension = 1280;
 
     public const int MinCustomDimension = 160;

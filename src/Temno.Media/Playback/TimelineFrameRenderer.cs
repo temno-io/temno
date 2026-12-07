@@ -13,7 +13,7 @@ namespace Temno.Media.Playback;
 
 /// <summary>
 /// Shared frame renderer for preview and export. Resolves timeline layers, applies source-pixel
-/// effects, rasterizes text (WP-94), blends transitions at cuts, and composites at output size.
+/// effects, rasterizes text, blends transitions at cuts, and composites at output size.
 /// </summary>
 public sealed class TimelineFrameRenderer : IDisposable
 {
@@ -62,7 +62,7 @@ public sealed class TimelineFrameRenderer : IDisposable
         ArgumentNullException.ThrowIfNull(frameSource);
         _frameSource = frameSource;
         _mediaResolver = mediaResolver;
-        // WP-215 R1: one selection seam, so an omitted compositor cannot silently be a
+        // One selection seam, so an omitted compositor cannot silently be a
         // different implementation from the one preview or export chose.
         _compositor = compositor ?? CompositorFactory.Create();
         _effectsRenderer = effectsRenderer ?? new CpuEffectsRenderer();
@@ -187,7 +187,7 @@ public sealed class TimelineFrameRenderer : IDisposable
 
         var resolved = TimelineFrameResolver.Resolve(timeline, frame, _mediaResolver);
 
-        // WP-163: layer decodes fan out. A composited frame decodes one path per visible layer;
+        // Layer decodes fan out. A composited frame decodes one path per visible layer
         // awaiting them back-to-back serialized the layers (~17 ms each on the owner project).
         // Slots keep resolve order — the compositor blends the list bottom→top — while the
         // decodes overlap on their own per-path pipes. Sequence/lottie branches still render
@@ -201,7 +201,7 @@ public sealed class TimelineFrameRenderer : IDisposable
                 var layer = resolved[i];
                 if (skipClipIds.Contains(layer.ClipId)) continue;
 
-                // WP-106: nested sequence — mediaRef is a timeline id.
+                // Nested sequence — mediaRef is a timeline id.
                 if (layer.MediaType == ClipType.sequence)
                 {
                     slots[i] = await RenderSequenceLayerAsync(layer, frame, timeline, depth, cancellationToken)
@@ -209,7 +209,7 @@ public sealed class TimelineFrameRenderer : IDisposable
                     continue;
                 }
 
-                // WP-106: Lottie — true runtime unsupported; accept pre-flattened still if path is image.
+                // Lottie — true runtime unsupported; accept pre-flattened still if path is image.
                 if (layer.MediaType == ClipType.lottie)
                 {
                     slots[i] = await RenderLottieLayerAsync(layer, outputWidth, outputHeight, cancellationToken)
@@ -223,7 +223,7 @@ public sealed class TimelineFrameRenderer : IDisposable
                     continue;
                 }
 
-                // WP-252: started on the pool. A request the running decoder cannot serve (any step
+                // Started on the pool. A request the running decoder cannot serve (any step
                 // backwards) disposes and restarts an ffmpeg pipe before the frame source first awaits,
                 // and the preview calls this on the UI thread: 30 to 110 ms stalls per backward scrub step.
                 var (path, seconds) = (layer.MediaPath, layer.SourceSeconds);
@@ -247,7 +247,7 @@ public sealed class TimelineFrameRenderer : IDisposable
 
                 if (CropToVisible(decoded, layer.Crop, layer.Transform, outputWidth, outputHeight) is not { } visible)
                     continue;
-                // Alpha is preserved through color ops; chroma key may reduce it (WP-103).
+                // Alpha is preserved through color ops; chroma key may reduce it.
                 var effected = _effectsRenderer.Apply(visible.Frame, layer.Effects, layer.ClipRelativeFrame);
                 // An identity stack hands the decoded frame straight back; only release the
                 // decode when the renderer produced a separate buffer.
@@ -770,7 +770,7 @@ public sealed class TimelineFrameRenderer : IDisposable
             }
             else
             {
-                // WP-252: on the pool, like the layer decodes above: inside a transition nothing may
+                // On the pool, like the layer decodes above: inside a transition nothing may
                 // have awaited yet, so a decoder restart here would still run on the preview's UI thread.
                 decoded = await Task.Run(() => _frameSource.GetFrameAsync(path!, sourceSeconds, cancellationToken), cancellationToken)
                     .ConfigureAwait(false);
@@ -804,7 +804,7 @@ public sealed class TimelineFrameRenderer : IDisposable
     public void Dispose()
     {
         ClearTextCache();
-        // WP-215: the compositor belongs in here for the same reason the effects renderer does —
+        // The compositor belongs in here for the same reason the effects renderer does —
         // GpuCompositor owns an ID3D11Device. Leaving it out leaked one device per renderer, which
         // is every export job and every preview rebind.
         (_compositor as IDisposable)?.Dispose();
@@ -832,7 +832,7 @@ public sealed class TimelineFrameRenderer : IDisposable
     }
 
     /// <summary>
-    /// WP-405, Mac <c>FrameRenderer.applyClipPipeline</c>: crop, then effects, then placement. Crop
+    /// Mac <c>FrameRenderer.applyClipPipeline</c>: crop, then effects, then placement. Crop
     /// trims <paramref name="picture"/> to its visible region, which draws where it sat in the whole
     /// picture (<see cref="ClipPlacement.VisibleRegion"/>). Without a crop the picture and transform
     /// pass through untouched. Takes ownership of <paramref name="picture"/>: a crop that leaves
@@ -971,7 +971,7 @@ public sealed class TimelineFrameRenderer : IDisposable
             {
                 if (!clip.Enabled) continue;
                 if (!clip.Contains(frame) || !IsPictureClip(clip)) continue;
-                // WP-405: a crop that leaves nothing visible draws nothing, like zero opacity.
+                // A crop that leaves nothing visible draws nothing, like zero opacity.
                 if (clip.OpacityAt(frame) > 0 && !CropHidesPicture(clip.CropAt(frame))) return false;
                 found = true;
             }

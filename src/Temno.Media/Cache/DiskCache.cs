@@ -11,9 +11,9 @@ namespace Temno.Media.Cache;
 /// A single cache directory with keyed get-or-create, LRU eviction by budget, and size/clear helpers.
 /// Mac: Utilities/DiskCache.swift — plus the cross-cutting write convention (temp ".writing-{uuid}" then
 /// rename; losing a rename race to an existing final file is success). The Mac app has no automatic
-/// eviction; the byte budget + LRU prune is a Windows addition per WP-25.
+/// eviction; the byte budget + LRU prune is a Windows addition.
 ///
-/// <para><b>WP-179 — a hit is pinned, not merely lucky.</b> Before this package a hit from
+/// <para><b> a hit is pinned, not merely lucky.</b> Before this package a hit from
 /// <see cref="TryGet"/> bumped the file's mtime and returned a path; a concurrent
 /// <see cref="Evict"/> that had already snapshotted the directory could still select and delete that
 /// file in the window before the caller opened it. Nothing stopped it but the OS refusing to delete
@@ -25,14 +25,14 @@ namespace Temno.Media.Cache;
 /// <see cref="DiskCache"/> instances over the same directory are normal (the timeline and the media
 /// panel each build their own <see cref="ThumbnailCache"/>).</para>
 ///
-/// <para><b>WP-179 — the key format is recorded on disk.</b> Cache entries are opaque 32-hex names,
+/// <para><b> the key format is recorded on disk.</b> Cache entries are opaque 32-hex names,
 /// so an entry written under an older <see cref="MediaCacheKey.FormatVersion"/> cannot be told from a
 /// current one by inspection and would sit unreachable until the byte budget happened to prune it.
 /// Each directory therefore carries a <see cref="FormatMarkerFileName"/> stamp; the first use of a
 /// directory whose stamp does not match sweeps it once and rewrites the stamp. The marker is excluded
 /// from the byte budget and from LRU so eviction cannot cause a re-sweep.</para>
 ///
-/// <para><b>WP-239 — the pin and the directory are the same path the filesystem will report.</b>
+/// <para><b> the pin and the directory are the same path the filesystem will report.</b>
 /// A root with forward slashes or a relative path made <c>Path.Combine</c> disagree with
 /// <c>FileInfo.FullName</c>, so the pin table missed and eviction deleted a live handout. Every pin
 /// and every directory-identity check goes through <see cref="CanonicalPinPath"/> /
@@ -239,7 +239,7 @@ public sealed class DiskCache
     }
 
     /// <summary>
-    /// WP-178: Settings Clear Cache. Walks a whole tree, deletes per file, and continues past
+    /// Settings Clear Cache. Walks a whole tree, deletes per file, and continues past
     /// <see cref="IOException"/> / <see cref="UnauthorizedAccessException"/> so one locked proxy
     /// cannot abort the sweep or a later root. Empty directories are removed afterwards; a root
     /// that still holds leftovers is left in place.
@@ -389,7 +389,7 @@ public sealed class DiskCache
                 continue;
             }
 
-            // WP-179: the pin is checked here, not when the list above was snapshotted, so a hit
+            // The pin is checked here, not when the list above was snapshotted, so a hit
             // handed out after that snapshot is still safe.
             if (CachePins.IsPinned(file.FullName))
             {

@@ -6,8 +6,8 @@ using Xunit;
 
 namespace Temno.Core.Tests;
 
-// WP-337: arguments that carry an id take the 8-hex prefixes MCP hands out. add_transition refused them before,
-// because clipIdA and clipIdB were not expanded (WP-320's harness hit it).
+// Arguments that carry an id take the 8-hex prefixes MCP hands out. add_transition refused them before,
+// because clipIdA and clipIdB were not expanded (the harness hit it).
 [Collection("EnvRegistry")]
 public sealed class ShortIdArgumentTests : IDisposable
 {

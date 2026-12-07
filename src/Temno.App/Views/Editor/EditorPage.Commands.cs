@@ -32,7 +32,7 @@ public sealed partial class EditorPage
 
     /// <summary>
     /// Single unified command router shared by menus, toolbar buttons, timeline context menus,
-    /// and keyboard shortcuts. Always flushes pending edits before mutating the session (WP-253).
+    /// and keyboard shortcuts. Always flushes pending edits before mutating the session.
     /// </summary>
     private void ExecuteEditorCommand(EditorCommand command)
     {

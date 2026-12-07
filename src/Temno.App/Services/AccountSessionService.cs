@@ -9,8 +9,8 @@ namespace Temno.App.Services;
 /// applied (restored, signed in or refreshed). A development build re-reads its backend on every
 /// use, so before a refresh and before any access token leaves the process the session is checked
 /// against the project configured now; when the project changed the session is dropped from
-/// memory, the app shows signed out, and neither project's stored session is touched (WP-260,
-/// docs/contracts/environments.md: a token never crosses projects).
+/// memory, the app shows signed out, and neither project's stored session is touched (a token
+/// never crosses projects).
 /// </summary>
 public sealed class AccountSessionService : IAccountSessionSource
 {
@@ -33,7 +33,7 @@ public sealed class AccountSessionService : IAccountSessionSource
     private string? _balanceError;
     private CancellationTokenSource? _signInCts;
     private LoopbackCallbackServer? _loopback;
-    // WP-350: the account's push channel, one per signed-in account and events URL (docs/contracts/account-events.md).
+    // The account's push channel, one per signed-in account and events URL (docs/contracts/account-events.md).
     private AccountEventsClient? _events;
     private string? _eventsKey;
     private string? _eventsToken;
@@ -41,11 +41,11 @@ public sealed class AccountSessionService : IAccountSessionSource
     private bool _accountSuspended;
     private bool _tickleRefreshRunning;
     private bool _tickleRefreshQueued;
-    // WP-354: the PKCE verifier of the sign-in that just finished, sent once with the next bootstrap so the server can
+    // The PKCE verifier of the sign-in that just finished, sent once with the next bootstrap so the server can
     // find the sign-in page's ticket and grant the signup credits. Cleared once the server answered, or at sign-out.
     private string? _signupVerifier;
     private string? _signupGrant;
-    // WP-390: the same verifier on disk until the Gateway answers, so closing the app after a failed bootstrap cannot
+    // The same verifier on disk until the Gateway answers, so closing the app after a failed bootstrap cannot
     // lose the grant, and the loop that retries a failed bootstrap without waiting for someone to read the balance.
     private readonly ISignupVerifierStore _pendingVerifier;
     private CancellationTokenSource? _bootstrapRetry;
@@ -123,7 +123,7 @@ public sealed class AccountSessionService : IAccountSessionSource
 
     public event EventHandler? Changed;
 
-    /// <summary>Something changed on the account (WP-350), raised on the UI thread after the balance re-read began.</summary>
+    /// <summary>Something changed on the account, raised on the UI thread after the balance re-read began.</summary>
     public event EventHandler<AccountEventsTickle>? AccountTickled;
 
     public void Start()
@@ -140,7 +140,7 @@ public sealed class AccountSessionService : IAccountSessionSource
             {
                 try { await RefreshIfNeededAsync(_lifetime.Token); }
                 catch (Exception) { /* Foreground balance refresh reports errors; the timer retries. */ }
-                // A developer file that changed its events URL moves the push client too (WP-350).
+                // A developer file that changed its events URL moves the push client too.
                 SyncEvents();
             };
             _refreshTimer.Start();
@@ -254,7 +254,7 @@ public sealed class AccountSessionService : IAccountSessionSource
         {
             var intent = _flow.Begin(redirect, GoogleSignInFlow.Lifetime);
             var auth = new SupabaseAuthClient(backend.SupabaseUrl, backend.AnonKey);
-            // WP-354: Temno's sign-in page first (Turnstile, then Google with the same challenge). Without an accounts
+            // Temno's sign-in page first (Turnstile, then Google with the same challenge). Without an accounts
             // host the browser goes to Google directly, and the account works without the signup credits.
             var url = (backend.AccountsConfigured
                     ? GoogleSignInFlow.StartPageUrl(backend.AccountsUrl, intent.Challenge, redirect)
@@ -378,12 +378,12 @@ public sealed class AccountSessionService : IAccountSessionSource
         var origin = AccountStoreKey.Origin(backend.SupabaseUrl);
         CreditBalance? balance = null;
         string? error;
-        // WP-354: one bootstrap carries the sign-in's verifier. It is taken here, so the balance reads that a sign-in
+        // One bootstrap carries the sign-in's verifier. It is taken here, so the balance reads that a sign-in
         // sets off in other panels cannot send it a second time (the server would answer ticket_used). If the call
         // fails it goes back, so the next read tries again: a refused or failed bootstrap spends no ticket.
         // It is taken only while the session whose token this call sends is still the current one, so a sign-in to
         // another account in between can never pair that account's verifier with this token.
-        // WP-390: it is also taken only while it is this session's own pending verifier and under a day old; a stale
+        // It is also taken only while it is this session's own pending verifier and under a day old; a stale
         // one is dropped. A failure that a later call could change starts the retry loop, and the copy on disk stays
         // until the Gateway answers.
         string? verifier = null;
@@ -593,7 +593,7 @@ public sealed class AccountSessionService : IAccountSessionSource
             _bundle = bundle;
             _bundleOrigin = origin;
             _accountSuspended = false;
-            // WP-354: a new session carries only its own sign-in's verifier, never a previous one's. WP-390: a restored
+            // A new session carries only its own sign-in's verifier, never a previous one's. A restored
             // session takes back the verifier its own sign-in left on disk; anyone else's is deleted unsent.
             // A record of another project (the developer file switched during a restore) is neither used nor deleted.
             var now = DateTimeOffset.UtcNow;
@@ -621,7 +621,7 @@ public sealed class AccountSessionService : IAccountSessionSource
     }
 
     /// <summary>
-    /// WP-390: after a bootstrap failed in a way a later call could change, keep trying without waiting for a balance read,
+    /// After a bootstrap failed in a way a later call could change, keep trying without waiting for a balance read,
     /// while the ticket may live. One loop per signed-in account; it ends when the Gateway answers or refuses, the account
     /// changes or signs out, the ticket's 15 minutes pass, or the app stops. A verifier still pending then goes out with
     /// the next read or start.

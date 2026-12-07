@@ -12,7 +12,7 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-193 step 1: the dual-read seams. Each test pins one side of the rename contract —
+/// Step 1: the dual-read seams. Each test pins one side of the rename contract —
 /// read both, write the new spelling only — so step 2's mechanical rename cannot silently
 /// drop a compatibility path.
 /// </summary>
@@ -83,7 +83,7 @@ public sealed class TemnoDualReadTests
     [Fact]
     public void EnvCompat_TemnoWinsOverLegacy()
     {
-        const string temno = "TEMNO_WP193_SEAMTEST";
+        const string temno = "TEMNO_DUALREAD_SEAMTEST";
         var legacy = EnvCompat.ToLegacyName(temno)!;
         var prevNew = Environment.GetEnvironmentVariable(temno);
         var prevLegacy = Environment.GetEnvironmentVariable(legacy);
@@ -108,7 +108,7 @@ public sealed class TemnoDualReadTests
     [Fact]
     public void EnvCompat_LegacyHonoredWithOneDeprecationLine()
     {
-        const string temno = "TEMNO_WP193_SEAMTEST_SOLO";
+        const string temno = "TEMNO_DUALREAD_SEAMTEST_SOLO";
         var legacy = EnvCompat.ToLegacyName(temno)!;
         var prevNew = Environment.GetEnvironmentVariable(temno);
         var prevLegacy = Environment.GetEnvironmentVariable(legacy);
@@ -339,7 +339,7 @@ public sealed class TemnoDualReadTests
         probe.Stop();
 
         var server = new McpServer("127.0.0.1", port);
-        server.AccessMode = () => McpExternalAccess.Trusted; // WP-460: hermetic; the modes have their own tests
+        server.AccessMode = () => McpExternalAccess.Trusted; // Hermetic; the modes have their own tests
         server.Start();
         client.DefaultRequestHeaders.Add(McpDefaults.AuthHeaderName, server.AuthToken);
         var origin = $"http://127.0.0.1:{port}";

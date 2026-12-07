@@ -17,7 +17,7 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-234: smart-render copy boundaries judged by decoded picture content, not frame counts.
+/// Smart-render copy boundaries judged by decoded picture content, not frame counts.
 /// <para>
 /// The audited defect: a stream copy of N frames takes the first N packets in decode order, which
 /// on a B-frame source is not the first N display frames. The 32-frame cut of an I B B P source
@@ -456,7 +456,7 @@ public sealed class SmartRenderBoundaryTests
         using var exporter = new TimelineExporter(new CpuCompositor(), frameSource, Resolver(source),
             acceleration: HardwareAccelerationMode.Software);
         exporter.DisableSmartRender = !smart;
-        await exporter.ExportAsync(timeline, new ExportPreset("wp234", codec: VideoCodec.H264), output, cancellationToken);
+        await exporter.ExportAsync(timeline, new ExportPreset("smart-render-test", codec: VideoCodec.H264), output, cancellationToken);
         return (exporter.LastSmartRenderPlan, exporter.LastSmartRenderFallbackReason);
     }
 
@@ -651,7 +651,7 @@ public sealed class SmartRenderCancellationTests
             };
 
             await Assert.ThrowsAnyAsync<OperationCanceledException>(
-                () => exporter.ExportAsync(timeline, new ExportPreset("wp234", codec: VideoCodec.H264), output, cts.Token));
+                () => exporter.ExportAsync(timeline, new ExportPreset("smart-render-test", codec: VideoCodec.H264), output, cts.Token));
 
             Assert.True(exporter.LastSmartRenderPlan?.HasCopySegments, "the cancellation should land inside a smart render");
             Assert.False(File.Exists(output));

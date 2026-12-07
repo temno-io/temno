@@ -40,8 +40,8 @@ public sealed class CreditBalanceClient
 
     /// <summary>
     /// The Gateway's bootstrap. After a sign-in through the sign-in page the desktop sends that sign-in's PKCE
-    /// verifier, once, so the server can grant the signup credits (WP-354); <see cref="AccountBootstrap.SignupGrant"/>
-    /// says whether it did and why not. Null from a Gateway older than WP-354.
+    /// verifier, once, so the server can grant the signup credits; <see cref="AccountBootstrap.SignupGrant"/>
+    /// says whether it did and why not. Null from a Gateway older than.
     /// </summary>
     public async Task<AccountBootstrap> BootstrapSignInAsync(
         string gatewayUrl, string accessToken, string? signInVerifier, CancellationToken cancellationToken = default)
@@ -125,7 +125,7 @@ public sealed class CreditBalanceClient
             NextExpiry = Expiry(row["nextExpiry"]),
         };
 
-    // Absent on the bootstrap's balance and on servers before WP-272; either means none shown.
+    // Absent on the bootstrap's balance and on servers in legacy builds; either means none shown.
     private static CreditExpiry? Expiry(JsonNode? node)
     {
         if (node is not JsonObject expiry || Number(expiry, "credits") is not long credits || credits <= 0)

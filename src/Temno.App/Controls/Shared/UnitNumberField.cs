@@ -122,7 +122,7 @@ public sealed partial class UnitNumberField : UserControl
     public event RoutedEventHandler? CommitRequested;
 
     /// <summary>
-    /// WP-269: raised once when a scrub drag ends (pointer release or capture loss after a drag).
+    /// Raised once when a scrub drag ends (pointer release or capture loss after a drag).
     /// A drag raises <see cref="ValueChanged"/> on every tick but neither <c>LostFocus</c> nor
     /// <see cref="CommitRequested"/>, so without this the Inspector's live edit would stay open
     /// until focus happened to move — the Adjust tab's drags never reached the clip at all.
@@ -156,7 +156,7 @@ public sealed partial class UnitNumberField : UserControl
         new PropertyMetadata(false, (d, _) => ((UnitNumberField)d).Sync()));
 
     /// <summary>
-    /// WP-166. Mac <c>ScrubbableNumberField</c> when <c>value == nil</c>: the field paints
+    /// Mac <c>ScrubbableNumberField</c> when <c>value == nil</c>: the field paints
     /// <see cref="MixedValue.Marker"/>, scrubbing is off, and a typed commit clears the mixed state
     /// so the new number stamps the whole selection.
     /// </summary>
@@ -173,7 +173,7 @@ public sealed partial class UnitNumberField : UserControl
     internal bool IsCommittingFromLostFocus { get; private set; }
 
     /// <summary>
-    /// WP-253: the field holds typing that has not been committed. Only then are the undo keys the
+    /// The field holds typing that has not been committed. Only then are the undo keys the
     /// text box's own; a committed field's text is exactly what <see cref="Sync"/> writes on focus.
     /// </summary>
     public bool HasPendingText

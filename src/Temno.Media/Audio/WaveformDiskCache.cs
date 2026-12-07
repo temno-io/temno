@@ -5,7 +5,7 @@ namespace Temno.Media.Audio;
 
 /// <summary>
 /// Best-effort on-disk store for <see cref="WaveformEnvelope"/> data so reopening a project
-/// reuses waveforms without re-decoding (WP-213). File identity (byte length + last-write
+/// reuses waveforms without re-decoding. File identity (byte length + last-write
 /// ticks) is validated on load; a mismatch or corrupt file is a cache miss, never an error.
 /// Lives under <c>{cacheRoot}/waveforms</c> next to the thumbnail/proxy subdirectories.
 /// </summary>

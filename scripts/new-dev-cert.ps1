@@ -2,7 +2,7 @@
 #
 # The certificate subject is Temno-Dev's publisher, CN=Temno, the identity build-msix.ps1 gives a
 # development package, so it satisfies sign-msix.ps1's exact-subject-match check for Temno-Dev. It is
-# never the manifest's release publisher: only Artifact Signing signs a production package (WP-266),
+# never the manifest's release publisher: only Artifact Signing signs a production package,
 # and a self-signed certificate must not carry the legal entity's name. The exported PFX can then be passed to
 # build-msix.ps1 -CertificatePath, and (with -Trust) the public certificate is imported into the
 # current user's Trusted People store so a per-user MSIX install validates.

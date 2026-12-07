@@ -44,7 +44,7 @@ public sealed class ChatSessionLibraryTests
     [Fact]
     public void Open_NewestChatOpens_IncludingAnEmptyOneHoldingHostedChoices()
     {
-        // WP-249's finding: choices made on a chat with no messages were saved but never reloaded.
+        // the finding: choices made on a chat with no messages were saved but never reloaded.
         var older = Chat("Older", 10, "hi");
         var emptyWithChoice = Empty(20, model: "claude-sonnet-5");
 
@@ -127,7 +127,7 @@ public sealed class ChatSessionLibraryTests
         Assert.Equal("claude-sonnet-5", fresh.Hosted!.Model);
         Assert.Equal("high", fresh.Hosted.Effort);
         Assert.False(fresh.Hosted.ReasoningEnabled);
-        // WP-254: holds are estimated per request; a cap from an older desktop is not carried into a new chat.
+        // Holds are estimated per request; a cap from an older desktop is not carried into a new chat.
         Assert.Null(fresh.Hosted.SpendingCapCredits);
         Assert.Null(fresh.Hosted.TurnId);
         Assert.Null(fresh.Hosted.IdempotencyKey);

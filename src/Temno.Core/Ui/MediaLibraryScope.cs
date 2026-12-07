@@ -4,7 +4,7 @@ using Temno.Core.Models;
 
 namespace Temno.Core.Ui;
 
-/// <summary>Why the media panel is showing its empty state. WP-158.</summary>
+/// <summary>Why the media panel is showing its empty state.</summary>
 public enum MediaLibraryEmptyReason
 {
     /// <summary>Something is on screen; the empty state stays collapsed.</summary>
@@ -16,16 +16,16 @@ public enum MediaLibraryEmptyReason
     /// <summary>The project holds media, but none of it is in view. Offer the way back.</summary>
     NothingInThisFolder,
 
-    /// <summary>WP-459: active filters or live text search matched no items.</summary>
+    /// <summary>Active filters or live text search matched no items.</summary>
     NoFilterMatches,
 }
 
 /// <summary>
 /// Which media the panel shows for one (view mode, current folder) pair, and what the empty state may
-/// claim. WinUI-free so `Temno.Core.Tests` can reach it — the WP-152 pattern.
+/// claim. WinUI-free so `Temno.Core.Tests` can reach it — the pattern.
 /// </summary>
 /// <remarks>
-/// WP-158. Before this, <b>List</b> was the only mode that applied the folder filter while rendering
+/// Before this, <b>List</b> was the only mode that applied the folder filter while rendering
 /// no folder tiles, and the breadcrumb showed no children — so media inside a folder was invisible
 /// *and* unreachable, under the words "No media yet". The owner hit exactly that: an agent filed two
 /// imports into folders, the panel was in List mode, and the library read as empty while both clips

@@ -13,7 +13,7 @@ using Temno.Media.Playback;
 
 namespace Temno.Mcp;
 
-// WP-170: export_project's allowOfflineMedia. WP-154 made the exporter refuse a video export that
+// Export_project's allowOfflineMedia. made the exporter refuse a video export that
 // would be missing picture, and gave only the editor a way through: its warning names what is offline
 // and "Export anyway" sets TimelineExporter.AllowPartialPicture. An agent cannot be shown that list
 // before it decides, so it opts in with the call and the result names what was offline and where.
@@ -81,7 +81,7 @@ public static partial class ToolExecutor
     }
 
     /// <summary>
-    /// WP-282: sets or clears per-timeline In and Out range marks in one undoable action.
+    /// Sets or clears per-timeline In and Out range marks in one undoable action.
     /// </summary>
     private static object SetTimelineMarks(JsonObject args)
     {
@@ -161,7 +161,7 @@ public static partial class ToolExecutor
     }
 
     /// <summary>
-    /// WP-282: renders one composited timeline frame through the full-resolution export pipeline as PNG or JPEG.
+    /// Renders one composited timeline frame through the full-resolution export pipeline as PNG or JPEG.
     /// Runs off the UI dispatcher (registered in <c>OffDispatcherTools</c>) and serializes only its short session read.
     /// </summary>
     private static object ExportFrame(JsonObject args)
@@ -438,14 +438,14 @@ public static partial class ToolExecutor
 public readonly record struct ExportFrameRange(int StartFrame, int EndFrame);
 
 /// <summary>
-/// WP-170. Where an export's timeline uses one media reference, in that timeline's frames, so an agent
+/// Where an export's timeline uses one media reference, in that timeline's frames, so an agent
 /// that exported over offline media is told which parts of the file are blank or silent.
 /// <para>
 /// Reach mirrors <see cref="ExportMediaPreflight.Collect"/>, which decided that the reference is
 /// offline: hidden tracks are skipped, a video track reaches picture, an unmuted track reaches sound,
 /// and nested sequences are followed to <see cref="ExportMediaPreflight.MaxSequenceNestingDepth"/>.
 /// Like the renderer, the walk is bounded by that depth and not by revisiting a timeline, so a cycle is
-/// followed as far as the render follows it (WP-170 T1 finding 1). A nested sequence's frames are mapped back through its carrier clip with the renderer's own
+/// followed as far as the render follows it (finding 1). A nested sequence's frames are mapped back through its carrier clip with the renderer's own
 /// formula (<see cref="TimelineFrameResolver.SourceSecondsAt"/>, then the nested frame rate), so trim,
 /// speed and a different frame rate land where the render puts them. Active transitions extend the
 /// frames that need each source, including the decoded handles on either side of an audio cut.
@@ -542,7 +542,7 @@ public static class ExportMediaRanges
         {
             // Playing forward, the nested frame never decreases along the carrier, so each inner span is
             // one run of parent frames and two searches find it; a two-hour carrier costs ~40 probes, not
-            // a pass over every frame per offline file (WP-170 T1 lead).
+            // a pass over every frame per offline file (lead).
             int FirstAtOrPast(int nestedFrame)
             {
                 int lo = extent.StartFrame, hi = extent.EndFrame;

@@ -6,7 +6,7 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-260 endpoint matrix uses synthetic identities, independent of live deployment values.
+/// Endpoint matrix uses synthetic identities, independent of live deployment values.
 /// Nothing here reads the process environment or a real file.
 /// </summary>
 public sealed class HostedEndpointsEnvironmentTests

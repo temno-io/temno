@@ -3,7 +3,7 @@ using Temno.Core.Session;
 namespace Temno.Core.Ui;
 
 /// <summary>
-/// Project-scope facts for the Inspector's no-selection state. WP-148; moved here by WP-152.
+/// Project-scope facts for the Inspector's no-selection state.; moved here.
 /// </summary>
 /// <remarks>
 /// Every figure is derived from the live session objects the rest of the app renders from — the
@@ -11,7 +11,7 @@ namespace Temno.Core.Ui;
 /// <c>MediaResolver</c> that playback and export use to find a file. Nothing here is
 /// incremented or cached.
 /// <para>
-/// That is deliberate. WP-144 shipped a media count that read <c>0 items</c> beside one visible item
+/// That is deliberate. shipped a media count that read <c>0 items</c> beside one visible item
 /// because it tracked its own counter and a code path forgot to bump it. A count that can disagree
 /// with the thing it counts is worse than no count, so this type recomputes from source every time
 /// and has no mutable state to drift.
@@ -183,7 +183,7 @@ public sealed record InspectorProjectSummary(
         }
     }
 
-    /// <summary>WP-459: heading for the actionable ProjectAttentionCard (Figma 04a).</summary>
+    /// <summary>Heading for the actionable ProjectAttentionCard (Figma 04a).</summary>
     public string? AttentionTitle
     {
         get
@@ -194,7 +194,7 @@ public sealed record InspectorProjectSummary(
         }
     }
 
-    /// <summary>WP-459: descriptive body for the actionable ProjectAttentionCard (Figma 04a).</summary>
+    /// <summary>Descriptive body for the actionable ProjectAttentionCard (Figma 04a).</summary>
     public string? AttentionBody
     {
         get

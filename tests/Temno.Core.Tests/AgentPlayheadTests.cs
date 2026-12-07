@@ -9,7 +9,7 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-435: the editor agent read <c>"currentFrame": 0</c> from <c>get_timeline</c> whatever the playhead was,
+/// The editor agent read <c>"currentFrame": 0</c> from <c>get_timeline</c> whatever the playhead was,
 /// rendered frame 0 when <c>inspect_timeline</c> got no frame, and called the header's V1 "Video 2". The
 /// playhead is the one <c>TimelineControl.PersistPlayhead</c> saves into the project's view state.
 /// </summary>
@@ -176,12 +176,12 @@ public sealed class AgentPlayheadTests : IDisposable
         Assert.Equal(100, session.ProjectFile.ViewStates[first].PlayheadFrame);
     }
 
-    /// <summary>Carrying the live view state through undo leaves the unsaved-changes flag as it was before WP-435.</summary>
+    /// <summary>Carrying the live view state through undo leaves the unsaved-changes flag as it was in legacy builds.</summary>
     [Fact]
     public void Undo_BackToTheSavedState_IsStillClean()
     {
         var session = Session(playhead: 100);
-        var root = Path.Combine(Path.GetTempPath(), "temno-wp435-" + Guid.NewGuid().ToString("N"));
+        var root = Path.Combine(Path.GetTempPath(), "temno-agent-playhead-" + Guid.NewGuid().ToString("N"));
         try
         {
             session.Save(Path.Combine(root, "p.temno"));
@@ -214,7 +214,7 @@ public sealed class AgentPlayheadTests : IDisposable
         var single = Json(ToolExecutor.Execute("inspect_timeline", new JsonObject { ["startFrame"] = 12 }));
         Assert.Equal([12], single.GetProperty("frames").EnumerateArray().Select(f => f.GetInt32()));
 
-        // A range given only by its end still starts at 0, as before WP-435.
+        // A range given only by its end still starts at 0, as in legacy builds.
         var range = Json(ToolExecutor.Execute("inspect_timeline", new JsonObject { ["endFrame"] = 100, ["maxFrames"] = 2 }));
         Assert.Equal([0, 100], range.GetProperty("frames").EnumerateArray().Select(f => f.GetInt32()));
     }

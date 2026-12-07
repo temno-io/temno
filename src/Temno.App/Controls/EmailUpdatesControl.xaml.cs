@@ -7,7 +7,7 @@ using Temno.Core.Account;
 namespace Temno.App.Controls;
 
 /// <summary>
-/// Ongoing signed-in email-updates preference hosted in Settings → Privacy (WP-326).
+/// Ongoing signed-in email-updates preference hosted in Settings → Privacy.
 /// Never pre-checked; an unconfirmed (pending) subscription stays unchecked until email confirmation lands.
 /// </summary>
 public sealed partial class EmailUpdatesControl : UserControl

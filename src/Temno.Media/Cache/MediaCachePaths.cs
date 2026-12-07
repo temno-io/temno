@@ -7,7 +7,7 @@ namespace Temno.Media.Cache;
 /// <summary>
 /// Platform-correct cache root plus the thumbnail/proxy subdirectories.
 /// Mac: Utilities/DiskCache.swift (root = ~/Library/Caches/TemnoPro).
-/// Windows analogue: %LOCALAPPDATA%\Temno\cache, and %LOCALAPPDATA%\Temno-Dev\cache for a development build (WP-334).
+/// Windows analogue: %LOCALAPPDATA%\Temno\cache, and %LOCALAPPDATA%\Temno-Dev\cache for a development build.
 /// </summary>
 public sealed class MediaCachePaths
 {
@@ -60,7 +60,7 @@ public sealed class MediaCachePaths
 
         if (OperatingSystem.IsWindows())
         {
-            // WP-334: this build's root, so Temno-Dev never fills or clears the production app's cache.
+            // This build's root, so Temno-Dev never fills or clears the production app's cache.
             return Path.Combine(UserDataRoots.LocalAppDataRoot, "cache");
         }
 

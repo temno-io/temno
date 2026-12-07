@@ -13,7 +13,7 @@ using Windows.Storage.Pickers;
 namespace Temno.App.Controls;
 
 /// <summary>
-/// WP-309 Settings > Skills: every skill with its source and state, one skill's full text, New skill, Import,
+/// Settings > Skills: every skill with its source and state, one skill's full text, New skill, Import,
 /// Open folder, turn on or off, and remove. A skill reaches the agent only after the user has read its text
 /// here (R-1): Turn on approves exactly the text on screen, and an import is shown whole before it is added.
 /// Mac analog: <c>Settings/Skill/SkillsPane.swift</c> and <c>SkillDetailSheet.swift</c>.

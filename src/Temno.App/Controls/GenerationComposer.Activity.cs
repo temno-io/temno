@@ -13,7 +13,7 @@ namespace Temno.App.Controls;
 
 public sealed partial class GenerationComposer
 {
-    // BYOK and demo settings. Hosted generation is quote-only (WP-329): a hosted kind without a
+    // BYOK and demo settings. Hosted generation is quote-only: a hosted kind without a
     // catalog model has nothing to offer here.
     private void BuildLegacySettings()
     {

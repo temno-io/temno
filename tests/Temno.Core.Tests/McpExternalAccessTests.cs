@@ -10,7 +10,7 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-460: the external agent access mode, enforced by the loopback MCP server over HTTP. Read-only lists and runs
+/// The external agent access mode, enforced by the loopback MCP server over HTTP. Read-only lists and runs
 /// only tools that change nothing; Ask applies the in-app chat's consent (AgentToolGate) and runs what the user
 /// allowed; Trusted runs everything as before. The server also keeps the last-request readout Settings shows.
 /// </summary>
@@ -73,7 +73,7 @@ public sealed class McpExternalAccessTests : IDisposable
     {
         var consent = new ScriptedConsent(allow: true);
         await using var host = await Host.StartAsync(McpExternalAccess.Ask, consent);
-        var missing = Path.Combine(Path.GetTempPath(), "wp460-" + Guid.NewGuid().ToString("N") + ".mp4");
+        var missing = Path.Combine(Path.GetTempPath(), "temno-mcp-access-" + Guid.NewGuid().ToString("N") + ".mp4");
 
         var allowed = await host.Tool("import_media", new JsonObject
         {
@@ -100,7 +100,7 @@ public sealed class McpExternalAccessTests : IDisposable
     [Fact]
     public async Task AModeMadeStricterWhileACallWaits_AppliesAtDispatch()
     {
-        // WP-460 T1: the mode is read again when the call reaches the session. Here the call is admitted under
+        // The mode is read again when the call reaches the session. Here the call is admitted under
         // Trusted, and the next read (at dispatch) finds Read-only, then Ask.
         var reads = 0;
         McpExternalAccess[] modes = [McpExternalAccess.Trusted, McpExternalAccess.ReadOnly, McpExternalAccess.Trusted, McpExternalAccess.Ask];
@@ -123,7 +123,7 @@ public sealed class McpExternalAccessTests : IDisposable
     [Fact]
     public async Task AnApproval_DoesNotCarryOverToAProjectOpenedWhileTheUserWasAsked()
     {
-        // WP-460 T1: the approval is for the project that was open when the user was asked.
+        // The approval is for the project that was open when the user was asked.
         var consent = new ScriptedConsent(allow: true)
         {
             WhileAsking = () => ProjectHub.ActiveSession = ProjectSession.CreateNew(),
@@ -132,7 +132,7 @@ public sealed class McpExternalAccessTests : IDisposable
 
         var import = await host.Tool("import_media", new JsonObject
         {
-            ["source"] = new JsonObject { ["path"] = Path.Combine(Path.GetTempPath(), "wp460-" + Guid.NewGuid().ToString("N") + ".mp4") },
+            ["source"] = new JsonObject { ["path"] = Path.Combine(Path.GetTempPath(), "temno-mcp-access-" + Guid.NewGuid().ToString("N") + ".mp4") },
         });
 
         Assert.Single(consent.Requests);
@@ -148,7 +148,7 @@ public sealed class McpExternalAccessTests : IDisposable
 
         var import = await host.Tool("import_media", new JsonObject
         {
-            ["source"] = new JsonObject { ["path"] = Path.Combine(Path.GetTempPath(), "wp460-missing-" + Guid.NewGuid().ToString("N") + ".mp4") },
+            ["source"] = new JsonObject { ["path"] = Path.Combine(Path.GetTempPath(), "temno-mcp-access-missing-" + Guid.NewGuid().ToString("N") + ".mp4") },
         });
 
         Assert.Empty(consent.Requests);
@@ -179,7 +179,7 @@ public sealed class McpExternalAccessTests : IDisposable
     [Fact]
     public void TheModeRoundTripsThroughThePreferenceFile_AndUnknownReadsAsAsk()
     {
-        var dir = Path.Combine(Path.GetTempPath(), "wp460-prefs-" + Guid.NewGuid().ToString("N"));
+        var dir = Path.Combine(Path.GetTempPath(), "temno-mcp-access-prefs-" + Guid.NewGuid().ToString("N"));
         var path = Path.Combine(dir, "mcp-preferences.json");
         try
         {

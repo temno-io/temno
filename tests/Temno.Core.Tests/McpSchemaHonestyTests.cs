@@ -13,7 +13,7 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-460: what the MCP surface advertises is what it does. resources/read serves real catalogs instead of "[]",
+/// What the MCP surface advertises is what it does. resources/read serves real catalogs instead of "[]",
 /// dead generation keys are gone, the remove_words / duck_audio / manage_tracks schemas match their executors, the
 /// inline import_media answer has the media.json shape, and the unconfigured-generation hint names no setting a
 /// production build ignores.
@@ -30,7 +30,7 @@ public sealed class McpSchemaHonestyTests : IDisposable
         "TEMNO_USE_FAKE_GENERATION", "TEMNO_API_KEY", "TEMNO_API_BASE_URL", "TEMNO_PROJECTS_DIR", "TEMNO_REGISTRY_PATH",
     ];
 
-    private readonly string _root = Path.Combine(Path.GetTempPath(), "temno-wp460-" + Guid.NewGuid().ToString("N"));
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "temno-mcp-schema-" + Guid.NewGuid().ToString("N"));
     private readonly Dictionary<string, string?> _savedEnvironment = new(StringComparer.Ordinal);
 
     public McpSchemaHonestyTests()
@@ -240,7 +240,7 @@ public sealed class McpSchemaHonestyTests : IDisposable
         Assert.NotNull(selector["index"]);
         Assert.NotNull(selector["trackId"]);
 
-        // The anyOf still closes the selector object: an unknown key in it is refused, as before WP-460.
+        // The anyOf still closes the selector object: an unknown key in it is refused, as in legacy builds.
         ProjectHub.ActiveSession = ProjectSession.CreateNew();
         var refused = ToolExecutor.Execute("manage_tracks", new JsonObject
         {

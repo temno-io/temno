@@ -7,7 +7,7 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-460: the agent's clip, undo and placement tools no longer damage a timeline silently. Each case is the Mac
+/// The agent's clip, undo and placement tools no longer damage a timeline silently. Each case is the Mac
 /// executor's behaviour (<c>ToolExecutor+Clips.swift</c>, <c>ToolExecutor.swift</c> undo) driven through
 /// <see cref="ToolExecutor.Execute"/>, the path every MCP client, the in-app chat and the Tools console use.
 /// </summary>
@@ -110,7 +110,7 @@ public sealed class AgentEditSafetyTests : IDisposable
         var (video, _) = PlaceLinkedPair(session);
         video.Transform = new Transform { CenterX = 0.3, CenterY = 0.4, Width = 0.5, Height = 0.6, Rotation = 10 };
 
-        // WP-461: static transform.rotation is now supported while keeping omitted fields.
+        // Static transform.rotation is now supported while keeping omitted fields.
         Ok("set_clip_properties", Props(video.Id, new JsonObject { ["transform"] = new JsonObject { ["rotation"] = 30 } }));
         Assert.Equal(30, ClipById(session, video.Id).Transform.Rotation);
         Assert.Equal(0.3, ClipById(session, video.Id).Transform.CenterX);
@@ -365,7 +365,7 @@ public sealed class AgentEditSafetyTests : IDisposable
     [Fact]
     public void AnOpenEditorGesture_HoldsOffAgentEditsAndTheAgentsUndo()
     {
-        // WP-460 T1: an agent edit made mid-gesture would land inside the user's undo step.
+        // An agent edit made mid-gesture would land inside the user's undo step.
         var session = NewSession();
         Ok("add_marker", new JsonObject { ["frame"] = 1 });
         var gesture = new ClipLiveEdit();
@@ -388,7 +388,7 @@ public sealed class AgentEditSafetyTests : IDisposable
     [Fact]
     public void Undo_RefusesACallLargerThanTheUndoHistory_InsteadOfUndoingPartOfIt()
     {
-        // WP-460 T1: a call with more records than the depth lost its oldest ones; a partial undo is not honest.
+        // A call with more records than the depth lost its oldest ones; a partial undo is not honest.
         var session = NewSession();
         session.MaxStackDepth = 5;
         using (ProjectSession.AgentEditScope("move_clips"))
@@ -404,7 +404,7 @@ public sealed class AgentEditSafetyTests : IDisposable
     [Fact]
     public void InsertClips_PutsTheNestedAudioWhereNoClipRunsAcrossTheInsertPoint()
     {
-        // WP-460 T1: the ripple leaves a clip that starts before the point where it is; a partner on that track
+        // The ripple leaves a clip that starts before the point where it is; a partner on that track
         // would overlap it and the decoder would drop the nest's sound.
         var session = NewSession();
         var child = AddChildTimeline(session, "Child", fps: 30, frames: 30, withAudio: true);
@@ -427,7 +427,7 @@ public sealed class AgentEditSafetyTests : IDisposable
     [Fact]
     public void TheNestGuard_FollowsAClipThatIsASequenceOnlyByMediaType()
     {
-        // WP-460 T1: a package written without sourceClipType still renders such a clip as a nest.
+        // A package written without sourceClipType still renders such a clip as a nest.
         var session = NewSession();
         var host = session.ActiveTimeline;
         var child = AddChildTimeline(session, "Child", fps: 30, frames: 30, withAudio: false);

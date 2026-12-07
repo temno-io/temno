@@ -80,9 +80,9 @@ public sealed class HostedApiException : InvalidOperationException
 
     public int? StatusCode { get; }
     public string? Code { get; }
-    // WP-254: set on hold_confirmation_required; resending with this explicit hold is the user's "yes".
+    // Set on hold_confirmation_required; resending with this explicit hold is the user's "yes".
     public long? SuggestedHoldCredits { get; init; }
-    // WP-254 review: the user text of a submission that was definitely never admitted and has been taken back out
+    // The user text of a submission that was definitely never admitted and has been taken back out
     // of the chat, so the caller can return it to the composer.
     public string? WithdrawnText { get; init; }
 

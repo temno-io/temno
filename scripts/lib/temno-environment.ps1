@@ -1,4 +1,4 @@
-# Environment identity for the publish scripts (WP-260, docs/contracts/environments.md).
+# Environment identity for the publish scripts (docs/contracts/environments.md).
 # Dot-source it. It leaves the caller's strict mode and $ErrorActionPreference alone, and it is
 # strict-mode clean because build-msix.ps1 runs with Set-StrictMode -Version Latest.
 
@@ -22,9 +22,9 @@ function Get-TemnoOtherEnvironment {
 }
 
 function Get-TemnoDesktopApp {
-    # The app each environment's package installs as (WP-334, docs/contracts/environments.md § Desktop builds).
+    # The app each environment's package installs as (docs/contracts/environments.md § Desktop builds).
     # Development's is Temno-Dev under the development certificate's subject, the publisher its update feed
-    # expects (WP-375). Production's Publisher is $null: it is the manifest's, the release publisher (WP-266).
+    # expects. Production's Publisher is $null: it is the manifest's, the release publisher.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
@@ -596,7 +596,7 @@ function Read-TemnoAssemblyEnvironment {
         return [pscustomobject]@{
             Environment = $null
             Missing = $true
-            Problem = "$Source carries no AssemblyMetadata(`"TemnoEnvironment`"). It was built before WP-260 or outside this repository's build; rebuild it with -Environment."
+            Problem = "$Source carries no AssemblyMetadata(`"TemnoEnvironment`"). It was built without environment stamping or outside this repository's build; rebuild it with -Environment."
         }
     }
 
@@ -666,7 +666,7 @@ function Read-TemnoArtifactStamp {
     )
 
     $stampName = 'temno-environment.json'
-    $noStamp = 'It was built before WP-260 or without -Environment; rebuild it with -Environment.'
+    $noStamp = 'It was built without environment stamping or without -Environment; rebuild it with -Environment.'
     if (-not (Test-Path -LiteralPath $Path)) {
         return [pscustomobject]@{ Environment = $null; Missing = $false; Problem = "Artifact '$Path' does not exist." }
     }
@@ -772,14 +772,14 @@ function Assert-TemnoArtifactEnvironment {
 
         [string]$Label = 'Artifact',
 
-        # The input of a repackaging script: an unstamped input predates WP-260.
+        # The input of a repackaging script: an unstamped input predates.
         [switch]$Repackage
     )
 
     $Environment = $Environment.ToLowerInvariant()
     $stamp = Read-TemnoArtifactStamp -Path $Path
     if ($stamp.Missing -and $Repackage) {
-        throw "$Label '$Path' is unstamped. A package from before WP-260 carries no temno-environment.json, so it cannot be repackaged for $Environment. Publish a fresh verified package with -p:TemnoEnvironment=$Environment and repackage that."
+        throw "$Label '$Path' is unstamped. An unstamped package carries no temno-environment.json, so it cannot be repackaged for $Environment. Publish a fresh verified package with -p:TemnoEnvironment=$Environment and repackage that."
     }
 
     if ($null -ne $stamp.Problem) {

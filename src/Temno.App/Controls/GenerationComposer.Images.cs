@@ -156,7 +156,7 @@ public sealed partial class GenerationComposer
         return group;
     }
 
-    // WP-419: every resolution setting is a dropdown of the values the model takes. A free-size model adds
+    // Every resolution setting is a dropdown of the values the model takes. A free-size model adds
     // "Custom size…", which shows width and height fields checked against the same limits.
     private void AddResolutionPicker(StackPanel group, string name, ResolutionChoices resolution)
     {

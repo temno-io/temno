@@ -10,7 +10,7 @@ namespace Temno.Core.Account;
 /// </summary>
 public sealed class LoopbackCallbackServer : IDisposable
 {
-    /// <summary>Frame 05 of the sign-in page design (WP-353): "You’re signed in". Self-contained: no network, no script.</summary>
+    /// <summary>Frame 05 of the sign-in page design: "You’re signed in". Self-contained: no network, no script.</summary>
     public const string SuccessHtml = LoopbackPages.Success;
 
     /// <summary>Frame R2: "Sign-in didn’t finish".</summary>

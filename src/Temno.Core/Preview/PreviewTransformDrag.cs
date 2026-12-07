@@ -17,13 +17,13 @@ public readonly record struct PreviewTransformDragResult(
 }
 
 /// <summary>
-/// Pure-math view-delta to normalized position translation and WP-456 D-3 canvas snapping
+/// Pure-math view-delta to normalized position translation and canvas snapping
 /// (centre <c>0.5</c> and edges <c>0.0</c>/<c>1.0</c> within 8 DIPs, suppressed while rotated,
 /// bypassed while holding <c>Alt</c>). Always evaluates cumulatively from drag-start coordinates.
 /// </summary>
 public static class PreviewTransformDrag
 {
-    /// <summary>WP-456 D-3 / Mac <c>Snap.thresholdPixels</c> snap capture distance in view DIPs.</summary>
+    /// <summary>D-3 / Mac <c>Snap.thresholdPixels</c> snap capture distance in view DIPs.</summary>
     public const double DefaultSnapThresholdPixels = 8.0;
 
     /// <summary>Rotation angles above this magnitude suppress axis-aligned canvas snapping.</summary>

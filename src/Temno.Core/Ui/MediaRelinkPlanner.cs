@@ -5,7 +5,7 @@ using Temno.Core.Session;
 
 namespace Temno.Core.Ui;
 
-/// <summary>Candidate target file for relinking an offline media entry (WP-459 D-4).</summary>
+/// <summary>Candidate target file for relinking an offline media entry.</summary>
 public sealed record RelinkCandidate(
     string FullPath,
     string? ProjectRelativePath,
@@ -33,7 +33,7 @@ public sealed record OfflineMediaEntry(
 
 /// <summary>
 /// WinUI-free offline media discovery, portable package-media candidate matching, recursive folder
-/// matching, and sibling auto-matching (WP-459 D-3/D-4).
+/// matching, and sibling auto-matching (/D-4).
 /// </summary>
 public static class MediaRelinkPlanner
 {
@@ -306,7 +306,7 @@ public static class MediaRelinkPlanner
 
     /// <summary>
     /// Returns true if <paramref name="fullPath"/> or any ancestor directory is a reparse point / symlink
-    /// redirecting to a different resolved path (WP-399). Automatic relink matchers skip redirected paths
+    /// redirecting to a different resolved path. Automatic relink matchers skip redirected paths
     /// before probing so unapproved link targets are never read or granted silently.
     /// </summary>
     public static bool IsRedirectedPath(string fullPath, out string? resolvedTarget)
@@ -341,7 +341,7 @@ public static class MediaRelinkPlanner
     /// <summary>
     /// After the user locates one file manually, checks its sibling directory for other still-missing
     /// offline entries matching by filename and compatible <see cref="ClipType"/>.
-    /// Skips redirected directories and reparse-point files before probing (WP-399).
+    /// Skips redirected directories and reparse-point files before probing.
     /// </summary>
     public static Dictionary<string, RelinkCandidate> MatchSiblings(
         string? packagePath,

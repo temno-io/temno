@@ -1,6 +1,6 @@
 namespace Temno.Core.Agent;
 
-/// <summary>Where a saved Settings choice stands against the Gateway's catalog (WP-422).</summary>
+/// <summary>Where a saved Settings choice stands against the Gateway's catalog.</summary>
 public enum HostedChoiceState
 {
     /// <summary>No choice is saved: new projects start on the default model.</summary>
@@ -46,7 +46,7 @@ public static class HostedModelNames
 
     /// <summary>
     /// A model ID's picker name when no catalog entry is at hand, as Settings shows a saved choice before the catalog
-    /// loads (WP-422). An ID this build does not name comes back as it is.
+    /// loads. An ID this build does not name comes back as it is.
     /// </summary>
     public static string LabelFor(string modelId) => KnownLabel(modelId) ?? modelId;
 
@@ -145,7 +145,7 @@ public static class HostedModelNames
     public static string WithDefaultMark(string label) => label + " (default)";
 
     /// <summary>
-    /// WP-422: the profile a chat runs on. A chat's saved model wins (found by ID, by the Gateway's model string, or
+    /// The profile a chat runs on. A chat's saved model wins (found by ID, by the Gateway's model string, or
     /// through the Opus 5, Sonnet 5 and GPT-6.1 Sol aliases) and is never replaced by the Settings choice, even when
     /// the catalog no longer lists it: that returns null, as before. A chat with no saved model takes
     /// <see cref="ForChoice"/>.
@@ -167,7 +167,7 @@ public static class HostedModelNames
     }
 
     /// <summary>
-    /// WP-422: the model a chat with no saved model starts on, a new project's first chat. The Settings choice when the
+    /// The model a chat with no saved model starts on, a new project's first chat. The Settings choice when the
     /// Gateway serves it qualified; otherwise <see cref="DefaultFor"/>, so an empty, unqualified or no longer served
     /// choice never leaves a chat without a model.
     /// </summary>

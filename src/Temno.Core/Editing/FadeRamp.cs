@@ -16,7 +16,7 @@ public enum FadeEdge
 public readonly record struct FadeRampSample(double T, int TimelineFrame, double Multiplier);
 
 /// <summary>
-/// WP-250, reduced by WP-252: the fade curve the timeline draws inside a fade block.
+/// reduced: the fade curve the timeline draws inside a fade block.
 /// </summary>
 public static class FadeRamp
 {

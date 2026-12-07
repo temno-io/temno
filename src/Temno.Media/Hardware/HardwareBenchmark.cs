@@ -7,7 +7,7 @@ using Temno.Media.Playback;
 namespace Temno.Media.Hardware;
 
 /// <summary>
-/// Lightweight encode timing for WP-114 performance receipts.
+/// Lightweight encode timing performance receipts.
 /// Renders a short synthetic timeline and measures video-pass wall time.
 /// </summary>
 public static class HardwareBenchmark

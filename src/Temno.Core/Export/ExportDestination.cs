@@ -4,7 +4,7 @@ using Temno.Core.Project;
 
 namespace Temno.Core.Export;
 
-/// <summary>What is already at an export destination (WP-398).</summary>
+/// <summary>What is already at an export destination.</summary>
 public enum ExportDestinationKind
 {
     /// <summary>Nothing is there.</summary>
@@ -27,7 +27,7 @@ public enum ExportDestinationKind
 }
 
 /// <summary>
-/// Where an export may write (WP-398). A package export creates a new package or replaces an
+/// Where an export may write. A package export creates a new package or replaces an
 /// existing project package. It never replaces any other folder, a file or a link, so a destination
 /// that names a folder cannot make the export erase that folder.
 /// </summary>
@@ -97,7 +97,7 @@ public static class ExportDestination
     /// The package directory a package export writes for <paramref name="requested"/>. When a folder,
     /// or a link to one, is already at the requested path, the destination is that path, which only a
     /// project package can pass <see cref="PackageRefusal"/>. Otherwise it gains the write extension
-    /// (WP-193); a file without one is left beside the new package, as on the Mac. Either way the
+    /// a file without one is left beside the new package, as on the Mac. Either way the
     /// overwrite decision is taken on the path that is written, not on the one that was asked for.
     /// </summary>
     public static string ResolvePackagePath(string requested)

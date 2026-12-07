@@ -56,7 +56,7 @@
                     OnContent="On"
                     Toggled="EnabledSwitch_Toggled"
                     ToolTipService.ToolTip="Loopback only — do not tunnel this port" />
-                <!--  WP-460: the health readout. Process-wide, so it outlives a restart of the listener.  -->
+                <!-- The health readout. Process-wide, so it outlives a restart of the listener. -->
                 <StackPanel
                     Grid.Row="1"
                     Grid.Column="1"
@@ -152,7 +152,7 @@
 
         <Border BorderBrush="{StaticResource AppTheme.Border.Primary}" BorderThickness="0,1,0,0" />
 
-        <!--  WP-460: what connected agents may do. The server reads it on every call, so a change needs no restart.  -->
+        <!-- What connected agents may do. The server reads it on every call, so a change needs no restart. -->
         <TextBlock
             FontSize="{StaticResource AppTheme.FontSize.Md}"
             FontWeight="SemiBold"

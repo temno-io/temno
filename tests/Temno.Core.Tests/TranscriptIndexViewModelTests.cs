@@ -7,7 +7,7 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 // Two tests here set the static TranscriptDiskCache seam; the collection keeps them serial with
-// every other seam user so a parallel Dispose cannot reset the root under a running test (WP-194).
+// every other seam user so a parallel Dispose cannot reset the root under a running test.
 [Collection("EnvRegistry")]
 public sealed class TranscriptIndexViewModelTests
 {

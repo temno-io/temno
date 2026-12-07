@@ -12,7 +12,7 @@ public enum MediaGenerationState
 
 /// <summary>
 /// Single source of truth for media generation and queued-import UI state across Media Library,
-/// Inspector, Preview, and Timeline (WP-473, DESIGN.md §8).
+/// Inspector, Preview, and Timeline (DESIGN.md §8).
 /// </summary>
 public static class MediaGenerationPresentation
 {

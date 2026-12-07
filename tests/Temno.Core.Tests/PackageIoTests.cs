@@ -18,14 +18,14 @@ public class PackageIoTests
     }
 
     /// <summary>
-    /// WP-399: an imported package's non-Windows external entry (<c>/tmp/…</c>, not a full path on Windows) opens
+    /// An imported package's non-Windows external entry (<c>/tmp/…</c>, not a full path on Windows) opens
     /// blocked and can only be relinked, the project-relative entry still resolves, and saving writes the
     /// manifest back with the same keys and the same external path: the boundary adds nothing to the JSON.
     /// </summary>
     [Fact]
     public void ExternalPathFixture_NonWindowsExternalEntryOpensBlocked_AndSavesWithNoNewKeys()
     {
-        var dir = PackageDirectory("temno-wp399-external");
+        var dir = PackageDirectory("temno-external-media-pkg");
         try
         {
             Directory.CreateDirectory(dir);

@@ -11,7 +11,7 @@ public static class McpToolRegistry
 
     public static IReadOnlyList<McpTool> Tools => _tools;
 
-    // WP-337: every tool that spends says so where an MCP client reads it, since a client may keep only the start of
+    // Every tool that spends says so where an MCP client reads it, since a client may keep only the start of
     // the server instructions.
     private const string SpendsMoney =
         "It costs the user real money with a real provider (Temno credits when hosted, their own provider's bill on their key), so call it only after the user says yes to your proposal.";

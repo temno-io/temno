@@ -1,7 +1,7 @@
 namespace Temno.Mcp;
 
 /// <summary>
-/// WP-460: what an external MCP client (Claude Code, Codex, Grok Build, Muse Code…) may do in this editor. The in-app
+/// What an external MCP client (Claude Code, Codex, Grok Build, Muse Code…) may do in this editor. The in-app
 /// chat has its own gate (<see cref="Temno.Core.Agent.AgentToolGate"/>) and is not governed by this setting.
 /// </summary>
 public enum McpExternalAccess
@@ -69,7 +69,7 @@ public static class McpExternalAccessPolicy
         "list_models", "validate_timeline",
         "list_text_styles", "list_export_presets", "list_project_templates",
         "read_skill", "get_multicam",
-        // WP-461: read-only credit balance & discovery catalogs.
+        // Read-only credit balance & discovery catalogs.
         "get_credit_balance", "list_effects", "list_fonts",
     };
 

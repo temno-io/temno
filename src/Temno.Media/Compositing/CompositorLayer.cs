@@ -50,7 +50,7 @@ public sealed class CompositorLayer
     public string? BlendMode { get; }
 
     /// <summary>
-    /// WP-405: <see cref="Transform"/> is already where the picture lands (a cropped region placed by
+    /// <see cref="Transform"/> is already where the picture lands (a cropped region placed by
     /// <c>ClipPlacement.VisibleRegion</c>), so the compositor draws it as given instead of fitting the
     /// picture into it again. A second fit could narrow a crop of a picture drawn within tolerance.
     /// </summary>

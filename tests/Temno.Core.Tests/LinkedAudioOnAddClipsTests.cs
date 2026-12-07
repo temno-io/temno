@@ -6,7 +6,7 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-157. Mac <c>add_clips</c>: "When a video asset with audio is placed on a video track, a linked
+/// Mac <c>add_clips</c>: "When a video asset with audio is placed on a video track, a linked
 /// audio clip is automatically created on an audio track (an existing one if available, otherwise a
 /// new one)" (<c>ToolDefinitions.swift:287</c>); <c>insert_clips</c> applies the same push to that
 /// audio track (<c>:311</c>). Windows shipped the behaviour on the drag-drop path only, so an agent
@@ -181,7 +181,7 @@ public class LinkedAudioOnAddClipsTests
         Assert.Empty(session.ActiveTimeline.Tracks[audioTrackIndex].Clips.Single().LinkGroupId ?? "");
     }
 
-    // --- WP-157 T1 spot-check finding (Grok 4.6 xhigh, 2026-09-04) ---------------------
+    // spot-check finding (Grok 4.6 xhigh, 2026-09-04) ---------------------
     // ResolveLinkedAudioTrackIndex was occupancy-blind and MCP add_clips places with overwrite:true.
     // On the default V/V/A/A layout both video tracks resolved to Audio 1, so a partner could delete
     // whatever was already there. Mac availableAudioTrackIndex picks a track with no conflict, else

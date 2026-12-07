@@ -27,5 +27,5 @@ using Colors = Microsoft.UI.Colors;
 
 namespace Temno.App.Controls;
 
-/// <summary>WP-205: a committed Edit Marker dialog result. Null (dialog) means cancel.</summary>
+/// <summary>A committed Edit Marker dialog result. Null (dialog) means cancel.</summary>
 internal sealed record MarkerEdit(string Name, string ColorHex, string Note);

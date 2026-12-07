@@ -7,7 +7,7 @@ using Xunit;
 
 namespace Temno.Core.Tests;
 
-/// <summary>WP-402: the official-build stamp, the source commit and the release version a build carries.</summary>
+/// <summary>The official-build stamp, the source commit and the release version a build carries.</summary>
 public sealed class BuildProvenanceTests
 {
     [Fact]
@@ -82,7 +82,7 @@ public sealed class BuildProvenanceTests
         Assert.Equal("Version 0.1.0.4 · Built from source", new BuildProvenance(false, null, null).VersionLine("0.1.0.4"));
     }
 
-    // WP-402 T1: a fork's package keeps the committed manifest's version (0.1.0.0); the release it merged is 0.1.0.4.
+    // A fork's package keeps the committed manifest's version (0.1.0.0); the release it merged is 0.1.0.4.
     [Fact]
     public void A_custom_build_compares_the_release_its_source_names_even_when_packaged()
     {
@@ -127,7 +127,7 @@ public sealed class BuildProvenanceTests
     {
         var root = RepoRoot();
         var script = File.ReadAllText(Path.Combine(root, "scripts", "ensure-whisper-model.ps1"));
-        // The packages' own pin, which build-msix.ps1 and build-zip.ps1 both check (WP-451).
+        // The packages' own pin, which build-msix.ps1 and build-zip.ps1 both check.
         var msix = File.ReadAllText(Path.Combine(root, "scripts", "lib", "app-payload.ps1"));
 
         Assert.DoesNotContain("resolve/main", script);
@@ -153,7 +153,7 @@ public sealed class BuildProvenanceTests
     private static Assembly AssemblyWith(string official)
     {
         var builder = AssemblyBuilder.DefineDynamicAssembly(
-            new AssemblyName("Wp402Stamp" + Guid.NewGuid().ToString("N")), AssemblyBuilderAccess.Run);
+            new AssemblyName("BuildStampTest" + Guid.NewGuid().ToString("N")), AssemblyBuilderAccess.Run);
         var ctor = typeof(AssemblyMetadataAttribute).GetConstructor(new[] { typeof(string), typeof(string) })!;
         builder.SetCustomAttribute(new CustomAttributeBuilder(ctor, new object[] { BuildProvenance.OfficialMetadataKey, official }));
         return builder;

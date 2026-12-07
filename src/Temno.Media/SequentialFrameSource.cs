@@ -14,16 +14,16 @@ namespace Temno.Media;
 /// Returned frames are read-only: a pipe keeps the last decoded frame to answer duplicate
 /// timestamps and end-of-stream. Callers must not write into <see cref="VideoFrame.Data"/>.
 ///
-/// WP-248: decoded frames are pooled (<see cref="FrameBufferPool"/>). Every frame returned is the
+/// Decoded frames are pooled (<see cref="FrameBufferPool"/>). Every frame returned is the
 /// caller's own handle — the pipe keeps a separate one as its last frame — so the caller disposes
 /// it when done, and the buffer is reused once both have let go.
 ///
-/// WP-163: pipes are per-path concurrent. A composited frame decodes one path per visible layer,
+/// Pipes are per-path concurrent. A composited frame decodes one path per visible layer,
 /// so the old single global gate serialized the layers back-to-back (~17 ms each on the owner
 /// project). Each pipe now has its own gate; only same-path requests serialize. The pipe table
 /// itself is still a short lock, and eviction never takes a pipe that is in use.
 ///
-/// WP-248: a pipe is chosen by position, not only by path, so one file can have more than one
+/// A pipe is chosen by position, not only by path, so one file can have more than one
 /// pipe — the one playing now and one <see cref="PrerollAsync"/> started at the next cut. A cold
 /// start (probe, spawn, D3D11 init, seek) at every clip boundary held the picture for 377–685 ms
 /// in the running app while audio played on.
@@ -36,19 +36,19 @@ public sealed class SequentialFrameSource : IFrameSource, IDisposable
     public const int MaxLivePipes = 3;
 
     /// <summary>
-    /// WP-248. A pipe read within this window belongs to a layer that is playing now. A preroll may
+    /// A pipe read within this window belongs to a layer that is playing now. A preroll may
     /// only evict a pipe colder than this, or it would trade the next cut's stall for one mid-clip.
     /// </summary>
     internal const long HotPipeMilliseconds = 500;
 
     /// <summary>
-    /// WP-248. How long a prerolled pipe that nobody has read yet is protected from another
+    /// How long a prerolled pipe that nobody has read yet is protected from another
     /// preroll. Past it the preroll was for a cut that never came (pause, seek, edit).
     /// </summary>
     internal const long PrerollReserveMilliseconds = 5000;
 
     /// <summary>
-    /// WP-248. A pipe this close to a preroll's position already covers it. Further than this and
+    /// A pipe this close to a preroll's position already covers it. Further than this and
     /// the cut would read forward through the gap on demand, which is the stall a preroll is for.
     /// </summary>
     internal const int PrerollToleranceFrames = 2;
@@ -68,8 +68,8 @@ public sealed class SequentialFrameSource : IFrameSource, IDisposable
     private bool _disposed;
 
     /// <param name="proxies">
-    /// WP-164. When supplied, a heavy source decodes through its cached scrub proxy instead of the
-    /// original. Null keeps the pre-WP-164 behaviour exactly. Only the preview frame source takes
+    /// When supplied, a heavy source decodes through its cached scrub proxy instead of the
+    /// original. Null keeps the pre- behaviour exactly. Only the preview frame source takes
     /// one: <c>ExportFrameSource</c> has no such parameter, which is what keeps proxies out of
     /// export.
     /// </param>
@@ -142,10 +142,10 @@ public sealed class SequentialFrameSource : IFrameSource, IDisposable
         }
     }
 
-    /// <summary>WP-248: the pool decoded frames are read into. Diagnostic hook for the allocation tests.</summary>
+    /// <summary>The pool decoded frames are read into. Diagnostic hook for the allocation tests.</summary>
     public FrameBufferPool FramePool => _framePool;
 
-    /// <summary>WP-248: prerolls that started a decoder, since construction or the last <see cref="Reset"/>.</summary>
+    /// <summary>Prerolls that started a decoder, since construction or the last <see cref="Reset"/>.</summary>
     public int PrerollCount => _prerollCount;
 
     /// <summary>
@@ -155,13 +155,13 @@ public sealed class SequentialFrameSource : IFrameSource, IDisposable
     public int RestartCount => _restartCount;
 
     /// <summary>
-    /// WP-163. Invoked each time a pipe restarts (probe + ffmpeg spawn), on the caller's thread
+    /// Invoked each time a pipe restarts (probe + ffmpeg spawn), on the caller's thread
     /// while that path's pipe gate is held — the handler must not block or call back into this instance.
     /// Diagnostic hook for the restart-thrash measurement; null by default.
     /// </summary>
     public Action? DecoderRestarted;
 
-    /// <summary>WP-248. Same contract as <see cref="DecoderRestarted"/>, for a start made by <see cref="PrerollAsync"/>.</summary>
+    /// <summary>Same contract as <see cref="DecoderRestarted"/>, for a start made by <see cref="PrerollAsync"/>.</summary>
     public Action? DecoderPrerolled;
 
     public async Task<VideoFrame> GetFrameAsync(string path, double sourceSeconds, CancellationToken cancellationToken = default)
@@ -197,7 +197,7 @@ public sealed class SequentialFrameSource : IFrameSource, IDisposable
     }
 
     /// <summary>
-    /// WP-248. Starts a decoder positioned at <paramref name="sourceSeconds"/> in the background, so
+    /// Starts a decoder positioned at <paramref name="sourceSeconds"/> in the background, so
     /// the <see cref="GetFrameAsync"/> that reaches that position finds a pipe with its first frame
     /// already decoded. Advisory: it does nothing when a pipe can already serve the position, when
     /// room could only be made by evicting a pipe that is playing, or after disposal; and a start
@@ -484,7 +484,7 @@ public sealed class SequentialFrameSource : IFrameSource, IDisposable
         }
         catch (Exception ex) when (allowRestartRetry)
         {
-            // WP-164: when this pipe was reading a proxy, the proxy is what just failed - evicted,
+            // When this pipe was reading a proxy, the proxy is what just failed - evicted,
             // deleted, or unreadable. Retire it before retrying, or the retry opens the same broken
             // file and the second failure escapes as an offline-media error.
             if (pipe.ProxyPathInUse is not null)
@@ -516,7 +516,7 @@ public sealed class SequentialFrameSource : IFrameSource, IDisposable
     }
 
     /// <param name="preroll">
-    /// WP-248: counted and reported apart from demand restarts. A demand restart is a stall the
+    /// Counted and reported apart from demand restarts. A demand restart is a stall the
     /// viewer sees; a preroll is the same work done before anyone is waiting for it.
     /// </param>
     private async Task RestartAsync(
@@ -527,7 +527,7 @@ public sealed class SequentialFrameSource : IFrameSource, IDisposable
         if (!info.HasVideo || info.Width is not int sw || info.Height is not int sh)
             throw new InvalidOperationException("The media file does not contain a valid video stream.");
 
-        // WP-405: the raster is fitted to the shown size; ffmpeg emits the decoded (turned) size, so that
+        // The raster is fitted to the shown size; ffmpeg emits the decoded (turned) size, so that
         // is what the scale filter is compared against.
         var (dw, dh) = info.DecodedSize ?? (sw, sh);
         var (decodePath, proxyInfo) = await SelectDecodeSourceAsync(path, info, cancellationToken)
@@ -540,7 +540,7 @@ public sealed class SequentialFrameSource : IFrameSource, IDisposable
 
         var maxDimension = Volatile.Read(ref _maxDimension);
         var (w, h) = PreviewRaster.Fit(sw, sh, maxDimension);
-        // WP-216: named-pipe 1 MiB transport cuts 4K frame read overhead from ~85 ms to ~16 ms
+        // Named-pipe 1 MiB transport cuts 4K frame read overhead from ~85 ms to ~16 ms
         // on Windows while falling back cleanly to stdout if ffmpeg cannot open the pipe.
         var useSizedTransport = OperatingSystem.IsWindows() && (long)w * h >= 1920L * 1080L;
         var outputRate = _outputFps;
@@ -563,7 +563,7 @@ public sealed class SequentialFrameSource : IFrameSource, IDisposable
     }
 
     /// <summary>
-    /// WP-164. Resolves the file this restart should actually open. A proxy is adopted only once
+    /// Resolves the file this restart should actually open. A proxy is adopted only once
     /// its own dimensions are known: they replace the source dimensions for the raster fit, which
     /// is what lets <see cref="FfmpegVideoFilter.Convert"/> drop the scale filter entirely - the
     /// proxy is already the size preview wants. A proxy that cannot be probed is retired.
@@ -619,7 +619,7 @@ public sealed class SequentialFrameSource : IFrameSource, IDisposable
     private sealed class Pipe(string path) : IDisposable
     {
         public readonly string Path = path;
-        /// <summary>Serializes requests on this pipe; other pipes decode concurrently (WP-163).</summary>
+        /// <summary>Serializes requests on this pipe; other pipes decode concurrently.</summary>
         public readonly SemaphoreSlim Gate = new(1, 1);
         /// <summary>Rents outstanding. Eviction only takes pipes at zero.</summary>
         public int UseCount;
@@ -627,16 +627,16 @@ public sealed class SequentialFrameSource : IFrameSource, IDisposable
         public VideoFrame? LastFrame;
         public double NextSeconds;
         public long LastUsed;
-        /// <summary>WP-248: <see cref="Environment.TickCount64"/> of the last demand read.</summary>
+        /// <summary><see cref="Environment.TickCount64"/> of the last demand read.</summary>
         public long LastUsedTicks = Environment.TickCount64;
-        /// <summary>WP-248: the position a preroll is starting this pipe at; null once started.</summary>
+        /// <summary>The position a preroll is starting this pipe at; null once started.</summary>
         public double? PendingSeconds;
-        /// <summary>WP-248: when a preroll finished starting this pipe; null once a demand read it.</summary>
+        /// <summary>When a preroll finished starting this pipe; null once a demand read it.</summary>
         public long? PrerolledAtTicks;
-        /// <summary>WP-248: removed from the table; disposed by its last user.</summary>
+        /// <summary>Removed from the table; disposed by its last user.</summary>
         public bool Retired;
 
-        /// <summary>WP-164: the proxy this pipe is reading, or null when it is on the original.</summary>
+        /// <summary>The proxy this pipe is reading, or null when it is on the original.</summary>
         public string? ProxyPathInUse;
 
         public void StopDecoder()

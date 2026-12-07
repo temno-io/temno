@@ -1,7 +1,7 @@
 ﻿namespace Temno.Core.Ui;
 
 /// <summary>
-/// Which source frame stands for a video in the media library (WP-144 N6). The library shows the
+/// Which source frame stands for a video in the media library. The library shows the
 /// mid-point and, only when that frame is a black slate, the first of ¾ then ¼ that is not. The
 /// generation sources list reads the same cached frame, so both show the same picture.
 /// </summary>

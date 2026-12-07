@@ -28,7 +28,7 @@ public delegate Task<int> RenderSegmentDelegate(
 /// can follow one another), joins them on the timeline's frame grid and verifies the result.
 /// <para>
 /// Every gate here checks what a viewer would see — which frames, at which times — not only how
-/// many (WP-234). A frame count is satisfied by a copy that shows the wrong last frame.
+/// many. A frame count is satisfied by a copy that shows the wrong last frame.
 /// </para>
 /// </summary>
 public sealed class SmartRenderExecutor

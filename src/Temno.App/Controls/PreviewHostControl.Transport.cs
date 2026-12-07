@@ -80,7 +80,7 @@ public sealed partial class PreviewHostControl : UserControl
         catch (Exception ex)
         {
             SetStatusText("Capture failed");
-            System.Diagnostics.Debug.WriteLine($"WP-145 capture failed: {ex}");
+            System.Diagnostics.Debug.WriteLine($"Preview frame capture failed: {ex}");
         }
     }
 
@@ -296,7 +296,7 @@ public sealed partial class PreviewHostControl : UserControl
     /// view of <paramref name="viewW"/> x <paramref name="viewH"/>, letterboxing included.
     /// </summary>
     /// <remarks>
-    /// WP-145 extracted this from <see cref="CaptionOverlayContentRect"/> rather than writing a
+    /// Extracted this from <see cref="CaptionOverlayContentRect"/> rather than writing a
     /// second copy for the guides. Two overlays computing the same rectangle independently is how
     /// surfaces start disagreeing, which this session has already paid for twice.
     /// </remarks>
@@ -407,7 +407,7 @@ public sealed partial class PreviewHostControl : UserControl
                 Tag = tab.Id,
                 AllowFocusOnInteraction = false,
                 IsTabStop = false,
-                // WP-197: conditional close-button inset, computed at runtime (DESIGN.md §1 exception 1).
+                // Conditional close-button inset, computed at runtime (DESIGN.md §1 exception 1).
                 Padding = new Thickness(AppTheme.Spacing.SmMd, AppTheme.Spacing.None, tab.IsCloseable ? AppTheme.Spacing.Xxs : AppTheme.Spacing.SmMd, AppTheme.Spacing.None),
                 MinHeight = 24,
                 Background = active ? AppTheme.Background.ProminentBrush : new SolidColorBrush(Microsoft.UI.Colors.Transparent),

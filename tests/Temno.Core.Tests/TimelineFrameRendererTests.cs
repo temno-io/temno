@@ -137,7 +137,7 @@ public sealed class TimelineFrameRendererTests
     [Fact]
     public async Task Renderer_DecodesVisibleLayersConcurrently_KeepingOrderAndPixels()
     {
-        // WP-163 (step b): the two layer decodes must overlap in time, and the composited
+        // (step b): the two layer decodes must overlap in time, and the composited
         // bytes must be identical to the sequential path's (bottom red, top green multiply).
         var top = new Clip
         {
@@ -273,7 +273,7 @@ public sealed class TimelineFrameRendererTests
     }
 
     /// <summary>
-    /// WP-163: blocks the first decode until the second arrives, so a sequential renderer
+    /// Blocks the first decode until the second arrives, so a sequential renderer
     /// deadlocks (xunit cancels it) while a fan-out renderer completes with MaxInFlight 2.
     /// </summary>
     private sealed class OverlappedFrameSource(Dictionary<string, byte[]> frames) : IFrameSource

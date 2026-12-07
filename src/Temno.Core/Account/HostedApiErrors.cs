@@ -30,7 +30,7 @@ public static class HostedApiErrors
         TryParse(body, out var code, out var message);
         var described = Describe(status, code, message);
         long? suggested = null;
-        // WP-254: a quote rejection carries the figures that explain it; state the adjustment, never make it.
+        // A quote rejection carries the figures that explain it; state the adjustment, never make it.
         if (ReadDetails(body) is { } details)
         {
             if (code == "spending_cap_too_small" && details.TryGetProperty("minimumCapCredits", out var min) && min.TryGetInt64(out var minimum))
@@ -121,7 +121,7 @@ public static class HostedApiErrors
             "hold_confirmation_required" => "This request needs a larger credit hold than Temno takes without asking.",
             // An older gateway reads the automatic hold (0) as an invalid cap; nothing is held or sent either way.
             "hold_unsupported" or "invalid_spending_bounds" => "Hosted chat is updating. Nothing was sent.",
-            // WP-254: why a hosted turn ended. Output, context, spending, steps, provider, auth and policy stay distinct.
+            // Why a hosted turn ended. Output, context, spending, steps, provider, auth and policy stay distinct.
             "output_exhausted" => "The model used its whole output allowance on reasoning before it answered.",
             "output_truncated" => "The reply was cut off at its output limit.",
             "truncated_tool_call" => "A tool call was cut off at the output limit, so it was not run.",
@@ -131,7 +131,7 @@ public static class HostedApiErrors
             "context_exhausted" or "context_too_large" or "context_limit"
                 => "The conversation is too long for another step with this model.",
             "provider_context_rejected" => "The provider rejected the request as longer than its context window.",
-            // WP-254: the credits held for a request (an estimate, or a cap an older desktop set) are what ran out.
+            // The credits held for a request (an estimate, or a cap an older desktop set) are what ran out.
             "spending_cap_exhausted" or "hold_exhausted" => "The credits held for this request ran out before the work finished.",
             "balance_exhausted" => "The credits your balance allowed for this request ran out before the work finished. Add credits, then send a follow-up.",
             "call_limit" => "The turn reached its step limit.",
@@ -150,10 +150,10 @@ public static class HostedApiErrors
             "content_expired" => "That hosted turn has expired. Start a new message.",
             "user_cancel" => "Cancelled. Credits already used on this turn can still be charged.",
             "submission_uncertain" => "The hosted call may have started. It will not be billed twice.",
-            // WP-393: why a cloud transcription ended without starting, or was refused for its length.
+            // Why a cloud transcription ended without starting, or was refused for its length.
             "claim_timeout" => "Cloud transcription could not start this job in time. Nothing was charged; try again.",
             "audio_too_long" => Temno.Core.Transcription.Pcm16Wav.TooLongMessage,
-            // WP-452: cloud transcription stage, provider, upload and validation error codes.
+            // Cloud transcription stage, provider, upload and validation error codes.
             "alignment_quality_failed" => "Cloud transcription could not reliably align the recognized words to the audio. Nothing was charged.",
             "speaker_attribution_unreliable" => "Cloud transcription could not reliably match speakers to the recognized speech. Nothing was charged.",
             "speech_span_too_long" => "Cloud transcription found more than 60 seconds of continuous speech without a pause to split on. Nothing was charged.",

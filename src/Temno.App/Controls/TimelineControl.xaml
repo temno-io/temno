@@ -26,7 +26,7 @@
 
         <Grid>
             <Grid.ColumnDefinitions>
-                <!-- WP-196: 116 fits the 18px grip + label + H/S toggles (was 100, label starved). -->
+                <!-- 116 fits the 18px grip + label + H/S toggles (was 100, label starved). -->
                 <ColumnDefinition x:Name="HeaderCol" Width="{StaticResource AppTheme.Grid.TrackHeaderWidth}" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
@@ -288,7 +288,7 @@
                     ToolTipService.ToolTip="Import video, image, or audio files" />
             </StackPanel>
         </Grid>
-        <!-- WP-150: drop ghost above opaque EmptyState. Not hit-testable; playhead stays on OverlayCanvas. -->
+        <!-- Drop ghost above opaque EmptyState. Not hit-testable; playhead stays on OverlayCanvas. -->
         <Grid IsHitTestVisible="False">
             <Grid.RowDefinitions>
                 <RowDefinition Height="{StaticResource AppTheme.Grid.SourceTabsHeight}" />

@@ -7,7 +7,7 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-420. A still asks for its poster at 0 s. With `-ss` before `-i`, even a seek to 0 left FFmpeg with no
+/// A still asks for its poster at 0 s. With `-ss` before `-i`, even a seek to 0 left FFmpeg with no
 /// frame of a JPEG, so every .jpg kept the type icon in the Media panel while PNGs got thumbnails.
 /// These run the real FFmpeg through the product's generator.
 /// </summary>

@@ -4,7 +4,7 @@ namespace Temno.Core.Ui;
 
 /// <summary>
 /// Persists <see cref="SectionExpandState"/> in <c>user-preferences.json</c> so editor sections
-/// remember expand/collapse across app restarts (WP-128).
+/// remember expand/collapse across app restarts.
 /// </summary>
 public sealed class PreferencesSectionStore : SectionExpandState.IStore
 {

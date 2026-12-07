@@ -3,7 +3,7 @@ using Temno.Core.Models;
 namespace Temno.Core.Editing;
 
 /// <summary>
-/// WP-405: keeps clips at their fit when the canvas or a source's size changes after placement.
+/// Keeps clips at their fit when the canvas or a source's size changes after placement.
 /// </summary>
 public static class ClipRefit
 {
@@ -110,7 +110,7 @@ public static class ClipRefit
     }
 
     /// <summary>
-    /// WP-405: a clip placed while its media had no known size got the full-canvas box
+    /// A clip placed while its media had no known size got the full-canvas box
     /// (<see cref="LayoutEngine.FitTransform(MediaManifestEntry?, Timeline)"/>). When the size arrives,
     /// a generation landing for example, such a clip takes its real fit, unless it has been scaled or
     /// its scale animated since. Call it only when <paramref name="entry"/>'s size was unknown before.

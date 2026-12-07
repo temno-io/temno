@@ -6,7 +6,7 @@ using Temno.Core.IO;
 namespace Temno.App.Controls;
 
 /// <summary>
-/// WP-320 trim-drag trace. Env-gated by TEMNO_TIMELINE_TRACE=&lt;path&gt;, the same kind of
+/// Trim-drag trace. Env-gated by TEMNO_TIMELINE_TRACE=&lt;path&gt;, the same kind of
 /// switch as TEMNO_PLAYBACK_TRACE. Events go to preallocated arrays and are written only by
 /// <see cref="Flush"/>, so tracing costs no I/O on the UI thread mid-gesture.
 /// </summary>

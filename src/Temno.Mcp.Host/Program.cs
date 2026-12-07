@@ -10,7 +10,7 @@ class Program
         Console.WriteLine("Starting Temno Windows MCP Server Skeleton...");
         Console.WriteLine($"Binding to http://{McpDefaults.Host}:{McpDefaults.Port}/");
 
-        // WP-309: the same skills the app offers.
+        // The same skills the app offers.
         Temno.Core.Agent.Skills.SkillLibrary.Current = Temno.Core.Agent.Skills.SkillStore.ForUser();
         var prefs = McpPreferences.LoadOrCreate();
         var server = new McpServer(authToken: prefs.AuthToken);

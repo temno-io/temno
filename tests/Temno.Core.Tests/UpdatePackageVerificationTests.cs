@@ -10,7 +10,7 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-356. The fixtures are real MSIX packages from docs/verification/wp-356/make-fixtures.ps1, signed with
+/// The fixtures are real MSIX packages, signed with
 /// throwaway self-signed certificates that no store trusts. Tests that need a trusted signature inject the
 /// verdict; the ones that ask Windows itself run only on Windows.
 /// </summary>
@@ -215,7 +215,7 @@ public sealed class UpdatePackageVerificationTests
     [Fact]
     public void SignatureListingTheSignerTwice_IsRead()
     {
-        // WP-266: Azure Artifact Signing puts the signer's certificate in the signature twice, byte for byte. That is one
+        // Azure Artifact Signing puts the signer's certificate in the signature twice, byte for byte. That is one
         // certificate, so Windows and this read the same one, and the release must still update in place.
         var p7x = ReadEntry(Fixture(Signed), UpdatePackageSignature.EntryName);
         using (var twice = UpdatePackageSignature.ReadSigner(WithCertificatesTwice(p7x)))
@@ -273,7 +273,7 @@ public sealed class UpdatePackageVerificationTests
     [Fact]
     public void SignatureCarryingTheSignerAsPkcs12_IsNotRead()
     {
-        // WP-404: the certificates come from a downloaded package, so each is loaded as one X.509 certificate only.
+        // The certificates come from a downloaded package, so each is loaded as one X.509 certificate only.
         // The constructor .NET 10 marks obsolete (SYSLIB0057) also loads a PKCS#12 blob, which would match the signer.
         var p7x = ReadEntry(Fixture(Signed), UpdatePackageSignature.EntryName);
         using var signer = UpdatePackageSignature.ReadSigner(p7x);
@@ -361,7 +361,7 @@ public sealed class UpdatePackageVerificationTests
     private static string Fixture(string name) => Path.Combine(AppContext.BaseDirectory, "Fixtures", "Updates", name);
 
     private static string TempPackage()
-        => Path.Combine(Path.GetTempPath(), "temno-wp356-" + Guid.NewGuid().ToString("N") + ".msix");
+        => Path.Combine(Path.GetTempPath(), "temno-update-verify-" + Guid.NewGuid().ToString("N") + ".msix");
 
     private static string Manifest(string name, string publisher, string version)
         => "<Package xmlns=\"http://schemas.microsoft.com/appx/manifest/foundation/windows10\">"
@@ -429,7 +429,7 @@ public sealed class UpdatePackageVerificationTests
     private static void ReplaceEntry(string path, string name, byte[] contents)
     {
         // Another process (a virus scanner) can hold a package copied a moment ago: two of three full runs on
-        // 2026-10-24 failed here with a sharing violation (WP-375). Open it once it lets go.
+        // 2026-10-24 failed here with a sharing violation. Open it once it lets go.
         for (var attempt = 1; ; attempt++)
         {
             try

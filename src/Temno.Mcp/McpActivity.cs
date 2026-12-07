@@ -1,6 +1,6 @@
 namespace Temno.Mcp;
 
-/// <summary>One authorized request an external client made (WP-460).</summary>
+/// <summary>One authorized request an external client made.</summary>
 /// <param name="At">When the server finished it.</param>
 /// <param name="Method">The JSON-RPC method, for example <c>tools/call</c>.</param>
 /// <param name="Tool">The tool a <c>tools/call</c> named, otherwise null.</param>
@@ -9,7 +9,7 @@ namespace Temno.Mcp;
 public sealed record McpRequestRecord(DateTimeOffset At, string Method, string? Tool, string? Client, string Outcome);
 
 /// <summary>
-/// WP-460: the health readout in Settings → MCP. Process-wide, so it survives the listener being rebuilt when the
+/// The health readout in Settings → MCP. Process-wide, so it survives the listener being rebuilt when the
 /// switch or the token changes. Holds the last request only; nothing here is written to disk.
 /// </summary>
 public static class McpActivity

@@ -5,7 +5,7 @@ using Temno.Core.Models;
 namespace Temno.Core.IO;
 
 /// <summary>
-/// One file outside a project package that the user let Temno use for that project (WP-399).
+/// One file outside a project package that the user let Temno use for that project.
 /// <see cref="Path"/> is the full path as the user chose it; <see cref="Target"/> is where that path led
 /// when they chose it, after every link and junction (<see cref="Project.PathContainment.Resolve"/>).
 /// </summary>
@@ -14,7 +14,7 @@ public sealed record ExternalMediaGrant(
     [property: JsonPropertyName("target")] string Target);
 
 /// <summary>
-/// The user's own record of which external files each project may use (WP-399). It lives in the
+/// The user's own record of which external files each project may use. It lives in the
 /// per-user data root (<c>%LOCALAPPDATA%\Temno\external-media-grants.json</c>, or <c>Temno-Dev</c>),
 /// never in the package: a project cannot vouch for the files it names. Keyed by the package's full
 /// path, so a project moved outside Temno asks again.

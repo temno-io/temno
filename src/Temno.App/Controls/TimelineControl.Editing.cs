@@ -63,7 +63,7 @@ public sealed partial class TimelineControl : UserControl
             return;
         }
 
-        // WP-252: a block's resize edge reaches a few pixels past the block, onto the clip.
+        // A block's resize edge reaches a few pixels past the block, onto the clip.
         if (mode == EditorToolMode.Select && TryBeginTransitionResize(point, e))
         {
             e.Handled = true;
@@ -121,7 +121,7 @@ public sealed partial class TimelineControl : UserControl
     }
 
     /// <summary>
-    /// WP-184. Only the left button edits. The right button selects the clip (with its link group)
+    /// Only the left button edits. The right button selects the clip (with its link group)
     /// and opens its menu; it never reaches the blade, trim or drag paths, which used to run for
     /// any button. Middle and X buttons do nothing.
     /// </summary>
@@ -131,7 +131,7 @@ public sealed partial class TimelineControl : UserControl
         if (props.IsLeftButtonPressed) return false;
         if (props.IsRightButtonPressed && sender is FrameworkElement)
         {
-            // WP-252: anchored on the lane canvas. Selecting an unselected clip rebuilds the lanes
+            // Anchored on the lane canvas. Selecting an unselected clip rebuilds the lanes
             // and replaces the clicked element, and a flyout shown at a detached element never opens.
             var at = e.GetCurrentPoint(LaneCanvas).Position;
             if (AltIgnoresLinks() || !_selectedClipIds.Contains(clipId))
@@ -177,7 +177,7 @@ public sealed partial class TimelineControl : UserControl
         WindowPopout.ShowContextMenuAt(flyout, anchor, at);
     }
 
-    /// <summary>WP-461: toggle <see cref="Clip.Enabled"/> for the selection (and linked partners unless Alt) in one undo step.</summary>
+    /// <summary>Toggle <see cref="Clip.Enabled"/> for the selection (and linked partners unless Alt) in one undo step.</summary>
     public bool TryToggleSelectionEnabled(out bool enabled)
     {
         enabled = true;
@@ -366,7 +366,7 @@ public sealed partial class TimelineControl : UserControl
 
     private void MaybeAutoScrollViewportX(double viewX)
     {
-        // WP-252: measure in live viewport coordinates rather than against stale _viewLeft, which
+        // Measure in live viewport coordinates rather than against stale _viewLeft, which
         // follows the scroll offset only at the next viewport redraw.
         var viewWidth = BodyScroll.ViewportWidth > 1 ? BodyScroll.ViewportWidth : _viewWidth;
         var contentW = double.IsNaN(BodyContent.Width) ? 0 : BodyContent.Width;
@@ -380,7 +380,7 @@ public sealed partial class TimelineControl : UserControl
             BodyScroll.ChangeView(target, BodyScroll.VerticalOffset, null, disableAnimation: true);
     }
 
-    /// <summary>Scroll so the playhead stays visible (WP-68 follow during playback).</summary>
+    /// <summary>Scroll so the playhead stays visible (follow during playback).</summary>
     public void EnsurePlayheadVisible(bool forceCenter = false)
     {
         var x = _playheadFrame * _pixelsPerFrame;
@@ -751,12 +751,12 @@ public sealed partial class TimelineControl : UserControl
 
         _dragFrameDelta = delta;
         _trimVisualApplied = true;
-        TimelineTrace.Mark("tp", requestedDelta, delta); // WP-320 trim probe (TEMNO_TIMELINE_TRACE)
+        TimelineTrace.Mark("tp", requestedDelta, delta); // Trim probe (TEMNO_TIMELINE_TRACE)
         ApplyTrimPreview();
     }
 
     /// <summary>
-    /// WP-320. Pointer input outranks rendering, so applying the preview inside the move handler
+    /// Pointer input outranks rendering, so applying the preview inside the move handler
     /// starved the frame. The move only records the latest delta; <see cref="OnTrimRendering"/>
     /// applies it at most once per rendered frame.
     /// </summary>

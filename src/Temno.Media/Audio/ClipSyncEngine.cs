@@ -6,7 +6,7 @@ namespace Temno.Media.Audio;
 
 /// <summary>
 /// Mac: EditorViewModel.syncClips — audio-envelope alignment of target clips to a reference,
-/// with source-timecode alignment (WP-107).
+/// with source-timecode alignment.
 /// </summary>
 public sealed class ClipSyncEngine
 {

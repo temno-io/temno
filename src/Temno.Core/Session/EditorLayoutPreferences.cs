@@ -69,7 +69,7 @@ public sealed class EditorLayoutPreferences
     public double TimelineHeight { get; set; } = DefaultTimelineHeight;
 
     /// <summary>
-    /// WP-185. True until the user drags the timeline divider: while true the editor sizes the
+    /// True until the user drags the timeline divider: while true the editor sizes the
     /// timeline to the open project's tracks on load (bounded by a share of the window) so the
     /// audio tracks are visible without scrolling. A dragged divider is an explicit choice and
     /// turns this off for good.

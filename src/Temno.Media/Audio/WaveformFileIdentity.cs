@@ -1,7 +1,7 @@
 namespace Temno.Media.Audio;
 
 /// <summary>
-/// Source-file identity for waveform cache validation (WP-213): normalized full path, byte
+/// Source-file identity for waveform cache validation: normalized full path, byte
 /// length and last-write ticks. A relink to a different file invalidates even when length and
 /// timestamps agree. Missing or inaccessible files capture as <see cref="Missing"/>, which
 /// never matches, so absence can never validate a stale envelope.

@@ -5,7 +5,7 @@ using System.Text.Json.Nodes;
 namespace Temno.Core.Agent;
 
 /// <summary>
-/// WP-436: the Gateway's rules for tool-result images (catalog <c>toolResultImages</c>). A turn freezes them when its
+/// The Gateway's rules for tool-result images (catalog <c>toolResultImages</c>). A turn freezes them when its
 /// model takes images (<see cref="HostedChatMetadata.ToolImages"/>), so a resubmission composes the same request.
 /// </summary>
 public sealed class HostedImagePolicy
@@ -27,7 +27,7 @@ public sealed class HostedToolImage
 }
 
 /// <summary>
-/// WP-436: which of a tool result's images go to the hosted agent. Every choice is a pure function of the saved
+/// Which of a tool result's images go to the hosted agent. Every choice is a pure function of the saved
 /// tool-result blocks and the frozen policy, so a lost acknowledgment resubmits byte-identical results. An image left
 /// out is named in a note on the result's text, so the model knows a picture existed.
 /// </summary>
@@ -133,7 +133,7 @@ public static class HostedImages
 
     /// <summary>
     /// The results to submit, in call order, with each one's images from its saved tool-result block, in the tool's
-    /// order. Without a policy (a model or Gateway that takes no images) they are text only, exactly as before WP-436.
+    /// order. Without a policy (a model or Gateway that takes no images) they are text only, exactly as in legacy builds.
     /// The serialized body stays within <see cref="RequestBytes"/>: the last attached images give way first.
     /// </summary>
     public static List<HostedToolResult> Compose(IReadOnlyList<HostedToolResult> results,

@@ -123,7 +123,7 @@ public sealed class TransitionIndex
 }
 
 /// <summary>
-/// WP-252. What the timeline draws for fades and cut transitions, where new ones can start,
+/// What the timeline draws for fades and cut transitions, where new ones can start,
 /// how much room each has, and how a dragged edge maps to a length. Pure: no session, no UI.
 /// Each clip edge holds at most one block, and blocks inside one clip never overlap.
 /// </summary>

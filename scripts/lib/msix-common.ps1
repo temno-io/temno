@@ -42,7 +42,7 @@ function Get-TemnoEnvironmentValue {
         return $ExplicitValue
     }
 
-    # WP-193 dual-read: TEMNO_* wins; a set PALMIER_* legacy value is honoured for one release.
+    # Dual-read: TEMNO_* wins; a set PALMIER_* legacy value is honoured for one release.
     $value = [Environment]::GetEnvironmentVariable($EnvironmentVariable)
     if (-not [string]::IsNullOrWhiteSpace($value)) {
         return $value
@@ -197,7 +197,7 @@ function Get-TemnoLockedMsixIdentity {
 
     [pscustomobject]@{
         IdentityName = 'io.temno.windows'
-        # The release certificate's subject, exactly (WP-266): Artifact Signing profile temnorelease. Permanent once a
+        # The release certificate's subject, exactly: Artifact Signing profile temnorelease. Permanent once a
         # signed copy is installed. Temno-Dev is packaged under CN=Temno instead (Get-TemnoDesktopApp).
         Publisher = 'CN="Wright Solutions Development, LLC", O="Wright Solutions Development, LLC", L=San Francisco, S=California, C=US'
         DisplayName = 'Temno'
@@ -379,7 +379,7 @@ function Get-TemnoMsixSignatureInfo {
         try {
             $stream.CopyTo($memory)
             $bytes = $memory.ToArray()
-            # AppxSignature.p7x is the four bytes 'PKCX' and then the PKCS #7 data (WP-266 item 6).
+            # AppxSignature.p7x is the four bytes 'PKCX' and then the PKCS #7 data.
             if ($bytes.Length -le 4 -or [System.Text.Encoding]::ASCII.GetString($bytes, 0, 4) -ne 'PKCX') {
                 throw "Package '$resolvedPath' has an AppxSignature.p7x that does not start with PKCX."
             }
@@ -514,7 +514,7 @@ function Resolve-TemnoMakeAppx {
 
 function Set-TemnoPackageIdentity {
     # Gives an unsigned MSIX another app's identity in place, as install-app.ps1 gives its registered folder one
-    # (WP-334): unpack, set the identity and display names in AppxManifest.xml, pack. MakeAppx rebuilds the block
+    # unpack, set the identity and display names in AppxManifest.xml, pack. MakeAppx rebuilds the block
     # map and content types; a signature would no longer match, so this refuses a signed package.
     [CmdletBinding()]
     param(

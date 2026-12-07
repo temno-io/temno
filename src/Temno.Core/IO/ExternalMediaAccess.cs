@@ -5,7 +5,7 @@ using Temno.Core.Session;
 
 namespace Temno.Core.IO;
 
-/// <summary>What a session may do with one external media path (WP-399).</summary>
+/// <summary>What a session may do with one external media path.</summary>
 public enum ExternalMediaState
 {
     /// <summary>The session may use the path.</summary>
@@ -21,7 +21,7 @@ public enum ExternalMediaState
     TargetChanged,
 }
 
-/// <summary>Why the editor's review list shows a blocked row the way it does (WP-399).</summary>
+/// <summary>Why the editor's review list shows a blocked row the way it does.</summary>
 public enum ExternalMediaConcern
 {
     /// <summary>A local path whose extension matches the entry's media type.</summary>
@@ -67,7 +67,7 @@ public sealed record BlockedExternalMedia(
 }
 
 /// <summary>
-/// The external-file policy of one <see cref="ProjectSession"/> (WP-399). A session loaded from data
+/// The external-file policy of one <see cref="ProjectSession"/>. A session loaded from data
 /// Temno did not write in this process (a package on disk, a saved template) is
 /// <see cref="IsRestricted">restricted</see>: an <c>external.absolutePath</c> it names resolves only once
 /// the user has allowed that path for that package. A session built in memory is unrestricted: every

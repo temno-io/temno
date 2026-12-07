@@ -33,7 +33,7 @@ public sealed class TextStyleChangedEventArgs : EventArgs
 }
 
 /// <summary>
-/// WP-201. The one text-style control set: the <see cref="TextStyle"/>-modelled rows (font,
+/// The one text-style control set: the <see cref="TextStyle"/>-modelled rows (font,
 /// weight, size, alignment, color, background, outline, shadow) in one canonical order, used by
 /// both the Inspector text section and the Captions Style section.
 /// </summary>
@@ -87,7 +87,7 @@ public sealed partial class TextStyleRows : UserControl
     private readonly ToggleColorRow _outlineRow = new()
     {
         Label = "Outline",
-        LabelHelp = "Outline color. Width is not modelled on Windows yet (WP-126).",
+        LabelHelp = "Outline color. Outline width is not configurable yet.",
     };
     private readonly ToggleSwitch _shadowSwitch = new() { OffContent = "Off", OnContent = "On" };
     private readonly EditorRow _shadowRow = new() { Label = "Shadow", LabelHelp = "Shadow on or off." };
@@ -232,7 +232,7 @@ public sealed partial class TextStyleRows : UserControl
     }
 
     /// <summary>
-    /// WP-201. Rows the host shows. The Inspector leaves <see cref="TextStyleRowKind.All"/>;
+    /// Rows the host shows. The Inspector leaves <see cref="TextStyleRowKind.All"/>
     /// Captions shows only the rows it owns and keeps its Outline/Background/Shadow sections.
     /// Hidden rows keep their values — hosts that hide a row read it from their own section.
     /// </summary>
@@ -489,7 +489,7 @@ public sealed partial class TextStyleRows : UserControl
     }
 
     /// <summary>
-    /// WP-183 (moved from the Inspector): the project keeps the Mac name for interchange; say
+    /// (moved from the Inspector): the project keeps the Mac name for interchange; say
     /// which installed family Windows renders, next to the request.
     /// </summary>
     private void ShowResolvedFont(string? requested)
@@ -568,7 +568,7 @@ public sealed partial class TextStyleRows : UserControl
             Enabled = source.Border.Enabled,
             Color = CloneRgba(source.Border.Color),
         },
-        // Unknown Mac JSON rides along untouched in both directions (WP-126).
+        // Unknown Mac JSON rides along untouched in both directions.
         ExtensionData = source.ExtensionData,
     };
 

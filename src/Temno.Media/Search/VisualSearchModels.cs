@@ -42,7 +42,7 @@ public sealed class VisualSearchQuery
     public double? TargetLuminance { get; init; }
     public double? TargetContrast { get; init; }
     public string? ReferenceMediaRef { get; init; }
-    /// <summary>Free-text Moments query (WP-95).</summary>
+    /// <summary>Free-text Moments query.</summary>
     public string? TextQuery { get; init; }
 }
 
@@ -59,7 +59,7 @@ public sealed class VisualSearchResponse
     public int SkippedNonVisual { get; set; }
     public int SkippedUnreadable { get; set; }
     public bool CachePersisted { get; set; }
-    /// <summary>Mac visual index status, plus WP-111 mode via fallback | model | modelNotInstalled.</summary>
+    /// <summary>Mac visual index status, plus mode via fallback | model | modelNotInstalled.</summary>
     public string? IndexStatus { get; set; }
 
     /// <summary>model | fallback | unavailable — also copied onto <see cref="IndexStatus"/> for MCP.</summary>

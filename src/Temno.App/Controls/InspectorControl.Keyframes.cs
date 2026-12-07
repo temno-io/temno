@@ -48,7 +48,7 @@ public sealed partial class InspectorControl : UserControl
             return;
         }
 
-        // WP-183: for a linked A/V pair, volume keyframes live on the audio partner.
+        // For a linked A/V pair, volume keyframes live on the audio partner.
         var volumeClip = _pairAudioId is { } partnerId && FindClip(partnerId) is { } partner ? partner : clip;
         SetKfStatus(OpacityKfStatus, OpacityKfStampBtn, OpacityKfPrevBtn, OpacityKfNextBtn, clip, "opacity");
         SetKfStatus(VolumeKfStatus, VolumeKfStampBtn, VolumeKfPrevBtn, VolumeKfNextBtn, volumeClip, "volume");
@@ -316,7 +316,7 @@ public sealed partial class InspectorControl : UserControl
             RefreshKeyframeLane(c);
         }
     }
-    // --- WP-82 keyframes ---
+    // keyframes ---
 
     private void OpacityKfStamp_Click(object sender, RoutedEventArgs e)
         => RunKeyframe("opacity", OpacityKfStatus);

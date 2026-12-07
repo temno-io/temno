@@ -49,7 +49,7 @@ public sealed class PreviewRasterTests
     [Fact]
     public void PreviewMaxDimension_Quarters1440pPixels()
     {
-        // WP-163: the interactive preview cap. A 2560x1440 canvas composites at 1280x720.
+        // The interactive preview cap. A 2560x1440 canvas composites at 1280x720.
         var (w, h) = PreviewRaster.Fit(2560, 1440, PreviewRaster.PreviewMaxDimension);
         Assert.Equal(1280, w);
         Assert.Equal(720, h);

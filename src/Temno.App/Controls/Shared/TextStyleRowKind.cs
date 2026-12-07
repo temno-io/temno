@@ -3,7 +3,7 @@ using System;
 namespace Temno.App.Controls.Shared;
 
 /// <summary>
-/// WP-201. Which rows of <see cref="TextStyleRows"/> a host shows. The Inspector shows
+/// Which rows of <see cref="TextStyleRows"/> a host shows. The Inspector shows
 /// <see cref="All"/>; the Captions Style section shows only the five rows it owns
 /// (Font, Traits, Size, Alignment, Color) while its Outline/Background/Shadow sections —
 /// which carry extras like color and opacity — stay untouched.

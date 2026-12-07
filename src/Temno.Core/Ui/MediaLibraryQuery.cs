@@ -15,7 +15,7 @@ public sealed record MediaClipUsage(
     FrameRate Rate,
     bool DropFrame);
 
-/// <summary>Filter criteria for the Media Library panel (WP-459 D-5).</summary>
+/// <summary>Filter criteria for the Media Library panel.</summary>
 public sealed record MediaLibraryFilter(
     IReadOnlySet<ClipType>? Types = null,
     bool AiGeneratedOnly = false,
@@ -79,7 +79,7 @@ public sealed record MediaLibraryQueryResult(
 
 /// <summary>
 /// WinUI-free query engine for the Media Library panel: timeline usage counts, Date Added
-/// derivation, offline status, live filename/tag search, facet filtering, and sorting (WP-459).
+/// derivation, offline status, live filename/tag search, facet filtering, and sorting.
 /// </summary>
 public static class MediaLibraryQuery
 {
@@ -176,7 +176,7 @@ public static class MediaLibraryQuery
     }
 
     /// <summary>
-    /// Derives Date Added per WP-459 D-2: <c>GenerationInput.CreatedAt</c> → <c>ImportInput.CreatedAt</c>
+    /// Derives Date Added: <c>GenerationInput.CreatedAt</c> → <c>ImportInput.CreatedAt</c>
     /// → local file mtime → null (falls back to manifest index order when sorting).
     /// </summary>
     public static DateTimeOffset? DeriveDateAdded(MediaManifestEntry entry, string? resolvedPath, bool probeFileMtime = true)

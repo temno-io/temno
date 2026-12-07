@@ -11,7 +11,7 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-115: SRT/WebVTT assets as a first-class library type. Before this package a Mac package whose
+/// SRT/WebVTT assets as a first-class library type. Before this package a Mac package whose
 /// media.json contained a subtitle entry made the whole manifest unreadable.
 /// </summary>
 [Collection("EnvRegistry")]

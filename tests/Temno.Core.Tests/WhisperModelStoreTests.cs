@@ -56,7 +56,7 @@ public sealed class WhisperModelStoreTests : IDisposable
         }
     }
 
-    // WP-402: the download comes from one fixed revision, the one ensure-whisper-model.ps1 fetches.
+    // The download comes from one fixed revision, the one ensure-whisper-model.ps1 fetches.
     [Fact]
     public void The_download_is_pinned_to_the_revision_the_script_fetches()
     {
@@ -70,7 +70,7 @@ public sealed class WhisperModelStoreTests : IDisposable
         Assert.Contains("$pinnedSha256 = \"" + WhisperModelStore.PinnedModelSha256 + "\"", script);
     }
 
-    // WP-401's T2 lead, taken by WP-402: Temno's own copy at the wrong size is fetched again instead of failing every
+    // the T2 lead, taken: Temno's own copy at the wrong size is fetched again instead of failing every
     // transcription; a pinned-size copy is used as it is, and a TEMNO_WHISPER_MODEL file is never replaced.
     [Fact]
     public async Task Temno_s_own_download_is_replaced_only_when_it_is_not_the_pinned_size()
@@ -177,7 +177,7 @@ public sealed class WhisperModelStoreTests : IDisposable
         var repo = AppContext.BaseDirectory;
         while (!File.Exists(Path.Combine(repo, "TemnoWindows.sln")))
             repo = Path.GetDirectoryName(repo) ?? throw new InvalidOperationException("Repository root not found.");
-        // The pin build-msix.ps1 and build-zip.ps1 both check on the finished package (WP-451).
+        // The pin build-msix.ps1 and build-zip.ps1 both check on the finished package.
         var script = File.ReadAllText(Path.Combine(repo, "scripts", "lib", "app-payload.ps1"));
 
         Assert.Contains($"$whisperModelBytes = {WhisperModelStore.PinnedModelBytes}", script, StringComparison.Ordinal);

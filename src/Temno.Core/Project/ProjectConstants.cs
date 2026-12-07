@@ -6,7 +6,7 @@ namespace Temno.Core.Project;
 /// <summary>On-disk names must match macOS Palmier Pro (Utilities/Constants.swift enum Project).</summary>
 public static class ProjectConstants
 {
-    /// <summary>Extension this app writes (WP-193: was "palmier"; Mac still writes "palmier").</summary>
+    /// <summary>Extension this app writes (was "palmier"; Mac still writes "palmier").</summary>
     public const string FileExtension = "temno";
 
     /// <summary>Mac interchange extension. Read forever, never written by this app.</summary>
@@ -35,7 +35,7 @@ public static class ProjectConstants
         !string.IsNullOrWhiteSpace(path) && IsPackageExtension(Path.GetExtension(path));
 
     /// <summary>
-    /// Write-side naming (WP-193, strict per owner decision 2026-09-05): every write emits
+    /// Write-side naming (strict per owner decision 2026-09-05): every write emits
     /// <see cref="FileExtension"/>, no exceptions. A legacy <c>.palmier</c> suffix is rewritten
     /// to <c>.temno</c>; <c>.palmier</c> is read-only interchange. Anything else without a
     /// package extension gains <see cref="FileExtension"/>.

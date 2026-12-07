@@ -3,7 +3,7 @@ using Xunit;
 
 namespace Temno.Core.Tests;
 
-/// <summary>WP-402 D-1: a second launch of another build names the open copy instead of switching to it.</summary>
+/// <summary>A second launch of another build names the open copy instead of switching to it.</summary>
 public sealed class RunningInstanceTests
 {
     private const string Installed = @"C:\Program Files\WindowsApps\io.temno.windows_0.1.0.4_x64__abc\Temno.App.exe";
@@ -89,7 +89,7 @@ public sealed class RunningInstanceTests
     [Fact]
     public void A_record_names_the_open_copy_without_its_path_only_when_its_executable_is_there()
     {
-        var folder = Path.Combine(Path.GetTempPath(), "wp402-instance-" + Guid.NewGuid().ToString("N"));
+        var folder = Path.Combine(Path.GetTempPath(), "temno-running-instance-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);
         try
         {

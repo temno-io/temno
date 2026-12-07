@@ -4,13 +4,13 @@ using System.Text.Json.Nodes;
 namespace Temno.Core.Agent;
 
 /// <summary>
-/// WP-254: the composer's figure before Send, mirroring the gateway's typical-call estimate (about three bytes
+/// The composer's figure before Send, mirroring the gateway's typical-call estimate (about three bytes
 /// per token, base input rate, the effort's typical completion). Display only; the quote's figures win.
 /// </summary>
 public static class HostedEstimate
 {
     // The request envelope around messages and tools: model, max_tokens, stream, reasoning and provider routing,
-    // plus the cache_control the gateway adds for Claude (WP-329: ~37 bytes top-level, ~62 on the system message).
+    // plus the cache_control the gateway adds for Claude (~37 bytes top-level, ~62 on the system message).
     public const int EnvelopeBytes = 352;
     private const int ContextOverhead = 2048;
     // The gateway's default typical completion when reasoning is off, for a catalog that does not publish it.
@@ -25,7 +25,7 @@ public static class HostedEstimate
     }
 
     /// <summary>
-    /// WP-331: the gateway's cached step. With a prompt cache the first step writes its input at the cache-write rate and
+    /// The gateway's cached step. With a prompt cache the first step writes its input at the cache-write rate and
     /// each later step reads the carried-over input at the cache-read rate and writes only the growth.
     /// </summary>
     public static long CachedStepCall(HostedAgentProfile profile, int typicalTokens, long inputBytes, int k,
@@ -58,14 +58,14 @@ public static class HostedEstimate
     public static long HistoryBytes(IEnumerable<AgentMessage> history) =>
         Encoding.UTF8.GetByteCount(HostedHistory.ToQuoteMessages(history).ToJsonString());
 
-    /// <summary>WP-436: as the gateway measures it for <paramref name="profile"/>: images by their token allowance.</summary>
+    /// <summary>As the gateway measures it for <paramref name="profile"/>: images by their token allowance.</summary>
     public static long HistoryBytes(IEnumerable<AgentMessage> history, HostedAgentProfile? profile)
     {
         var images = profile is { ImageInput: true } ? profile.ImagePolicy : null;
         return HostedImages.MeasuredBytes(HostedHistory.ToQuoteMessages(history, images), images);
     }
 
-    /// <summary>WP-308: the serialized size of the system message every quote now starts with.</summary>
+    /// <summary>The serialized size of the system message every quote now starts with.</summary>
     public static long InstructionsBytes(IEnumerable<string> tools) =>
         Encoding.UTF8.GetByteCount(HostedHistory.InstructionsMessage(tools).ToJsonString());
 

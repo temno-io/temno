@@ -51,7 +51,7 @@ public sealed partial class EditorRow : UserControl
             BorderThickness = new Thickness(0),
             Foreground = AppTheme.Text.TertiaryBrush,
             VerticalAlignment = VerticalAlignment.Center,
-            // WP-196: reserve the cell when there is nothing to reset so rows with a reset
+            // Reserve the cell when there is nothing to reset so rows with a reset
             // button end at the same right edge as rows without one. WinUI has no Hidden:
             // keep the footprint with a transparent, non-hit-testable button instead.
             IsTabStop = false,
@@ -189,7 +189,7 @@ public sealed partial class EditorRow : UserControl
     }
 
     /// <summary>
-    /// WP-196: WinUI has no <c>Visibility.Hidden</c>, so the reset column is reserved by keeping
+    /// WinUI has no <c>Visibility.Hidden</c>, so the reset column is reserved by keeping
     /// the button laid out but transparent and non-hit-testable instead of collapsing it.
     /// </summary>
     private void ApplyResetVisibility(bool canReset)

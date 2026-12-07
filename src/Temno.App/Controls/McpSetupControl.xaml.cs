@@ -20,7 +20,7 @@ public sealed partial class McpSetupControl : UserControl
     private bool _loading = true;
     private bool _loaded;
     private bool _rotateArmed;
-    // WP-191: the token is a credential; it stays masked in the field and the snippet until
+    // The token is a credential; it stays masked in the field and the snippet until
     // Reveal is pressed. Copy always copies the real value.
     private bool _revealed;
     private string _selectedId = McpClientSetup.DefaultClientId;
@@ -56,7 +56,7 @@ public sealed partial class McpSetupControl : UserControl
         LoadSavedChoices();
         Refresh();
 
-        // WP-460: the readout follows requests while this pane is open, and only then.
+        // The readout follows requests while this pane is open, and only then.
         McpActivity.Changed -= OnActivityChanged;
         McpActivity.Changed += OnActivityChanged;
         if (_healthTimer is null)
@@ -135,7 +135,7 @@ public sealed partial class McpSetupControl : UserControl
 
         _rotateArmed = false;
         App.RotateMcpAuthToken();
-        // T1 finding (WP-191): a replacement token must not inherit the Reveal state.
+        // T1 finding: a replacement token must not inherit the Reveal state.
         _revealed = false;
         Refresh();
         ShowCopied("New token saved (shown masked). Update your client configs.");

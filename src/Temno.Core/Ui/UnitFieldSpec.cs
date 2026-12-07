@@ -7,7 +7,7 @@ namespace Temno.Core.Ui;
 /// <remarks>
 /// Deliberately WinUI-free and immutable so <c>Temno.Core.Tests</c> can prove the behaviour that
 /// matters — the App-side control is a shell that renders what this returns. See
-/// <c>docs/DESIGN.md</c> §3 and WP-127.
+/// <c>docs/DESIGN.md</c> §3 and.
 /// </remarks>
 public sealed record UnitFieldSpec
 {

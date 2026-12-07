@@ -4,10 +4,10 @@ using Temno.Core.Models;
 namespace Temno.Core.Session;
 
 /// <summary>
-/// WP-250's Inspector fade rows. The changing edge clamps to <c>[0, room]</c>; the opposite edge
+/// the Inspector fade rows. The changing edge clamps to <c>[0, room]</c>; the opposite edge
 /// is left alone. <see cref="Clip.ClampFadesToDuration"/> is not used here because it spends the
 /// leftover room by shrinking the fade-out. The timeline's blocks go through
-/// <see cref="TransitionCommands"/> (WP-252).
+/// <see cref="TransitionCommands"/>.
 /// </summary>
 public static class FadeCommands
 {

@@ -28,7 +28,7 @@ public sealed class ExportCoordinator
     private bool _attached;
 
     /// <summary>
-    /// Off unless TEMNO_EXPORT_PREFLIGHT_TRACE names a file. WP-154's acceptance asks for the
+    /// Off unless TEMNO_EXPORT_PREFLIGHT_TRACE names a file. the acceptance asks for the
     /// preflight's cost on a fully-online project.
     /// </summary>
     private static readonly string? ExportPreflightTracePath =
@@ -110,7 +110,7 @@ public sealed class ExportCoordinator
                 return;
             }
 
-            // WP-154 / WP-282: judge the media this timeline (or marked range) actually reaches before encoding.
+            // Judge the media this timeline (or marked range) actually reaches before encoding.
             var (allowPartialPicture, preflight) = await ConfirmOfflineMediaAsync(
                 xamlRoot, session, timeline, choice.Range, reviewExternalMediaAsync, relinkMediaAsync);
             if (preflight is null)
@@ -130,7 +130,7 @@ public sealed class ExportCoordinator
                 if (await replace.ShowAsync() != ContentDialogResult.Primary) return;
             }
 
-            // WP-215 R1: compositor and renderer resolve from one seam.
+            // Compositor and renderer resolve from one seam.
             var acceleration = choice.PreferHardware
                 ? HardwareAccelerationMode.PreferHardware
                 : HardwareAccelerationMode.Software;
@@ -309,7 +309,7 @@ public sealed class ExportCoordinator
 
             var relinkable = report.Problems.FirstOrDefault(
                 p => session.Manifest.Entries.Any(e => e.Id == p.Reference));
-            // WP-399: a file outside the project that is only waiting for the user's yes is allowed, not relinked.
+            // A file outside the project that is only waiting for the user's yes is allowed, not relinked.
             var allowable = session.ExternalMedia.Blocked(session.Manifest)
                 .Where(b => b.CanAllow).Select(b => b.MediaRef).ToHashSet(StringComparer.Ordinal);
             var needsAllow = report.Problems.Any(p => p.State == ExportMediaState.NotAllowed && allowable.Contains(p.Reference));
@@ -369,7 +369,7 @@ public sealed class ExportCoordinator
         var report = fcpxml
             ? FcpXmlExporter.Export(timeline, session.Resolver, file.Path, resolveTimeline: lookup)
             : XmemlExporter.Export(timeline, session.Resolver, file.Path, resolveTimeline: lookup);
-        // WP-236: name what the file does not carry rather than a bare "Exported".
+        // Name what the file does not carry rather than a bare "Exported".
         var exported = (fcpxml ? "Exported FCPXML → " : "Exported XMEML → ") + file.Name;
         ReportStatus(report.OmissionSummary is { } left
             ? exported + " · not carried: " + left
@@ -393,7 +393,7 @@ public sealed class ExportCoordinator
             generationLogBytes: null,
             resolver: session.Resolver);
         var missing = report.Missing.Count > 0 ? $" · {report.Missing.Count} missing media" : "";
-        // WP-399: files outside the project that the user has not allowed stay out of the package.
+        // Files outside the project that the user has not allowed stay out of the package.
         var notAllowed = report.NotAllowed.Count > 0 ? $" · {report.NotAllowed.Count} not allowed, left out" : "";
         ReportStatus("Exported package → " + Path.GetFileName(dest) + missing + notAllowed);
     }

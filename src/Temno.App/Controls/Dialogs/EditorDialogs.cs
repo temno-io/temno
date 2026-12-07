@@ -18,7 +18,7 @@ namespace Temno.App.Controls.Dialogs;
 
 /// <summary>
 /// Standalone modal dialogs invoked from the editor shell (Shortcuts, About, Tutorial,
-/// MCP Instructions, Feedback, Share, Save As, Timeline Rename/Delete, and WP-399 External Media Review).
+/// MCP Instructions, Feedback, Share, Save As, Timeline Rename/Delete, and External Media Review).
 /// </summary>
 public static class EditorDialogs
 {
@@ -55,7 +55,7 @@ public static class EditorDialogs
     }
 
     /// <summary>
-    /// WP-187: the shortcut list grouped by what the keys do, with an action column and a key column
+    /// The shortcut list grouped by what the keys do, with an action column and a key column
     /// that line up. Two columns of groups so the dialog fits the 1366×768 window.
     /// </summary>
     private static UIElement BuildShortcutsContent()
@@ -376,7 +376,7 @@ public static class EditorDialogs
     public static async Task ShowFeedbackAsync(XamlRoot xamlRoot)
     {
         object content = "Share feedback with the Temno team via your project channel or repository issues.\nWindows build: native WinUI shell.";
-        // WP-402: support needs to know a report comes from a build from source, so it carries the About box's version
+        // Support needs to know a report comes from a build from source, so it carries the About box's version
         // line, in text that can be copied into the report.
         if (!BuildProvenance.Current.IsOfficial)
         {
@@ -467,7 +467,7 @@ public static class EditorDialogs
     }
 
     /// <summary>
-    /// WP-399: review list for blocked external media files. Returns the paths the user ticked and allowed;
+    /// Review list for blocked external media files. Returns the paths the user ticked and allowed
     /// nothing is opened or contacted while showing this dialog.
     /// </summary>
     public static async Task<List<string>> ChooseExternalMediaAsync(XamlRoot xamlRoot, IReadOnlyList<BlockedExternalMedia> blocked)
@@ -591,7 +591,7 @@ public static class EditorDialogs
         return rows.Where(r => r.Box.IsChecked == true && r.Item.CanAllow).Select(r => r.Item.Path).Distinct().ToList();
     }
 
-    /// <summary>WP-399: second confirmation for chosen external paths that redirect through a link or junction.</summary>
+    /// <summary>Second confirmation for chosen external paths that redirect through a link or junction.</summary>
     public static async Task<bool> ConfirmRedirectedExternalMediaAsync(
         XamlRoot xamlRoot,
         IReadOnlyList<(string Path, string? Target)> redirected)

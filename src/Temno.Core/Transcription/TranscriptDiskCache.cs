@@ -27,8 +27,7 @@ public static class TranscriptDiskCache
     /// Process-wide fallback for test hosts. <c>Temno.Core.Tests</c> installs a scratch directory
     /// here at assembly load, so a test that never calls <see cref="SetRootForTests"/> still writes
     /// under the temp directory instead of the user's LocalAppData transcript cache. Before this
-    /// seam existed, about 600 fixture transcripts had accumulated there from ordinary test runs
-    /// (WP-194).
+    /// seam existed, about 600 fixture transcripts had accumulated there from ordinary test runs.
     /// </summary>
     public static void SetDefaultRootForTests(string? rootDirectory) => _defaultRootOverride = rootDirectory;
 

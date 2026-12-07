@@ -28,7 +28,7 @@ using Colors = Microsoft.UI.Colors;
 namespace Temno.App.Controls;
 
 /// <summary>
-/// WP-205 (Premiere pass): the marker colour contract shared by the ruler and the Index tab.
+/// (Premiere pass): the marker colour contract shared by the ruler and the Index tab.
 /// Premiere's marker UI is a fixed palette plus a custom colour; the stored value stays the
 /// existing <c>Marker.Color</c> string (a <c>#RRGGBB</c> hex), so no Core or schema change.
 /// </summary>
@@ -80,7 +80,7 @@ internal static class MarkerPalette
         {
             "red" => AppTheme.Status.Error,
             "green" => AppTheme.Status.Success,
-            // WP-258: not TrackColor.Video, which became the ruler background (#191A1F) in WP-211.
+            // Not TrackColor.Video, which became the ruler background (#191A1F).
             "blue" => RgbaToColor(TextClipCommands.ParseHexColor("#4A90D9")!),
             "gray" or "grey" or "white" => AppTheme.Text.Muted,
             "orange" => RgbaToColor(TextClipCommands.ParseHexColor("#ED8B33")!),

@@ -16,7 +16,7 @@ public sealed class TimelineTranscriptTests : IDisposable
         _tempDir = Path.Combine(Path.GetTempPath(), "temno-transcript-tests-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(_tempDir);
         // BuildAsync stores every transcript through TranscriptDiskCache; without this seam the
-        // fixture lands in the user's %LocalAppData%\Temno\transcripts (WP-194).
+        // fixture lands in the user's %LocalAppData%\Temno\transcripts.
         TranscriptDiskCache.SetRootForTests(Path.Combine(_tempDir, "cache"));
         _mediaFile = Path.Combine(_tempDir, "speech.mp4");
         File.WriteAllText(_mediaFile, "fake media bytes");

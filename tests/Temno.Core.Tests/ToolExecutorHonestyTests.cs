@@ -22,7 +22,7 @@ public class ToolExecutorHonestyTests : IDisposable
     {
         _prefsFile = Path.Combine(Path.GetTempPath(), "temno-honesty-prefs-" + Guid.NewGuid().ToString("N") + ".json");
         UserPreferences.SetPathForTests(_prefsFile);
-        // WP-193: clear both spellings; EnvCompat reads TEMNO_* first, TEMNO_* as fallback.
+        // Clear both spellings; EnvCompat reads TEMNO_* first, TEMNO_* as fallback.
         _prevFake = Environment.GetEnvironmentVariable("TEMNO_USE_FAKE_GENERATION");
         _prevKey = Environment.GetEnvironmentVariable("TEMNO_API_KEY");
         _prevUrl = Environment.GetEnvironmentVariable("TEMNO_API_BASE_URL");
@@ -66,7 +66,7 @@ public class ToolExecutorHonestyTests : IDisposable
     {
         var session = ProjectSession.CreateNew();
         ProjectHub.ActiveSession = session;
-        // WP-460: the agent's undo and redo touch only the agent's edits, so the seed edit is made as one.
+        // The agent's undo and redo touch only the agent's edits, so the seed edit is made as one.
         using (ProjectSession.AgentEditScope("seed"))
         {
             Assert.True(EditCommands.AddClip(session, 0, new Clip

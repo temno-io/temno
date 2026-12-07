@@ -4,7 +4,7 @@ using Temno.Environments;
 namespace Temno.Mcp;
 
 /// <summary>
-/// Mac: MCP binds 127.0.0.1:19789 only. WP-334: that is the production app's port; a development build (Temno-Dev)
+/// Mac: MCP binds 127.0.0.1:19789 only. that is the production app's port; a development build (Temno-Dev)
 /// binds 19790, so both apps answer at once and an agent testing Temno-Dev never reaches the production app.
 /// </summary>
 public static class McpDefaults

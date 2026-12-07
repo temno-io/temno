@@ -101,7 +101,7 @@ public sealed partial class InspectorControl : UserControl
         e.Handled = true;
     }
 
-    /// <summary>WP-269: RGB curve drags mutate the open project inside the gesture (no undo step).</summary>
+    /// <summary>RGB curve drags mutate the open project inside the gesture (no undo step).</summary>
     private void ApplyLiveMasterCurve()
     {
         if (_session is null || _clipIds.Count == 0) return;
@@ -242,7 +242,7 @@ public sealed partial class InspectorControl : UserControl
         e.Handled = true;
     }
 
-    /// <summary>WP-269: hue curve drags mutate the open project inside the gesture (no undo step).</summary>
+    /// <summary>Hue curve drags mutate the open project inside the gesture (no undo step).</summary>
     private void ApplyLiveHueCurves()
     {
         if (_session is null || _clipIds.Count == 0) return;

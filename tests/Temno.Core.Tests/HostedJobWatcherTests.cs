@@ -23,7 +23,7 @@ public class HostedJobWatcherTests
     [Fact]
     public async Task Wake_does_not_skip_retry_after()
     {
-        var root = Path.Combine(Path.GetTempPath(), "wp343-" + Guid.NewGuid().ToString("N"));
+        var root = Path.Combine(Path.GetTempPath(), "temno-job-watcher-" + Guid.NewGuid().ToString("N"));
         var store = new HostedPendingStore(Path.Combine(root, "pending.json"));
         store.Upsert(OpenJob());
         var delays = new List<TimeSpan>();
@@ -58,7 +58,7 @@ public class HostedJobWatcherTests
     [Fact]
     public async Task Transport_errors_never_fail_and_the_job_lands()
     {
-        var root = Path.Combine(Path.GetTempPath(), "wp343-" + Guid.NewGuid().ToString("N"));
+        var root = Path.Combine(Path.GetTempPath(), "temno-job-watcher-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         var store = new HostedPendingStore(Path.Combine(root, "pending.json"));
         var job = OpenJob();
@@ -129,7 +129,7 @@ public class HostedJobWatcherTests
             };
         });
         var client = new HostedMediaClient("https://gateway.test", () => "token", new HttpClient(handler));
-        var root = Path.Combine(Path.GetTempPath(), "wp343-" + Guid.NewGuid().ToString("N"));
+        var root = Path.Combine(Path.GetTempPath(), "temno-job-watcher-" + Guid.NewGuid().ToString("N"));
         var store = new HostedPendingStore(Path.Combine(root, "pending.json"));
         var job = OpenJob();
         store.Upsert(job);
@@ -183,7 +183,7 @@ public class HostedJobWatcherTests
     [Fact]
     public async Task Account_suspended_is_noted_once_and_not_retried()
     {
-        var root = Path.Combine(Path.GetTempPath(), "wp343-" + Guid.NewGuid().ToString("N"));
+        var root = Path.Combine(Path.GetTempPath(), "temno-job-watcher-" + Guid.NewGuid().ToString("N"));
         var store = new HostedPendingStore(Path.Combine(root, "pending.json"));
         var job = OpenJob();
         store.Upsert(job);
@@ -208,7 +208,7 @@ public class HostedJobWatcherTests
     public void A_second_ensure_does_not_start_another_watcher()
     {
         var registry = new HostedWatcherRegistry();
-        var root = Path.Combine(Path.GetTempPath(), "wp343-" + Guid.NewGuid().ToString("N"));
+        var root = Path.Combine(Path.GetTempPath(), "temno-job-watcher-" + Guid.NewGuid().ToString("N"));
         var store = new HostedPendingStore(Path.Combine(root, "pending.json"));
         HostedJobWatcher Make() => new(store, new ScriptTransport(), "development", "account-1",
             delay: (_, token) => Task.Delay(Timeout.Infinite, token), nextGap: _ => TimeSpan.FromHours(1));
@@ -225,7 +225,7 @@ public class HostedJobWatcherTests
     [Fact]
     public void Pending_list_round_trips_outside_any_project()
     {
-        var root = Path.Combine(Path.GetTempPath(), "wp343-" + Guid.NewGuid().ToString("N"));
+        var root = Path.Combine(Path.GetTempPath(), "temno-job-watcher-" + Guid.NewGuid().ToString("N"));
         var path = Path.Combine(root, "pending.json");
         var store = new HostedPendingStore(path);
         store.Upsert(OpenJob());

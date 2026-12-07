@@ -244,7 +244,7 @@ public sealed partial class ExportAudioTests(Xunit.Abstractions.ITestOutputHelpe
         ],
     };
 
-    // ---- WP-165: nested-sequence audio through the real exporter ----
+    // nested-sequence audio through the real exporter ----
     //
     // Every other nested-audio test stops at TimelineAudioDecoder. This one runs the whole export
     // -- TimelineExporter, its timelineLookup, the mixer, ffmpeg's AAC muxer -- and reads the tone
@@ -369,11 +369,11 @@ public sealed partial class ExportAudioTests(Xunit.Abstractions.ITestOutputHelpe
         }
     }
 
-    // ---- WP-175: the linked pair and the stacked pair, through the real exporter ----
+    // the linked pair and the stacked pair, through the real exporter ----
     //
     // The decoder tests prove the mix; this proves the render. Both shapes here changed audibly in
-    // WP-175, and an encoded peak is the only receipt for an audio change that does not depend on
-    // anyone listening. Decision and Mac citations: docs/verification/wp-175/DECISION.md.
+    // and an encoded peak is the only receipt for an audio change that does not depend on
+    // anyone listening. Decision and Mac citations:
 
     [Fact]
     public async Task ExportAsync_LinkedCarrierPair_TakesTheAudioLanesMuteAndGain()
@@ -574,7 +574,7 @@ public sealed partial class ExportAudioTests(Xunit.Abstractions.ITestOutputHelpe
             };
 
             // Two unlinked placements of one nest on two video lanes - the shape this app CAN
-            // author. The renderer composites both; before WP-175 the mix carried one of them.
+            // author. The renderer composites both; in legacy builds the mix carried one of them.
             static Clip Pip(string id, double volume) => new()
             {
                 Id = id,

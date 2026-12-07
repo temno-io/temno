@@ -5,7 +5,7 @@ namespace Temno.Core.Session;
 
 /// <summary>
 /// Multi-timeline operations (add / switch / rename). Mirrors MCP create_timeline /
-/// set_active_timeline plus rename for the WP-75 tab bar.
+/// set_active_timeline plus rename for the tab bar.
 /// </summary>
 public static class TimelineCommands
 {
@@ -18,7 +18,7 @@ public static class TimelineCommands
         ArgumentNullException.ThrowIfNull(session);
         createdId = "";
 
-        // WP-177: adding to the shared Timelines list is a structural change to a collection that
+        // Adding to the shared Timelines list is a structural change to a collection that
         // renders, exports and audio decodes read from their own threads. The MCP path already
         // takes this gate (ToolExecutor.Execute serializes create_timeline); the New Timeline
         // button did not, which left the readers nothing to synchronise against.
@@ -236,7 +236,7 @@ public static class TimelineCommands
         if (string.IsNullOrWhiteSpace(timelineId))
             return EditResult.Fail("timelineId is required");
 
-        // WP-177: see AddTimeline. Removal is the same structural change to the same shared list.
+        // See AddTimeline. Removal is the same structural change to the same shared list.
         return ProjectHub.RunUnderGate(() => DeleteTimelineUnderGate(session, timelineId));
     }
 

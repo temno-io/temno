@@ -81,13 +81,13 @@ public sealed record EnvironmentIdentity(
     string EventsHost = "",
     string UpdateHost = "")
 {
-    /// <summary>Where the update feed lives on <see cref="UpdateHost"/> (WP-375, docs/MSIX_RELEASE.md).</summary>
+    /// <summary>Where the update feed lives on <see cref="UpdateHost"/> (docs/MSIX_RELEASE.md).</summary>
     public const string UpdateFeedPath = "/windows/stable.json";
 
     /// <summary>
-    /// Production's public identity. The live Stripe account is Temno's (WP-263). The custom
+    /// Production's public identity. The live Stripe account is Temno's. The custom
     /// domain is an alias for boundary checks; the observed token issuer retains the project origin.
-    /// The update host is production's release bucket (WP-376), so an installed Temno finds updates with no setting.
+    /// The update host is production's release bucket, so an installed Temno finds updates with no setting.
     /// </summary>
     public static EnvironmentIdentity Production { get; } = new(
         SupabaseProjectRef: "fshqvdygdtbkrrbtgpda",

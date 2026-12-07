@@ -6,7 +6,7 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-154. An export whose media had partly gone offline rendered the survivors, dropped the rest
+/// An export whose media had partly gone offline rendered the survivors, dropped the rest
 /// and reported success. These tests pin the judgement the export now makes first: which references
 /// the timeline actually reaches, and what is genuinely known about each of them.
 /// <para>
@@ -88,7 +88,7 @@ public sealed class ExportMediaPreflightTests
         Assert.DoesNotContain(report.Items, i => i.Reference == "unused");
     }
 
-    // ---- the WP-148 round-2 rule -------------------------------------------------------------
+    // the round-2 rule -------------------------------------------------------------
 
     /// <summary>
     /// A healthy <c>\\nas\…</c> file reported as missing is a lying figure, and probing it blocks for

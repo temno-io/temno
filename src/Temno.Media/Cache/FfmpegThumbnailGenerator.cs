@@ -9,7 +9,7 @@ namespace Temno.Media.Cache;
 
 /// <summary>
 /// Writes a single scaled JPEG thumbnail for a video frame via the external ffmpeg utility
-/// (WP-20 frame-extract pipeline reused for still output).
+/// (frame-extract pipeline reused for still output).
 /// </summary>
 public sealed class FfmpegThumbnailGenerator
 {
@@ -31,7 +31,7 @@ public sealed class FfmpegThumbnailGenerator
             throw new ArgumentOutOfRangeException(nameof(height), "Height must be positive.");
         }
 
-        // WP-420: no input seek for a poster at 0 s. Every still asks for 0, and an input seek, even to 0, left
+        // No input seek for a poster at 0 s. Every still asks for 0, and an input seek, even to 0, left
         // FFmpeg with no frame of a JPEG, so no .jpg ever got a thumbnail. For video, a seek to 0 changes nothing.
         var seek = FfmpegPlaybackDecoder.ShouldEmitInputSeek(sourceSeconds, out var ss)
             ? $"-ss {ss} "
@@ -41,7 +41,7 @@ public sealed class FfmpegThumbnailGenerator
     }
 
     /// <summary>
-    /// WP-192. The JPEG poster drops alpha, so an alpha-only render (caption .mov, qtrle argb) came out
+    /// The JPEG poster drops alpha, so an alpha-only render (caption .mov, qtrle argb) came out
     /// black — reproduced on 26 of 27 files in the owner's caption-review project. The frame is now
     /// composited over a neutral checkerboard first, so transparent pixels read as transparency and an
     /// opaque source is unchanged (the overlay of an opaque frame is the frame). The checkerboard is
@@ -50,7 +50,7 @@ public sealed class FfmpegThumbnailGenerator
     public static string PosterFilter(int height)
     {
         const string cell = "if(eq(mod(floor(X/8)+floor(Y/8),2),0),88,60)";
-        // WP-405: `dar` is the shown aspect, so a source with non-square pixels gets an unsqueezed poster
+        // `dar` is the shown aspect, so a source with non-square pixels gets an unsqueezed poster
         // (scale=-2 kept the stored aspect); ffmpeg's autorotate has already turned a rotated source.
         return $"scale=trunc(dar*{height}/2)*2:{height},setsar=1,format=rgba,split[bg][fg];[bg]format=rgb24,{CheckerboardFilter(cell)}[bgc];[bgc][fg]overlay=format=auto";
     }

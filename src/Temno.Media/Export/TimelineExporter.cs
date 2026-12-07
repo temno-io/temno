@@ -98,7 +98,7 @@ public sealed class TimelineExporter : IDisposable
     /// </summary>
     public string? LastSoftwareEncodeReason { get; private set; }
 
-    /// <summary>Milliseconds spent in the video encode pass of the most recent export (WP-114).</summary>
+    /// <summary>Milliseconds spent in the video encode pass of the most recent export.</summary>
     public double LastVideoEncodeMilliseconds { get; private set; }
 
     /// <summary>Smart-render plan evaluated during the most recent export, if any.</summary>
@@ -107,7 +107,7 @@ public sealed class TimelineExporter : IDisposable
     /// <summary>
     /// Why the most recent export abandoned smart rendering for a full re-encode — analysis or a
     /// verification gate failed — or null when it was not attempted or succeeded. The fallback keeps
-    /// the file correct; this keeps the lost stream copy visible (WP-234).
+    /// the file correct; this keeps the lost stream copy visible.
     /// </summary>
     public string? LastSmartRenderFallbackReason { get; private set; }
 
@@ -138,7 +138,7 @@ public sealed class TimelineExporter : IDisposable
     public IReadOnlyList<TimelineFrameRenderer.SkippedLayer> LastVideoDiagnostics { get; private set; } = [];
 
     /// <summary>
-    /// WP-154. When false — the default — an export that dropped some but not all of its picture
+    /// When false — the default — an export that dropped some but not all of its picture
     /// fails instead of returning a file with holes in it. Before this, only a *wholly* black file
     /// was refused: relink one of three clips and the export reported success and quietly lost a
     /// third of the picture, discoverable only by watching the result.
@@ -164,7 +164,7 @@ public sealed class TimelineExporter : IDisposable
 
     /// <summary>
     /// Exports the timeline to <paramref name="outputPath"/> using the given preset. With
-    /// <paramref name="overwrite"/> false nothing at the destination is replaced (WP-403): the export
+    /// <paramref name="overwrite"/> false nothing at the destination is replaced: the export
     /// fails before it renders if something is there, and the publish itself refuses anything that
     /// reached the destination while it rendered. Either way the error names the path.
     /// </summary>
@@ -215,7 +215,7 @@ public sealed class TimelineExporter : IDisposable
         LastSmartRenderFallbackReason = null;
         LastSoftwareEncodeReason = null;
 
-        // WP-280: maxBitDepth no longer promotes the codec silently; HEVC 10-bit HDR stays an explicit codec choice.
+        // MaxBitDepth no longer promotes the codec silently; HEVC 10-bit HDR stays an explicit codec choice.
         var effectiveCodec = preset.Codec;
 
         // Preconditions first: everything below decodes audio or renders frames, and a destination
@@ -391,7 +391,7 @@ public sealed class TimelineExporter : IDisposable
             // tell "the media moved" apart from "no media resolution was configured", which is how
             // the unit fakes are wired.
             //
-            // WP-154: this used to fire only when totalFramesWithContent == 0, i.e. when *every*
+            // This used to fire only when totalFramesWithContent == 0, i.e. when *every*
             // layer was skipped. A partial skip returned success and a file with holes in it.
             if (_mediaResolver is not null && LastVideoDiagnostics.Count > 0
                 && (totalFramesWithContent == 0 || !AllowPartialPicture))
@@ -435,7 +435,7 @@ public sealed class TimelineExporter : IDisposable
         }
     }
 
-    /// <summary>Result of exporting a single frame through the export render pipeline (WP-282).</summary>
+    /// <summary>Result of exporting a single frame through the export render pipeline.</summary>
     public sealed record ExportedStillFrame(
         string OutputPath,
         int Frame,
@@ -532,7 +532,7 @@ public sealed class TimelineExporter : IDisposable
 
     /// <summary>
     /// Moves the finished render onto the destination. With <paramref name="overwrite"/> true it replaces
-    /// what is there, as it always has. With false (WP-403) the render is first moved, or copied, beside
+    /// what is there, as it always has. With false the render is first moved, or copied, beside
     /// the destination under a new unique name, then renamed onto the destination without replacing. A
     /// rename within one folder refuses anything at the name, a dangling link included, and never follows
     /// a link; Windows' move across volumes copies, and would have followed a dangling link and written
@@ -927,7 +927,7 @@ public sealed class TimelineExporter : IDisposable
         if (!string.IsNullOrWhiteSpace(resolved))
             return resolved;
 
-        // WP-399: the bare-path fallback is for a clip with no manifest entry. An entry that did not
+        // The bare-path fallback is for a clip with no manifest entry. An entry that did not
         // resolve (offline, or a file outside the project the user has not allowed) stays silent even if
         // its id happens to be a path, and in a restricted session a bare path needs a grant too.
         if (_mediaResolver is not null

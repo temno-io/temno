@@ -8,7 +8,7 @@ using Xunit;
 
 namespace Temno.Core.Tests;
 
-// WP-254. The gateway here is a scripted local fixture: these check the desktop's handling, not live providers.
+// The gateway here is a scripted local fixture: these check the desktop's handling, not live providers.
 public sealed partial class HostedAgentBudgetingTests
 {
     private static HostedAgentProfile Profile(bool completion = true, int tokens = 128000) => new()
@@ -214,7 +214,7 @@ public sealed partial class HostedAgentBudgetingTests
         var hosted = restored.Session.Hosted!;
         Assert.NotNull(hosted.ReportMessageId);
         hosted.Terminal = false;hosted.LastEventId = 1;
-        // WP-400: a settled turn's record is dropped after its terminal state is saved; a crash before that leaves it.
+        // A settled turn's record is dropped after its terminal state is saved; a crash before that leaves it.
         HostedTurnOrigins.Record(hosted.IdempotencyKey!, hosted.AccountId!, HostedTurnOrigins.Digest(hosted.Submission));
         HostedTurnOrigins.RecordTurn(hosted.IdempotencyKey, Guid.Parse(hosted.TurnId!));
         await restored.ResumeAsync(g.Client, new Runner(), null);
@@ -272,7 +272,7 @@ public sealed partial class HostedAgentBudgetingTests
         }
     }
 
-    // WP-254 estimated hold: the desktop sends 0 and states the gateway's likely range, hold and what returned.
+    // Estimated hold: the desktop sends 0 and states the gateway's likely range, hold and what returned.
     private const string AutomaticQuote = "{\"id\":\"QUOTE_ID\",\"cap\":1465,\"callBound\":430,\"estimate\":{\"typicalCallCredits\":61,"
         + "\"reportReserveCredits\":98,\"minimumCapCredits\":430,\"requiredCapCredits\":528,\"likelyLowCredits\":61,\"likelyHighCredits\":203,"
         + "\"holdCredits\":1465,\"holdLimitedBy\":\"estimate\",\"availableCredits\":5000,\"minimumHoldCredits\":430}}";
@@ -395,7 +395,7 @@ public sealed partial class HostedAgentBudgetingTests
         Assert.Equal("1,200–3,405", HostedEstimate.Range(1203, 3401));
     }
 
-    // WP-331: the gateway's catalog row for Opus with its prompt cache; the desktop's range must equal the gateway's
+    // The gateway's catalog row for Opus with its prompt cache; the desktop's range must equal the gateway's
     // cached figure (AgentBudgetTests: 66–164 with tools, 66 without).
     [Fact]
     public void The_composer_estimate_uses_the_published_cache_prices()
@@ -448,7 +448,7 @@ public sealed partial class HostedAgentBudgetingTests
             Id = "gemini-3.8-flash", InputUsdPerMillion = 4, OutputUsdPerMillion = 20,
             Completion = new() { ["low"] = new() { Target = 16384, Floor = 8192, Typical = 2048 } },
         };
-        // WP-308: every quote also carries the hosted instructions, one more message in the array.
+        // Every quote also carries the hosted instructions, one more message in the array.
         var sent = 50000 + HostedEstimate.EnvelopeBytes + 30 + HostedEstimate.InstructionsBytes([]) + 1;
         var legacy = HostedEstimate.ForDraft(catalog, profile, "low", false, 50000, "x", [])!.Value;
         Assert.Equal(HostedEstimate.StepCall(profile, 1024, sent), legacy.Low);

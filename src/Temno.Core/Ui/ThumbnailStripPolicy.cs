@@ -4,7 +4,7 @@ using System.Collections.Generic;
 namespace Temno.Core.Ui;
 
 /// <summary>
-/// How many frames a timeline clip's filmstrip shows, and which source seconds they come from. WP-159.
+/// How many frames a timeline clip's filmstrip shows, and which source seconds they come from.
 /// WinUI-free so `Temno.Core.Tests` can reach it.
 /// </summary>
 /// <remarks>

@@ -312,10 +312,10 @@ public sealed class ExportQualityTests : IDisposable
     [Fact]
     public void Mcp_SaveAndListExportPresets_SupportsQualityProResProfileAndDeprecatedFlags()
     {
-        var highName = "WP280-High-" + Guid.NewGuid().ToString("N")[..8];
-        var proresName = "WP280-ProRes-" + Guid.NewGuid().ToString("N")[..8];
-        var legacyName = "WP280-Legacy-" + Guid.NewGuid().ToString("N")[..8];
-        var hdrName = "WP280-Hdr-" + Guid.NewGuid().ToString("N")[..8];
+        var highName = "QualityTest-High-" + Guid.NewGuid().ToString("N")[..8];
+        var proresName = "QualityTest-ProRes-" + Guid.NewGuid().ToString("N")[..8];
+        var legacyName = "QualityTest-Legacy-" + Guid.NewGuid().ToString("N")[..8];
+        var hdrName = "QualityTest-Hdr-" + Guid.NewGuid().ToString("N")[..8];
 
         var savedHigh = Ok("save_export_preset", new JsonObject
         {
@@ -404,7 +404,7 @@ public sealed class ExportQualityTests : IDisposable
                 {
                     MediaType = ClipType.text,
                     SourceClipType = ClipType.text,
-                    TextContent = "WP-280 QUALITY",
+                    TextContent = "EXPORT QUALITY",
                     StartFrame = 0,
                     DurationFrames = 15,
                 },

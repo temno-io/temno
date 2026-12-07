@@ -7,7 +7,7 @@ using System.Security.Cryptography.X509Certificates;
 namespace Temno.Core.Updates;
 
 /// <summary>The installed app an update must match, as Windows records it: never a constant, so the release
-/// publisher (WP-266) is expected from the first build that carries it.</summary>
+/// publisher is expected from the first build that carries it.</summary>
 public sealed record UpdateExpectation(string Name, string Publisher, Version InstalledVersion);
 
 public enum UpdateRefusal
@@ -168,7 +168,7 @@ public static class UpdatePackageSignature
             }
 
             // Two different certificates that both match would let Windows verify with one while this reads the other.
-            // The same certificate twice is one certificate: Azure Artifact Signing lists the signer's twice (WP-266).
+            // The same certificate twice is one certificate: Azure Artifact Signing lists the signer's twice.
             X509Certificate2? signer = null;
             foreach (var encoded in certificates)
             {

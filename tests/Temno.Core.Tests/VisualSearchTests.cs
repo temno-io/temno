@@ -35,7 +35,7 @@ public sealed class VisualSearchTests : IDisposable
     [Fact]
     public void Cache_MeasureBytes_CountsTheIndexOnDiskAndIsZeroWhenMissingOrCleared()
     {
-        // WP-397: Settings → Search shows this size and disables Clear index at zero.
+        // Settings → Search shows this size and disables Clear index at zero.
         var cache = new VisualSearchCache(Path.Combine(_tempRoot, "measure"));
         Assert.Equal(0, cache.MeasureBytes());
 

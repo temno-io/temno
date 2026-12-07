@@ -4,7 +4,7 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-185. At 1366 px the fixed side columns left the picture about 330 px wide. These pin the
+/// At 1366 px the fixed side columns left the picture about 330 px wide. These pin the
 /// column-fitting arithmetic and the timeline auto-height so a receipt can be re-derived.
 /// </summary>
 public sealed class ResponsiveShellTests

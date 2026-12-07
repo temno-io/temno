@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds the Linux FFmpeg that the Gateway runs (WP-425): the Linux twin of build-in-container.sh (WP-401).
+# Builds the Linux FFmpeg that the Gateway runs: the Linux twin of build-in-container.sh.
 # build-ffmpeg.ps1 -Rid linux-x64 runs this inside ghcr.io/btbn/ffmpeg-builds/linux64-gpl-shared, pinned by digest,
 # which provides the x86_64-ffbuild-linux-gnu cross toolchain (built against an older glibc, so the binaries run on
 # newer ones) and the static libraries named below. Inputs are staged in /work; the runtime files land in /out.
@@ -19,7 +19,7 @@ rm -rf "ffmpeg-$release" prefix
 tar -xJf "ffmpeg-$release.tar.xz"
 cd "ffmpeg-$release"
 
-# Upstream fixes ahead of the release, if any (none since 9.1, WP-442).
+# Upstream fixes ahead of the release, if any (none since 9.1).
 shopt -s nullglob
 for patch in /work/patches/*.patch; do
     echo "Applying $(basename "$patch")"

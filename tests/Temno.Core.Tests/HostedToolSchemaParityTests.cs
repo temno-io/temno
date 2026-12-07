@@ -10,8 +10,8 @@ namespace Temno.Core.Tests;
 /// <summary>
 /// Local MCP clients read tool schemas from <see cref="McpToolRegistry"/>; the hosted agent reads the
 /// Gateway's copy, <c>src/Temno.Gateway/Agent/approved-tools.json</c>, which ships only with a Gateway
-/// deploy. WP-329 makes that copy an export of the registry: this test fails when the two drift, and
-/// regenerates the file when <c>TEMNO_UPDATE_HOSTED_TOOLS=1</c> is set. WP-275's export flag tests stay,
+/// deploy. makes that copy an export of the registry: this test fails when the two drift, and
+/// regenerates the file when <c>TEMNO_UPDATE_HOSTED_TOOLS=1</c> is set. the export flag tests stay,
 /// since they pin the registry text to what the exporter does.
 /// </summary>
 public sealed class HostedToolSchemaParityTests
@@ -114,7 +114,7 @@ public sealed class HostedToolSchemaParityTests
     [Theory]
     [InlineData("export_project")]
     [InlineData("save_export_preset")]
-    public void QualityAndDeprecatedFlags_DescribeHonestWp280Behavior(string tool)
+    public void QualityAndDeprecatedFlags_DescribeHonestExportBehavior(string tool)
     {
         var qualityText = RegistryDescription(tool, "quality");
         Assert.Contains("x264", qualityText);
@@ -134,7 +134,7 @@ public sealed class HostedToolSchemaParityTests
         Assert.Contains("8-bit SDR render", maxBitText);
     }
 
-    // WP-280: quality now changes rate control on every non-ProRes encoder (unless an explicit bitrate overrides it).
+    // Quality now changes rate control on every non-ProRes encoder (unless an explicit bitrate overrides it).
     [Theory]
     [InlineData("libx264", VideoCodec.H264, false, true)]
     [InlineData("libx265", VideoCodec.H265, false, true)]

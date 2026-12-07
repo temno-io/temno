@@ -334,7 +334,7 @@ public class FrameRequestTests
         Assert.Same(decoded.Data, a.Data);
         Assert.Same(decoded.Data, b.Data);
 
-        // WP-248: one caller finishing must not recycle pixels the other is still reading.
+        // One caller finishing must not recycle pixels the other is still reading.
         a.Dispose();
         Assert.Equal(0, pool.RetainedCount);
         b.Dispose();

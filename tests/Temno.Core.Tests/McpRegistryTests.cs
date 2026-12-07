@@ -11,7 +11,7 @@ public class McpRegistryTests
     {
         var tools = McpToolRegistry.Tools;
 
-        // 73 prior tools plus image operations (WP-232), quote_media (WP-242), WP-461 (+10), WP-463 (+2), and WP-282 (+2).
+        // 73 prior tools plus image operations, quote_media (+10) (+2), and (+2).
         Assert.Equal(91, tools.Count);
 
         // Verify key tools exist
@@ -66,7 +66,7 @@ public class McpRegistryTests
         var port = FreeLoopbackPort();
         var origin = $"http://127.0.0.1:{port}";
         var server = new McpServer("127.0.0.1", port);
-        server.AccessMode = () => McpExternalAccess.Trusted; // WP-460: hermetic; the modes have their own tests
+        server.AccessMode = () => McpExternalAccess.Trusted; // Hermetic; the modes have their own tests
         server.Start();
         client.DefaultRequestHeaders.Add(McpDefaults.AuthHeaderName, server.AuthToken);
 

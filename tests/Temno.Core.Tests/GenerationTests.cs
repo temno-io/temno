@@ -287,7 +287,7 @@ public class GenerationTests
     }
 
     [Fact]
-    // WP-232 changed this contract: landing must never overwrite different bytes at a
+    // Changed this contract: landing must never overwrite different bytes at a
     // deterministic name (that could be an original). Identical-byte retries keep identity.
     public async Task GenerationService_ValidAsset_PreservesDifferentBytesWithUniqueName()
     {

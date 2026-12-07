@@ -188,7 +188,7 @@ public sealed class CaptionGeneratorTests : IDisposable
             c => c.TextContent?.Contains("BLANK", StringComparison.OrdinalIgnoreCase) == true);
     }
 
-    // ------------------------------------------------------- WP-115 timing contract
+    // timing contract
 
     [Fact]
     public async Task Generate_AppliesNoSecondsPhraseFloor_OnlyAOneFrameMinimum()

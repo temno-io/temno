@@ -10,7 +10,7 @@ using Xunit.Abstractions;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-405, drawn: a 1152x2048 still in a full-canvas box on 1920x1080 covers 607.5 px of width at
+/// drawn: a 1152x2048 still in a full-canvas box on 1920x1080 covers 607.5 px of width at
 /// full height, centred, on both compositors; and clip crop draws only the visible region, where it
 /// sat in the whole picture (Mac <c>FrameRenderer.applyClipPipeline</c>).
 /// </summary>
@@ -140,7 +140,7 @@ public sealed class ClipShapeRenderTests(ITestOutputHelper output)
     [Fact]
     public async Task CropOfAPictureWithinTolerance_IsNotFittedASecondTime()
     {
-        // WP-405 T1 finding: 480x272 in a full box on 480x270 is 0.013 off, so it draws as the box; its
+        // T1 finding: 480x272 in a full box on 480x270 is 0.013 off, so it draws as the box; its
         // bottom half (480x136 in a 480x135 region) is 0.026 off. Fitting that region again would narrow
         // it and open side bars. The region must cover every column, as the uncropped picture does.
         using var project = new OneClipProject(480, 272, red: true);

@@ -4,7 +4,7 @@ using Temno.Core.Models;
 namespace Temno.Core.Lottie;
 
 /// <summary>
-/// WP-311 D-2: pure frame-timing and vector output-size math for Lottie clips.
+/// Pure frame-timing and vector output-size math for Lottie clips.
 /// Maps source time in seconds (from any timeline frame rate, trim, and speed) onto the Lottie's
 /// own frame range so a 30 fps animation lasts its exact natural duration on 24 or 60 fps
 /// timelines and holds its last visible frame when extended past the end (Mac parity).

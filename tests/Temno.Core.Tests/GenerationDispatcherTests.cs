@@ -15,7 +15,7 @@ public sealed class GenerationDispatcherCollection
 }
 
 /// <summary>
-/// WP-240: the BYOK default-model lookup runs on the dispatcher-bound generation handlers and
+/// The BYOK default-model lookup runs on the dispatcher-bound generation handlers and
 /// blocks on the model catalog, so the catalog client must never capture the caller's
 /// SynchronizationContext. These tests pin a UI-like context (posted continuations never run
 /// while the test thread blocks, exactly like a DispatcherQueueSynchronizationContext whose
@@ -133,7 +133,7 @@ public sealed class GenerationDispatcherTests : IDisposable
     }
 
     /// <summary>
-    /// WP-329: hosted generation is quote-only, so the hosted client lists no model and has no
+    /// Hosted generation is quote-only, so the hosted client lists no model and has no
     /// default to fall back to; neither lookup sends a request.
     /// </summary>
     [Fact]

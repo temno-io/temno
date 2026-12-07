@@ -279,7 +279,7 @@ public sealed partial class EditorPage : Page
         RefreshAudioMeter(force: false);
     }
 
-    // ---- WP-153: session mutation signal (signatures checked by SessionMutationSignalTests) ----
+    // session mutation signal (signatures checked by SessionMutationSignalTests) ----
 
     private void AttachSessionSignal(ProjectSession? next)
     {

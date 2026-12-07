@@ -8,7 +8,7 @@ namespace Temno.Core.Tests;
 
 public sealed class HostedTranscriptionRecoveryTests : IDisposable
 {
-    private readonly string _root = Path.Combine(Path.GetTempPath(), "temno-wp355-" + Guid.NewGuid().ToString("N"));
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "temno-transcription-recovery-" + Guid.NewGuid().ToString("N"));
     private HostedTranscriptionClient Client(HttpClient http) => new("https://transcription.example.test", () => "token", http,
         new HostedTranscriptionRequestStore(_root), () => "owner-a", (gap, ct) => Task.Delay(1, ct));
     public void Dispose() { if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true); }

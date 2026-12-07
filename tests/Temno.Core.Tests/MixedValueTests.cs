@@ -3,7 +3,7 @@ using Xunit;
 
 namespace Temno.Core.Tests;
 
-/// <summary>WP-166. Mac <c>sharedClipValue</c>: one shared value, or mixed.</summary>
+/// <summary>Mac <c>sharedClipValue</c>: one shared value, or mixed.</summary>
 public sealed class MixedValueTests
 {
     [Fact]

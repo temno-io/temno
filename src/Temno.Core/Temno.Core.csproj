@@ -10,11 +10,11 @@
     <EnableNETAnalyzers>true</EnableNETAnalyzers>
     <AnalysisMode>None</AnalysisMode>
   </PropertyGroup>
-  <!-- WP-260: HostedEndpoints.BuildEnvironment reads this; only the exact name production makes a production build. -->
+  <!-- HostedEndpoints.BuildEnvironment reads this; only the exact name production makes a production build. -->
   <ItemGroup>
     <AssemblyMetadata Include="TemnoEnvironment" Value="$(TemnoEnvironment)" />
   </ItemGroup>
-  <!-- WP-402: BuildProvenance reads these. The stamp is a support label, not a security control. A build folder has no
+  <!-- BuildProvenance reads these. The stamp is a support label, not a security control. A build folder has no
        package version, so a build from source compares the update feed with the version its source manifest names. -->
   <PropertyGroup>
     <TemnoAppManifest>$(MSBuildThisFileDirectory)..\Temno.App\Package.appxmanifest</TemnoAppManifest>

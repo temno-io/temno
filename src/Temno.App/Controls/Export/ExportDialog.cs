@@ -588,7 +588,7 @@ public static class ExportDialog
         SyncFormatUi();
 
         var cta = initialStillFrame ? "Export Frame" : ToolExecutor.ExportQueue.HasActivity ? "Add to Queue" : "Export";
-        // WP-190: the cancel button names its scope ("Cancel export" / "Cancel all N exports") and
+        // The cancel button names its scope ("Cancel export" / "Cancel all N exports") and
         // is disabled when nothing is pending. It used to read "Cancel active" on an empty queue and
         // cancel every Waiting job while promising the active one.
         var dialog = AppDialog.Create(xamlRoot);

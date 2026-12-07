@@ -53,7 +53,7 @@ public sealed class ProxyCache
     public string ReservePath(string mediaPath, int proxyHeight)
     {
         var path = _cache.PathForKey(KeyFor(mediaPath, proxyHeight), FileExtension);
-        // WP-179: also applies the key-format sweep, so a transcode landing at this path cannot be
+        // Also applies the key-format sweep, so a transcode landing at this path cannot be
         // swept away by the first cache read that happens after it.
         _cache.EnsureDirectory();
         return path;
@@ -65,7 +65,7 @@ public sealed class ProxyCache
     }
 
     /// <summary>
-    /// WP-179: a hit held against eviction until the lease is disposed, for a caller that keeps the
+    /// A hit held against eviction until the lease is disposed, for a caller that keeps the
     /// proxy open longer than <see cref="DiskCache.HandoutGrace"/>. Null on a miss.
     /// </summary>
     public CacheLease? Rent(string mediaPath, int proxyHeight)

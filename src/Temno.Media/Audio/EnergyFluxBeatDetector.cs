@@ -6,7 +6,7 @@ namespace Temno.Media.Audio;
 /// <summary>
 /// Onset-based beat detector using FFmpeg mono f32le decode + spectral energy flux
 /// with adaptive peak-picking. Mac equivalent uses Core ML (Beat This); this is the
-/// Windows pure-C# fallback (WP-45).
+/// Windows pure-C# fallback.
 /// </summary>
 public sealed class EnergyFluxBeatDetector : IBeatDetector
 {

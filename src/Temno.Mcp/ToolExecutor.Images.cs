@@ -11,7 +11,7 @@ using Temno.Media;
 
 namespace Temno.Mcp;
 
-// WP-232 hosted images orchestration. MCP tools (quote_image, generate_image,
+// Hosted images orchestration. MCP tools (quote_image, generate_image,
 // edit_image) and the native generation dialog share this implementation: the
 // dialog calls ToolExecutor.Execute with the same arguments an agent would.
 
@@ -344,14 +344,14 @@ public static partial class ToolExecutor
             {
                 var entry = session.Manifest.Entries.FirstOrDefault(e => e.Id == mediaRef)
                     ?? throw new InvalidOperationException($"Media asset not found: {mediaRef}");
-                // WP-399: a file outside the project the user has not allowed is refused by name.
+                // A file outside the project the user has not allowed is refused by name.
                 var resolvedPath = UsablePath(session, entry, mediaRef);
                 if (resolvedPath is null || !File.Exists(resolvedPath))
                     throw new InvalidOperationException($"Media {mediaRef} is offline; cannot upload it.");
                 return (MediaRef: mediaRef, Path: resolvedPath, Entry: entry);
             })
             .ToList());
-        // WP-399: before any byte leaves, an allowed external file must still lead where it did.
+        // Before any byte leaves, an allowed external file must still lead where it did.
         foreach (var file in files)
             TransferPath(session, file.Entry, file.MediaRef);
 
@@ -379,7 +379,7 @@ public static partial class ToolExecutor
         return ids;
     }
 
-    // Hosted image generation is quote-only (WP-329). Saved hosted jobs and
+    // Hosted image generation is quote-only. Saved hosted jobs and
     // BYOK/demo calls keep their original clients.
     private static bool IsImagesSubmit(JsonObject args)
     {
@@ -591,7 +591,7 @@ public static partial class ToolExecutor
         => entry.SourceWidth is > 0 && entry.SourceHeight is > 0;
 
     /// <summary>
-    /// WP-405: a clip placed on a generating placeholder had no size to fit, so it got the full-canvas
+    /// A clip placed on a generating placeholder had no size to fit, so it got the full-canvas
     /// box. When the result lands with a size, such clips take their real fit.
     /// </summary>
     private static void RefitClipsPlacedBeforeSize(ProjectSession session, MediaManifestEntry entry, bool hadSize)
@@ -600,7 +600,7 @@ public static partial class ToolExecutor
         ClipRefit.AfterSourceSizeKnown(session.ProjectFile.Timelines, entry);
     }
 
-    /// <summary>WP-405: the landed picture's size, read from the file, or null for audio and unreadable files.</summary>
+    /// <summary>The landed picture's size, read from the file, or null for audio and unreadable files.</summary>
     private static async Task<(int Width, int Height)?> LandedPictureSizeAsync(string landedPath, CancellationToken token)
     {
         if (ImageDimensions.TryRead(landedPath, out var width, out var height) && width > 0 && height > 0)

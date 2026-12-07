@@ -1,7 +1,7 @@
 namespace Temno.Core.Generation;
 
 /// <summary>
-/// The account's push channel (WP-350). While its socket is live and the server publishes job events, a tickle wakes
+/// The account's push channel. While its socket is live and the server publishes job events, a tickle wakes
 /// the watchers and their own reads slow to a safety poll; otherwise they keep their 2–10 s cadence.
 /// </summary>
 public static class HostedJobPush
@@ -340,7 +340,7 @@ public sealed class HostedWatcherRegistry
         }
     }
 
-    /// <summary>A job tickle (WP-350): every watcher reads now.</summary>
+    /// <summary>A job tickle: every watcher reads now.</summary>
     public void WakeAll()
     {
         lock (_gate)

@@ -11,7 +11,7 @@ public sealed class AgentChatController : IDisposable
 {
     public const int MaxIterations = AgentConversation.DefaultMaxIterations;
     private HostedAgentConversation _hosted;
-    // WP-251: the project's other chats. Its Current is always _hosted.Session.
+    // The project's other chats. Its Current is always _hosted.Session.
     private ChatSessionLibrary _library;
     private readonly object _libraryGate = new();
     private readonly SemaphoreSlim _operation = new(1, 1);
@@ -22,7 +22,7 @@ public sealed class AgentChatController : IDisposable
     private bool _switching;
     private HostedAgentCatalog? _catalog;
     private string? _catalogError;
-    // WP-422: the Settings model and effort a new project's first chat starts on, cached because DraftEstimate runs per
+    // The Settings model and effort a new project's first chat starts on, cached because DraftEstimate runs per
     // keystroke and reads no preferences. Refreshed when Settings saves (ReloadCapability).
     private volatile string _hostedModelChoice = ReadHostedModelChoice();
     private volatile string _hostedEffortChoice = ReadHostedEffortChoice();
@@ -52,7 +52,7 @@ public sealed class AgentChatController : IDisposable
         _hosted = new HostedAgentConversation(_library.Current);
     }
 
-    /// <summary>WP-251: this project's chats, newest first, with the open one marked.</summary>
+    /// <summary>This project's chats, newest first, with the open one marked.</summary>
     public IReadOnlyList<ChatHistoryEntry> History()
     {
         lock (_libraryGate)
@@ -80,12 +80,12 @@ public sealed class AgentChatController : IDisposable
     }
 
     /// <summary>
-    /// WP-251: saves this chat and opens an empty one with the same hosted choices: the model, effort and reasoning the
-    /// user last used. The Settings model (WP-422) only sets where a new project's first chat starts.
+    /// Saves this chat and opens an empty one with the same hosted choices: the model, effort and reasoning the
+    /// user last used. The Settings model only sets where a new project's first chat starts.
     /// </summary>
     public bool NewChat() => Move(library => library.StartNew());
 
-    /// <summary>WP-251: opens an earlier chat from this project's history.</summary>
+    /// <summary>Opens an earlier chat from this project's history.</summary>
     public bool OpenChat(Guid id)
     {
         if (!Move(library => library.Select(id))) return false;
@@ -93,7 +93,7 @@ public sealed class AgentChatController : IDisposable
         return true;
     }
 
-    /// <summary>WP-251: deletes an earlier chat and its file. Never the open chat or an unresolved one.</summary>
+    /// <summary>Deletes an earlier chat and its file. Never the open chat or an unresolved one.</summary>
     public bool DeleteChat(Guid id)
     {
         if (_switching) return false;
@@ -193,7 +193,7 @@ public sealed class AgentChatController : IDisposable
         finally { SessionUpdated?.Invoke(this, EventArgs.Empty); }
     }
 
-    /// <param name="explicitHold">0 lets the gateway estimate the hold (WP-254); a larger value is a hold the user confirmed.</param>
+    /// <param name="explicitHold">0 lets the gateway estimate the hold; a larger value is a hold the user confirmed.</param>
     public async Task SendAsync(string text, long explicitHold = HostedAgentConversation.AutomaticHold)
     {
         if (IsBusy || !await _operation.WaitAsync(0).ConfigureAwait(true))
@@ -222,7 +222,7 @@ public sealed class AgentChatController : IDisposable
         }
     }
 
-    /// <summary>WP-400: an unresolved hosted turn this install did not start. It runs only on Run.</summary>
+    /// <summary>An unresolved hosted turn this install did not start. It runs only on Run.</summary>
     public bool HasForeignPendingTurn => _hosted.HasPendingTurn && !_hosted.PendingTurnStartedHere;
 
     /// <summary>What the panel shows for a turn that waits for Run or Discard.</summary>
@@ -271,7 +271,7 @@ public sealed class AgentChatController : IDisposable
     };
 
     /// <summary>
-    /// WP-400: the user's Run for a turn this install did not start. It is sent as a new message would be: the
+    /// The user's Run for a turn this install did not start. It is sent as a new message would be: the
     /// visible message, this chat's tools, an automatic hold (or <paramref name="explicitHold"/> once the user has
     /// confirmed one), and a retry key recorded here. A hold confirmation comes back as for a new send.
     /// </summary>
@@ -289,7 +289,7 @@ public sealed class AgentChatController : IDisposable
             if (_catalog is null || !_catalog.Configured || !_catalog.AcceptTurns)
                 throw new HostedApiException(_catalogError ?? "Hosted chat is not configured.", code: "agent_not_ready");
             HostedAgentConversation.RequireEstimatedHolds(_catalog);
-            // The chat's own model, as its picker shows it (WP-400 review: never the file's frozen submission).
+            // The chat's own model, as its picker shows it (never the file's frozen submission).
             var hosted = Session.Hosted;
             var profile = SelectedProfile()
                 ?? (hosted is not null && HostedAgentConversation.MayBeAdmitted(hosted) ? PickProfile(_catalog, null) : null)
@@ -310,7 +310,7 @@ public sealed class AgentChatController : IDisposable
     }
 
     /// <summary>
-    /// WP-400: the user's Discard for a turn this install did not start. A turn never sent ends here at no charge;
+    /// The user's Discard for a turn this install did not start. A turn never sent ends here at no charge
     /// one the Gateway may hold is cancelled there for the signed-in account that started it, else dropped here.
     /// </summary>
     public async Task DiscardPendingAsync()
@@ -378,7 +378,7 @@ public sealed class AgentChatController : IDisposable
         HostedModelNames.Pick(catalog?.Models ?? [], modelId, _hostedModelChoice);
 
     /// <summary>
-    /// WP-422: the Gateway's models for Settings' picker, from a catalog fetch (never a quote). Null when signed out
+    /// The Gateway's models for Settings' picker, from a catalog fetch (never a quote). Null when signed out
     /// or the fetch fails: Settings then shows the saved choice by name and fills the list on the next open.
     /// </summary>
     public static async Task<IReadOnlyList<HostedAgentProfile>?> LoadCatalogModelsAsync()
@@ -441,7 +441,7 @@ public sealed class AgentChatController : IDisposable
     }
 
     /// <summary>
-    /// WP-254: the composer's likely charge for sending <paramref name="draft"/> now, or null when the catalog
+    /// The composer's likely charge for sending <paramref name="draft"/> now, or null when the catalog
     /// cannot price it. The history's size is cached per session revision so typing stays cheap.
     /// </summary>
     /// Called per keystroke: it reads the live session under its lock (no snapshot copy, no preferences read).
@@ -493,7 +493,7 @@ public sealed class AgentChatController : IDisposable
             ?? throw new HostedApiException("Hosted chat is not configured.", code: "agent_not_ready");
         if (_hosted.HasPendingTurn)
         {
-            // A turn this install started reconnects; any other one waits for Run or Discard (WP-400).
+            // A turn this install started reconnects; any other one waits for Run or Discard.
             await _hosted.ResumeAsync(client, Runner(), Progress(), Persist, ct, Gate()).ConfigureAwait(true);
             return;
         }
@@ -530,7 +530,7 @@ public sealed class AgentChatController : IDisposable
         public void Report(HostedTurnProgress value) => report(value);
     }
 
-    // WP-400: Attach, a project switch and OpenChat resume only a turn this install started. A turn from a package
+    // Attach, a project switch and OpenChat resume only a turn this install started. A turn from a package
     // made elsewhere stays put, and the panel offers Run and Discard.
     private async Task ResumeHostedIfNeededAsync()
     {
@@ -591,7 +591,7 @@ public sealed class AgentChatController : IDisposable
         {
             Persist();
             _packagePath = AppSession.Current.Session?.PackagePath;
-            // WP-251: an unresolved hosted turn opens first, else the newest chat, empty or not.
+            // An unresolved hosted turn opens first, else the newest chat, empty or not.
             var library = ChatSessionLibrary.Open(ChatSessionStore.Load(_packagePath), out var discarded);
             foreach (var empty in discarded) DeleteChatFile(empty.Id);
             lock (_libraryGate)
@@ -637,7 +637,7 @@ public sealed class AgentChatController : IDisposable
             ChatSessionStore.Save(path, session);
         }
     }
-    // WP-400: the open project's tools. Project switching (manage_project and its four aliases) is never offered,
+    // The open project's tools. Project switching (manage_project and its four aliases) is never offered,
     // and the runner and the gate refuse it even if a model or a saved turn names it.
     internal static IReadOnlyList<AnthropicToolSchema> InAppTools()
     {
@@ -650,7 +650,7 @@ public sealed class AgentChatController : IDisposable
     internal static IReadOnlySet<string> InAppToolNames { get; } =
         InAppTools().Select(t => t.Name).ToHashSet(StringComparer.Ordinal);
 
-    /// <summary>WP-400: the panel that asks the user before an export, an outside file, a download or a paid generation.</summary>
+    /// <summary>The panel that asks the user before an export, an outside file, a download or a paid generation.</summary>
     public IAgentToolConsent? ToolConsent { get; set; }
 
     private AgentToolGate Gate() => new(InAppToolNames, ToolConsent);
@@ -667,7 +667,7 @@ internal sealed class McpInProcessToolRunner : IToolRunner
     private readonly Action<string>? _onExecuted;
     private readonly IReadOnlySet<string> _allowed;
 
-    /// <param name="allowed">WP-400: the only tools this runner executes. The gate decides first; this is the backstop.</param>
+    /// <param name="allowed"> the only tools this runner executes. The gate decides first; this is the backstop.</param>
     public McpInProcessToolRunner(Action<string>? onExecuted, IReadOnlySet<string> allowed)
     {
         _onExecuted = onExecuted;

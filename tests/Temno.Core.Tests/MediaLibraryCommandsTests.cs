@@ -198,7 +198,7 @@ public sealed class MediaLibraryCommandsTests
     {
         public TemporaryPackage(int width = 1920, int height = 1080)
         {
-            Path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "temno-wp105-tests-" + Guid.NewGuid().ToString("N") + ".palmier");
+            Path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "temno-media-lib-tests-" + Guid.NewGuid().ToString("N") + ".palmier");
             Directory.CreateDirectory(Path);
             Width = width;
             Height = height;

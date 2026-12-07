@@ -5,7 +5,7 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-173. Pins the contract answer: <c>sequence</c> appears on a clip only
+/// Pins the contract answer: <c>sequence</c> appears on a clip only
 /// (<c>docs/contracts/project-package.md</c> ClipType table), so the source monitor
 /// — which opens from media-library entries — must not treat it as a playable asset.
 /// </summary>

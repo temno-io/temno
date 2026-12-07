@@ -126,7 +126,7 @@ public sealed class UserPreferencesTests : IDisposable
     [Fact]
     public void SettingsSave_KeepsStoredSearchEngineValues()
     {
-        // WP-397: Settings → Search has no engine controls, so a Save made for any other field must
+        // Settings → Search has no engine controls, so a Save made for any other field must
         // write back exactly the search values it loaded, including a non-default path and false.
         var prefs = UserPreferences.Load();
         prefs.Search.PreferOnnx = false;
@@ -147,7 +147,7 @@ public sealed class UserPreferencesTests : IDisposable
     public void HostedEndpoints_IgnorePrefsFile_EnvThenDeveloperFileOnly()
     {
         // A prefs file written by an older build (or by hand) that still carries hosted
-        // endpoints must not steer where the signed-in JWT is sent. WP-260: there is no compiled
+        // endpoints must not steer where the signed-in JWT is sent. there is no compiled
         // development default any more, so with no variables and no developer file this
         // development test build is unconfigured.
         File.WriteAllText(_file, """
@@ -214,7 +214,7 @@ public sealed class UserPreferencesTests : IDisposable
         Assert.DoesNotContain("evil", rewritten, StringComparison.OrdinalIgnoreCase);
     }
 
-    // WP-402 D-1: a build from source and the installed Temno share this file, so Settings → Save in one must not erase a
+    // A build from source and the installed Temno share this file, so Settings → Save in one must not erase a
     // setting only the other knows.
     [Fact]
     public void SettingsSave_KeepsUnknownTopLevelAndNestedFields()
@@ -258,7 +258,7 @@ public sealed class UserPreferencesTests : IDisposable
             Assert.True(once.Split(key).Length <= 2, key + " is written more than once");
     }
 
-    // WP-422: the hosted model new chats start on.
+    // The hosted model new chats start on.
     [Fact]
     public void NewChatModel_RoundTrips_AndAMissingFieldReadsAsTemnosDefault()
     {
@@ -281,7 +281,7 @@ public sealed class UserPreferencesTests : IDisposable
         Assert.Equal("", UserPreferences.Load().Agent.NewChatModel);
     }
 
-    // WP-422 follow-up: the reasoning effort a new project's first chat starts at.
+    // The reasoning effort a new project's first chat starts at.
     [Fact]
     public void NewChatEffort_RoundTrips_AndAMissingFieldReadsAsEmpty()
     {
@@ -300,8 +300,8 @@ public sealed class UserPreferencesTests : IDisposable
         Assert.Equal("claude-sonnet-5.5", agent.GetProperty("newChatModel").GetString());
     }
 
-    // WP-422: a build from source and the installed Temno share this file; one without the field must keep it on Save.
-    // AgentPrefs before WP-422, reduced to the shape the file round-trip depends on: the extension-data bag.
+    // A build from source and the installed Temno share this file; one without the field must keep it on Save.
+    // AgentPrefs in legacy builds, reduced to the shape the file round-trip depends on: the extension-data bag.
     private sealed class AgentPrefsWithoutNewChatModel
     {
         [System.Text.Json.Serialization.JsonExtensionData]
@@ -332,7 +332,7 @@ public sealed class UserPreferencesTests : IDisposable
         Assert.Equal("claude-opus-5", after.RootElement.GetProperty("model").GetString());
     }
 
-    // WP-402 D-1: another build's writer is now part of this file's input.
+    // Another build's writer is now part of this file's input.
     [Fact]
     public void A_null_section_reads_as_its_defaults_and_saves_as_one()
     {

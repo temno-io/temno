@@ -921,7 +921,7 @@ public sealed class PreviewTransformHandlesTests
         Assert.Equal(0.60, restored.TransformAt(60).CenterX, precision: 9);
     }
 
-    // ------------------------------------------------------------------ WP-475 Outer-corner rotate zones
+    // Outer-corner rotate zones
 
     [Fact]
     public void HitTestInteraction_OuterCornerRotateZone_HitsOutsideAllFourCornersAndPrioritizesResizeDot()

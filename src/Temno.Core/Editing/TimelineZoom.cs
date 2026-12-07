@@ -5,7 +5,7 @@ namespace Temno.Core.Editing;
 
 /// <summary>
 /// Pure WinUI-free timeline zoom bounds, logarithmic slider mapping, playhead/cursor scroll
-/// anchoring, Fit math, and viewport-span readout formatting (WP-469).
+/// anchoring, Fit math, and viewport-span readout formatting.
 /// </summary>
 public static class TimelineZoom
 {
@@ -180,7 +180,7 @@ public static class TimelineZoom
     }
 
     /// <summary>
-    /// Formats the visible timeline duration for the toolbar zoom readout (WP-181 vocabulary:
+    /// Formats the visible timeline duration for the toolbar zoom readout ( vocabulary:
     /// time in view, never px/f) across sub-second, minute, and multi-hour spans without overflow.
     /// </summary>
     public static string FormatViewSpan(double viewportWidth, double pixelsPerFrame, FrameRate rate)

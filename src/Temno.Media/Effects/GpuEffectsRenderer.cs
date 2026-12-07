@@ -14,7 +14,7 @@ namespace Temno.Media.Effects;
 /// <c>color.saturation</c>, <c>color.temperature</c>, <c>color.vibrance</c>,
 /// <c>color.highlightsShadows</c>, <c>color.blacksWhites</c>, <c>color.curves</c>,
 /// <c>color.wheels</c>, <c>color.hueCurves</c>, <c>color.lut</c>) with deterministic fall-through
-/// to the CPU oracle for spatial effects or device failures (WP-114, WP-474).
+/// to the CPU oracle for spatial effects or device failures.
 /// </summary>
 public sealed class GpuEffectsRenderer : IFrameEffectsRenderer, IDisposable
 {
@@ -86,8 +86,8 @@ public sealed class GpuEffectsRenderer : IFrameEffectsRenderer, IDisposable
     }
 
     /// <summary>
-    /// WP-474: when set, GPU-rendered frames are read back into a buffer rented from this pool
-    /// (mirroring <c>GpuCompositor.OutputPool</c> from WP-248) so preview playback allocates zero
+    /// When set, GPU-rendered frames are read back into a buffer rented from this pool
+    /// (mirroring <c>GpuCompositor.OutputPool</c>) so preview playback allocates zero
     /// full-frame LOH arrays per frame. Export leaves this null.
     /// </summary>
     public FrameBufferPool? OutputPool { get; set; }
@@ -731,7 +731,7 @@ public sealed class GpuEffectsRenderer : IFrameEffectsRenderer, IDisposable
     }
 
     /// <summary>
-    /// WP-269 / WP-474: serialize disposal with in-flight renders under <c>_gate</c> and mark
+    /// Serialize disposal with in-flight renders under <c>_gate</c> and mark
     /// <c>_disposed</c> so neither an in-flight dispatch nor a racing first-frame init can touch or
     /// leak a disposed D3D11 device.
     /// </summary>

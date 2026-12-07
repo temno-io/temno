@@ -8,7 +8,7 @@ namespace Temno.Media;
 
 /// <summary>
 /// Reads embedded source timecode tags via ffprobe (format/stream tags.timecode).
-/// Windows substitute for Mac AVAsset timecode tracks (WP-107).
+/// Windows substitute for Mac AVAsset timecode tracks.
 /// </summary>
 public static class FfmpegSourceTimecodeReader
 {

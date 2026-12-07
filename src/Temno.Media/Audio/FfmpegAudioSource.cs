@@ -83,7 +83,7 @@ public sealed class FfmpegAudioSource : IAudioSource
     }
 
     /// <summary>
-    /// WP-336: what to decode for a window of source seconds. Source seconds are on the container
+    /// What to decode for a window of source seconds. Source seconds are on the container
     /// clock, the one <c>-ss</c> seeks on and the picture's decoders read, which is also the Mac's movie
     /// time. An audio stream that starts after the container start is preceded by silence. Audio that
     /// starts before a later picture is not skipped (owner, 2026-10-05): skipping it synced a whole clip
@@ -91,7 +91,7 @@ public sealed class FfmpegAudioSource : IAudioSource
     ///
     /// The seek always lands where the stream has audio. Raw PCM keeps no timestamps, so ffmpeg drops
     /// a gap before the first sample, and it cuts <c>-t</c> to the sample only when its output starts at
-    /// zero: from inside the gap it cut by whole packets (measured on WP-274's late-audio fixture).
+    /// zero: from inside the gap it cut by whole packets (measured on the late-audio fixture).
     /// A start within half a sample of the stream's start is that start, so a file whose audio starts
     /// with the container seeks exactly as it did before.
     /// </summary>

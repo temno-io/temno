@@ -38,7 +38,7 @@ public sealed record ResolutionSizeLimits(int MinSide, int MaxSide, long MinArea
 
 /// <summary>
 /// What the Generate panel offers for a model's resolution setting (<c>size</c>, <c>resolution</c> or
-/// <c>target_resolution</c>), as a dropdown (WP-419).
+/// <c>target_resolution</c>), as a dropdown.
 /// </summary>
 /// <remarks>
 /// An enumerated setting offers exactly its allowed values, in catalog order. A free <c>size</c> (the

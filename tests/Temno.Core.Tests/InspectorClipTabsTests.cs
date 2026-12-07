@@ -5,7 +5,7 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-174. A sequence carrier is neither "not visual" nor "not audio": it has a transform
+/// A sequence carrier is neither "not visual" nor "not audio": it has a transform
 /// and mixer-gained volume. Tabs must not depend on the previous selection.
 /// </summary>
 public sealed class InspectorClipTabsTests

@@ -1,7 +1,7 @@
 namespace Temno.Core.Ui;
 
 /// <summary>
-/// WP-185. How the editor's side columns give way when the window is narrower than their
+/// How the editor's side columns give way when the window is narrower than their
 /// preferred widths plus the picture. Media (420) and Inspector (300) used to be fixed, so at
 /// 1366 px the preview column was left with about 330 px and the transport row clipped its own
 /// timecode. This takes the deficit out of both columns in proportion to the slack each has above

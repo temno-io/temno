@@ -111,7 +111,7 @@ public sealed class EmailUpdatesClientTests
     [Fact]
     public void First_sign_in_prompt_is_offered_once_per_project_and_account_and_skipped_if_already_decided()
     {
-        var temp = Path.Combine(Path.GetTempPath(), "temno-wp326-prompt-" + Guid.NewGuid().ToString("N"));
+        var temp = Path.Combine(Path.GetTempPath(), "temno-email-prompt-" + Guid.NewGuid().ToString("N"));
         try
         {
             var store = new FileEmailUpdatesPromptStore(temp);
@@ -155,7 +155,7 @@ public sealed class EmailUpdatesClientTests
     }
 
     [Fact]
-    public void Purpose_line_matches_owner_approved_wp323_copy()
+    public void Purpose_line_matches_approved_release_updates_copy()
     {
         Assert.Equal("Email me Temno news and updates", EmailUpdatesSurfaceCopy.ToggleLabel);
         Assert.Equal("Temno news and launch updates. Unsubscribe anytime.", EmailUpdatesSurfaceCopy.PurposeLine);

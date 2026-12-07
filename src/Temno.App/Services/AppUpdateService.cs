@@ -14,9 +14,9 @@ namespace Temno.App.Services;
 /// <summary>
 /// Optional feed check, Home sidebar card, and editor title-bar chip.
 /// Empty feed never hits the network. Rechecks at most once an hour unless forced.
-/// Install downloads an .msix, checks it against the installed app (WP-356) and hands it to Windows. Only an official
+/// Install downloads an .msix, checks it against the installed app and hands it to Windows. Only an official
 /// build that Windows installed from a package installs: a build from source names the release and how to merge it
-/// (WP-402), and an official build that runs from a folder names it and opens temno.io (WP-451).
+/// and an official build that runs from a folder names it and opens temno.io.
 /// </summary>
 public sealed class AppUpdateService
 {
@@ -41,8 +41,8 @@ public sealed class AppUpdateService
 
     /// <summary>
     /// How this copy takes a new release. A build from source never downloads the official package: Windows would refuse
-    /// another publisher's package, and merging the release keeps the build's own changes (WP-402). An official build
-    /// that runs from a folder has no package for Windows to replace, so it is told where to download the release (WP-451).
+    /// another publisher's package, and merging the release keeps the build's own changes. An official build
+    /// that runs from a folder has no package for Windows to replace, so it is told where to download the release.
     /// </summary>
     public static UpdateDelivery Delivery => DeliveryOnce.Value;
 
@@ -252,7 +252,7 @@ public sealed class AppUpdateService
     public static string FormatStatus(UpdateCheckResult result)
         => UpdateOffer.Status(result, Delivery);
 
-    /// <summary>Opens temno.io in the browser, where the current release is (WP-451).</summary>
+    /// <summary>Opens temno.io in the browser, where the current release is.</summary>
     public static void OpenDownloadPage()
     {
         try
@@ -269,8 +269,8 @@ public sealed class AppUpdateService
     /// What the feed is compared with: the installed package's version, which is what Windows installed. The
     /// assembly's informational version is set elsewhere and does not move with it, so comparing that would
     /// offer an installed update again. A build folder has no package and uses the version its source names. A custom
-    /// build always does, so one that merged a release stops being told about it (WP-402,
-    /// <see cref="BuildProvenance.VersionToCompare"/>).
+    /// build always does, so one that merged a release stops being told about it
+    /// (<see cref="BuildProvenance.VersionToCompare"/>).
     /// </summary>
     public static string InstalledVersion()
         => BuildProvenance.Current.VersionToCompare(
@@ -278,7 +278,7 @@ public sealed class AppUpdateService
             AppInformationalVersion());
 
     /// <summary>
-    /// The About box's version line, which Send Feedback repeats (WP-402). An official build shows the version it
+    /// The About box's version line, which Send Feedback repeats. An official build shows the version it
     /// always did; a build from source shows the version its update check compares, with its source commit.
     /// </summary>
     public static string VersionLine()

@@ -6,7 +6,7 @@ using Temno.Core.IO;
 namespace Temno.Core.Ui;
 
 /// <summary>
-/// How the media library presents its contents. WP-144.
+/// How the media library presents its contents.
 /// </summary>
 /// <remarks>
 /// The owner asked for "Folders, List, Flat, or Grouped". That list mixes two axes — hierarchy
@@ -31,14 +31,14 @@ public enum MediaLibraryViewMode
     Grouped = 3,
 }
 
-/// <summary>WP-459: card grid vs compact list rows.</summary>
+/// <summary>Card grid vs compact list rows.</summary>
 public enum MediaLibraryLayout
 {
     Grid = 0,
     List = 1,
 }
 
-/// <summary>WP-459: grouping axis in the Sort and Group flyout.</summary>
+/// <summary>Grouping axis in the Sort and Group flyout.</summary>
 public enum MediaLibraryGroupBy
 {
     Folders = 0,
@@ -46,7 +46,7 @@ public enum MediaLibraryGroupBy
     None = 2,
 }
 
-/// <summary>WP-459: sort keys for media items.</summary>
+/// <summary>Sort keys for media items.</summary>
 public enum MediaLibrarySortField
 {
     Name = 0,
@@ -56,7 +56,7 @@ public enum MediaLibrarySortField
     InTimeline = 4,
 }
 
-/// <summary>Thumbnail edge in pixels. <see cref="Medium"/> is the pre-WP-144 fixed value.</summary>
+/// <summary>Thumbnail edge in pixels. <see cref="Medium"/> is the pre- fixed value.</summary>
 public enum MediaThumbnailSize
 {
     Small = 0,
@@ -73,7 +73,7 @@ public static class MediaThumbnailSizes
         MediaThumbnailSize.Small => 36,
         MediaThumbnailSize.Large => 84,
         MediaThumbnailSize.ExtraLarge => 128,
-        _ => 54, // Medium — what every thumbnail was before WP-144.
+        _ => 54, // Medium — what every thumbnail was in legacy builds.
     };
 
     /// <summary>Decoded pixel height for Grid cards so large/XL tiles render crisp.</summary>

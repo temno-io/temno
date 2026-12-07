@@ -13,11 +13,11 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 [Collection("EnvRegistry")]
-public sealed class Wp459MediaLibraryAndRelinkTests : IDisposable
+public sealed class MediaLibraryAndRelinkTests : IDisposable
 {
-    private readonly string _tempRoot = Path.Combine(Path.GetTempPath(), "temno-wp459-" + Guid.NewGuid().ToString("N"));
+    private readonly string _tempRoot = Path.Combine(Path.GetTempPath(), "temno-media-relink-" + Guid.NewGuid().ToString("N"));
 
-    public Wp459MediaLibraryAndRelinkTests()
+    public MediaLibraryAndRelinkTests()
     {
         Directory.CreateDirectory(_tempRoot);
     }
@@ -380,7 +380,7 @@ public sealed class Wp459MediaLibraryAndRelinkTests : IDisposable
         Assert.Equal(Path.GetFullPath(externalPng), extSrc.AbsolutePath);
         Assert.Equal("outside", extAfter.Name); // display name updated when UpdateDisplayName=true
         Assert.False(MediaLibraryQuery.IsEntryOffline(session, extAfter, out _, out _));
-        Assert.False(session.Resolver.IsBlocked(extAfter)); // WP-399 grant recorded
+        Assert.False(session.Resolver.IsBlocked(extAfter)); // Grant recorded
 
         // Single undo reverts BOTH relinks together
         Assert.True(session.CanUndo());

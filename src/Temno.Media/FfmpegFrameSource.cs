@@ -64,7 +64,7 @@ public sealed class FfmpegFrameSource : IFrameSource
         if (w <= 0 || h <= 0)
             throw new ArgumentOutOfRangeException(outputWidth is null ? nameof(outputHeight) : nameof(outputWidth));
         var expected = checked(w * h * 4);
-        // WP-405: ffmpeg emits the turned coded size (its default autorotate); a non-square pixel aspect
+        // Ffmpeg emits the turned coded size (its default autorotate); a non-square pixel aspect
         // needs a scale even at the native shown size.
         var (decodedW, decodedH) = info.DecodedSize ?? (nativeW, nativeH);
         var scaled = w != decodedW || h != decodedH;

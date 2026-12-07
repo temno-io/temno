@@ -4,8 +4,8 @@ using System.Collections.Generic;
 namespace Temno.Core.Ui;
 
 /// <summary>
-/// WP-171: which already-cached filmstrip cell to show when the exact cell was never extracted.
-/// While the transport plays, extraction requests are deferred (WP-163 step d) and playhead-follow
+/// Which already-cached filmstrip cell to show when the exact cell was never extracted.
+/// While the transport plays, extraction requests are deferred (step d) and playhead-follow
 /// scroll slides the visible range onto cells with nothing cached; drawing nothing leaves the clip
 /// body flat track-colour for the whole run. The fix draws the nearest already-cached cell for the
 /// same media — stale but continuous — without spawning any ffmpeg work.

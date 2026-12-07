@@ -8,19 +8,19 @@ public enum UpdateDelivery
 
     /// <summary>
     /// An official build that runs from a folder: the zip from the release page, or a folder Windows registered. It has no
-    /// package to update, so it names the release and where to download it (WP-451).
+    /// package to update, so it names the release and where to download it.
     /// </summary>
     DownloadsRelease,
 
-    /// <summary>A build from source: it names the release and how to merge it (WP-402).</summary>
+    /// <summary>A build from source: it names the release and how to merge it.</summary>
     MergesSource,
 }
 
 /// <summary>
 /// What the Updates page, the Home card, the title-bar chip and the update dialog show for a check result. A packaged
 /// official build offers to install. A build from source names the release and how to merge it, and never offers the
-/// official package, so it never reaches the updater's "This update isn't from Temno" refusal (WP-402). An official build
-/// that runs from a folder names the release and where to download it, and offers no install it could not finish (WP-451).
+/// official package, so it never reaches the updater's "This update isn't from Temno" refusal. An official build
+/// that runs from a folder names the release and where to download it, and offers no install it could not finish.
 /// </summary>
 public static class UpdateOffer
 {

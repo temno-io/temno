@@ -4,7 +4,7 @@ using Temno.Core.Models;
 namespace Temno.Core.Session;
 
 /// <summary>
-/// WP-252. Fades and cut transitions as blocks: add, resize, retype, reshape and remove, each one
+/// Fades and cut transitions as blocks: add, resize, retype, reshape and remove, each one
 /// undo step. Fades write the clip's own fade fields; cut transitions write
 /// <see cref="Timeline.Transitions"/>. Lengths clamp to <see cref="TransitionBlocks"/>' rooms, so
 /// blocks in one clip never overlap.
@@ -293,7 +293,7 @@ public static class TransitionCommands
 }
 
 /// <summary>
-/// WP-252. One live block-edge drag, from an existing block (resize) or a free corner (create).
+/// One live block-edge drag, from an existing block (resize) or a free corner (create).
 /// Records a single undo step on begin; keeps it only if the timeline ended up different.
 /// Mutations inside the drag are silent (<see cref="ClipLiveEdit"/>), so the editor does not
 /// redraw and end the gesture mid-drag.

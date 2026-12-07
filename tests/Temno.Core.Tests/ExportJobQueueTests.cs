@@ -246,19 +246,19 @@ public class ExportJobQueueTests
         Assert.False(ExportJobState.Rendering.IsFinished());
     }
 
-    // ---- WP-403: EnqueueVideo carries the caller's overwrite intent to the publish ----------------
+    // EnqueueVideo carries the caller's overwrite intent to the publish ----------------
 
     [Fact]
     public async Task EnqueueVideo_OverwriteFalse_FailsBeforeRendering_WhenTheDestinationIsTaken()
     {
         var queue = new ExportJobQueue();
         var path = NewPath();
-        var kept = Encoding.ASCII.GetBytes("WP-403 kept " + Guid.NewGuid().ToString("N"));
+        var kept = Encoding.ASCII.GetBytes("export-overwrite kept " + Guid.NewGuid().ToString("N"));
         File.WriteAllBytes(path, kept);
         try
         {
             var exporter = new TimelineExporter(new CpuCompositor(), new SolidFrameSource());
-            var job = queue.EnqueueVideo(exporter, TinyTimeline(), new ExportPreset("wp403"), path, overwrite: false);
+            var job = queue.EnqueueVideo(exporter, TinyTimeline(), new ExportPreset("test-overwrite"), path, overwrite: false);
             await WhenFinishedAsync(queue, job, TestTimeout);
 
             Assert.Equal(ExportJobState.Failed, job.State);
@@ -280,11 +280,11 @@ public class ExportJobQueueTests
         if (!FfmpegFixture.IsAvailable) return;
         var queue = new ExportJobQueue();
         var path = NewPath();
-        File.WriteAllBytes(path, Encoding.ASCII.GetBytes("WP-403 old export"));
+        File.WriteAllBytes(path, Encoding.ASCII.GetBytes("existing export content"));
         try
         {
             var job = queue.EnqueueVideo(
-                new TimelineExporter(new CpuCompositor(), new SolidFrameSource()), TinyTimeline(), new ExportPreset("wp403"), path);
+                new TimelineExporter(new CpuCompositor(), new SolidFrameSource()), TinyTimeline(), new ExportPreset("test-overwrite"), path);
             await WhenFinishedAsync(queue, job, RenderTimeout);
 
             Assert.Equal(ExportJobState.Completed, job.State);
@@ -308,7 +308,7 @@ public class ExportJobQueueTests
         {
             if (arrived is null && ReferenceEquals(changed, job) && changed.CurrentFrame >= 1)
             {
-                arrived = Encoding.ASCII.GetBytes("WP-403 arrived " + Guid.NewGuid().ToString("N"));
+                arrived = Encoding.ASCII.GetBytes("concurrent export content " + Guid.NewGuid().ToString("N"));
                 File.WriteAllBytes(path, arrived);
             }
         };
@@ -318,7 +318,7 @@ public class ExportJobQueueTests
         {
             job = queue.EnqueueVideo(
                 new TimelineExporter(new CpuCompositor(), new SolidFrameSource()),
-                TinyTimeline(), new ExportPreset("wp403"), path, overwrite: false);
+                TinyTimeline(), new ExportPreset("test-overwrite"), path, overwrite: false);
             gate.TrySetResult();
             await WhenFinishedAsync(queue, job, RenderTimeout);
 

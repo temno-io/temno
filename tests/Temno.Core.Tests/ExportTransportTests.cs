@@ -10,12 +10,12 @@ using Xunit.Abstractions;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-216. The export decode transport.
+/// The export decode transport.
 /// <para>
 /// <see cref="ExportFrameSource"/> reads decoded frames out of ffmpeg through a named pipe it
 /// sizes itself rather than through the redirected stdout pipe. The stdout pipe never returns more
 /// than 32 KiB per read, so a 3840x2160 RGBA frame costs 1,013 read transitions; the sized pipe
-/// costs about 93. Measured 90.5 to 20.2 ms/frame at 4K — <c>docs/verification/wp-216/DECISION.md</c>.
+/// costs about 93. Measured 90.5 to 20.2 ms/frame at 4K.
 /// </para>
 /// <para>
 /// The transport is a <i>handle</i> decision, not a pixel decision: the ffmpeg command is unchanged
@@ -36,7 +36,7 @@ public sealed class ExportTransportTests
     // 960x540 RGBA is 2,073,600 bytes per frame, so every frame in these tests is *larger* than
     // the 1 MiB pipe buffer and has to wrap it at least twice. At the previous 640x360 (921,600
     // bytes) a whole frame fitted inside one buffer, so the CI byte-identity test never exercised
-    // the boundary the transport exists to cross. WP-216 T2 observed the gap; this closes it.
+    // the boundary the transport exists to cross. observed the gap; this closes it.
     private const int Width = 960;
     private const int Height = 540;
 
@@ -83,7 +83,7 @@ public sealed class ExportTransportTests
 
     /// <summary>
     /// Stops a machine where the named pipe silently fails from turning every fact above into a
-    /// no-op that passes. WP-215 needed the same guard for the GPU compositor and for the same
+    /// no-op that passes. needed the same guard for the GPU compositor and for the same
     /// reason: a parity test between two paths proves nothing when both are the same path.
     /// <para>
     /// This is also the regression test for the defect that made the transport look like it worked
@@ -176,7 +176,7 @@ public sealed class ExportTransportTests
     /// The restart count alone caught the <c>-y</c> defect as it existed <i>then</i> — 600 pipes for
     /// 600 frames, right pixels, six times slower. It would <b>not</b> catch it now: with the
     /// first-frame prefetch in place a broken sized transport falls back to stdout, which reads
-    /// forward perfectly well and restarts once. WP-216's T2 reviewer made exactly that point, and
+    /// forward perfectly well and restarts once. the T2 reviewer made exactly that point, and
     /// the transport assertion below is the answer to it: a test whose name says "sized transport"
     /// must fail when the transport is not sized.
     /// </para>
@@ -210,7 +210,7 @@ public sealed class ExportTransportTests
     }
 
     /// <summary>
-    /// WP-216 T2 P1. A pipe that connects and then delivers nothing is <b>two different events</b>,
+    /// A pipe that connects and then delivers nothing is <b>two different events</b>,
     /// and the package shipped with only one of them implemented.
     /// <para>
     /// Exit <b>0</b> is a seek past the end of the media: an exhausted stream, not a fault, and the
@@ -255,7 +255,7 @@ public sealed class ExportTransportTests
     }
 
     /// <summary>
-    /// WP-216 T2 P2. A first-frame timeout used to be reported as "ffmpeg did not open the pipe
+    /// A first-frame timeout used to be reported as "ffmpeg did not open the pipe
     /// within 10s". The pipe had opened; it was delivery that timed out, and the connect timeout is
     /// not even the one that fired. A process still running when the grace expires is that case.
     /// </summary>
@@ -292,7 +292,7 @@ public sealed class ExportTransportTests
         })!;
 
     /// <summary>
-    /// WP-216 T2 round 2. The Settings status row answers what the next export will <b>request</b>,
+    /// T2 round 2. The Settings status row answers what the next export will <b>request</b>,
     /// and must not turn a benign stdout decoder into a claim that the sized transport failed.
     /// <para>
     /// This is the reviewer's own reproduction, made executable: force stdout, decode, clear the
@@ -337,7 +337,7 @@ public sealed class ExportTransportTests
     }
 
     /// <summary>
-    /// WP-216 T2 round 2, the reviewer's unverified note taken anyway: a process that closed the
+    /// T2 round 2, the reviewer's unverified note taken anyway: a process that closed the
     /// pipe without writing a frame and then did <i>not</i> exit is a broken transport, not an
     /// exhausted stream. An exhausted stream ends with ffmpeg exiting 0, promptly. This arm used to
     /// return the original end-of-stream and stay silent, contradicting its own comment.
@@ -404,7 +404,7 @@ public sealed class ExportTransportTests
     /// both transports, producing a file with the frames the timeline asked for.
     /// <para>
     /// The two outputs are not compared byte for byte. H.264 amplifies input differences
-    /// unpredictably — WP-215 measured a 1-LSB composite delta arriving as ~132 LSB in the encoded
+    /// unpredictably — measured a 1-LSB composite delta arriving as ~132 LSB in the encoded
     /// file — so an encoded diff is the wrong instrument even when, as here, the input really is
     /// identical. Byte-identity is asserted where it is meaningful, on the decoded frames, by
     /// <see cref="SizedTransport_IsByteIdenticalToStdout"/>.
@@ -478,7 +478,7 @@ public sealed class ExportTransportTests
     /// <para>
     /// Found by reading the transport log after the other tests in this file passed: a healthy
     /// machine was reporting "Fell back at least once: ffmpeg playback pipe closed". A diagnostic
-    /// that cries wolf is worse than no diagnostic, which is the point of WP-215's Scope 4.
+    /// that cries wolf is worse than no diagnostic, which is the point of the Scope 4.
     /// </para>
     /// </summary>
     [Fact]

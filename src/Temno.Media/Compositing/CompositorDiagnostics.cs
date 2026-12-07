@@ -15,7 +15,7 @@ public enum CompositorPath
 }
 
 /// <summary>
-/// WP-215 Scope 4: the user and the log must both be able to tell which compositor ran. A silent
+/// The user and the log must both be able to tell which compositor ran. A silent
 /// fallback to the CPU path is the failure this exists to prevent — before this, nothing in the
 /// product reported <see cref="Hardware.HardwareCapabilities"/> at all, so a machine with no D3D11
 /// simply ran slower with no way to find out why.

@@ -1,9 +1,9 @@
 namespace Temno.Media.Search;
 
 /// <summary>
-/// Private local visual search: deterministic signatures (WP-46) + free-text Moments
-/// via <see cref="ISemanticVisualEmbedder"/> (WP-95 concept embedder by default;
-/// WP-111 ONNX SigLIP when a real pixel encoder is Ready).
+/// Private local visual search: deterministic signatures + free-text Moments
+/// via <see cref="ISemanticVisualEmbedder"/> ( concept embedder by default
+/// ONNX SigLIP when a real pixel encoder is Ready).
 /// </summary>
 public sealed class VisualSearchService : IVisualSearchService
 {

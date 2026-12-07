@@ -24,7 +24,7 @@ public enum MenuGlyphKind
 }
 
 /// <summary>
-/// WP-470. One mark from the Fluent catalog in a fixed 16-DIP slot, for the row templates in
+/// One mark from the Fluent catalog in a fixed 16-DIP slot, for the row templates in
 /// <c>AppTheme.xaml</c> and the builders in <see cref="TemnoMenu"/>. The slot keeps its width whether
 /// or not the mark shows, so the labels of a menu line up. A template names it and sets
 /// <see cref="Foreground"/> and <c>Opacity</c> from its visual states.
@@ -100,7 +100,7 @@ public sealed class MenuGlyph : Grid
 }
 
 /// <summary>
-/// WP-470. The shared parts of Temno's menus, dropdown lists and popovers, so no control builds its
+/// The shared parts of Temno's menus, dropdown lists and popovers, so no control builds its
 /// own presenter style, row hover or section label. The look lives in <c>Theme/AppTheme.xaml</c>
 /// ("Menus, dropdowns and popovers"); this class hands out those styles and builds the pieces a
 /// popover is made of. The rules are in <c>docs/DESIGN.md</c> §3.

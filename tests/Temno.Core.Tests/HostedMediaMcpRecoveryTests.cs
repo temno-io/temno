@@ -12,7 +12,7 @@ using Xunit;
 
 namespace Temno.Core.Tests;
 
-// WP-242 recovery: cancel/refund routing (submission vs job cancel), retry and
+// Recovery: cancel/refund routing (submission vs job cancel), retry and
 // reopen recovery (by job id, by result URLs, ambiguous submit key reuse),
 // stable sibling ids across duplicates, and image-path isolation.
 

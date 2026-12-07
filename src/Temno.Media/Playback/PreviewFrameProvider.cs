@@ -12,7 +12,7 @@ namespace Temno.Media.Playback;
 /// Duplicate in-flight requests for the same (timeline id, frame) are coalesced onto one decode;
 /// cancelling a caller abandons its wait but a shared decode runs to completion for other waiters.
 /// <para>
-/// WP-248: every caller owns the frames it is given, including a caller that joined a shared
+/// Every caller owns the frames it is given, including a caller that joined a shared
 /// decode — each gets its own handle (<see cref="VideoFrame.Share"/>), because composited and
 /// decoded frames are pooled and one caller's dispose would otherwise recycle pixels another is
 /// still reading. The decode's own handle is released once it and every caller have let go.
@@ -37,8 +37,8 @@ public sealed class PreviewFrameProvider : IPreviewFrameProvider, IDisposable
     {
     }
 
-    /// <param name="timelineLookup">WP-106: resolve nested sequence mediaRef → Timeline.</param>
-    /// <param name="acceleration">WP-114: PreferHardware uses D3D11 color effects when available.</param>
+    /// <param name="timelineLookup"> resolve nested sequence mediaRef → Timeline.</param>
+    /// <param name="acceleration"> PreferHardware uses D3D11 color effects when available.</param>
     /// <param name="maxDimension">
     /// Optional longest-edge cap for composited preview frames, or <c>null</c> for full timeline canvas.
     /// Defaults to <see cref="PreviewRaster.PreviewMaxDimension"/> (1280 px).
@@ -204,7 +204,7 @@ public sealed class PreviewFrameProvider : IPreviewFrameProvider, IDisposable
     }
 
     // Text is filtered by the resolver; sequence (nested timeline) and lottie need bake/flatten
-    // pipelines (WP-22/WP-25) and cannot be decoded directly from a file path.
+    // pipelines and cannot be decoded directly from a file path.
     private static bool IsDecodable(in ResolvedFrameClip layer)
         => layer.MediaPath is not null && layer.MediaType is ClipType.video or ClipType.image;
 
@@ -212,7 +212,7 @@ public sealed class PreviewFrameProvider : IPreviewFrameProvider, IDisposable
     {
         var width = Math.Max(1, timeline.Width);
         var height = Math.Max(1, timeline.Height);
-        // WP-163 + user-adjustable frame preview: composite at the configured preview cap, or
+        // + user-adjustable frame preview: composite at the configured preview cap, or
         // full canvas when MaxDimension is null. Export renders through TimelineFrameRenderer directly.
         var max = MaxDimension;
         if (max is null || (width <= max.Value && height <= max.Value))

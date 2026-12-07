@@ -29,7 +29,7 @@ public static class AppDialog
         // The template caps its inner border independently of the dialog's Width.
         // Let content measure within this shared cap instead of overflowing a narrower border.
         dialog.Resources["ContentDialogMaxWidth"] = 800.0;
-        // Dialog-open motion (WP-204): ContentDialog shows instantly, so fade the chrome
+        // Dialog-open motion: ContentDialog shows instantly, so fade the chrome
         // in on AppTheme.Anim.Transition. Pre-hide on Loading (before first render, no flash);
         // Opened plays the fade. Reduce-motion resolves to an instant Opacity = 1 restore.
         // Content here is always dialog chrome — never the preview canvas (DESIGN §5).

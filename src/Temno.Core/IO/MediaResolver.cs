@@ -4,7 +4,7 @@ namespace Temno.Core.IO;
 
 /// <summary>Mac: Models/MediaResolver.swift</summary>
 /// <remarks>
-/// WP-399: an <c>external.absolutePath</c> resolves only when the session's
+/// An <c>external.absolutePath</c> resolves only when the session's
 /// <see cref="ExternalMediaAccess"/> allows it, so a project cannot nominate a file outside its package
 /// for preview, render, an agent read, an upload or a self-contained copy. A resolver built without one
 /// (a manifest an exporter or a test assembled in memory) resolves external paths as before.
@@ -34,7 +34,7 @@ public sealed class MediaResolver
     /// <summary>
     /// A resolver for one agent or MCP call whose results leave the editor (rendered frames, transcripts,
     /// captions sent for transcription): its <see cref="ResolvePath(MediaManifestEntry)"/> applies the
-    /// transfer check, once per external path for the life of the returned object (WP-399). Make a new
+    /// transfer check, once per external path for the life of the returned object. Make a new
     /// one per call: a link swapped in after it answered is caught by the next call.
     /// </summary>
     public MediaResolver ForTransfer() => new(_manifest, _projectUrl, _externalAccess, transfer: true);
@@ -87,7 +87,7 @@ public sealed class MediaResolver
     /// <summary>
     /// Whether a bare absolute path with no manifest entry (an exporter's fallback for a clip whose
     /// <c>mediaRef</c> is a path) may be read. In a restricted session that path came from the project,
-    /// so it needs a grant like any external entry (WP-399). Path text only.
+    /// so it needs a grant like any external entry. Path text only.
     /// </summary>
     public bool AllowsLooseFile(string path)
         => _externalAccess is null
@@ -95,7 +95,7 @@ public sealed class MediaResolver
                ? _transferStates.GetOrAdd(path, static (p, access) => access.StateForTransfer(p), _externalAccess) == ExternalMediaState.Allowed
                : _externalAccess.IsAllowed(path));
 
-    /// <summary>An external entry this session may not use. Path text only (WP-399).</summary>
+    /// <summary>An external entry this session may not use. Path text only.</summary>
     public bool IsBlocked(MediaManifestEntry entry)
         => entry.Source is MediaSource.ExternalSource e
            && _externalAccess is not null
@@ -104,7 +104,7 @@ public sealed class MediaResolver
     /// <summary>
     /// <see cref="ResolvePath(MediaManifestEntry)"/> for a read that hands the bytes on: to an agent or
     /// MCP caller, a provider upload, a self-contained copy. An external path is resolved again and must
-    /// still lead where it led when the user allowed it (WP-399).
+    /// still lead where it led when the user allowed it.
     /// </summary>
     public string? ResolvePathForTransfer(MediaManifestEntry entry)
     {

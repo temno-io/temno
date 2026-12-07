@@ -19,7 +19,7 @@ public sealed class ClipLiveEdit
             throw new InvalidOperationException("ClipLiveEdit is already active.");
 
         session.RecordBeforeEdit();
-        // WP-460: while the gesture is open, agent edits and the agent's undo wait rather than land inside it.
+        // While the gesture is open, agent edits and the agent's undo wait rather than land inside it.
         session.GestureOpened();
         _session = session;
         _active = true;
@@ -34,7 +34,7 @@ public sealed class ClipLiveEdit
             throw new InvalidOperationException("ClipLiveEdit.Begin must be called first.");
 
         action();
-        // WP-153: dirty, but no signal until the gesture ends. A scrub calls this on every value
+        // Dirty, but no signal until the gesture ends. A scrub calls this on every value
         // change; signalling each one would have the editor redraw mid-drag, and its redraw commits
         // the very gesture still in progress.
         _session.MarkDirtyWithinGesture();

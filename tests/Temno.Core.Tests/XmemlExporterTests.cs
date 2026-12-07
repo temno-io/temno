@@ -150,7 +150,7 @@ public sealed class XmemlExporterTests
         Assert.Equal("01:00:00:00", XmemlExporter.FormatTimecode(30 * 3600, 30, dropFrame: false));
     }
 
-    // WP-236 E-1. Expected labels come from the SMPTE ST 12-1 count formula,
+    // Expected labels come from the SMPTE ST 12-1 count formula,
     // count = nominal − D × (minutes − minutes / 10), worked by hand — not from the formatter.
     [Theory]
     [InlineData(0, 30, "00;00;00;00")]
@@ -234,7 +234,7 @@ public sealed class XmemlExporterTests
         Assert.Equal("00;01;00;02", tags.String);
     }
 
-    // WP-236 E-2: a nested timeline keeps its own timebase, and the carrier converts placement.
+    // A nested timeline keeps its own timebase, and the carrier converts placement.
     [Theory]
     [InlineData(30, 24)]
     [InlineData(24, 30)]

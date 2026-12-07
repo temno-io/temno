@@ -9,7 +9,7 @@ namespace Temno.Generation;
 
 /// <summary>
 /// The hosted jobs route the desktop still needs: polling and cancelling a saved job. Hosted generation is
-/// quote-only (WP-329), so the catalog is empty and a submit is refused without a request; new hosted work
+/// quote-only, so the catalog is empty and a submit is refused without a request; new hosted work
 /// goes through <see cref="HostedImageClient"/> and <see cref="HostedMediaClient"/> quotes.
 /// </summary>
 public sealed class HostedGenerationClient : IGenerationClient

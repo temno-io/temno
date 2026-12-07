@@ -10,14 +10,14 @@ namespace Temno.Mcp;
 /// (<c>%LocalAppData%\Temno</c>, or <c>Temno-Dev</c> for a development build).
 /// Mac: UserDefaults <c>io.palmier.pro.mcp.enabled</c> (default on). Windows also persists the POST token
 /// so client configs (Claude, Codex, Antigravity, Grok Build, Custom) survive app restarts, the external
-/// agent access mode (WP-460) and the client last picked in Settings → MCP.
+/// agent access mode and the client last picked in Settings → MCP.
 /// </summary>
 public sealed class McpPreferences
 {
     public bool Enabled { get; set; } = true;
     public string AuthToken { get; set; } = "";
 
-    /// <summary>WP-460: what connected agents may do. Read on every call, so a change applies at once.</summary>
+    /// <summary>What connected agents may do. Read on every call, so a change applies at once.</summary>
     public McpExternalAccess ExternalAccess { get; set; } = McpExternalAccess.Ask;
 
     /// <summary>The setup snippet last picked in Settings → MCP, or null for the default.</summary>
@@ -141,7 +141,7 @@ public sealed class McpPreferences
     }
 
     /// <summary>
-    /// WP-460: the access mode as saved now, read without minting or saving a token. Missing or unreadable reads as
+    /// The access mode as saved now, read without minting or saving a token. Missing or unreadable reads as
     /// <see cref="McpExternalAccess.Ask"/>.
     /// </summary>
     public static McpExternalAccess ReadExternalAccess(string? path = null)

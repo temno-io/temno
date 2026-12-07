@@ -3,9 +3,9 @@ using Xunit;
 
 namespace Temno.Core.Tests;
 
-// WP-419: the Generate panel's Resolution dropdown. The descriptions below are the gateway catalog's
+// The Generate panel's Resolution dropdown. The descriptions below are the gateway catalog's
 // strings (src/Temno.Gateway/Images/Catalog/ImageModelCatalog.cs, "Explicit WxH output size. " + the
-// SizeRange text); docs/verification/wp-419 runs every offered value through the gateway itself.
+// SizeRange text); runs every offered value through the gateway itself.
 public sealed class GenerationResolutionChoicesTests
 {
     private const string FluxSchnell = "Explicit WxH output size. Sides 256..4096, area to 16MP (Temno bound). Presets are not admitted.";

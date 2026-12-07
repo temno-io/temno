@@ -4,7 +4,7 @@ using Temno.Media.Playback;
 namespace Temno.Media.Audio;
 
 /// <summary>
-/// Peak levels for the audio meter (WP-75). Samples source media covering a
+/// Peak levels for the audio meter. Samples source media covering a
 /// timeline frame via <see cref="IAudioSource"/> — not decorative noise.
 /// Returns silence when inactive, muted, or no audio covers the frame.
 /// </summary>
@@ -34,7 +34,7 @@ public sealed class TimelineAudioLevelSampler
     /// Updates peaks for <paramref name="frame"/>. Throttled to ~12 Hz unless
     /// <paramref name="force"/>. When <paramref name="active"/> is false, zeros out.
     /// When <paramref name="timelineLookup"/> is supplied, a timeline whose only audio
-    /// arrives through nested-sequence carriers meters the nested program (WP-172) —
+    /// arrives through nested-sequence carriers meters the nested program —
     /// mapped to the nested frame with the same trim/speed arithmetic the decoder's
     /// <c>SliceProgramToClip</c> uses, gains multiplied down the carrier chain the way
     /// the decoder's submix applies them.
@@ -147,7 +147,7 @@ public sealed class TimelineAudioLevelSampler
     }
 
     /// <summary>
-    /// WP-172: nested-sequence fallback for the meter. A carrier whose
+    /// Nested-sequence fallback for the meter. A carrier whose
     /// <c>MediaRef</c> is a timeline id carries no manifest entry, so the direct pass above
     /// never sees it even though the decoder mixes it audibly. Maps the parent frame into the
     /// nested timeline and recurses, mirroring the decoder's occupancy rules (muted/hidden

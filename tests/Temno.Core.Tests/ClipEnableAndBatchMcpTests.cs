@@ -17,18 +17,18 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-461: MCP tool schemas, ToolExecutor handlers, short-ID expansion, external access/consent
+/// MCP tool schemas, ToolExecutor handlers, short-ID expansion, external access/consent
 /// gating, undo atomicity, and contract behaviors for batch update_text, multi-domain
 /// set_clip_properties, copy_clip_attributes, update_transition, link/unlink/trim clips,
 /// manage_tracks.set.locked, export customWidth/customHeight, relink_media, cancel_generation,
 /// get_credit_balance, list_effects, list_fonts, and remove_silence options + dryRun.
 /// </summary>
 [Collection("EnvRegistry")]
-public sealed class Wp461McpTests : IDisposable
+public sealed class ClipEnableAndBatchMcpTests : IDisposable
 {
-    private readonly string _root = Path.Combine(Path.GetTempPath(), "temno-wp461-mcp-" + Guid.NewGuid().ToString("N"));
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "temno-clip-mcp-" + Guid.NewGuid().ToString("N"));
 
-    public Wp461McpTests()
+    public ClipEnableAndBatchMcpTests()
     {
         Directory.CreateDirectory(_root);
         UserPreferences.SetPathForTests(Path.Combine(_root, "prefs.json"));
@@ -580,7 +580,7 @@ public sealed class Wp461McpTests : IDisposable
     [Fact]
     public void ExportPresetAndProject_CustomWidthAndHeight_PersistsAndValidates()
     {
-        var presetName = $"wp461-custom-{Guid.NewGuid():N}";
+        var presetName = $"custom-preset-{Guid.NewGuid():N}";
         try
         {
             var saved = Ok("save_export_preset", new JsonObject

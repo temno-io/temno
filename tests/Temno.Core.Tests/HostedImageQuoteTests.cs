@@ -89,7 +89,7 @@ public class HostedImageQuoteTests
         Assert.False(new HostedImageJob { Id = "a", Status = "running" }.IsTerminal);
     }
 
-    // WP-329: hosted generation is quote-only. The jobs client lists nothing and refuses every submit,
+    // Hosted generation is quote-only. The jobs client lists nothing and refuses every submit,
     // whatever the model, before any request leaves the desktop.
     [Fact]
     public async Task HostedGenerationClient_RefusesEverySubmitWithoutARequest()

@@ -3,7 +3,7 @@ using System.Reflection;
 namespace Temno.Environments;
 
 /// <summary>
-/// Where this build came from (WP-402): whether it carries Temno's official-build stamp, the release version its
+/// Where this build came from: whether it carries Temno's official-build stamp, the release version its
 /// source names, and the source commit the SDK recorded. Support reads it; nothing trusts it. Anyone who builds the
 /// source can set the stamp, so it is a label and never a security control: the hosted services trust the signed-in
 /// account, and the updater trusts the package signature (<c>UpdatePackageSignature</c>).
@@ -63,7 +63,7 @@ public sealed record BuildProvenance(bool IsOfficial, string? SourceCommit, stri
     /// The version the update feed is compared with. An official build uses its installed package's, which is what
     /// Windows installed, and a build folder the version its source names. A build from source never installs a package
     /// update, so it uses the release its source names even when packaged: a fork's package keeps the committed
-    /// manifest's version, and would otherwise be told about a release it already merged (WP-402 T1).
+    /// manifest's version, and would otherwise be told about a release it already merged.
     /// </summary>
     public string VersionToCompare(string? packageVersion, string informationalVersion)
         => !IsOfficial && AppVersion is not null
@@ -74,7 +74,7 @@ public sealed record BuildProvenance(bool IsOfficial, string? SourceCommit, stri
     public string? ShortCommit => SourceCommit is null ? null : SourceCommit[..Math.Min(12, SourceCommit.Length)];
 
     /// <summary>
-    /// The About box's version line, which Send Feedback repeats. An official build reads as it did before WP-402.
+    /// The About box's version line, which Send Feedback repeats. An official build reads as it did in legacy builds.
     /// </summary>
     public string VersionLine(string version)
     {

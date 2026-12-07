@@ -42,7 +42,7 @@ public sealed partial class PreviewHostControl : UserControl
         ApplyActiveMonitor();
     }
 
-    /// <summary>WP-459: keeps open Source monitor tab titles in sync after an inline/dialog/MCP media rename.</summary>
+    /// <summary>Keeps open Source monitor tab titles in sync after an inline/dialog/MCP media rename.</summary>
     public void SyncMediaSourceTabs()
     {
         if (_session is null) return;
@@ -53,7 +53,7 @@ public sealed partial class PreviewHostControl : UserControl
             RebuildTabStrip();
     }
 
-    /// <summary>WP-459: drops cached preview frames and refreshes active source/timeline monitor after relink.</summary>
+    /// <summary>Drops cached preview frames and refreshes active source/timeline monitor after relink.</summary>
     public void InvalidateRelinkedMedia(IReadOnlyCollection<string> mediaRefs)
     {
         if (mediaRefs.Count == 0) return;
@@ -129,7 +129,7 @@ public sealed partial class PreviewHostControl : UserControl
         PlayheadFrame = Math.Max(0, MonitorDurationFrames - 1);
     }
 
-    /// <summary>WP-66: still overlay without changing the active tab.</summary>
+    /// <summary>Still overlay without changing the active tab.</summary>
     public void ShowStill(BitmapImage image)
     {
         _lastPresentedSize = null;
@@ -276,7 +276,7 @@ public sealed partial class PreviewHostControl : UserControl
         }
 
         _sourceAudioTimeline = null;
-        // WP-173: sequence is clip-only in the package contract, so a source tab of that
+        // Sequence is clip-only in the package contract, so a source tab of that
         // type is not a media-library asset. Explain instead of mixing silence.
         if (SourceMonitorPlayback.IsSequence(type))
             SetAudioStatus(SourceMonitorPlayback.SequenceAudioStatus);
@@ -496,7 +496,7 @@ public sealed partial class PreviewHostControl : UserControl
     }
 
     /// <summary>
-    /// WP-155. <c>MediaPlayer.Source</c> is asynchronous: until <c>MediaOpened</c> fires there is no
+    /// <c>MediaPlayer.Source</c> is asynchronous: until <c>MediaOpened</c> fires there is no
     /// media engine behind <c>PlaybackSession</c>, and every member on it answers <c>E_FAIL</c>. The
     /// caller here is usually the <see cref="PlayheadFrame"/> setter running inside a XAML input
     /// callback, so that throw left the process as a stowed exception - deleting a clip that dropped

@@ -4,7 +4,7 @@ using Temno.Core.Export;
 
 namespace Temno.Core.Agent;
 
-/// <summary>What a consent request asks the user to allow (WP-400).</summary>
+/// <summary>What a consent request asks the user to allow.</summary>
 public enum AgentToolConsentKind
 {
     Export,
@@ -14,7 +14,7 @@ public enum AgentToolConsentKind
 }
 
 /// <summary>
-/// One model tool call that waits for the user's yes before it runs (WP-400). It carries the exact
+/// One model tool call that waits for the user's yes before it runs. It carries the exact
 /// arguments that run on approval, so the yes cannot be spent on a different call, and it can be
 /// approved once.
 /// </summary>
@@ -70,7 +70,7 @@ public readonly record struct AgentToolAdmission(bool Allowed, string Name, stri
 }
 
 /// <summary>
-/// WP-400: the in-app agent's execution point. A model's tool call runs only when this chat offered the tool, and
+/// The in-app agent's execution point. A model's tool call runs only when this chat offered the tool, and
 /// an export, a file outside the project, a download or a paid generation runs only after the user allows that
 /// exact call in Temno. Model instructions are not the boundary; this is. The direct MCP server does not pass
 /// through here (its caller holds the token and is governed by its own contract).

@@ -4,7 +4,7 @@ using Temno.Core.Models;
 
 namespace Temno.Core.Session;
 
-/// <summary>Who made an undo record (WP-460).</summary>
+/// <summary>Who made an undo record.</summary>
 public enum EditOrigin
 {
     /// <summary>The user, in the editor. The default for any record made outside an agent scope.</summary>
@@ -15,15 +15,15 @@ public enum EditOrigin
 }
 
 /// <summary>
-/// The origin and action name of one undo or redo record (WP-460). <paramref name="Call"/> numbers the tool call that
+/// The origin and action name of one undo or redo record. <paramref name="Call"/> numbers the tool call that
 /// made it (0 for the editor): one call can make several records, and the agent's undo reverts them together.
 /// </summary>
 public readonly record struct EditRecordInfo(EditOrigin Origin, string? Action, long Call = 0);
 
-/// <summary>In-memory open project for UI/MCP (WP-05 will add full undo).</summary>
+/// <summary>In-memory open project for UI/MCP (will add full undo).</summary>
 public sealed class ProjectSession
 {
-    // WP-460: records made on a flow inside AgentEditScope are the agent's. AsyncLocal, so work the tool call starts
+    // Records made on a flow inside AgentEditScope are the agent's. AsyncLocal, so work the tool call starts
     // (an import that lands later) keeps the tag, and nothing the user does on another flow picks it up.
     private static readonly AsyncLocal<EditRecordInfo?> _ambientRecord = new();
 
@@ -63,14 +63,14 @@ public sealed class ProjectSession
     public bool CanUndo() => _undoStack.Count > 0;
     public bool CanRedo() => _redoStack.Count > 0;
 
-    /// <summary>Who made the record <see cref="Undo"/> would revert, or null when there is none (WP-460).</summary>
+    /// <summary>Who made the record <see cref="Undo"/> would revert, or null when there is none.</summary>
     public EditRecordInfo? PeekUndo() => _undoStack.Count > 0 ? _undoStack[^1].Info : null;
 
-    /// <summary>Who made the record <see cref="Redo"/> would re-apply, or null when there is none (WP-460).</summary>
+    /// <summary>Who made the record <see cref="Redo"/> would re-apply, or null when there is none.</summary>
     public EditRecordInfo? PeekRedo() => _redoStack.Count > 0 ? _redoStack[^1].Info : null;
 
     /// <summary>
-    /// WP-460: every undo record made on this flow until the scope is disposed is the agent's, named
+    /// Every undo record made on this flow until the scope is disposed is the agent's, named
     /// <paramref name="action"/> (the tool). The agent's undo reverts only those, as the Mac's does; the editor's
     /// undo still reverts anything. Scopes nest, and disposing restores the enclosing one.
     /// </summary>
@@ -89,7 +89,7 @@ public sealed class ProjectSession
     private static EditRecordInfo CurrentRecordInfo => _ambientRecord.Value ?? new EditRecordInfo(EditOrigin.Editor, null);
 
     /// <summary>
-    /// WP-460: the agent's undo. Reverts every record the most recent tool call made, when that call was the agent's,
+    /// The agent's undo. Reverts every record the most recent tool call made, when that call was the agent's,
     /// and returns it; returns null and changes nothing when the top record is the user's (or there is none). Throws,
     /// changing nothing, while an editor gesture is open or when the call made more records than the undo history
     /// keeps, so it could only be undone in part.
@@ -108,7 +108,7 @@ public sealed class ProjectSession
         return top;
     }
 
-    /// <summary>WP-460: the agent's redo, the mirror of <see cref="UndoAgentEdit"/>.</summary>
+    /// <summary>The agent's redo, the mirror of <see cref="UndoAgentEdit"/>.</summary>
     public EditRecordInfo? RedoAgentEdit()
     {
         ThrowIfEditorGestureOpen();
@@ -119,12 +119,12 @@ public sealed class ProjectSession
         return top;
     }
 
-    // WP-460: tool calls whose oldest records the undo depth pruned away, so the agent cannot revert them whole.
+    // Tool calls whose oldest records the undo depth pruned away, so the agent cannot revert them whole.
     private readonly HashSet<long> _truncatedCalls = new();
     private int _openGestures;
 
     /// <summary>
-    /// WP-460: true while an editor gesture (an Inspector scrub, a preview drag, a transition drag) holds an open
+    /// True while an editor gesture (an Inspector scrub, a preview drag, a transition drag) holds an open
     /// undo record. An agent edit made then would land inside the user's gesture, so agent edits and the agent's
     /// undo wait for it (Mac: "An editor action is in progress").
     /// </summary>
@@ -160,7 +160,7 @@ public sealed class ProjectSession
     public MediaResolver Resolver { get; }
 
     /// <summary>
-    /// Which files outside the package this session may use (WP-399). Restricted for a session read
+    /// Which files outside the package this session may use. Restricted for a session read
     /// from disk (<see cref="Open"/>) or from a saved template (<see cref="FromTemplate"/>); unrestricted
     /// for a session built in memory, whose entries code in this process put there.
     /// </summary>
@@ -262,14 +262,14 @@ public sealed class ProjectSession
     /// <summary>
     /// Monotonic counter bumped by every content mutation, whatever the caller. A consumer records
     /// the value it last rendered and compares: equal means nothing has changed since, so a queued
-    /// refresh can be dropped. WP-153.
+    /// refresh can be dropped.
     /// </summary>
     public int Revision => Volatile.Read(ref _revision);
 
     /// <summary>
     /// Raised after every content mutation — local edit, in-app chat, or an external MCP client over
     /// loopback. This is the single mutation signal, so no caller needs a list of which tool names
-    /// mutate. WP-153.
+    /// mutate.
     /// </summary>
     /// <remarks>
     /// <para><b>Handlers must not block.</b> The event is raised inline on whichever thread performed
@@ -286,7 +286,7 @@ public sealed class ProjectSession
     public event EventHandler? Changed;
 
     /// <summary>
-    /// The editor's Allow (WP-399): records the paths the user approved and raises <see cref="Changed"/>
+    /// The editor's Allow: records the paths the user approved and raises <see cref="Changed"/>
     /// so every view resolves them again. Not an edit: the project files do not change and the project
     /// does not become dirty. Returns how many paths were allowed and saved.
     /// </summary>
@@ -339,7 +339,7 @@ public sealed class ProjectSession
             preserveUnreadableManifest: ManifestUnreadable,
             rawManifestBytes: _rawManifestBytes,
             sourcePackageDirectory: PackagePath);
-        // WP-399: a save to a new place keeps the files the user allowed, and only those.
+        // A save to a new place keeps the files the user allowed, and only those.
         if (!ExternalMediaGrants.PathComparer.Equals(
                 ExternalMediaGrants.PackageKey(path) ?? path,
                 ExternalMediaGrants.PackageKey(PackagePath) ?? ""))
@@ -427,7 +427,7 @@ public sealed class ProjectSession
     }
 
     /// <summary>
-    /// WP-435: undo, redo and rollback restore the document, not the view. The timeline keeps showing the live
+    /// Undo, redo and rollback restore the document, not the view. The timeline keeps showing the live
     /// playhead, zoom and scroll, so each timeline that survives the restore keeps its live view state (the Mac's undo
     /// never moves the playhead), and one the restore brings back keeps the state it was saved with. Called after the
     /// dirty check, so the unsaved-changes flag is decided by the restored document, as before.

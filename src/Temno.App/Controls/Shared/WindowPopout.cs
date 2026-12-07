@@ -178,7 +178,7 @@ public static class WindowPopout
 
     private static void ApplyMenuMaxHeight(MenuFlyout menu, double maxHeight)
     {
-        // The cap rides on Temno's own menu surface (WP-470), so a height-bounded menu and its submenus
+        // The cap rides on Temno's own menu surface, so a height-bounded menu and its submenus
         // keep the standard panel, border, padding and corner instead of falling back to WinUI's.
         var style = new Style(typeof(MenuFlyoutPresenter)) { BasedOn = TemnoMenu.MenuPresenterStyle };
         style.Setters.Add(new Setter(FrameworkElement.MaxHeightProperty, maxHeight));
@@ -326,7 +326,7 @@ public static class WindowPopout
             KeepOpenListInside(box, root.Content, root.Size.Height);
     }
 
-    // WP-470: every floating panel has the standard 6-DIP corner. A ComboBox's list is the one WinUI leaves
+    // Every floating panel has the standard 6-DIP corner. A ComboBox's list is the one WinUI leaves
     // square here: its border's CornerRadius reads 0 when the list opens, whatever OverlayCornerRadius says
     // (measured in builds before and after the package). Every ComboBox already passes through this class, so
     // the corner is set where the list is kept in the window, on each layout pass while it is open.

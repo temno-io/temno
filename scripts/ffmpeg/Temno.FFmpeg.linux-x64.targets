@@ -1,5 +1,5 @@
 <Project>
-  <!-- WP-425: Temno's FFmpeg (9.1-temno1 since WP-442) built for Linux x64, which the Gateway runs. The Linux pins' only
+  <!-- Temno's FFmpeg (9.1-temno1 currently) built for Linux x64, which the Gateway runs. The Linux pins' only
        home: build-ffmpeg.ps1 -Rid linux-x64 and pack-ffmpeg-nuget.ps1 -Rid linux-x64 read them, and the Gateway's
        Dockerfile takes the published package by its own SHA-256. No project imports this file; the desktop's pins
        are in Temno.FFmpeg.targets. -->

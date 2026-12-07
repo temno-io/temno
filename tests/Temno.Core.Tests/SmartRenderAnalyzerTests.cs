@@ -672,7 +672,7 @@ public sealed class SmartRenderAnalyzerTests
                     $"Keyframe {i} ({info.KeyframeSeconds[i]}) is not greater than previous ({info.KeyframeSeconds[i - 1]})");
             }
 
-            // WP-234: the decode-order packet table every stream copy is proven against.
+            // The decode-order packet table every stream copy is proven against.
             Assert.NotNull(info.Packets);
             Assert.Equal(60, info.Packets.Count);
             Assert.True(info.Packets[0].IsKeyframe);

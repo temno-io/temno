@@ -5,7 +5,7 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-405: a picture keeps its own aspect inside its transform box. A 1152x2048 still saved with a
+/// A picture keeps its own aspect inside its transform box. A 1152x2048 still saved with a
 /// full-canvas box on 1920x1080 drew stretched 3.2x wide; it now draws at full height, pillarboxed.
 /// </summary>
 public sealed class ClipPlacementTests

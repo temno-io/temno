@@ -62,7 +62,7 @@ public static class HostedEndpoints
     /// <summary>The trusted hosted gateway.</summary>
     public static string ResolveGatewayUrl() => Current.GatewayUrl;
 
-    /// <summary>The accounts (Billing) host: checkout, portal and plans (WP-262).</summary>
+    /// <summary>The accounts (Billing) host: checkout, portal and plans.</summary>
     public static string ResolveAccountsUrl() => Current.AccountsUrl;
 
     public static string ResolveRedirectUri() => Current.RedirectUri;
@@ -74,7 +74,7 @@ public static class HostedEndpoints
     public static bool AccountsConfigured() => Current.AccountsConfigured;
 
     /// <summary>
-    /// The update feed this build reads when no setting names one (WP-375): production's compiled
+    /// The update feed this build reads when no setting names one: production's compiled
     /// <see cref="EnvironmentIdentity.UpdateFeedUrl"/>, or development's <c>updateFeedUrl</c> in the developer file.
     /// </summary>
     public static string ResolveUpdateFeedUrl() => Current.UpdateFeedUrl;
@@ -159,10 +159,10 @@ public static class HostedEndpoints
         var anon = Pick(env, "TEMNO_SUPABASE_ANON_KEY", file.SupabaseAnonKey, "supabaseAnonKey");
         var gateway = Pick(env, "TEMNO_GATEWAY_URL", file.GatewayUrl, "gatewayUrl");
         var accounts = Pick(env, "TEMNO_ACCOUNTS_URL", file.AccountsUrl, "accountsUrl");
-        // Optional (WP-350): without it the app finds changes by polling, as before.
+        // Optional: without it the app finds changes by polling, as before.
         var events = Pick(env, "TEMNO_EVENTS_URL", file.EventsUrl, "eventsUrl");
         var redirect = FirstNonEmpty(env("TEMNO_AUTH_REDIRECT_URI"), DefaultRedirectUri);
-        // WP-375: only the file names the build's feed. TEMNO_UPDATE_FEED_URL already overrides the Settings field,
+        // Only the file names the build's feed. TEMNO_UPDATE_FEED_URL already overrides the Settings field,
         // which overrides this (UserPreferences.ResolveUpdateFeedUrl). The feed needs none of the other values.
         var update = new Sourced(file.UpdateFeedUrl?.Trim() ?? "", $"\"updateFeedUrl\" in {DevelopmentBackendFile.DisplayPath}");
         if (UpdateFeedProblem(update, production) is { } updateProblem)
@@ -212,7 +212,7 @@ public static class HostedEndpoints
     }
 
     /// <summary>
-    /// A feed is https, as the update check requires (WP-356), carries no credentials, and is never on a production
+    /// A feed is https, as the update check requires, carries no credentials, and is never on a production
     /// host. The same refusal as the other values: hosted features go off with the reason.
     /// </summary>
     private static string? UpdateFeedProblem(Sourced feed, EnvironmentIdentity production)
@@ -305,7 +305,7 @@ public sealed record HostedBackend(
 
     public bool AccountsConfigured => AccountsUrl.Length > 0;
 
-    /// <summary>The account events Worker (WP-350, docs/contracts/account-events.md). Optional.</summary>
+    /// <summary>The account events Worker (docs/contracts/account-events.md). Optional.</summary>
     public bool EventsConfigured => EventsUrl.Length > 0;
 
     internal static HostedBackend Off(TemnoEnvironment environment, string problem, string redirectUri = HostedEndpoints.DefaultRedirectUri)

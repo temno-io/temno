@@ -27,7 +27,7 @@ public enum EditorHistoryCommand
 }
 
 /// <summary>
-/// WP-253: who takes Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z in the editor. Typing that has not been
+/// Who takes Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z in the editor. Typing that has not been
 /// committed keeps its text undo; everywhere else the keys are the project's undo and redo, as in
 /// Premiere, Resolve and Figma. WinUI-free so the rule is pinned in Core.Tests.
 /// </summary>

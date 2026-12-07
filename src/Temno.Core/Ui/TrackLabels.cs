@@ -3,7 +3,7 @@ using Temno.Core.Models;
 namespace Temno.Core.Ui;
 
 /// <summary>
-/// WP-188. Track header labels, numbered the way the Mac numbers them
+/// Track header labels, numbered the way the Mac numbers them
 /// (<c>EditorViewModel+Tracks.swift</c>, <c>timelineTrackDisplayLabel(at:)</c>): video tracks count
 /// upward from the bottom of the video stack, so the top row carries the highest V number and V1 sits
 /// directly above A1; audio tracks count downward from the top of the audio stack.

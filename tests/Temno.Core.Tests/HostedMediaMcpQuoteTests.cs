@@ -11,9 +11,9 @@ using Xunit;
 
 namespace Temno.Core.Tests;
 
-// WP-242 quote path: validation against the media catalog, typed input roles,
+// Quote path: validation against the media catalog, typed input roles,
 // quote/request binding, routing predicates and stable ids. The fake gateway
-// speaks the /v1/media/* shapes from .local/wp242/media-contract.md.
+// speaks the /v1/media/* shapes from .local/ /media-contract.md.
 
 [Collection("EnvRegistry")]
 public sealed class HostedMediaMcpQuoteTests
@@ -520,7 +520,7 @@ public sealed class HostedMediaMcpQuoteTests
         Assert.Contains("up-1", text);
     }
 
-    // WP-331: a value of the wrong JSON type is converted only when the conversion is exact, so the gateway's
+    // A value of the wrong JSON type is converted only when the conversion is exact, so the gateway's
     // readers (a choice is a string, a number a number) accept it.
     [Fact]
     public void Quote_CoercesExactSettingTypes()
@@ -550,7 +550,7 @@ public sealed class HostedMediaMcpQuoteTests
         Assert.Contains("must be one of [720p, 1080p]", refused.Content[0].Text);
     }
 
-    // WP-331: the agent sees each model's settings and input roles before it quotes.
+    // The agent sees each model's settings and input roles before it quotes.
     [Fact]
     public void ListModels_ShowsMediaSettingsAndInputRoles()
     {

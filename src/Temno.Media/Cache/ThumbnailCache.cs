@@ -50,7 +50,7 @@ public sealed class ThumbnailCache
     }
 
     /// <summary>
-    /// WP-179: a hit held against eviction until the lease is disposed, for a caller that keeps the
+    /// A hit held against eviction until the lease is disposed, for a caller that keeps the
     /// file open longer than <see cref="DiskCache.HandoutGrace"/>. Null on a miss.
     /// </summary>
     public CacheLease? Rent(string mediaPath, double sourceSeconds, int height)
@@ -74,8 +74,8 @@ public sealed class ThumbnailCache
     }
 
     /// <summary>
-    /// Convenience overload: generates the thumbnail via ThorVG for Lottie files (WP-311) or
-    /// ffmpeg for video/image media (WP-20).
+    /// Convenience overload: generates the thumbnail via ThorVG for Lottie files or
+    /// ffmpeg for video/image media.
     /// </summary>
     public Task<string> GetOrCreateAsync(
         string mediaPath,

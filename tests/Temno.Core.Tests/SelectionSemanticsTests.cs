@@ -5,7 +5,7 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-183. The Inspector treated a video clip plus its linked audio as a two-clip batch. These pin
+/// The Inspector treated a video clip plus its linked audio as a two-clip batch. These pin
 /// the classification the Inspector now relies on.
 /// </summary>
 public sealed class SelectionSemanticsTests

@@ -8,13 +8,13 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 [Collection("EnvRegistry")]
-public sealed class Wp96ToolSurfaceTests : IDisposable
+public sealed class McpToolSurfaceTests : IDisposable
 {
     private readonly string _tempHome;
 
-    public Wp96ToolSurfaceTests()
+    public McpToolSurfaceTests()
     {
-        _tempHome = Path.Combine(Path.GetTempPath(), "temno-wp96-" + Guid.NewGuid().ToString("N"));
+        _tempHome = Path.Combine(Path.GetTempPath(), "temno-mcp-surface-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(_tempHome);
         // Isolate PresetStore/TemplateStore via env-like paths by constructing with base dir where possible.
     }
@@ -194,7 +194,7 @@ public sealed class Wp96ToolSurfaceTests : IDisposable
         {
             ["category"] = "suggestion",
             ["summary"] = "test feedback",
-            ["details"] = "wp96",
+            ["details"] = "test-details",
             ["severity"] = "low",
         });
         Assert.False(result.IsError);
@@ -202,7 +202,7 @@ public sealed class Wp96ToolSurfaceTests : IDisposable
     }
 
     [Fact]
-    public void ImplementedTools_IncludesWp96Surface()
+    public void ImplementedTools_IncludesCoreEditingAndMediaSurface()
     {
         Assert.Contains("validate_timeline", ToolExecutor.ImplementedTools);
         Assert.Contains("suggest_crop", ToolExecutor.ImplementedTools);

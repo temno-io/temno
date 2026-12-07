@@ -4,13 +4,13 @@ using Xunit;
 
 namespace Temno.Core.Tests;
 
-/// <summary>WP-390: the pending sign-up verifier on disk, and when it is sent, retried and dropped.</summary>
+/// <summary>The pending sign-up verifier on disk, and when it is sent, retried and dropped.</summary>
 public sealed class PendingSignupVerifierTests : IDisposable
 {
     private const string Dev = "https://dev.supabase.co";
     private const string Other = "https://other.supabase.co";
-    private const string Verifier = "wp390-verifier-0123456789-abcdefghijklmnopqrstuvwxyz-ABCDEFG";
-    private readonly string _root = Path.Combine(Path.GetTempPath(), "temno-wp390-" + Guid.NewGuid().ToString("N"));
+    private const string Verifier = "signup-verifier-0123456789-abcdefghijklmnopqrstuvwxyz-ABCDEFG";
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "temno-signup-verifier-" + Guid.NewGuid().ToString("N"));
     private string? _project = Dev;
 
     public void Dispose()

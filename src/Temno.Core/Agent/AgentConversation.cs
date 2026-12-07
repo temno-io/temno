@@ -33,7 +33,7 @@ public sealed class AgentConversation
     public ChatSession Session { get; }
 
     /// <param name="gate">
-    /// WP-400: decides each model tool call. Without one, only the offered tools run and anything that needs the
+    /// Decides each model tool call. Without one, only the offered tools run and anything that needs the
     /// user's approval (an export, a file outside the project, a download, a paid generation) is refused.
     /// </param>
     public async Task SendUserAsync(
@@ -67,7 +67,7 @@ public sealed class AgentConversation
         TouchTitle(trimmed);
         TouchUpdated();
 
-        // WP-309: the skill index is read as each message is sent, and only offered with the tool that reads a skill.
+        // The skill index is read as each message is sent, and only offered with the tool that reads a skill.
         var system = string.IsNullOrWhiteSpace(systemPrompt)
             ? AgentInstructions.WithSkills(AgentInstructions.InApp,
                 tools.Any(t => t.Name == SkillIndex.Tool) ? SkillLibrary.IndexSection() : null)

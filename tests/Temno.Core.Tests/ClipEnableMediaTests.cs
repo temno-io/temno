@@ -11,10 +11,10 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-461: Media &amp; renderer coverage for Clip.Enabled across preview, export, smart render,
+/// Media &amp; renderer coverage for Clip.Enabled across preview, export, smart render,
 /// audio decoding/mixing, VU metering, nested silence scanning, preroll, and timeline waveforms.
 /// </summary>
-public sealed class Wp461MediaTests
+public sealed class ClipEnableMediaTests
 {
     [Fact]
     public async Task VideoClip_Disabled_OmittedFromResolverRendererAndPreview_EnabledRendersNormally()
@@ -1336,7 +1336,7 @@ public sealed class Wp461MediaTests
 
     private static string CreateTempDirectory()
     {
-        var dir = Path.Combine(Path.GetTempPath(), $"temno_wp461_media_{Guid.NewGuid():N}");
+        var dir = Path.Combine(Path.GetTempPath(), $"temno_clip_media_{Guid.NewGuid():N}");
         Directory.CreateDirectory(dir);
         return dir;
     }

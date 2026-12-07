@@ -13,12 +13,12 @@ using Xunit;
 
 namespace Temno.Core.Tests;
 
-// WP-309: the skill store, the approval rule (R-1), import (D-4), the index (D-3) in all three modes, and
+// The skill store, the approval rule (R-1), import (D-4), the index (D-3) in all three modes, and
 // read_skill (R-2). Tests that set SkillLibrary.Current share the serial EnvRegistry collection.
 [Collection("EnvRegistry")]
 public sealed class SkillStoreTests : IDisposable
 {
-    private readonly string _temp = Path.Combine(Path.GetTempPath(), "TemnoWp309_" + Guid.NewGuid().ToString("N"));
+    private readonly string _temp = Path.Combine(Path.GetTempPath(), "TemnoSkillStore_" + Guid.NewGuid().ToString("N"));
     private readonly string _user;
     private readonly string _builtIn;
     private readonly List<string> _junctions = [];
@@ -412,7 +412,7 @@ public sealed class SkillStoreTests : IDisposable
         Assert.False(Directory.Exists(Path.Combine(_user, "one")));
     }
 
-    // --- WP-208 containment on the new roots ---
+    // containment on the new roots ---
 
     [Fact]
     public void Read_skill_refuses_links_out_of_the_user_and_built_in_roots_and_follows_a_linked_root()
@@ -610,7 +610,7 @@ public sealed class SkillStoreTests : IDisposable
         var (mcpSection, pointer) = SkillLibrary.Index();
         Assert.Equal(section, mcpSection);
         var mcp = AgentInstructions.Mcp(mcpSection, pointer);
-        // WP-337: the pointer follows the opening line and the spending rule, before # Core model.
+        // The pointer follows the opening line and the spending rule, before # Core model.
         Assert.EndsWith(AgentInstructions.McpServer[AgentInstructions.McpServer.IndexOf("\n\n# Core model\n", StringComparison.Ordinal)..] + section, mcp, StringComparison.Ordinal);
         Assert.Contains("\n\n" + pointer + "\n\n# Core model\n", mcp, StringComparison.Ordinal);
 
@@ -666,7 +666,7 @@ public sealed class SkillStoreTests : IDisposable
         SkillLibrary.Current = store;
         var port = FreeLoopbackPort();
         var server = new McpServer("127.0.0.1", port);
-        server.AccessMode = () => McpExternalAccess.Trusted; // WP-460: hermetic; the modes have their own tests
+        server.AccessMode = () => McpExternalAccess.Trusted; // Hermetic; the modes have their own tests
         server.Start();
         try
         {

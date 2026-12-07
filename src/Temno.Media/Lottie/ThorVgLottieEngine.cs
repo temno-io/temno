@@ -7,7 +7,7 @@ using Temno.Core.Lottie;
 namespace Temno.Media.Lottie;
 
 /// <summary>
-/// WP-311 native Lottie vector renderer backed by ThorVG 1.1.0 (<c>Evergine.Bindings.ThorVG</c>, MIT).
+/// Native Lottie vector renderer backed by ThorVG 1.1.0 (<c>Evergine.Bindings.ThorVG</c>, MIT).
 /// Renders straight-alpha RGBA frames directly at the clip's target pixel resolution so scaled-up
 /// animations stay razor sharp in preview, source monitor, thumbnails, MCP inspection, and export.
 /// </summary>

@@ -66,7 +66,7 @@ public class MediaCacheTests : IDisposable
 
         if (OperatingSystem.IsWindows())
         {
-            // WP-334: a development build (every test run is one) keeps its cache apart from the production app's.
+            // A development build (every test run is one) keeps its cache apart from the production app's.
             Assert.Equal(Path.Combine(UserDataRoots.LocalAppDataRoot, "cache"), root);
             Assert.EndsWith(Path.Combine("Temno-Dev", "cache"), root);
         }
@@ -139,12 +139,12 @@ public class MediaCacheTests : IDisposable
         Assert.Throws<FileNotFoundException>(() => MediaIdentity.ForFile(missing));
     }
 
-    // ---- WP-179: same-second, same-length rewrites ----
+    // same-second, same-length rewrites ----
 
     [Fact]
     public void CacheKey_SameSecondSameLengthRewrite_ChangesKey_EvenWithTheMtimeRestored()
     {
-        // The hardest form of the WP-164 finding 2 case, and the one the pre-WP-179 suite could not
+        // The hardest form of the finding 2 case, and the one the pre- suite could not
         // see: two writes of the same byte length at a byte-identical modification time. Path, size
         // and mtime are indistinguishable afterwards - SizeMtimeTag proves it - so only the content
         // tag can tell the two states apart.
@@ -223,7 +223,7 @@ public class MediaCacheTests : IDisposable
         // The stated bound, pinned so it cannot drift into a surprise. The tag samples 4 x 16 KiB at
         // the head, one third, two thirds and the tail; an edit that misses all four AND leaves the
         // byte length and the 100 ns mtime untouched is invisible. Documented in
-        // docs/verification/wp-179/EVIDENCE.md rather than papered over.
+        // rather than papered over.
         var source = Path.Combine(_tempRoot, "sampled.mp4");
         var bytes = new byte[1024 * 1024];
         File.WriteAllBytes(source, bytes);
@@ -354,7 +354,7 @@ public class MediaCacheTests : IDisposable
     public void DiskCache_Evict_PrunesOldestUntilUnderBudget()
     {
         var cache = new DiskCache(Path.Combine(_tempRoot, "evict"), maxTotalBytes: 100);
-        // WP-179: stamps the key format before entries are planted, so the first cache call does not
+        // Stamps the key format before entries are planted, so the first cache call does not
         // read them as leftovers from an older format and sweep them.
         cache.EnsureDirectory();
 
@@ -425,7 +425,7 @@ public class MediaCacheTests : IDisposable
         Assert.Equal(60, cache.CurrentSizeBytes());
     }
 
-    // ---- WP-179: a hit is pinned, not lucky ----
+    // a hit is pinned, not lucky ----
 
     /// <summary>
     /// Builds two 40-byte entries in a 50-byte cache: exactly one has to go. "a" is the older of the
@@ -467,7 +467,7 @@ public class MediaCacheTests : IDisposable
     public void DiskCache_WithoutTheHandoutPin_TheSameHitIsEvicted()
     {
         // The discriminator for the test above: same sequence, grace disabled, and the hit is gone.
-        // This is what every caller got before WP-179.
+        // This is what every caller got in legacy builds.
         var (cache, a, b) = TwoEntriesOverBudget("pin-off", TimeSpan.Zero);
 
         Assert.True(cache.TryGet("a", ".bin", out _));
@@ -510,7 +510,7 @@ public class MediaCacheTests : IDisposable
     [Fact]
     public async Task DiskCache_AHitStaysOpenable_WhileEvictionRunsAgainstIt()
     {
-        // The WP-164 finding 3 race, run for real. The cache is permanently over budget with one
+        // The finding 3 race, run for real. The cache is permanently over budget with one
         // entry, so every eviction pass wants that exact file, and the reader opens it with
         // FileShare.Delete - so the OS would happily let the delete through. Only the pin stops it.
         var cache = new DiskCache(Path.Combine(_tempRoot, "race"), maxTotalBytes: 16);
@@ -548,7 +548,7 @@ public class MediaCacheTests : IDisposable
         Assert.True(File.Exists(only));
     }
 
-    // ---- WP-179: key-format migration ----
+    // key-format migration ----
 
     [Fact]
     public void DiskCache_StaleKeyFormat_IsSweptOnFirstUse()
@@ -850,7 +850,7 @@ public class MediaCacheTests : IDisposable
     public void ThumbnailGenerator_BuildArguments_ExactString()
     {
         var args = FfmpegThumbnailGenerator.BuildArguments("/media/in put.mp4", 1.5, 120, "/cache/out.jpg");
-        // WP-192: the poster is composited over a checkerboard so alpha-only media is not a black square.
+        // The poster is composited over a checkerboard so alpha-only media is not a black square.
         Assert.Equal(
             "-y -ss 1.500 -i \"/media/in put.mp4\" -vframes 1 -vf \"" + FfmpegThumbnailGenerator.PosterFilter(120)
             + "\" -q:v 5 -f image2 \"/cache/out.jpg\"",
@@ -862,7 +862,7 @@ public class MediaCacheTests : IDisposable
     [Fact]
     public void ThumbnailGenerator_BuildArguments_NoSeekAtZero()
     {
-        // WP-420: a still's poster is at 0 s, and an input seek, even to 0, left FFmpeg with no frame of a JPEG.
+        // A still's poster is at 0 s, and an input seek, even to 0, left FFmpeg with no frame of a JPEG.
         var args = FfmpegThumbnailGenerator.BuildArguments("/media/still.jpg", 0, 36, "/cache/out.jpg");
         Assert.Equal(
             "-y -i \"/media/still.jpg\" -vframes 1 -vf \"" + FfmpegThumbnailGenerator.PosterFilter(36)

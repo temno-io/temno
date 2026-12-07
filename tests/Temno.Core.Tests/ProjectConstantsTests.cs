@@ -8,7 +8,7 @@ public class ProjectConstantsTests
     [Fact]
     public void PackageFilenames_MatchMac()
     {
-        // WP-193: this app writes .temno and reads .palmier forever; the in-package
+        // This app writes .temno and reads .palmier forever; the in-package
         // filenames themselves still match the Mac contract.
         Assert.Equal("temno", ProjectConstants.FileExtension);
         Assert.Equal("palmier", ProjectConstants.LegacyFileExtension);

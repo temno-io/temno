@@ -8,7 +8,7 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-153. The editor used to learn about a mutation only when the caller happened to tell it, and
+/// The editor used to learn about a mutation only when the caller happened to tell it, and
 /// the loopback MCP path never did — an external client could add clips to the open project while
 /// the timeline, media library, preview and Inspector all kept drawing the pre-edit session.
 /// <para>
@@ -262,7 +262,7 @@ public sealed class SessionMutationSignalTests
     /// <summary>
     /// One case per <c>Temno.Core.Session</c> command family — 8 of the 13 source files that call
     /// <c>MarkDirty</c> — so the claim "every mutation raises it" is checked against the command
-    /// surface rather than asserted. The other five are covered elsewhere or not at all, and the WP
+    /// surface rather than asserted. The other five are covered elsewhere or not at all, and this suite
     /// says which: <c>ToolExecutor</c> and <c>ToolExecutor.Presets</c> through
     /// <see cref="MutatingTool_BumpsRevision"/>, <c>InspectorControl</c> not at all because
     /// <c>Temno.App</c> is unreachable from this suite, and the two caption files not at all
@@ -350,7 +350,7 @@ public sealed class SessionMutationSignalTests
     /// <summary>
     /// Forces a decision when someone adds a method to <see cref="ProjectSession"/>: either it is a
     /// mutator with a signal test above, or it is listed here as not changing content. A new
-    /// mutation path that signals nothing is WP-153's defect in a new place.
+    /// mutation path that signals nothing is the defect in a new place.
     /// </summary>
     [Fact]
     public void EveryPublicMethodOnProjectSession_IsClassified()
@@ -358,9 +358,9 @@ public sealed class SessionMutationSignalTests
         var raisesChanged = new HashSet<string>(StringComparer.Ordinal)
         {
             "MarkDirty", "Undo", "Redo", "RollbackLastRecord",
-            // WP-460: the agent's undo and redo run Undo and Redo; the undo tool case below covers them.
+            // The agent's undo and redo run Undo and Redo; the undo tool case below covers them.
             "UndoAgentEdit", "RedoAgentEdit",
-            // WP-399: changes what resolves, not the project files; see
+            // Changes what resolves, not the project files; see
             // ExternalMediaAccessTests.AllowExternalMedia_SignalsARedraw_WithoutDirtyingTheProject.
             "AllowExternalMedia",
         };
@@ -369,7 +369,7 @@ public sealed class SessionMutationSignalTests
             "Save",              // flips IsDirty only; see Save_DoesNotRaiseAndDoesNotBumpRevision
             "RecordBeforeEdit",  // pushes an undo snapshot; content is unchanged
             "CanUndo", "CanRedo",
-            "PeekUndo", "PeekRedo", // WP-460: read the top record's origin
+            "PeekUndo", "PeekRedo", // Read the top record's origin
             // Deliberately silent, and only for a gesture that signals when it ends:
             // see LiveGesture_DoesNotSignalPerValueChange.
             "MarkDirtyWithinGesture",
@@ -404,7 +404,7 @@ public sealed class SessionMutationSignalTests
         try
         {
             var session = ProjectSession.CreateNew();
-            // `undo` needs something on the stack, and add_clips needs somewhere to land. WP-460: the agent's undo
+            // `undo` needs something on the stack, and add_clips needs somewhere to land. the agent's undo
             // reverts only the agent's records, and add_clips refuses a mediaRef the library does not hold.
             session.Manifest.Entries.Add(new MediaManifestEntry { Id = "m1", Name = "m1", Type = ClipType.video, Duration = 10 });
             using (ProjectSession.AgentEditScope("seed"))
@@ -562,7 +562,7 @@ public sealed class SessionMutationSignalTests
     };
 
     private static string TempPackage()
-        => Path.Combine(Path.GetTempPath(), "temno-wp153-" + Guid.NewGuid().ToString("N") + ".palmier");
+        => Path.Combine(Path.GetTempPath(), "temno-session-signals-" + Guid.NewGuid().ToString("N") + ".palmier");
 
     private static string SourceRoot(string project)
     {

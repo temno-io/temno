@@ -8,7 +8,7 @@ public sealed class GoogleSignInFlow
     /// </summary>
     public static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(10);
 
-    /// <summary>The sign-in page's path on the accounts host (WP-354, docs/contracts/google-sign-in.md § 8).</summary>
+    /// <summary>The sign-in page's path on the accounts host (docs/contracts/google-sign-in.md § 8).</summary>
     public const string StartPath = "/auth/start";
 
     private readonly object _gate = new();
@@ -34,7 +34,7 @@ public sealed class GoogleSignInFlow
 
     /// <summary>
     /// What the app says after a sign-in about the signup credits, from the bootstrap's signupGrant. Null when there is
-    /// nothing to say: the account already had them, or the server is older than WP-354.
+    /// nothing to say: the account already had them, or the server is older than.
     /// </summary>
     public static string? GrantNote(string? signupGrant) => signupGrant switch
     {

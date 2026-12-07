@@ -7,7 +7,7 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-158. The owner's report: "the media that the agent added did not appear in the media library."
+/// The owner's report: "the media that the agent added did not appear in the media library."
 /// Both assets existed, both were on the timeline, and both were filed into folders the panel's List
 /// mode would not show — while the panel said "No media yet".
 /// </summary>

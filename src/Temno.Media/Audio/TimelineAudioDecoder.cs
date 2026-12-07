@@ -42,7 +42,7 @@ public sealed class TimelineAudioDecoder
         var segments = new List<AudioClipSegment>();
         var diagnostics = new List<TimelineAudioDiagnostic>();
         var effects = new List<TimelineAudioEffectStatus>();
-        // WP-175: who speaks for a link group is decided over the whole timeline before the walk,
+        // Who speaks for a link group is decided over the whole timeline before the walk,
         // so a muted lane can still be the lane that decides, and so the answer cannot depend on
         // which track the walk happens to reach first.
         var linkedCarrierOwners = LinkedCarrierOwners(timeline);
@@ -146,7 +146,7 @@ public sealed class TimelineAudioDecoder
                         layout.SourceStartSeconds,
                         layout.SourceCount / (double)sampleRate,
                         cancellationToken).ConfigureAwait(false);
-                    // WP-336: the nested-sequence rule. The source window is padded with silence, or
+                    // The nested-sequence rule. The source window is padded with silence, or
                     // trimmed, to the length the clip's trim and speed expect, and only then does the
                     // resample apply the speed. Stretching whatever the stream held across the clip
                     // slowed audio that ended early and slid it off its picture.
@@ -206,7 +206,7 @@ public sealed class TimelineAudioDecoder
             return;
         }
 
-        // WP-175: stacked placements of one nest each contribute now, so the same child timeline
+        // Stacked placements of one nest each contribute now, so the same child timeline
         // is reached more than once per parent walk. Its program is identical for every carrier of
         // it - only the trim/speed slice below differs - so it is decoded once, and the child's own
         // diagnostics are reported once rather than once per placement.
@@ -223,7 +223,7 @@ public sealed class TimelineAudioDecoder
                 .ConfigureAwait(false);
             diagnostics.AddRange(nested.Diagnostics);
             effects.AddRange(nested.Effects);
-            // WP-165: a submix, not an output stage - see AudioMixer.Mix(clampOutput).
+            // A submix, not an output stage - see AudioMixer.Mix(clampOutput).
             program = nested.Segments.Count == 0 ? null : nested.MixAsSubmix(nestedTimeline);
             nestedPrograms[mediaRef] = program;
         }
@@ -237,7 +237,7 @@ public sealed class TimelineAudioDecoder
     }
 
     /// <summary>
-    /// WP-165: an audio effect on the sequence clip itself is not applied - the nested program is
+    /// An audio effect on the sequence clip itself is not applied - the nested program is
     /// already mixed by the time the carrier is placed, and per-clip denoise inside the nested
     /// timeline has run on its own clips. Saying so is the point: every other denoise outcome
     /// emits a status, and a silently dropped effect is the one failure this decoder's
@@ -258,7 +258,7 @@ public sealed class TimelineAudioDecoder
     }
 
     /// <summary>
-    /// WP-175: the carrier that speaks for each link group, resolved over the whole timeline.
+    /// The carrier that speaks for each link group, resolved over the whole timeline.
     ///
     /// A nested sequence reached through two linked carriers is one placement, not two, and the
     /// carrier on the AUDIO lane is the one whose volume, fades and track mute decide it. That is
@@ -317,7 +317,7 @@ public sealed class TimelineAudioDecoder
             : string.CompareOrdinal(candidate.Id, incumbent.Id) < 0;
 
     /// <summary>
-    /// WP-175: an unlinked carrier always speaks for itself. Two deliberately stacked placements of
+    /// An unlinked carrier always speaks for itself. Two deliberately stacked placements of
     /// one nest are two contributions, each at its own carrier's gain - which is already what
     /// TimelineFrameRenderer does with their picture. The placement key this replaced
     /// ((mediaRef, start, duration, trim)) called them a linked pair and dropped one.
@@ -356,7 +356,7 @@ public sealed class TimelineAudioDecoder
     /// Maps the parent clip's trim/speed window onto nested-program PCM (seconds, like video
     /// source mapping), then resamples to the parent clip's timeline sample length.
     ///
-    /// WP-165: the window is taken in samples straight from seconds. Rounding it to whole NESTED
+    /// The window is taken in samples straight from seconds. Rounding it to whole NESTED
     /// frames first — as this did — made the slice the wrong length whenever the nested timeline
     /// ran at a different fps from its parent, and the resample to the carrier's own length then
     /// turned that error into a rate warp: a 24 fps sequence on a 30 fps timeline played 7% fast,
@@ -518,7 +518,7 @@ public sealed class TimelineAudioDecoder
     }
 
     /// <summary>
-    /// WP-336: <paramref name="source"/> cut to exactly <paramref name="sampleFrames"/>, or padded to it
+    /// <paramref name="source"/> cut to exactly <paramref name="sampleFrames"/>, or padded to it
     /// with silence. Samples keep their positions, so nothing before the cut or the pad moves.
     /// </summary>
     internal static AudioBuffer FitToSampleFrames(AudioBuffer source, int sampleFrames)
@@ -608,7 +608,7 @@ public sealed class TimelineAudioDecodeResult
         => TimelineAudioProgram.Create(timeline, Segments, SampleRate, ChannelCount);
 
     /// <summary>
-    /// WP-165: an intermediate bus for a nested sequence. Identical to <see cref="Mix"/> except
+    /// An intermediate bus for a nested sequence. Identical to <see cref="Mix"/> except
     /// that it keeps headroom above full scale, because the carrier clip's volume and fades are
     /// still to be applied. Clamping here would bake in distortion the carrier fader cannot undo.
     /// </summary>

@@ -5,7 +5,7 @@ namespace Temno.Core.Tests;
 
 /// <summary>
 /// Points <see cref="ExternalMediaGrants"/> at a file of this test run before any test runs, so no test
-/// reads or writes the developer's real <c>%LOCALAPPDATA%\Temno-Dev\external-media-grants.json</c> (WP-399).
+/// reads or writes the developer's real <c>%LOCALAPPDATA%\Temno-Dev\external-media-grants.json</c>.
 /// Grants are keyed by package path and every test's packages live in its own temp folder, so tests
 /// sharing this file never see each other's grants.
 /// </summary>

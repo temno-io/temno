@@ -3,7 +3,7 @@ using Xunit;
 
 namespace Temno.Core.Tests;
 
-/// <summary>WP-241: DOMAIN_MIN/DOMAIN_MAX must be three finite components or absent.</summary>
+/// <summary>DOMAIN_MIN/DOMAIN_MAX must be three finite components or absent.</summary>
 public sealed class CubeLutDomainTests
 {
     private const string IdentityBody = """

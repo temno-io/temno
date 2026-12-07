@@ -330,7 +330,7 @@ public static class LayoutEngine
             : null;
 
     // Mac: Defaults.aspectTolerance — looser than cropFittingAspect's, so near-canvas sources fill exactly.
-    // The renderer draws within the same tolerance (WP-405), so a fill placed here is never fitted again.
+    // The renderer draws within the same tolerance, so a fill placed here is never fitted again.
     private const double FitAspectTolerance = ClipPlacement.AspectTolerance;
 
     /// <summary>

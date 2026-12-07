@@ -109,7 +109,7 @@ public sealed partial class InspectorControl : UserControl
             return p.String;
         return null;
     }
-    // --- WP-269 grade: live during the gesture, one undo step on commit ---
+    // grade: live during the gesture, one undo step on commit ---
 
     private void Grade_ValueChanged(object? sender, double newValue)
     {
@@ -164,7 +164,7 @@ public sealed partial class InspectorControl : UserControl
     }
 
     /// <summary>
-    /// WP-269: the LUT intensity slider's live half. It keeps each selected clip's existing
+    /// The LUT intensity slider's live half. It keeps each selected clip's existing
     /// LUT path; clips without one use the focused path. The open gesture owns undo.
     /// </summary>
     private void ApplyLiveLutValues()
@@ -251,7 +251,7 @@ public sealed partial class InspectorControl : UserControl
     }
 
     /// <summary>
-    /// WP-269: resolves a grade number field to the parameter it changes. Other parameters
+    /// Resolves a grade number field to the parameter it changes. Other parameters
     /// are read from each target clip when applying a mixed selection.
     /// LUT intensity uses its separate live path.
     /// </summary>
@@ -342,7 +342,7 @@ public sealed partial class InspectorControl : UserControl
     }
 
     /// <summary>
-    /// WP-269: discrete single-step commit for curve add/remove gestures (double-tap, Alt+click).
+    /// Discrete single-step commit for curve add/remove gestures (double-tap, Alt+click).
     /// Drags go live through <see cref="ApplyLiveMasterCurve"/> and close with
     /// <see cref="EndLiveEdit"/>. Folds any open gesture first so one Ctrl+Z undoes the whole edit.
     /// </summary>

@@ -3,7 +3,7 @@ using System.Runtime.CompilerServices;
 namespace Temno.Media.Effects;
 
 /// <summary>
-/// Frame-level CPU effects for WP-103 (blur / stylize / detail / chroma key).
+/// Frame-level CPU effects (blur / stylize / detail / chroma key).
 /// Operates on straight-alpha RGBA/BGRA buffers; does not allocate VideoFrame.
 /// </summary>
 public static class CpuSpatialEffects

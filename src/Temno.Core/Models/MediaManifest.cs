@@ -91,7 +91,7 @@ public sealed class MediaFolder
     [JsonPropertyName("parentFolderId")]
     public string? ParentFolderId { get; set; }
 
-    /// <summary>WP-459: optional NLE palette color label; omitted when empty for Mac compatibility.</summary>
+    /// <summary>Optional NLE palette color label; omitted when empty for Mac compatibility.</summary>
     [JsonPropertyName("colorLabel")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? ColorLabel { get; set; }
@@ -150,12 +150,12 @@ public sealed class MediaManifestEntry
     [JsonPropertyName("importInput")]
     public MediaImportInput? ImportInput { get; set; }
 
-    /// <summary>WP-459: optional NLE palette color label; omitted when empty for Mac compatibility.</summary>
+    /// <summary>Optional NLE palette color label; omitted when empty for Mac compatibility.</summary>
     [JsonPropertyName("colorLabel")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? ColorLabel { get; set; }
 
-    /// <summary>WP-459: optional free-text organization tags; omitted when empty for Mac compatibility.</summary>
+    /// <summary>Optional free-text organization tags; omitted when empty for Mac compatibility.</summary>
     [JsonPropertyName("tags")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<string>? Tags { get; set; }

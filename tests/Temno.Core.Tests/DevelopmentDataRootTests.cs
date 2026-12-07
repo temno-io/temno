@@ -5,7 +5,7 @@ using Xunit;
 
 namespace Temno.Core.Tests;
 
-// WP-334: Temno-Dev and every development build keep their data in their own root, apart from the production app's.
+// Temno-Dev and every development build keep their data in their own root, apart from the production app's.
 public sealed class DevelopmentDataRootTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "temno-devroot-" + Guid.NewGuid().ToString("N"));

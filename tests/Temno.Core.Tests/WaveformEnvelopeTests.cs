@@ -3,7 +3,7 @@ using Xunit;
 
 namespace Temno.Core.Tests;
 
-/// <summary>WP-213: time-indexed envelope aggregation semantics.</summary>
+/// <summary>Time-indexed envelope aggregation semantics.</summary>
 public sealed class WaveformEnvelopeTests
 {
     [Fact]

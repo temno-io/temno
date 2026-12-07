@@ -5,7 +5,7 @@ using Temno.Core.Models;
 
 namespace Temno.Core.Export;
 
-/// <summary>Supported still-frame image formats for Export Frame (WP-282).</summary>
+/// <summary>Supported still-frame image formats for Export Frame.</summary>
 public enum StillImageFormat
 {
     Png,
@@ -13,7 +13,7 @@ public enum StillImageFormat
 }
 
 /// <summary>
-/// Pure naming, format parsing, and raster-sizing rules for still-frame exports (WP-282).
+/// Pure naming, format parsing, and raster-sizing rules for still-frame exports.
 /// </summary>
 public static class StillFrameExport
 {
@@ -150,7 +150,7 @@ public static class StillFrameExport
     }
 
     /// <summary>
-    /// WP-282 / WP-398: rejects export file destinations inside a <c>.temno</c> / <c>.palmier</c> package,
+    /// Rejects export file destinations inside a <c>.temno</c> / <c>.palmier</c> package,
     /// inside the open project package, over an existing folder, or through a symbolic link.
     /// Returns <see langword="null"/> when the path is safe to publish to.
     /// </summary>

@@ -7,7 +7,7 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-460: every property a tool's schema advertises is read by that tool's executor. An advertised key nothing reads
+/// Every property a tool's schema advertises is read by that tool's executor. An advertised key nothing reads
 /// is a lie to the agent: the call succeeds and the value is silently dropped (sourceClipId, inspect_media.overview).
 /// <para>
 /// A source scan, per tool: the tool's <c>case "&lt;tool&gt;":</c> arm in <c>ToolExecutor.ExecuteCore</c>, plus the
@@ -18,7 +18,7 @@ namespace Temno.Core.Tests;
 /// that exists to refuse them (<see cref="RefusalCollections"/>) do not count.
 /// </para>
 /// <para>
-/// Known limit (WP-460 T1, P2): a nested property is matched by its leaf name, so a read of the same name elsewhere
+/// Known limit: a nested property is matched by its leaf name, so a read of the same name elsewhere
 /// in the tool satisfies it (<c>import_media.source.path</c> and the legacy top-level <c>path</c>). Telling the
 /// receivers apart would need a C# parse, not a text scan.
 /// </para>
@@ -31,7 +31,7 @@ public sealed partial class McpSchemaConformanceTests
     /// </summary>
     private static readonly Dictionary<string, string> TemporarilyUnread = new(StringComparer.Ordinal)
     {
-        ["export_project.preset"] = "WP-287",
+        ["export_project.preset"] = "platform export presets (planned)",
     };
 
     /// <summary>Collections that list keys in order to refuse them (hosted quotes bind them at quote time).</summary>

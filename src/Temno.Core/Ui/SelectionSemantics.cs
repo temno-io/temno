@@ -3,7 +3,7 @@ using Temno.Core.Models;
 namespace Temno.Core.Ui;
 
 /// <summary>
-/// WP-183. What a timeline selection means to the Inspector. A video clip selected together with
+/// What a timeline selection means to the Inspector. A video clip selected together with
 /// its linked audio clip is the most common selection in the editor and it is one logical clip,
 /// not a batch: the Inspector used to call it "2 clips · batch", warn that edits apply to all, and
 /// take timing, keyframe and effect editing away. Two or more independent clips are still a batch.

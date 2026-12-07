@@ -3,7 +3,7 @@ using System.Text;
 namespace Temno.Core.Agent.Skills;
 
 /// <summary>
-/// WP-309: one <c>SKILL.md</c> in the Agent Skills format (agentskills.io/specification), which Claude Code,
+/// One <c>SKILL.md</c> in the Agent Skills format (agentskills.io/specification), which Claude Code,
 /// Codex, Grok Build, Muse Code and Gemini CLI also read: YAML frontmatter with <c>name</c> and
 /// <c>description</c>, then Markdown instructions. Temno reads the part of YAML that frontmatter uses (plain, quoted and block
 /// scalars, one level of <c>metadata</c>) and refuses what it cannot read rather than guessing. Fields it

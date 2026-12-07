@@ -3,7 +3,7 @@ using Temno.Core.Models;
 namespace Temno.Core.Export;
 
 /// <summary>
-/// Half-open timeline frame span <c>[StartFrame, EndFrame)</c> for range export, smart render, and preflight (WP-282).
+/// Half-open timeline frame span <c>[StartFrame, EndFrame)</c> for range export, smart render, and preflight.
 /// </summary>
 public readonly record struct ExportRange(int StartFrame, int EndFrame)
 {

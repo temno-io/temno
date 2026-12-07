@@ -32,11 +32,11 @@ namespace Temno.App.Controls;
 
 public sealed partial class TimelineControl : UserControl
 {
-    /// <summary>WP-213: settled waveform state per mediaRef. Active requests live in _waveformInflight.</summary>
+    /// <summary>Settled waveform state per mediaRef. Active requests live in _waveformInflight.</summary>
     private enum WaveformStatus { Ready, NoAudio, Error, Offline }
 
     /// <summary>
-    /// WP-213: a settled waveform outcome. <see cref="WaveformEntry.Source"/> is the file identity
+    /// A settled waveform outcome. <see cref="WaveformEntry.Source"/> is the file identity
     /// the outcome was produced from: Ready redraws revalidate it on a bounded cadence, and
     /// NoAudio/Error stand until it changes, so failures neither spin per redraw nor stick forever.
     /// <see cref="WaveformEntry.LastCheckedUtc"/> drives both cadences (Ready revalidation, Offline re-resolve).
@@ -52,7 +52,7 @@ public sealed partial class TimelineControl : UserControl
 
     private void AddClipWaveform(Clip clip, double fps, double vx, double cy, double vw, double ch)
     {
-        // WP-213: every visible column maps its timeline interval to source seconds and
+        // Every visible column maps its timeline interval to source seconds and
         // aggregates the envelope over that interval. Scroll, zoom, trim and speed all flow
         // through WaveformSampler's canonical clip timing — no whole-file envelope stretch.
         if (vw < 4) return;
@@ -109,7 +109,7 @@ public sealed partial class TimelineControl : UserControl
     }
 
     /// <summary>
-    /// WP-213: returns the drawable Ready entry, or null. A Ready envelope whose revalidation
+    /// Returns the drawable Ready entry, or null. A Ready envelope whose revalidation
     /// cadence has elapsed is re-statted; a changed, relinked or deleted source drops the entry
     /// so this redraw regenerates or shows the honest offline state instead of stale peaks.
     /// </summary>
@@ -130,7 +130,7 @@ public sealed partial class TimelineControl : UserControl
         return null;
     }
 
-    /// <summary>WP-213: resolves an existing source file for a mediaRef, or null when offline.</summary>
+    /// <summary>Resolves an existing source file for a mediaRef, or null when offline.</summary>
     private string? ResolveWaveformPath(string mediaRef)
     {
         if (_session is null || string.IsNullOrEmpty(mediaRef)) return null;
@@ -139,7 +139,7 @@ public sealed partial class TimelineControl : UserControl
         return path is not null && File.Exists(path) ? path : null;
     }
 
-    /// <summary>WP-213: honest loading / offline / no-audio / error text; token type, colour and spacing only.</summary>
+    /// <summary>Honest loading / offline / no-audio / error text; token type, colour and spacing only.</summary>
     private void AddWaveformStateLabel(double vx, double cy, double vw, double ch, WaveformEntry? entry)
     {
         var (text, brush) = entry?.Status switch
@@ -171,7 +171,7 @@ public sealed partial class TimelineControl : UserControl
     private void EnsureClipVisual(Clip clip)
     {
         if (_session is null || string.IsNullOrEmpty(clip.MediaRef)) return;
-        // Video and image visuals are the filmstrip's job (WP-159); it asks per cell.
+        // Video and image visuals are the filmstrip's job; it asks per cell.
         if (clip.MediaType != ClipType.audio) return;
 
         if (_waveformCache.TryGetValue(clip.MediaRef, out var settled))
@@ -205,7 +205,7 @@ public sealed partial class TimelineControl : UserControl
         GenerateWaveformAsync(clip.MediaRef, path, _waveformGeneration);
     }
 
-    /// <summary>WP-213: true when the source behind a settled entry changed or disappeared.</summary>
+    /// <summary>True when the source behind a settled entry changed or disappeared.</summary>
     private bool WaveformSourceChanged(string mediaRef)
     {
         if (!_waveformCache.TryGetValue(mediaRef, out var settled)) return true;
@@ -214,7 +214,7 @@ public sealed partial class TimelineControl : UserControl
         return !settled.Source.Matches(path);
     }
 
-    /// <summary>WP-459: clears cached waveforms and filmstrip cells for relinked media refs so timeline visuals refresh immediately.</summary>
+    /// <summary>Clears cached waveforms and filmstrip cells for relinked media refs so timeline visuals refresh immediately.</summary>
     public void InvalidateMediaCaches(IEnumerable<string> mediaRefs)
     {
         var ids = new HashSet<string>(mediaRefs.Where(id => !string.IsNullOrEmpty(id)), StringComparer.Ordinal);
@@ -335,9 +335,9 @@ public sealed partial class TimelineControl : UserControl
         var generation = _stripGeneration;
         var token = _stripCts.Token;
         var key = (mediaRef, seconds);
-        // WP-161: count filmstrip extractions inside the playback trace window (see DrawLanes).
+        // Count filmstrip extractions inside the playback trace window (see DrawLanes).
         PreviewHostControl.PlaybackTrace("strip", (int)seconds);
-        // WP-320: GetOrCreateAsync starts ffmpeg before its first await. Hop off the UI thread
+        // GetOrCreateAsync starts ffmpeg before its first await. Hop off the UI thread
         // first, or that start blocks the frame that asked for the cell. Temno.Media stays as it is.
         Interlocked.Increment(ref _stripInflight);
         var canceled = false;
@@ -351,7 +351,7 @@ public sealed partial class TimelineControl : UserControl
                 try
                 {
                     token.ThrowIfCancellationRequested();
-                    var spT0 = System.Diagnostics.Stopwatch.GetTimestamp(); // WP-320 trim probe (TEMNO_TIMELINE_TRACE)
+                    var spT0 = System.Diagnostics.Stopwatch.GetTimestamp(); // Trim probe (TEMNO_TIMELINE_TRACE)
                     var thumbTask = _thumbnailCache.GetOrCreateAsync(path, seconds, 80, token);
                     TimelineTrace.Mark("sp", System.Diagnostics.Stopwatch.GetTimestamp() - spT0, Environment.CurrentManagedThreadId);
                     thumbPath = await thumbTask.ConfigureAwait(false);
@@ -395,7 +395,7 @@ public sealed partial class TimelineControl : UserControl
     private sealed record StripPixels(byte[] Bgra, int Width, int Height);
 
     /// <summary>
-    /// WP-320. Decodes a strip cell off the UI thread. A <see cref="BitmapImage"/> decodes lazily on
+    /// Decodes a strip cell off the UI thread. A <see cref="BitmapImage"/> decodes lazily on
     /// the render thread, so a cell drawn before its decode was ready showed the empty lane for a
     /// frame: at 200% a trim blanked the strip for single frames, and so did exact cells landing
     /// after release. Pixels already in memory draw on the frame the cell is added.
@@ -450,7 +450,7 @@ public sealed partial class TimelineControl : UserControl
         sender.Stop();
         if (_session?.ActiveTimeline is not { } timeline) return;
         var headerHeightChanged = SyncViewportSurfaces(Math.Max(120, BodyContent.Height));
-        TimelineTrace.Mark("vp"); // WP-320 trim probe (TEMNO_TIMELINE_TRACE)
+        TimelineTrace.Mark("vp"); // Trim probe (TEMNO_TIMELINE_TRACE)
         DrawLanes(timeline);
         UpdatePlayheadVisual();
         if (!_isZooming)
@@ -473,7 +473,7 @@ public sealed partial class TimelineControl : UserControl
     private void RedrawTimer_Tick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
     {
         sender.Stop();
-        TimelineTrace.Mark("rt"); // WP-320 trim probe (TEMNO_TIMELINE_TRACE)
+        TimelineTrace.Mark("rt"); // Trim probe (TEMNO_TIMELINE_TRACE)
         if (IsLiveTrim)
         {
             RedrawTrimTracks();

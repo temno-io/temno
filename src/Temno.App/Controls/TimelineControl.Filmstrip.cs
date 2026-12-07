@@ -29,14 +29,14 @@ namespace Temno.App.Controls;
 
 public sealed partial class TimelineControl : UserControl
 {
-    // --- WP-63: clip thumbnails + waveforms ---
+    // clip thumbnails + waveforms ---
 
     /// <summary>
     /// Draws the clip's filmstrip and asks for any cell it does not have yet. Returns false when
     /// nothing was drawn, so the caller keeps the flat track colour.
     /// </summary>
     /// <remarks>
-    /// WP-159. Sampling is <see cref="ThumbnailStripPolicy"/>'s job and is unit-tested there; this
+    /// Sampling is <see cref="ThumbnailStripPolicy"/>'s job and is unit-tested there; this
     /// method only turns its seconds into rectangles. Cells are laid across the clip's **on-screen**
     /// span, so extraction is bounded by pixels rather than by the source's duration — the owner's
     /// 8.09 h VOD costs at most <see cref="ThumbnailStripPolicy.MaxSamplesPerClip"/> runs, where the
@@ -73,13 +73,13 @@ public sealed partial class TimelineControl : UserControl
 
         var cellWidth = vw / seconds.Count;
         var drewAny = false;
-        // WP-171: while playing, extraction is deferred (see RequestStripCell), so cells the
+        // While playing, extraction is deferred (see RequestStripCell), so cells the
         // playhead-follow scrolled onto have nothing cached. Gather this media's cached seconds
         // once and draw the nearest one instead of nothing: stale but continuous, zero ffmpeg.
-        // WP-320: a live trim defers the same way. Sample times move with the edge, and asking for
+        // A live trim defers the same way. Sample times move with the edge, and asking for
         // each one blanked the strip and started ffmpeg on the UI thread. After release,
         // _preferCachedStrip keeps the nearest cell up until the exact ones land.
-        // WP-469: defer extraction and hold nearest cached cells during active zoom gestures too,
+        // Defer extraction and hold nearest cached cells during active zoom gestures too,
         // avoiding throwaway ffmpeg runs and blank-clip flashing on every wheel/slider tick.
         var deferExtraction = _isPlaying || IsLiveTrim || _isZooming;
         var holdNearest = deferExtraction || _preferCachedStrip;
@@ -184,9 +184,9 @@ public sealed partial class TimelineControl : UserControl
     private void RequestStripCell(string mediaRef, double seconds)
     {
         if (_session is null) return;
-        // WP-163: deferred during playback (see IsPlaying). Returning before _stripRequested.Add
+        // Deferred during playback (see IsPlaying). Returning before _stripRequested.Add
         // keeps the deferral a deferral: the next redraw after pause re-asks.
-        // WP-320/WP-469: live trim and active zoom gestures defer extraction until settle.
+        // Live trim and active zoom gestures defer extraction until settle.
         if (_isPlaying || IsLiveTrim || _isZooming) return;
         var key = (mediaRef, seconds);
         if (!_stripRequested.Add(key)) return;
@@ -199,7 +199,7 @@ public sealed partial class TimelineControl : UserControl
             return;
         }
 
-        TimelineTrace.Mark("sq", (long)Math.Round(seconds * 1000)); // WP-320 trim probe (TEMNO_TIMELINE_TRACE)
+        TimelineTrace.Mark("sq", (long)Math.Round(seconds * 1000)); // Trim probe (TEMNO_TIMELINE_TRACE)
         GenerateStripCellAsync(mediaRef, path, seconds);
     }
 }

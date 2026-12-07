@@ -8,7 +8,7 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-124: the preview primitive. A caption preview must be produced by the same renderer as the
+/// The preview primitive. A caption preview must be produced by the same renderer as the
 /// final pixels, or it is decoration rather than a preview.
 /// </summary>
 public sealed class CaptionPreviewTests

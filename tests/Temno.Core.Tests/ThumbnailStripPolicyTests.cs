@@ -5,7 +5,7 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-159. The owner: "the track in the timeline shows a static image instead of various frames
+/// The owner: "the track in the timeline shows a static image instead of various frames
 /// across the track." The clip was the 8.09 h VOD trimmed in at frame 26958 of a 60 fps timeline, and
 /// the one frame shown came from t = 1 s — outside the clip entirely.
 /// </summary>

@@ -140,7 +140,7 @@ public sealed class PreviewResolutionTests : IDisposable
         SettingsPrefsMapper.Save(draft);
         Assert.Equal(PreviewResolution.Full, UserPreferences.Load().ResolvePreviewResolution());
 
-        // Null section and unknown fields inside preview follow WP-402 D-1.
+        // Null section and unknown fields inside preview follow.
         File.WriteAllText(_prefsFile, """{ "preview": { "resolution": "1600", "futureOption": true } }""");
         var loaded = UserPreferences.Load();
         Assert.Equal(PreviewResolution.FromCustomMaxDimension(1600), loaded.ResolvePreviewResolution());

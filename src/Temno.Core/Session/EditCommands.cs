@@ -17,7 +17,7 @@ public readonly record struct ClipMove(string ClipId, int TrackIndex, int NewSta
 public readonly record struct ClipEdgeTrim(string ClipId, bool LeftEdge, int EdgeFrame);
 
 /// <summary>
-/// High-level mutations for UI/MCP (WP-07). Minimal set; expand to full Mac tool surface.
+/// High-level mutations for UI/MCP. Minimal set; expand to full Mac tool surface.
 /// </summary>
 public static partial class EditCommands
 {

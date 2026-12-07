@@ -16,7 +16,7 @@ public sealed class CpuEffectsRenderer : IFrameEffectsRenderer
     private const double BlueLuma = 0.0722;
 
     /// <summary>
-    /// WP-474: when set, rendered frames are written into a buffer rented from this pool instead
+    /// When set, rendered frames are written into a buffer rented from this pool instead
     /// of allocating a fresh full-frame LOH array on every call. Only the preview provider sets
     /// it; export and direct callers allocate unpooled frames as before.
     /// </summary>

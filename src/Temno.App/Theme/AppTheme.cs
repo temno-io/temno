@@ -121,7 +121,7 @@ public static class AppTheme
     }
 
     /// <summary>
-    /// WP-473. Tokens for the R3 animated generating overlay across Media Library, Preview, and Timeline.
+    /// Tokens for the R3 animated generating overlay across Media Library, Preview, and Timeline.
     /// </summary>
     public static class Generating
     {
@@ -323,7 +323,7 @@ public static class AppTheme
         public static Microsoft.UI.Xaml.Thickness HXxsBottomXxs => new(2, 0, 2, 2);
         public static Microsoft.UI.Xaml.Thickness SmMdXxsTop => new(8, 2, 8, 0);
         public static Microsoft.UI.Xaml.Thickness TransportTab => new(6, 0, 10, 0);
-        // WP-197: exact-geometry tokens for the raw values the ux-remaining audit counted.
+        // Exact-geometry tokens for the raw values the ux-remaining audit counted.
         public static Microsoft.UI.Xaml.Thickness SmMd => new(8);
         public static Microsoft.UI.Xaml.Thickness MdSmMd => new(10, 8, 10, 8);
         public static Microsoft.UI.Xaml.Thickness XsXxs => new(4, 2, 4, 2);
@@ -338,7 +338,7 @@ public static class AppTheme
         public static Microsoft.UI.Xaml.Thickness BottomXs => new(0, 0, 0, 4);
         public static Microsoft.UI.Xaml.Thickness BottomSm => new(0, 0, 0, 6);
         public static Microsoft.UI.Xaml.Thickness TopXs => new(0, 4, 0, 0);
-        // WP-470: menu-row geometry.
+        // Menu-row geometry.
         public static Microsoft.UI.Xaml.Thickness VXs => new(0, 4, 0, 4);
         public static Microsoft.UI.Xaml.Thickness LeftMd => new(10, 0, 0, 0);
         public static Microsoft.UI.Xaml.Thickness RightMd => new(0, 0, 10, 0);
@@ -399,7 +399,7 @@ public static class AppTheme
         public const double MenuWindowMargin = 24;
         /// <summary>
         /// The tallest a long menu grows (the Settings default model menu); it scrolls past this. 480 since
-        /// WP-470: with the standard's dense rows the menu shows five of the hosted catalog's six providers, as
+        /// With the standard's dense rows the menu shows five of the hosted catalog's six providers, as
         /// it did at 400 with the 22-DIP rows it had before, and the top of the sixth's label. At 400 it showed
         /// four and ended on a row's edge, with nothing to say there was more (measured in the running app).
         /// </summary>
@@ -439,7 +439,7 @@ public static class AppTheme
     }
 
     /// <summary>
-    /// WP-470. The one standard for everything that opens from a trigger: menus, submenus, dropdown
+    /// The one standard for everything that opens from a trigger: menus, submenus, dropdown
     /// lists and popovers (docs/DESIGN.md §3, "Menus, dropdowns and popovers"). The brushes, radii and
     /// row templates are in AppTheme.xaml; these are the metrics code needs.
     /// </summary>
@@ -492,7 +492,7 @@ public static class AppTheme
     }
 
     /// <summary>
-    /// WP-252. Transition blocks on the timeline: a dark slab (<see cref="Background.Prominent"/>)
+    /// Transition blocks on the timeline: a dark slab (<see cref="Background.Prominent"/>)
     /// that reads over any thumbnail, a curve and grips in <see cref="Accent.Readable"/>, and the
     /// selection stroke in <see cref="Accent.Brand"/> like a selected clip. Audio blocks are
     /// thinner so the waveform shows through. Tabs are the corner handles that start a block.

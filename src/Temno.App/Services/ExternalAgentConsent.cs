@@ -7,7 +7,7 @@ using Temno.Core.Agent;
 namespace Temno.App.Services;
 
 /// <summary>
-/// WP-460: asks the user in Temno about one call an agent connected over MCP made, when the external access mode is
+/// Asks the user in Temno about one call an agent connected over MCP made, when the external access mode is
 /// Ask. The same prompt the Agent panel shows, saying who asked. The answer is an approval for exactly that request;
 /// Don't allow, closing, a timeout or cancellation answer no. A prompt that cannot open throws, which the server
 /// reports as a refusal.
@@ -137,7 +137,7 @@ public sealed class ExternalAgentConsent : IAgentToolConsent
     private static extern IntPtr GetForegroundWindow();
 }
 
-/// <summary>The body of a consent prompt (WP-400, WP-460): who asked, then the exact file, folder, address, model or limit.</summary>
+/// <summary>The body of a consent prompt: who asked, then the exact file, folder, address, model or limit.</summary>
 internal static class AgentConsentContent
 {
     public const string InAppIntro = "The agent asked to do this. It runs only if you allow it, and only this once.";

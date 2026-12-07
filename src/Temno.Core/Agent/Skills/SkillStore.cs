@@ -92,11 +92,11 @@ public sealed class SkillImport
 }
 
 /// <summary>
-/// WP-309: the user's skills in <c>~/.temno/skills/&lt;name&gt;/SKILL.md</c> and the built-ins in a <c>skills</c>
+/// The user's skills in <c>~/.temno/skills/&lt;name&gt;/SKILL.md</c> and the built-ins in a <c>skills</c>
 /// folder beside the app (D-2). A user skill is on only while its text is the text the user approved in Temno
 /// (R-1), so a skill that another program, or the agent through a file-writing tool, puts in the folder stays
 /// off until the user reads it. Approvals, the off list and where each skill came from live in
-/// <c>~/.temno/skills.json</c>; a program that forges that file too runs with the user's rights, beyond reach. Every read checks containment as WP-208 does, and nothing here runs a script.
+/// <c>~/.temno/skills.json</c>; a program that forges that file too runs with the user's rights, beyond reach. Every read checks containment as does, and nothing here runs a script.
 /// Mac analog: <c>Agent/Skills/SkillStore.swift</c>.
 /// </summary>
 public sealed class SkillStore
@@ -807,7 +807,7 @@ public sealed class SkillStore
 
 /// <summary>
 /// Resolves a skill id to a <c>SKILL.md</c> under a root. Ids that leave a root, including through a reparse
-/// point, are refused (WP-208); a root that is itself a link is followed.
+/// point, are refused; a root that is itself a link is followed.
 /// </summary>
 public static class SkillPaths
 {

@@ -10,9 +10,9 @@ namespace Temno.App.Services;
 public sealed record UpdateInstallOutcome(bool Installed, string Message, bool RelaunchScheduled = false);
 
 /// <summary>
-/// Checks a package against the installed app (WP-356), then asks Windows to install it. Nothing reaches
+/// Checks a package against the installed app, then asks Windows to install it. Nothing reaches
 /// <c>Add-AppxPackage</c> without passing <see cref="UpdatePackageSignature.Verify"/>. A build from source installs nothing
-/// (WP-402): it is told to merge the release instead, so it never meets the wrong-publisher refusal.
+/// it is told to merge the release instead, so it never meets the wrong-publisher refusal.
 /// The installer PowerShell runs outside this MSIX package's runtime identity (<see cref="BreakawayProcess"/>), so
 /// <c>Add-AppxPackage -ForceApplicationShutdown</c> closes Temno without terminating the helper that reopens the
 /// updated app once installation finishes.
@@ -36,7 +36,7 @@ public static class WindowsUpdateInstaller
         if (string.IsNullOrWhiteSpace(packagePath) || !File.Exists(packagePath))
             return new UpdateInstallOutcome(false, "The update package file was not found.");
 
-        // No surface offers an install to a copy that runs from a folder (WP-451); this is the backstop.
+        // No surface offers an install to a copy that runs from a folder; this is the backstop.
         var expected = InstalledIdentity();
         if (expected is null || RegisteredFromFolder())
             return new UpdateInstallOutcome(false, UpdateChannelCopy.FolderBuildRelease(feedVersion));
@@ -210,7 +210,7 @@ public static class WindowsUpdateInstaller
 
     /// <summary>
     /// True when Windows installed this copy from a package, the only kind a release's package can replace. False for a
-    /// build folder, which is what the zip from the release page is, and for a copy registered from a folder (WP-451).
+    /// build folder, which is what the zip from the release page is, and for a copy registered from a folder.
     /// </summary>
     public static bool InstalledFromPackage()
         => InstalledIdentity() is not null && !RegisteredFromFolder();
@@ -218,7 +218,7 @@ public static class WindowsUpdateInstaller
     /// <summary>
     /// A copy Windows registered from a folder (Developer Mode), as scripts/install-app.ps1 installs Temno and
     /// Temno-Dev. A package installed over it would replace that registration, and install-app.ps1 refuses to touch
-    /// an app installed another way, so the folder's own script updates it (WP-375).
+    /// an app installed another way, so the folder's own script updates it.
     /// </summary>
     private static bool RegisteredFromFolder()
     {

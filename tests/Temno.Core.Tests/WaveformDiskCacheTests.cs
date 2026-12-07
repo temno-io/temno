@@ -3,12 +3,12 @@ using Xunit;
 
 namespace Temno.Core.Tests;
 
-/// <summary>WP-213: waveform disk cache — reuse across reopen, identity validation, safe misses.</summary>
+/// <summary>Waveform disk cache — reuse across reopen, identity validation, safe misses.</summary>
 public sealed class WaveformDiskCacheTests
 {
     private static string NewTempRoot()
     {
-        var root = Path.Combine(Path.GetTempPath(), "wp213-wcache-" + Guid.NewGuid().ToString("N"));
+        var root = Path.Combine(Path.GetTempPath(), "temno-wcache-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         return root;
     }

@@ -306,7 +306,7 @@ public static class ExportEncodeArguments
 
         if (isNvenc)
         {
-            // Measured on WP-216 1080p & 4K fixtures (FFmpeg 9.1-temno1, RTX 3090): matches libx264
+            // Measured on 1080p & 4K fixtures (FFmpeg 9.1-temno1, RTX 3090): matches libx264
             // within ±0.13 VMAF at 0.85×–1.05× x264's size across Standard/High/Maximum.
             var cq = (isHevc, quality) switch
             {
@@ -326,7 +326,7 @@ public static class ExportEncodeArguments
             if (isHevc)
             {
                 // AMD AMF QVBR quality level runs 1..51 (higher = higher quality, opposite to CRF/CQ).
-                // Measured on WP-216 1080p & 4K fixtures (Radeon VCN): 0.67×–1.04× x264 size, within −1.13 VMAF.
+                // Measured on 1080p & 4K fixtures (Radeon VCN): 0.67×–1.04× x264 size, within −1.13 VMAF.
                 var qvbr = quality switch
                 {
                     ExportQuality.High => 42,
@@ -336,7 +336,7 @@ public static class ExportEncodeArguments
                 return $"-rc qvbr -qvbr_quality_level {qvbr.ToString(inv)} -maxrate {cap}M -bufsize {capBuf}M";
             }
 
-            // Measured on WP-216 1080p & 4K fixtures (Radeon VCN 3.0): h264_amf -rc qvbr starved initial
+            // Measured on 1080p & 4K fixtures (Radeon VCN 3.0): h264_amf -rc qvbr starved initial
             // GOPs and missed x264 by −3.05 to −3.81 VMAF at equal size, whereas -rc cqp hit −1.06 to
             // −0.21 VMAF at 0.80×–0.97× x264's size.
             var qp = quality switch

@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 namespace Temno.Media.Search;
 
 /// <summary>
-/// Visual query grammar: color/brightness/similar (WP-46) plus free-text Moments (WP-95).
+/// Visual query grammar: color/brightness/similar plus free-text Moments.
 /// </summary>
 public static class VisualSearchQueryParser
 {
@@ -79,7 +79,7 @@ public static class VisualSearchQueryParser
             .Select(match => match.Value)
             .ToList();
 
-        // Pure visual grammar (WP-46): only allowed tokens.
+        // Pure visual grammar: only allowed tokens.
         if (words.Count == 0 || words.All(word => AllowedTokens.Contains(word)))
         {
             var named = words.FirstOrDefault(word => NamedColors.ContainsKey(word));
@@ -125,7 +125,7 @@ public static class VisualSearchQueryParser
             return true;
         }
 
-        // Free-text Moments (WP-95)
+        // Free-text Moments
         query = new VisualSearchQuery
         {
             Kind = VisualQueryKind.Semantic,

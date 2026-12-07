@@ -2,7 +2,7 @@ namespace Temno.Core.Generation;
 
 /// <summary>
 /// Gaps for the post-checkout credit watch. They start at four seconds and double until a minute,
-/// and together they cover ten minutes. While the push socket is open (WP-350) a tickle ends each wait
+/// and together they cover ten minutes. While the push socket is open a tickle ends each wait
 /// and the watch reads only every <see cref="PushGap"/> on its own.
 /// </summary>
 public static class CheckoutWatchSchedule

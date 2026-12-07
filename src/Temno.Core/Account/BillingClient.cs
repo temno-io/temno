@@ -86,7 +86,7 @@ public sealed record CreditPackOffer(long Credits, long UnitAmount, string Curre
         return null;
     }
 
-    /// <summary>WP-273 D-2: the server sells packs to an active or trialing plan only.</summary>
+    /// <summary>The server sells packs to an active or trialing plan only.</summary>
     public static bool IsEntitled(AccountSubscription? subscription) =>
         subscription?.Status is "active" or "trialing";
 }

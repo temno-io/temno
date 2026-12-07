@@ -5,7 +5,7 @@ using System.Text.Json;
 namespace Temno.Core.Account;
 
 /// <summary>
-/// WP-390: the PKCE verifier of a sign-in whose bootstrap the Gateway has not answered yet. It is kept on disk so that
+/// The PKCE verifier of a sign-in whose bootstrap the Gateway has not answered yet. It is kept on disk so that
 /// closing Temno after a failed bootstrap cannot lose the sign-up grant (docs/contracts/hosted-credits.md § The signup
 /// grant and the sign-in page). Supabase has already spent the code it unlocked; it can only redeem this user's ticket.
 /// </summary>
@@ -31,7 +31,7 @@ public static class SignupVerifierRules
     public static readonly TimeSpan PendingLife = TimeSpan.FromDays(1);
 
     /// <summary>
-    /// The development Gateway wakes in about 17 s (WP-383 step 5) and its container front holds the request until it is
+    /// The development Gateway wakes in about 17 s (step 5) and its container front holds the request until it is
     /// ready, so the bootstrap that carries a verifier outlasts a wake. Plain balance reads keep 15 s.
     /// </summary>
     public static readonly TimeSpan BootstrapTimeout = TimeSpan.FromSeconds(30);
@@ -185,7 +185,7 @@ public sealed class ProjectSignupVerifierStore : ISignupVerifierStore
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or CryptographicException)
             {
-                // Kept in memory; a restart before the answer loses it, as before WP-390.
+                // Kept in memory; a restart before the answer loses it, as in legacy builds.
             }
         }
     }

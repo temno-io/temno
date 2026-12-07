@@ -62,7 +62,7 @@ public sealed class WaveformExtractor
 
     /// <summary>
     /// Decodes the file in sequential bounded chunks and returns a time-indexed peak envelope
-    /// (WP-213). Chunked reads keep PCM working memory bounded (~1 MB) at any file length and
+    /// Chunked reads keep PCM working memory bounded (~1 MB) at any file length and
     /// decoding runs to end-of-stream with no file-duration cutoff. A read that advances no
     /// time throws rather than looping. Throws <see cref="OperationCanceledException"/> on
     /// cancellation and <see cref="InvalidOperationException"/> when the file has no audio stream.

@@ -504,7 +504,7 @@ public sealed class SequentialFrameSourceTests
             Assert.True(held.IsPooled);
             var heldBytes = (byte[])held.Data.Clone();
 
-            // WP-248: a duplicate timestamp is answered from the pipe's last frame as a second
+            // A duplicate timestamp is answered from the pipe's last frame as a second
             // read-only handle on the same pixels, not a 3.7 MB copy per repeat at preview size.
             using (var duplicate = await sequential.GetFrameAsync(path, 1 / 30.0))
                 Assert.Equal(heldBytes, duplicate.Data);

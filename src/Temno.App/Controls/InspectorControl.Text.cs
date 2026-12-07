@@ -54,14 +54,14 @@ public sealed partial class InspectorControl : UserControl
         if (!int.TryParse(hex[4..6], System.Globalization.NumberStyles.HexNumber, null, out var b)) return null;
         return new TextStyle.RGBA { R = r / 255.0, G = g / 255.0, B = b / 255.0, A = 1 };
     }
-    // --- Text (WP-84; style rows shared via WP-201) ---
+    // Text (style rows shared via) ---
 
     private void TextNumeric_ValueChanged(object? sender, double newValue)
     {
         // Commit on LostFocus to avoid spam while spinning.
     }
 
-    // WP-201: shared TextStyleRows owns every style edit; this LostFocus path stays for the
+    // Shared TextStyleRows owns every style edit; this LostFocus path stays for the
     // Content box and the animate rows (they keep their own widgets).
     private void TextFields_LostFocus(object sender, RoutedEventArgs e)
     {
@@ -110,7 +110,7 @@ public sealed partial class InspectorControl : UserControl
     }
 
     /// <summary>
-    /// WP-201. Reads the working copy out of the shared style rows. The control keeps the row
+    /// Reads the working copy out of the shared style rows. The control keeps the row
     /// widgets and the <see cref="TextStyle"/> in sync on every keystroke, so the snapshot here
     /// always matches what the form shows — the old per-widget readers are gone.
     /// </summary>

@@ -6,7 +6,7 @@ using Temno.Core.Models;
 namespace Temno.Media.Text;
 
 /// <summary>
-/// Portable CPU text rasterizer (WP-94). Windows preview/export uses DirectWrite
+/// Portable CPU text rasterizer. Windows preview/export uses DirectWrite
 /// (system fonts, grayscale AA) with GDI+ then stick-font fallbacks. Helvetica/SF
 /// names map to Segoe UI; project JSON fontName is not rewritten.
 /// </summary>

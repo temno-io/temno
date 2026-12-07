@@ -162,7 +162,7 @@ public class Phase2aIntegrationTests : IDisposable
         Assert.True(File.Exists(fcpxmlPath));
         Assert.Contains("<fcpxml", File.ReadAllText(fcpxmlPath));
 
-        // Self-contained palmier package export (WP-112). WP-193 strict-write: a legacy
+        // Self-contained palmier package export. strict-write: a legacy
         // .palmier output path is rewritten to .temno; the mode name stays "palmier".
         var palmierPath = Path.Combine(_tempDir, "copy.palmier");
         var palmierExport = ToolExecutor.Execute("export_project", new JsonObject

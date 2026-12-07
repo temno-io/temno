@@ -3,7 +3,7 @@ using Temno.Core.Models;
 namespace Temno.Core.Session;
 
 /// <summary>
-/// WP-235: complete clip-state preservation across a timeline split.
+/// Complete clip-state preservation across a timeline split.
 /// <see cref="SplitOffRight"/> deep-copies every mutable field onto the right
 /// fragment and retimes only the right side, so sampled state
 /// (<c>OpacityAt</c>, <c>VolumeAt</c>, transform/crop channels) matches the

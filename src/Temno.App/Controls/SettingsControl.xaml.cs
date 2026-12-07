@@ -31,17 +31,17 @@ public sealed partial class SettingsControl : UserControl
     private bool _updateBusy;
     // Telemetry has no backend and no switch here; Save keeps whatever value is already stored.
     private bool _telemetryEnabled;
-    // WP-397: the search engine settings have no controls here either; Save keeps the stored values.
+    // The search engine settings have no controls here either; Save keeps the stored values.
     private bool _searchPreferOnnx = true;
     private string _searchOnnxModelPath = "";
-    // WP-422: the model and reasoning effort a new project's first chat starts on ("" = the default model, High). The
+    // The model and reasoning effort a new project's first chat starts on ("" = the default model, High). The
     // menu's models come from the Gateway's catalog and may not have loaded (signed out); the saved choice is then
     // shown by name.
     private string _hostedChoice = "";
     private string _hostedEffort = "";
     private IReadOnlyList<HostedAgentProfile>? _hostedModels;
 
-    /// <summary>WP-191: the pane to show first; the chat gate passes "agent". WP-121 opens Account.</summary>
+    /// <summary>The pane to show first; the chat gate passes "agent". opens Account.</summary>
     public string InitialTab { get; set; } = "account";
     private bool _loading = true;
 
@@ -63,7 +63,7 @@ public sealed partial class SettingsControl : UserControl
         SettingsPrefsMapper.Save(ReadDraft());
     }
 
-    /// <summary>WP-309: a skill edit that closing would lose. Skills save on their own Save, not the dialog's.</summary>
+    /// <summary>A skill edit that closing would lose. Skills save on their own Save, not the dialog's.</summary>
     public bool HasUnsavedWork => SkillsPane.HasUnsavedWork;
 
     public void ShowUnsavedWarning()
@@ -89,11 +89,11 @@ public sealed partial class SettingsControl : UserControl
         SearchIndexStatusText.Visibility = Visibility.Collapsed;
         RefreshSearchIndex();
         UpdateFeedUrlBox.Text = draft.UpdateFeedUrl;
-        // WP-376: production reads its compiled feed (download.temno.io), so the field is a development tool.
+        // Production reads its compiled feed (download.temno.io), so the field is a development tool.
         UpdateFeedPanel.Visibility = HostedEndpoints.BuildEnvironment == TemnoEnvironment.Development
             ? Visibility.Visible
             : Visibility.Collapsed;
-        // A build from source installs no package (WP-402), so the sideload signing sentence has nothing to describe.
+        // A build from source installs no package, so the sideload signing sentence has nothing to describe.
         var honesty = AppUpdateService.InstallsPackages
             ? UpdateChannelCopy.SideloadHonestyFor(HostedEndpoints.BuildEnvironment)
             : "";
@@ -103,7 +103,7 @@ public sealed partial class SettingsControl : UserControl
             ToolTipService.SetToolTip(TabUpdates, "Update feed and checks. Empty uses this build's own feed");
         PreferHardwareEncodeSwitch.IsOn = draft.PreferHardwareEncode;
         PreferByokSwitch.IsOn = draft.AgentPreferByok;
-        // The version the update check compares (WP-356), so "Installed" and "You're up to date" agree.
+        // The version the update check compares, so "Installed" and "You're up to date" agree.
         var version = AppUpdateService.InstalledVersion();
         CurrentVersionText.Text = "Installed version " + version.Split('+')[0];
         ToolTipService.SetToolTip(CurrentVersionText, version);
@@ -118,18 +118,18 @@ public sealed partial class SettingsControl : UserControl
             : "Generation is unavailable until a BYOK endpoint URL or a signed-in hosted gateway is configured.";
         ApplyUpdateResult(AppUpdateService.Current.LastResult);
         CacheStatusText.Text = "";
-        // WP-215 Scope 4: which compositor ran must be answerable without reading a log file.
+        // Which compositor ran must be answerable without reading a log file.
         // DescribeSelection answers before the first frame; Summary answers after it, and says so
         // when a fallback happened, so a machine quietly running the slow path is visible here.
         CompositorStatusText.Text = CompositorFactory.DescribeSelection();
         CompositorActivityText.Text = CompositorDiagnostics.Summary;
-        // WP-216, same shape and same reason one row down: the two transports differ by 4.5x on a
+        // same shape and same reason one row down: the two transports differ by 4.5x on a
         // 4K export, so a machine that quietly reverted to the standard pipe is a machine whose
         // export is four times slower with nothing on screen to say why.
         TransportStatusText.Text = ExportTransportDiagnostics.DescribeSelection();
         TransportActivityText.Text = ExportTransportDiagnostics.Summary;
         CopyStatus.Visibility = Visibility.Collapsed;
-        // WP-264: the dev-certificate command and its password are a development-build affordance.
+        // The dev-certificate command and its password are a development-build affordance.
         // A production build exposes nothing certificate-related.
         DeveloperToolsExpander.Visibility = HostedEndpoints.BuildEnvironment == TemnoEnvironment.Development
             ? Visibility.Visible
@@ -225,7 +225,7 @@ public sealed partial class SettingsControl : UserControl
             if (!first)
                 menu.Items.Add(new MenuFlyoutSeparator());
             first = false;
-            // A provider's name heads its models. The rows are the app's dense menu rows (TemnoMenu, WP-470): this list is long.
+            // A provider's name heads its models. The rows are the app's dense menu rows (TemnoMenu): this list is long.
             menu.Items.Add(TemnoMenu.HeadingItem(creator));
             foreach (var model in group)
             {
@@ -308,7 +308,7 @@ public sealed partial class SettingsControl : UserControl
 
     private void ShowTab(string id)
     {
-        // T1 finding (WP-191): an unknown id must land somewhere, not collapse every pane.
+        // T1 finding: an unknown id must land somewhere, not collapse every pane.
         _tab = Array.IndexOf(KnownTabs, id) >= 0 ? id : "account";
         PaneAccount.Visibility = Vis("account");
         PaneMcp.Visibility = Vis("mcp");
@@ -374,7 +374,7 @@ public sealed partial class SettingsControl : UserControl
         if (_loading || _updateBusy)
             return;
 
-        // WP-451: a copy that runs from a folder has nothing to install; the same button opens temno.io.
+        // A copy that runs from a folder has nothing to install; the same button opens temno.io.
         if (AppUpdateService.Delivery == UpdateDelivery.DownloadsRelease)
         {
             AppUpdateService.OpenDownloadPage();

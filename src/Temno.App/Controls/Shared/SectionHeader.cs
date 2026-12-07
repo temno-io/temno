@@ -180,7 +180,7 @@ public sealed partial class SectionHeader : UserControl
     }
 
     /// <summary>
-    /// Optional label beside the header toggle (WP-196: the captions Source section docks its
+    /// Optional label beside the header toggle ( the captions Source section docks its
     /// Preview switch here so the toggle sits on the header baseline and clears the scrollbar
     /// with the rest of the form instead of floating over the section). Null renders a bare switch.
     /// </summary>

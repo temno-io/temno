@@ -89,7 +89,7 @@ public sealed class TextPatch
         HasContent || Style.HasAnyField || HasTransform || SetAnimation || HighlightOnly != null;
 }
 
-/// <summary>One clip's edit in an atomic batch <c>update_text</c> call (WP-461).</summary>
+/// <summary>One clip's edit in an atomic batch <c>update_text</c> call.</summary>
 public sealed record TextUpdateEntry(string ClipId, TextPatch Patch);
 
 /// <summary>
@@ -290,7 +290,7 @@ public static class TextClipCommands
     }
 
     /// <summary>
-    /// WP-461: applies distinct per-clip text patches (for example translating or restyling 120–200+
+    /// Applies distinct per-clip text patches (for example translating or restyling 120–200+
     /// caption clips) atomically in a single undo step. Validates every entry upfront before mutating
     /// any clip so partial corruption never occurs and no undo step is recorded on failure.
     /// </summary>
@@ -530,7 +530,7 @@ public static class TextClipCommands
     /// <remarks>
     /// Uppercase hex, leading '#'. Channels are clamped and rounded, so a colour that arrived as
     /// <c>#3F7ACC</c> encodes back to <c>#3F7ACC</c> and the stored JSON is byte-identical when the
-    /// user has not changed anything (WP-127 <c>ColorWell</c>).
+    /// user has not changed anything (<c>ColorWell</c>).
     /// </remarks>
     public static string ToHexColor(TextStyle.RGBA? color)
     {
@@ -543,7 +543,7 @@ public static class TextClipCommands
     /// <summary>
     /// Approximates Mac TextLayout.naturalSize (AppKit text measurement) with average-advance
     /// estimates so agent-authored text boxes get sane geometry. Replace with a real Windows text
-    /// rasterizer measurement when one lands (see IMPLEMENTATION_PLAN WP-94).
+    /// rasterizer measurement when one lands (see IMPLEMENTATION_PLAN).
     /// </summary>
     public static Transform FitTransform(
         string content, TextStyle style, double canvasW, double canvasH, double centerX, double centerY)

@@ -6,7 +6,7 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-205: the <see cref="EditCommands"/> marker surface the marker-creation UI path depends on.
+/// The <see cref="EditCommands"/> marker surface the marker-creation UI path depends on.
 /// The naming ("Marker N") and frame ordering live in the App layer beside the key handler, which
 /// Core must stay free of; what Core must guarantee is that three adds at three playhead positions
 /// are three markers, each its own undo step, renameable, restorable, and round-trippable.

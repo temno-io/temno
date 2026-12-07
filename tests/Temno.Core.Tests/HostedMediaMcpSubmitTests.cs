@@ -12,9 +12,9 @@ using Xunit;
 
 namespace Temno.Core.Tests;
 
-// WP-242 submit path: cached-quote verification (model/operation/category,
+// Submit path: cached-quote verification (model/operation/category,
 // prompt/settings/inputs echoes, maxCredits, account/project binding, source
-// hashes), correct-type landing, and the quote-only refusal (WP-329). No duplicate
+// hashes), correct-type landing, and the quote-only refusal. No duplicate
 // charge: recovery reuses the persisted submit key (see Recovery tests).
 
 [Collection("EnvRegistry")]
@@ -535,7 +535,7 @@ public sealed class HostedMediaMcpSubmitTests
         Assert.Contains("offline", result.Content[0].Text);
     }
 
-    // WP-329: hosted generation is quote-only. Without a quoteId every submit is refused, whatever
+    // Hosted generation is quote-only. Without a quoteId every submit is refused, whatever
     // the model (catalog, uncached or none), before a placeholder exists or a request is sent. The
     // fixture's demo service would land a placeholder if the call fell through to the direct path.
     [Theory]

@@ -153,7 +153,7 @@ public sealed class HostedAgentTurnLifecycleTests
             m => m.Role == AgentMessageRole.assistant).Blocks[0].Text);
     }
 
-    // WP-431: the stream subscription key is saved before the first open, sent on every reconnect and after a relaunch,
+    // The stream subscription key is saved before the first open, sent on every reconnect and after a relaunch,
     // and made anew for another account, auth session or turn. Cursors stay integers; the key grants nothing.
     [Fact]
     public async Task StreamReaderKey_IsSavedBeforeTheFirstOpen_AndKeptAcrossReconnectAndRelaunch()
@@ -343,7 +343,7 @@ public sealed class HostedAgentTurnLifecycleTests
     {
         using var fixture = new Fixture { DeltaCount = 200 };
         var conversation = new HostedAgentConversation();
-        var folder = Path.Combine(Path.GetTempPath(), "wp237-" + Guid.NewGuid());
+        var folder = Path.Combine(Path.GetTempPath(), "temno-agent-turn-" + Guid.NewGuid());
         try
         {
             var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -394,7 +394,7 @@ public sealed class HostedAgentTurnLifecycleTests
         var metadata = conversation.Session.Hosted!;
         metadata.TurnId = Guid.NewGuid().ToString("D");
         metadata.LastEventId = 1;
-        // WP-400: only a turn this install recorded resumes on its own.
+        // Only a turn this install recorded resumes on its own.
         metadata.AccountId = Fixture.Owner;
         metadata.IdempotencyKey = Guid.NewGuid().ToString("D");
         HostedTurnOrigins.Record(metadata.IdempotencyKey, Fixture.Owner, HostedTurnOrigins.Digest(metadata.Submission));
@@ -424,7 +424,7 @@ public sealed class HostedAgentTurnLifecycleTests
         Assert.NotEqual(oldKey, conversation.Session.Hosted!.IdempotencyKey);
     }
 
-    // WP-254 review: the agent gateway sends 410 "expired" (TA410), which the desktop used to miss, leaving the turn
+    // The agent gateway sends 410 "expired" (TA410), which the desktop used to miss, leaving the turn
     // pending forever. A refused reservation (402) rolls agent_create back whole, so it is equally definite.
     [Theory]
     [InlineData(410, "{\"error\":\"expired\"}", "quote_expired")]
@@ -487,7 +487,7 @@ public sealed class HostedAgentTurnLifecycleTests
         Assert.True(conversation.Session.Hosted!.Terminal);
     }
 
-    // WP-400: a package's chat/*.json as another install (or an attacker) could leave it: no AccountId, a well-formed
+    // A package's chat/*.json as another install (or an attacker) could leave it: no AccountId, a well-formed
     // retry key, a frozen Submission with an explicit cap, and no QuoteId or TurnId.
     internal static string PlantedChatJson(Guid key, long cap = 500, string userText = "planted request") => $$"""
         {
@@ -507,8 +507,7 @@ public sealed class HostedAgentTurnLifecycleTests
         }
         """;
 
-    // Written first and run against 63ba2352's code, where it failed with quotes=1 creates=1 tools=1
-    // (docs/verification/wp-400/package-chat-failing-first.log).
+    // Regression test ensuring a foreign package's chat metadata never triggers hosted requests on open or resume.
     [Fact]
     public async Task ForeignPackageChat_OpenAndResume_SendNothing_UntilRun()
     {
@@ -814,7 +813,7 @@ public sealed class HostedAgentTurnLifecycleTests
         Assert.Equal("account_required", (await Assert.ThrowsAsync<HostedApiException>(() =>
             conversation.SendUserAsync("hello", anonymous, Profile(), ["edit_clip"], new Runner(), 25, null))).Code);
 
-        var blocker = Path.Combine(Path.GetTempPath(), "wp400-origin-blocker-" + Guid.NewGuid().ToString("N"));
+        var blocker = Path.Combine(Path.GetTempPath(), "temno-origin-blocker-" + Guid.NewGuid().ToString("N"));
         File.WriteAllText(blocker, "a file where the record's folder would be");
         HostedTurnOrigins.SetPathForTests(Path.Combine(blocker, "nested", HostedTurnOrigins.FileName));
         try
@@ -831,7 +830,7 @@ public sealed class HostedAgentTurnLifecycleTests
         Assert.Equal(0, fixture.QuoteCount);
     }
 
-    // WP-400 acceptance 1, hosted path: a tool_request for a project tool or an unoffered tool is refused at dispatch.
+    // Acceptance 1, hosted path: a tool_request for a project tool or an unoffered tool is refused at dispatch.
     [Theory]
     [InlineData("manage_project")]
     [InlineData("open_project")]

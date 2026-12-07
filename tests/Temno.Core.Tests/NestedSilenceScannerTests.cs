@@ -4,7 +4,7 @@ using Xunit;
 
 namespace Temno.Core.Tests;
 
-/// <summary>WP-172: nested carriers expose their inner audio to silence detection.</summary>
+/// <summary>Nested carriers expose their inner audio to silence detection.</summary>
 public sealed class NestedSilenceScannerTests
 {
     private const int Fps = 30;
@@ -182,7 +182,7 @@ public sealed class NestedSilenceScannerTests
         // so the silence must surface around parent frames 60..120, not nested frames.
         const int rate = SilenceDetector.SampleRate;
         var samples = Concat(Tone(1.0, 0.5f), new float[rate * 2], Tone(1.0, 0.5f));
-        var mediaPath = Path.Combine(Path.GetTempPath(), $"temno_wp172_{Guid.NewGuid():N}.bin");
+        var mediaPath = Path.Combine(Path.GetTempPath(), $"temno_silence_scan_{Guid.NewGuid():N}.bin");
         try
         {
             File.WriteAllBytes(mediaPath, new byte[16]);
@@ -298,7 +298,7 @@ public sealed class NestedSilenceScannerTests
     private sealed class ConstantAudioSource(float[] samples) : IAudioSource
     {
         // Mono samples on every requested channel, so their length in seconds is the same at any
-        // channel count (WP-336: the decoder no longer stretches a short read across the clip).
+        // channel count (the decoder no longer stretches a short read across the clip).
         public Task<AudioBuffer> ReadAudioAsync(
             string path,
             int sampleRate,

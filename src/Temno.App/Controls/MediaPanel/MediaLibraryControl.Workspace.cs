@@ -1915,7 +1915,7 @@ public sealed partial class MediaLibraryControl
     }
 
     /// <summary>
-    /// WP-459: lightweight Grid subclass exposing UIA InvokePattern so media cards and list rows
+    /// Lightweight Grid subclass exposing UIA InvokePattern so media cards and list rows
     /// remain selectable by assistive tech without interfering with WinUI CanDrag.
     /// </summary>
     private sealed class SelectableMediaBorder : Grid

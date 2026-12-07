@@ -6,7 +6,7 @@ using Xunit;
 
 namespace Temno.Core.Tests;
 
-// WP-331: ripple_delete_ranges follows the Mac tool. Units default to project frames, seconds are the clip's source
+// Ripple_delete_ranges follows the Mac tool. Units default to project frames, seconds are the clip's source
 // seconds, values may be fractional, and exactly one of clipId and trackIndex names the target.
 [Collection("EnvRegistry")]
 public sealed class RippleDeleteRangesToolTests : IDisposable
@@ -90,7 +90,7 @@ public sealed class RippleDeleteRangesToolTests : IDisposable
         Assert.Equal(10, Clips(session)[0].DurationFrames);
     }
 
-    // --- WP-337: linked partners move with the cut ---
+    // linked partners move with the cut ---
 
     private static Clip Picture(string id, int start, int duration) =>
         new() { Id = id, MediaRef = "M-" + id, MediaType = ClipType.video, StartFrame = start, DurationFrames = duration };

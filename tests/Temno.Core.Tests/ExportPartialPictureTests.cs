@@ -11,7 +11,7 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-154. <c>TimelineExporter</c> refused an export only when <em>every</em> visual layer had been
+/// <c>TimelineExporter</c> refused an export only when <em>every</em> visual layer had been
 /// skipped. A timeline where some clips resolved and others did not rendered the survivors, dropped
 /// the rest, and returned success — a file with holes in the picture, discoverable only by watching
 /// it. These run a real encode through ffmpeg, in the same shape as <c>ExportAudioTests</c>.
@@ -206,7 +206,7 @@ public sealed class ExportPartialPictureTests
 
     private static string CreateTempDirectory()
     {
-        var path = Path.Combine(Path.GetTempPath(), $"temno_wp154_{Guid.NewGuid():N}");
+        var path = Path.Combine(Path.GetTempPath(), $"temno_partial_pic_{Guid.NewGuid():N}");
         Directory.CreateDirectory(path);
         return path;
     }

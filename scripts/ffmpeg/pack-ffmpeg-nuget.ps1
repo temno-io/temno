@@ -1,13 +1,13 @@
-# Packs Temno.FFmpeg.Runtime.win-x64 (WP-406) from FFmpeg built from source, and proves the package's ffmpeg\
+# Packs Temno.FFmpeg.Runtime.win-x64 from FFmpeg built from source, and proves the package's ffmpeg\
 # folder holds exactly the files pinned in Temno.FFmpeg.targets. Needs the .NET SDK, and Docker with Linux
 # containers unless tools\ffmpeg\build\<version> already holds a build whose files equal their pins and that wrote
-# compiled-sources.txt, from which source-notices.ps1 writes FFMPEG-SOURCE-NOTICES.md (WP-427).
+# compiled-sources.txt, from which source-notices.ps1 writes FFMPEG-SOURCE-NOTICES.md.
 #
-# Publishing is the owner's step, once per version (AGENTS.md sacred constraint 6):
+# Publishing is the owner's step, once per version (manual release step):
 #   dotnet nuget push <package> --source https://api.nuget.org/v3/index.json --api-key <key>
 # nuget.org adds its repository signature. The lock files' contentHash leaves signatures out, so they stay valid.
 #
-# -Rid linux-x64 packs Temno.FFmpeg.Runtime.linux-x64 (WP-425), the Gateway's FFmpeg, from the pinned output of
+# Rid linux-x64 packs Temno.FFmpeg.Runtime.linux-x64, the Gateway's FFmpeg, from the pinned output of
 # build-ffmpeg.ps1 -Rid linux-x64 (reused when every file still equals its pin). Its ffmpeg/ folder keeps bin/ and
 # lib/, and it carries no MSBuild file: the Gateway's Dockerfile takes it by SHA-256.
 #
@@ -63,7 +63,7 @@ try {
         $manifest = [pscustomobject]@{ Files = $pins.Files }
     }
     else {
-        # As on Linux, a build without compiled-sources.txt (one from before WP-427) is built again; ensure-ffmpeg.ps1
+        # As on Linux, a build without compiled-sources.txt (one from in legacy builds) is built again; ensure-ffmpeg.ps1
         # then takes this build's files, writes configure.txt and source.txt, and runs the binaries.
         $built = [System.IO.Path]::Combine($repoRoot, "tools", "ffmpeg", "build", $pins.Version)
         $current = (Test-Path -LiteralPath (Join-Path $built "compiled-sources.txt")) -and (Test-TemnoFFmpegBuildPatches $built) -and
@@ -108,7 +108,7 @@ try {
     [System.IO.File]::WriteAllText((Join-Path $stage "THIRD-PARTY-NOTICES.md"), $packageNotices.Replace("`n", "`r`n"))
 
     # FFmpeg's own files under BSD, MIT, ISC, zlib or IJG terms, as this build compiled them, from the pinned tarball
-    # that build-ffmpeg.ps1 downloaded and checked, and the notices of the libraries each build links (WP-425, WP-427).
+    # that build-ffmpeg.ps1 downloaded and checked, and the notices of the libraries each build links.
     $tarball = [System.IO.Path]::Combine($repoRoot, "tools", "ffmpeg", "cache", [System.IO.Path]::GetFileName($pins.SourceUrl))
     if (-not (Test-Path -LiteralPath $tarball) -or (Get-TemnoSha256 $tarball) -ne $pins.SourceSha256) {
         throw "$tarball is missing or is not the pinned source ($($pins.SourceSha256))."
@@ -125,7 +125,7 @@ try {
     foreach ($name in $recipeFiles) {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination (Join-Path $recipe "ffmpeg\$name")
     }
-    # Upstream fixes ahead of the release, if any: none since 9.1 (WP-442), so the recipe has no patches folder.
+    # Upstream fixes ahead of the release, if any: none since 9.1, so the recipe has no patches folder.
     foreach ($patch in Get-TemnoFFmpegPatches) {
         New-Item -ItemType Directory -Path (Join-Path $recipe "ffmpeg\patches") -Force | Out-Null
         Copy-Item -LiteralPath $patch.FullName -Destination (Join-Path $recipe "ffmpeg\patches\$($patch.Name)")

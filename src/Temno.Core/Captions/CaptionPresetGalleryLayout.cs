@@ -2,7 +2,7 @@ namespace Temno.Core.Captions;
 
 /// <summary>
 /// Column count and cell size for one caption-preset group.
-/// WinUI-free so the 3-1 wrap can be locked in Core.Tests (WP-143).
+/// WinUI-free so the 3-1 wrap can be locked in Core.Tests.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -46,7 +46,7 @@ public readonly record struct CaptionPresetGalleryLayout(int Columns, double Cel
     }
 
     /// <summary>
-    /// The pre-WP-143 formula. Kept so tests can prove it is what produced the 3-1 wrap.
+    /// The pre- formula. Kept so tests can prove it is what produced the 3-1 wrap.
     /// </summary>
     public static int LegacyColumns(double width, int itemCount)
     {

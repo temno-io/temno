@@ -4,7 +4,7 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
-    <!-- WP-326: Ongoing email-updates preference in Settings -> Privacy.
+    <!-- Ongoing email-updates preference in Settings -> Privacy.
          Never pre-checked; never shows an unconfirmed (pending) subscription as confirmed. -->
     <StackPanel Spacing="{StaticResource AppTheme.Spacing.Sm}">
         <TextBlock

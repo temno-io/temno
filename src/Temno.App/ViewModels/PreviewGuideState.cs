@@ -4,7 +4,7 @@ using Temno.Core.IO;
 
 namespace Temno.App.ViewModels;
 
-/// <summary>Composition grid drawn over the preview canvas. WP-145.</summary>
+/// <summary>Composition grid drawn over the preview canvas.</summary>
 public enum PreviewGridMode
 {
     None = 0,
@@ -118,7 +118,7 @@ public sealed record PreviewGuideState(
 /// Path: %LocalAppData%\Temno\preview-guides.json.
 /// </summary>
 /// <remarks>
-/// Callers must load this at <b>field initialisation</b>, not in <c>OnLoaded</c>. WP-144 shipped
+/// Callers must load this at <b>field initialisation</b>, not in <c>OnLoaded</c>. shipped
 /// exactly that bug: its view state was loaded in <c>OnLoaded</c>, which on some open paths fires
 /// after the surface has already been built and bound, so the persisted value silently never
 /// applied. Measured there as a field reading <c>Folders</c> while a fresh <c>Load()</c> returned

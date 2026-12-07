@@ -7,11 +7,11 @@ namespace Temno.Core.Ui;
 /// <para>
 /// In-memory by default, so expand state survives tab switches and panel rebuilds within a session.
 /// Durable persistence is a host concern: assign <see cref="Store"/> once at startup to back it with
-/// <c>user-preferences.json</c> (WP-113). WP-128 is expected to do that when it recomposes the
+/// <c>user-preferences.json</c>. is expected to do that when it recomposes the
 /// Captions tab — until then "persists per section id" means per session, and this file is the
 /// single place that changes.
 /// </para>
-/// <para>WinUI-free so the semantics are testable. See WP-127.</para>
+/// <para>WinUI-free so the semantics are testable.</para>
 /// </remarks>
 public static class SectionExpandState
 {

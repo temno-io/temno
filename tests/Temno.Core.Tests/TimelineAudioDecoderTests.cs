@@ -262,11 +262,11 @@ public sealed class TimelineAudioDecoderTests
 
             Assert.Single(result.Segments);
             Assert.Single(source.Requests);
-            // WP-175 strengthens, does not amend: the pair shares a link group so it still mixes
+            // Strengthens, does not amend: the pair shares a link group so it still mixes
             // once, which is all this test ever asserted. What it never pinned is WHICH half
             // survives, and that was a track-order coin flip that discarded the audio lane's
             // fader. The audio lane is the one the owner mixes and the only lane the Mac expands
-            // audio from - see docs/verification/wp-175/DECISION.md.
+            // audio from -
             Assert.Equal("a-seq", result.Segments[0].Clip.Id);
             Assert.Equal(0.25, result.Segments[0].Clip.Volume);
         }
@@ -276,10 +276,10 @@ public sealed class TimelineAudioDecoderTests
         }
     }
 
-    // ---- WP-165: nested-sequence audio parity ----
+    // nested-sequence audio parity ----
     //
     // The nested mix path (AppendNestedSequenceAudioAsync -> SliceProgramToClip ->
-    // CopyForNestedPlacement) shipped alongside WP-106's picture work; what it never had was a
+    // CopyForNestedPlacement) shipped alongside the picture work; what it never had was a
     // proof that a nested carrier is gained, faded and summed exactly like a top-level audio clip.
     // AudioMixer.MixSegment reads only StartFrame/EndFrame/DurationFrames and Clip.VolumeAt, and
     // VolumeAt = Volume x volumeTrack dB gain x FadeMultiplier — so those are the whole parity
@@ -543,7 +543,7 @@ public sealed class TimelineAudioDecoderTests
         }
     }
 
-    // ---- WP-165: divergences a same-fps, unity-level fixture cannot see ----
+    // divergences a same-fps, unity-level fixture cannot see ----
 
     [Fact]
     public async Task NestedSubmix_KeepsHeadroom_SoTheCarrierFaderStillHasSomethingToPull()
@@ -934,14 +934,14 @@ public sealed class TimelineAudioDecoderTests
         }
     }
 
-    // ---- WP-175: the link decides the nested contribution, not the placement ----
+    // the link decides the nested contribution, not the placement ----
     //
     // The dedup this replaced keyed on (mediaRef, start, duration, trim), which is a placement and
     // not a link. It was wrong in both directions: it called two deliberately stacked carriers a
     // linked pair and dropped one, and on a real linked pair it kept whichever half the track walk
     // reached first - so muting the audio lane, the lane the owner actually mixes, silenced
     // nothing. The rule is now (link group, media ref), and the audio lane speaks for its group.
-    // Reasoning and the Mac citations: docs/verification/wp-175/DECISION.md.
+    // Reasoning and the Mac citations:
 
     [Fact]
     public async Task DecodeAsync_LinkedPairWithMutedAudioLane_SilencesTheNest()

@@ -18,7 +18,7 @@
     <DisplayName>Temno</DisplayName>
     <PublisherDisplayName>Temno</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
-    <!-- WP-402 D-1: Temno keeps its data in the real %LOCALAPPDATA%\Temno, shared with a copy built from the same
+    <!-- Temno keeps its data in the real %LOCALAPPDATA%\Temno, shared with a copy built from the same
          source, instead of the package's private store (scripts/install-app.ps1 sets the same for its copies). -->
     <desktop6:FileSystemWriteVirtualization>disabled</desktop6:FileSystemWriteVirtualization>
   </Properties>

@@ -29,7 +29,7 @@ namespace Temno.App.Controls;
 
 public sealed partial class TimelineControl : UserControl
 {
-    // --- WP-60: drag media from the panel onto the timeline ---
+    // drag media from the panel onto the timeline ---
 
     private void LaneCanvas_DragOver(object sender, DragEventArgs e)
     {

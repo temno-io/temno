@@ -158,7 +158,7 @@ public static class FfmpegPngEncoder
         return bytes;
     }
 
-    /// <summary>WP-145: capture-frame accepts compositor RGBA and sequential-decode BGRA.</summary>
+    /// <summary>Capture-frame accepts compositor RGBA and sequential-decode BGRA.</summary>
     private static byte[] ToRgba(VideoFrame frame)
     {
         var length = checked(frame.Width * frame.Height * 4);

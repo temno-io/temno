@@ -10,7 +10,7 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-482: guards MCP tool metadata quality across the registry and the live HTTP <c>tools/list</c>
+/// Guards MCP tool metadata quality across the registry and the live HTTP <c>tools/list</c>
 /// wire payload — titles, MCP ToolAnnotations parity with <see cref="McpExternalAccessPolicy"/>,
 /// and 100% non-trivial schema property descriptions.
 /// </summary>

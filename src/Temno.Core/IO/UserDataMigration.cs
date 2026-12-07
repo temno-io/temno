@@ -4,7 +4,7 @@ namespace Temno.Core.IO;
 
 /// <summary>
 /// First-run copy-not-move migration from the legacy Palmier Pro user-data roots to the Temno
-/// roots (WP-193). Only the small state files and regenerable caches move: the project registry,
+/// roots. Only the small state files and regenerable caches move: the project registry,
 /// user preferences, and the cache directories. <c>Projects\**</c> is never copied — those are
 /// the owner's real packages, and the copied registry keeps pointing at them (they are still
 /// the real files; dual-read opens them). The old roots are left intact. Never overwrites:
@@ -25,7 +25,7 @@ public static class UserDataMigration
     private static readonly string[] CacheDirectoryNames = ["cache", "transcripts", "visual-search"];
 
     /// <summary>
-    /// Copies the scoped state files and caches. True if anything copied. A development build skips it (WP-334): the
+    /// Copies the scoped state files and caches. True if anything copied. A development build skips it: the
     /// Palmier Pro root is the owner's pre-rename data, and a development root is seeded from the shared Temno root.
     /// </summary>
     public static bool EnsureMigrated()
@@ -34,7 +34,7 @@ public static class UserDataMigration
                UserDataRoots.LegacyDocumentsRoot, UserDataRoots.DocumentsRoot,
                UserDataRoots.LegacyLocalAppDataRoot, UserDataRoots.LocalAppDataRoot);
 
-    /// <summary>The small state a development build copies into its own root on first run (WP-334).</summary>
+    /// <summary>The small state a development build copies into its own root on first run.</summary>
     private static readonly string[] DevelopmentSeedFiles =
     [
         Account.DevelopmentBackendFile.FileName, "user-preferences.json", "editor-layout.json",
@@ -42,7 +42,7 @@ public static class UserDataMigration
     ];
 
     /// <summary>
-    /// WP-334: a development build's first run in <c>%LOCALAPPDATA%\Temno-Dev</c>. The developer file and the small UI
+    /// A development build's first run in <c>%LOCALAPPDATA%\Temno-Dev</c>. The developer file and the small UI
     /// state are copied from the root every build shared before. Development sign-ins are moved, never copied: a
     /// refresh token used from two places revokes the session. The MCP token is not carried, so Temno-Dev mints its
     /// own and a script holding the production app's token cannot drive it, or the reverse. The production sign-in

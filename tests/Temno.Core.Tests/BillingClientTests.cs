@@ -266,7 +266,7 @@ public sealed class BillingClientTests
 
         Assert.Equal(bought, CreditPackOffer.ArrivedGrant(true, null, [bought], 1000));
         Assert.Equal(bought, CreditPackOffer.ArrivedGrant(true, earlier, [bought, earlier], 1000));
-        // A plan renewal during an abandoned Checkout adds credits but no top-up grant (WP-273 T2 F1).
+        // A plan renewal during an abandoned Checkout adds credits but no top-up grant.
         Assert.Null(CreditPackOffer.ArrivedGrant(true, earlier, [earlier], 1000));
         Assert.Null(CreditPackOffer.ArrivedGrant(true, null, [], 1000));
         // Before unknown (its read failed): never claim, however the balance moved.
@@ -277,7 +277,7 @@ public sealed class BillingClientTests
     [Fact]
     public void Another_purchases_grant_does_not_end_the_wait_for_this_one()
     {
-        // WP-273 T2 round 2, R2-F1: a delayed one-pack purchase lands while a three-pack is open.
+        // T2 round 2, R2-F1: a delayed one-pack purchase lands while a three-pack is open.
         var earlier = new TopUpGrantMark(Guid.NewGuid(), 1000, DateTimeOffset.Parse("2026-10-01T00:00:00Z"));
         var delayed = new TopUpGrantMark(Guid.NewGuid(), 1000, DateTimeOffset.Parse("2026-10-05T10:00:00Z"));
         var threePack = new TopUpGrantMark(Guid.NewGuid(), 3000, DateTimeOffset.Parse("2026-10-05T10:01:00Z"));

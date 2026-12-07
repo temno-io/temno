@@ -7,7 +7,7 @@ using Xunit;
 
 namespace Temno.Core.Tests;
 
-/// <summary>WP-350: the app's account events client against an in-memory events Worker.</summary>
+/// <summary>The app's account events client against an in-memory events Worker.</summary>
 public sealed class AccountEventsClientTests
 {
     /// <summary>The Worker's behaviour as docs/contracts/account-events.md states it, kept in memory.</summary>

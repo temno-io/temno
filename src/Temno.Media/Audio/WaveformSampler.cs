@@ -3,7 +3,7 @@ using Temno.Core.Models;
 namespace Temno.Media.Audio;
 
 /// <summary>
-/// Source-time-correct waveform sampling for the timeline (WP-213). The old renderer stretched
+/// Source-time-correct waveform sampling for the timeline. The old renderer stretched
 /// the whole-file envelope across the clipped viewport rectangle; every column here maps its
 /// visible timeline interval back to source seconds through the canonical clip timing math
 /// (timeline frames, source seconds, trim + speed — the same convention as

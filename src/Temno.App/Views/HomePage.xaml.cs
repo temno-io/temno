@@ -17,10 +17,10 @@ namespace Temno.App.Views;
 
 public sealed partial class HomePage : Page
 {
-    // WP-203: the unfiltered registry load; ApplyFilterAndSort projects it into ProjectsGrid.
+    // The unfiltered registry load; ApplyFilterAndSort projects it into ProjectsGrid.
     private List<ProjectItemViewModel> _allProjects = [];
 
-    // WP-203: SortBox.SelectionChanged fires during InitializeComponent, before the rest of the
+    // SortBox.SelectionChanged fires during InitializeComponent, before the rest of the
     // tree (ProjectsGrid, states) exists. The filter/sort handlers stay silent until construction
     // is done; ApplyFilterAndSort null-guards anyway so a stray event can never crash launch.
     private bool _treeReady;
@@ -88,8 +88,8 @@ public sealed partial class HomePage : Page
     }
 
     /// <summary>
-    /// WP-203: search (name or folder, case-insensitive substring) then the SortBox order.
-    /// Three visible states: the grid, the WP-186 empty state (registry empty), or the
+    /// Search (name or folder, case-insensitive substring) then the SortBox order.
+    /// Three visible states: the grid, the empty state (registry empty), or the
     /// no-results state (search matched nothing). Search/sort chrome shows only when the
     /// registry itself is non-empty — there is nothing to filter otherwise.
     /// </summary>
@@ -123,7 +123,7 @@ public sealed partial class HomePage : Page
         ProjectsGrid.Visibility = shown.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
         if (NoResultsBody is not null && noResults)
             NoResultsBody.Text = $"Nothing in your project list matches “{query}”.";
-        // WP-186: one New Project control on screen — the empty state's while empty, the header's otherwise.
+        // One New Project control on screen — the empty state's while empty, the header's otherwise.
         NewProjectButton.Visibility = registryEmpty ? Visibility.Collapsed : Visibility.Visible;
         SearchSortRow.Visibility = registryEmpty ? Visibility.Collapsed : Visibility.Visible;
         ProjectsHeading.Text = registryEmpty ? "Projects" : $"Projects · {shown.Count}";
@@ -152,7 +152,7 @@ public sealed partial class HomePage : Page
 
     private void HomeRoot_DragOver(object sender, DragEventArgs e)
     {
-        // WP-203: accept a dropped package folder; anything else gets the stock refusal cursor.
+        // Accept a dropped package folder; anything else gets the stock refusal cursor.
         e.AcceptedOperation = HasDroppedPackageAsync(e) ? DataPackageOperation.Link : DataPackageOperation.None;
         e.Handled = true;
     }
@@ -236,7 +236,7 @@ public sealed partial class HomePage : Page
             ? AppUpdateService.FormatStatus(result)
             : string.IsNullOrWhiteSpace(result.Message) ? "Click to install update" : result.Message;
         ToolTipService.SetToolTip(UpdateSidebarCard, tip);
-        // WP-402, WP-451: in a build from source the card opens the merge note, and in a copy that runs from a folder
+        // In a build from source the card opens the merge note, and in a copy that runs from a folder
         // the note with temno.io, not an install.
         AutomationProperties.SetName(UpdateSidebarCard, AppUpdateService.InstallsPackages
             ? "Click to install update " + (result.FeedVersion ?? "")
@@ -279,7 +279,7 @@ public sealed partial class HomePage : Page
 
     private async Task CreateProjectInteractiveAsync()
     {
-        // WP-186: name-only creation still works; canvas and frame rate presets are optional.
+        // Name-only creation still works; canvas and frame rate presets are optional.
         var request = await NewProjectDialog.ShowAsync(XamlRoot);
         if (request is null)
             return;
@@ -343,7 +343,7 @@ public sealed partial class HomePage : Page
     }
 
     /// <summary>
-    /// WP-203: the designed state for a missing project — locate it, remove the row, or keep it.
+    /// The designed state for a missing project — locate it, remove the row, or keep it.
     /// The old path was an error InfoBar with no way forward; the card itself already reads
     /// "Missing" at reduced opacity, and this dialog is where the choice lives.
     /// </summary>

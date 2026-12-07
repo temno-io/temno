@@ -6,9 +6,9 @@ namespace Temno.Core.Agent;
 
 public sealed class HostedAgentConversation
 {
-    // WP-254: 0 asks the gateway to estimate the hold. An explicit hold (5 or more) is one the user confirmed.
+    // 0 asks the gateway to estimate the hold. An explicit hold (5 or more) is one the user confirmed.
     public const long AutomaticHold = 0;
-    // Only for gateways that predate WP-254 and publish no completion policy; newer ones size every call themselves.
+    // Only for gateways that predate and publish no completion policy; newer ones size every call themselves.
     public const int DefaultMaxOutputTokens = 4096;
     private readonly SemaphoreSlim _lifecycle = new(1, 1);
     private CancellationTokenSource? _active;
@@ -32,7 +32,7 @@ public sealed class HostedAgentConversation
     }
 
     /// <summary>
-    /// WP-400: true when the unresolved turn is one this install created and has not seen settle:
+    /// True when the unresolved turn is one this install created and has not seen settle:
     /// <see cref="HostedTurnOrigins"/> holds its retry key for the account the chat names, with the same frozen
     /// submission and no other turn id. Only such a turn resumes, or reconnects on Send, without a click; any other
     /// one waits for <see cref="RunPendingAsync"/> or <see cref="DiscardPendingAsync"/>.
@@ -105,7 +105,7 @@ public sealed class HostedAgentConversation
 
     /// <summary>
     /// Recovers a turn this install started. Any other pending turn throws <see cref="NotStartedHereCode"/> before
-    /// a request is sent: opening a package never runs a turn on its own (WP-400).
+    /// a request is sent: opening a package never runs a turn on its own.
     /// </summary>
     public Task ResumeAsync(HostedAgentClient client, IToolRunner toolRunner,
         IProgress<HostedTurnProgress>? progress, Action? persist = null,
@@ -118,7 +118,7 @@ public sealed class HostedAgentConversation
         }, cancellationToken);
 
     /// <summary>
-    /// WP-400: the user's Run for a pending turn this install did not start. A turn the Gateway may already hold
+    /// The user's Run for a pending turn this install did not start. A turn the Gateway may already hold
     /// (<see cref="MayBeAdmitted"/>) recovers only for the account the chat names. Anything else is sent as a new
     /// message would be: the visible messages up to the pending one, this chat's tools, <paramref name="profile"/> with
     /// the chat's own effort and reasoning (what its pickers show), a fresh retry key recorded here, and
@@ -180,7 +180,7 @@ public sealed class HostedAgentConversation
     public enum DiscardOutcome { Nothing, Withdrawn, Cancelled, Forgotten }
 
     /// <summary>
-    /// WP-400: the user's Discard for a pending turn this install did not start. A turn never submitted anywhere this
+    /// The user's Discard for a pending turn this install did not start. A turn never submitted anywhere this
     /// chat knows of (no turn id, no create attempt) ends here at zero charge, and its unsent message leaves the chat,
     /// with no request. A turn the Gateway may hold is cancelled there when it names the signed-in account;
     /// otherwise, or if that fails, it is dropped from this chat with its charge unknown.
@@ -238,7 +238,7 @@ public sealed class HostedAgentConversation
     }
 
     /// <summary>
-    /// WP-400: a pending turn the Gateway may already hold, so Run recovers it instead of sending it anew: one with a
+    /// A pending turn the Gateway may already hold, so Run recovers it instead of sending it anew: one with a
     /// turn id, or one whose create was attempted with a saved quote and key (the quote is the Gateway's, bound to its
     /// owner). An attempt with no quote is not a state a send leaves, so a file claiming it is sent as new.
     /// </summary>
@@ -263,7 +263,7 @@ public sealed class HostedAgentConversation
 
     private static int MaxTokensFor(HostedAgentProfile profile)
     {
-        // WP-254: where the gateway publishes a completion policy, capacity is its decision (0 = use policy).
+        // Where the gateway publishes a completion policy, capacity is its decision (0 = use policy).
         // An older gateway advertises only a provider ceiling, so keep the legacy per-call clamp for it.
         var maxTokens = profile.Completion is { Count: > 0 } ? 0
             : profile.MaxOutputTokens == 0 ? DefaultMaxOutputTokens
@@ -279,7 +279,7 @@ public sealed class HostedAgentConversation
             throw new HostedApiException("Sign in again before sending: this sign-in has no account id.", code: "account_required");
     }
 
-    // WP-400: the record is written before the turn exists, with its key and frozen submission, so a turn this install
+    // The record is written before the turn exists, with its key and frozen submission, so a turn this install
     // sends is always one it can resume and an edited chat is not.
     private static void RecordOrigin(HostedAgentClient client, HostedChatMetadata turn)
     {
@@ -328,7 +328,7 @@ public sealed class HostedAgentConversation
         },
     };
 
-    // WP-436: images go only to a model the catalog says takes them, under the rules it published.
+    // Images go only to a model the catalog says takes them, under the rules it published.
     private static HostedImagePolicy? ImagesFor(HostedAgentProfile profile) => profile.ImageInput ? profile.ImagePolicy : null;
 
     private async Task RunAsync(Func<CancellationToken, Task> action, CancellationToken ct, bool rejectBusy = false)
@@ -396,7 +396,7 @@ public sealed class HostedAgentConversation
         ArgumentNullException.ThrowIfNull(runner);
         if (!HasPendingTurn) return;
         var hosted = Session.Hosted!;
-        // WP-400: without a gate the turn may run only what it offered, and nothing that needs the user's approval.
+        // Without a gate the turn may run only what it offered, and nothing that needs the user's approval.
         gate ??= new AgentToolGate(hosted.Submission?.Tools ?? []);
         ValidateAccount(client, hosted);
         progress?.Report(new() { Status = "Recovering the hosted turn…", Pending = true });
@@ -417,7 +417,7 @@ public sealed class HostedAgentConversation
                     // A quote cannot reserve credits or invoke a provider. Definite rejection
                     // lets the retained draft be corrected without replaying an invalid intent.
                     var withdrawn = Withdraw(hosted, ex.Code, persist);
-                    // A hold that only needs the user's yes is not a rejection (WP-254 Q12): the text reads right
+                    // A hold that only needs the user's yes is not a rejection: the text reads right
                     // while the confirm dialog is open and after "Don't send".
                     progress?.Report(new() { Status = ex.Code == "hold_confirmation_required"
                         ? "Not sent yet: this needs a larger hold. No credits charged."
@@ -513,7 +513,7 @@ public sealed class HostedAgentConversation
         IProgress<HostedTurnProgress>? progress, Action? persist, CancellationToken ct)
     {
         var hosted = Session.Hosted!;
-        // WP-431: made and saved before the first open, so a reconnect or a relaunch sends the same key and replaces only its
+        // Made and saved before the first open, so a reconnect or a relaunch sends the same key and replaces only its
         // own predecessor; a different account, auth session or turn gets a new one.
         var scope = HostedAgentClient.StreamReaderScope(client.AccountId, client.SessionId(), turnId);
         if (!HostedAgentClient.ValidStreamReader(hosted.StreamReader) || hosted.StreamReaderScope != scope)
@@ -529,7 +529,7 @@ public sealed class HostedAgentConversation
             {
                 if (evt.Kind == "report_started")
                 {
-                    // WP-254: work stopped; the model now writes a closing report with tools off. It is its own message.
+                    // Work stopped; the model now writes a closing report with tools off. It is its own message.
                     hosted.ReportStarted = true;
                     hosted.StopReason = evt.Data?["reason"]?.GetValue<string>() ?? hosted.StopReason;
                     hosted.AssistantMessageId = null;
@@ -614,7 +614,7 @@ public sealed class HostedAgentConversation
                     RecordUncertainTool(call.Id, persist);
                     throw new HostedApiException(hosted.RecoveryError!);
                 }
-                // WP-400: decided before the started marker, so a call that never ran is never "uncertain". A refusal
+                // Decided before the started marker, so a call that never ran is never "uncertain". A refusal
                 // is a saved result like any other: a reconnect resubmits it and asks nothing again.
                 var admission = await gate.AdmitAsync(call.Name, call.Json, hosted.Submission?.Tools ?? [], ct).ConfigureAwait(false);
                 if (!admission.Allowed)
@@ -646,7 +646,7 @@ public sealed class HostedAgentConversation
                     RecordUncertainTool(call.Id, persist);
                     throw new HostedApiException(hosted.RecoveryError!);
                 }
-                // WP-436: the text blocks; images travel beside it (HostedImages.Compose) and no longer leave empty lines.
+                // The text blocks; images travel beside it (HostedImages.Compose) and no longer leave empty lines.
                 content = string.Join("\n", executed.Content.Where(block => block.Kind != AgentToolResultBlock.KindImage).Select(block => block.Text ?? ""));
                 var saved = content;
                 Update(persist, () =>
@@ -664,7 +664,7 @@ public sealed class HostedAgentConversation
         }
         // Retry after a failed disk write must also checkpoint before reusing in-memory results.
         Update(persist, () => { });
-        // WP-436: each result's images come from its saved tool-result block, so a resubmission is byte-identical.
+        // Each result's images come from its saved tool-result block, so a resubmission is byte-identical.
         List<HostedToolResult> submitted;
         lock (Session.SyncRoot)
             submitted = HostedImages.Compose(results, id => Session.Messages.SelectMany(m => m.Blocks)
@@ -686,7 +686,7 @@ public sealed class HostedAgentConversation
         });
     });
 
-    // WP-254: when a turn ends without a finished answer or the model's own report, Temno states what it
+    // When a turn ends without a finished answer or the model's own report, Temno states what it
     // verifiably did. Called inside Update, once per turn; a clean finish and an untouched cancel add nothing.
     private void AppendReport(string? status)
     {
@@ -713,14 +713,14 @@ public sealed class HostedAgentConversation
                 settled = key;
         }
         if (settled is null) return;
-        // WP-400: a settled or withdrawn turn vouches for nothing, so a chat edited to look unfinished needs a click.
+        // A settled or withdrawn turn vouches for nothing, so a chat edited to look unfinished needs a click.
         _forgotten = settled;
         try { HostedTurnOrigins.Forget(settled); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
     private string? _forgotten;
 
-    // WP-400: a turn that names no account is foreign, never anyone's to recover.
+    // A turn that names no account is foreign, never anyone's to recover.
     private static void ValidateAccount(HostedAgentClient client, HostedChatMetadata hosted)
     {
         if (hosted.AccountId is not { Length: > 0 } owner)
@@ -757,7 +757,7 @@ public sealed class HostedAgentConversation
     private static string Returned(long? held, long charge) =>
         held is { } h && h > charge ? $" {HostedApiErrors.Credits(h - charge)} held credits returned." : "";
 
-    // WP-254: the likely charge and what is held. A gateway without estimated holds still gets the step-bound text.
+    // The likely charge and what is held. A gateway without estimated holds still gets the step-bound text.
     public static string QuoteStatus(HostedQuote quote)
     {
         if (quote.Estimate is not { } estimate)
@@ -804,8 +804,8 @@ public sealed class HostedAgentConversation
 public static class HostedHistory
 {
     /// <summary>
-    /// WP-308: the hosted instructions for a turn offered <paramref name="tools"/>, as the quote's system message.
-    /// WP-309: with the skill index as it is now (<see cref="SkillLibrary"/>), so the estimate and the quote count it.
+    /// The hosted instructions for a turn offered <paramref name="tools"/>, as the quote's system message.
+    /// With the skill index as it is now (<see cref="SkillLibrary"/>), so the estimate and the quote count it.
     /// </summary>
     public static JsonObject InstructionsMessage(IEnumerable<string> tools) =>
         InstructionsMessage(tools, SkillLibrary.IndexSection());
@@ -814,7 +814,7 @@ public static class HostedHistory
         new() { ["role"] = "system", ["content"] = AgentInstructions.Hosted(tools, skills) };
 
     /// <summary>
-    /// WP-308: the quote as sent, the hosted instructions first and then the frozen history. It is built
+    /// The quote as sent, the hosted instructions first and then the frozen history. It is built
     /// at each send and never saved, so an updated prompt reaches old conversations and the chat file
     /// holds no copy. A system message already in the history is dropped, so the quote carries exactly one.
     /// </summary>
@@ -843,7 +843,7 @@ public static class HostedHistory
     public static JsonArray ToQuoteMessages(IEnumerable<AgentMessage> messages) => ToQuoteMessages(messages, null);
 
     /// <summary>
-    /// WP-436: with a <paramref name="images"/> policy (the turn's model takes images), tool messages carry the newest
+    /// With a <paramref name="images"/> policy (the turn's model takes images), tool messages carry the newest
     /// images their tools returned (<see cref="HostedImages.AttachToHistory"/>).
     /// </summary>
     public static JsonArray ToQuoteMessages(IEnumerable<AgentMessage> messages, HostedImagePolicy? images)
@@ -853,7 +853,7 @@ public static class HostedHistory
         foreach (var message in messages)
         {
             // Temno-authored text (a turn report) was never said by the model; it is not model history. A system message
-            // is never shown, so it is never sent either (WP-400; AnthropicClient.BuildMessages skips it the same way).
+            // is never shown, so it is never sent either (AnthropicClient.BuildMessages skips it the same way).
             if (message.Origin is not null || message.Role == AgentMessageRole.system)
                 continue;
             if (message.Blocks.Exists(b => b.Kind == AgentContentBlock.KindToolUse))

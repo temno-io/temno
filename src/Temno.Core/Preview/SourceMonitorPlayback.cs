@@ -3,7 +3,7 @@ using Temno.Core.Models;
 namespace Temno.Core.Preview;
 
 /// <summary>
-/// WP-173. Whether a source-monitor tab may start transport and mix audio.
+/// Whether a source-monitor tab may start transport and mix audio.
 /// Nested sequences are timelines, not media-library assets: the package contract lists
 /// <see cref="ClipType.sequence"/> on a clip only.
 /// </summary>

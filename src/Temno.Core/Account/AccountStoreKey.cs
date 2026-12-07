@@ -7,13 +7,13 @@ namespace Temno.Core.Account;
 
 /// <summary>
 /// Where a signed-in session is stored: one directory per Supabase project, so a token issued by
-/// one project is never offered to another (WP-260, docs/contracts/environments.md).
+/// one project is never offered to another (docs/contracts/environments.md).
 /// </summary>
 public static class AccountStoreKey
 {
     public const string SessionFileName = "session.dpapi";
 
-    /// <summary>DPAPI entropy of the pre-WP-260 store at <c>account\session.dpapi</c>.</summary>
+    /// <summary>DPAPI entropy of the pre- store at <c>account\session.dpapi</c>.</summary>
     public const string LegacyEntropy = "Temno.Account.v1";
 
     public const string EntropyPrefix = "Temno.Account.v2|";
@@ -125,7 +125,7 @@ public interface ISessionProtector
 /// A session store keyed by the current Supabase project (<see cref="AccountStoreKey"/>). With no
 /// project configured it holds nothing. It writes and returns only a session whose access token
 /// the current project issued, so another project's token is never stored or loaded under this
-/// project's key. A pre-WP-260 session moves into the keyed store only when its access token was
+/// project's key. A pre- session moves into the keyed store only when its access token was
 /// issued by the current project; otherwise it is left untouched.
 /// </summary>
 public sealed class ProjectSessionStore : IAccountTokenStore

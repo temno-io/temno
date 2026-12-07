@@ -15,7 +15,7 @@ using Xunit.Abstractions;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-460: inspect_media's overview returns one storyboard PNG of distinct moments, and a windowed
+/// Inspect_media's overview returns one storyboard PNG of distinct moments, and a windowed
 /// call on a file with no cached transcript transcribes only its window (FFmpeg slices the audio)
 /// instead of the whole multi-hour file, without writing that partial result into the whole-file cache.
 /// The FFmpeg-backed tests return early when no FFmpeg resolves, like the repo's other media tests.

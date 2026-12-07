@@ -9,7 +9,7 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-115: inspect_media transcribes spoken media through the same provider and disk cache as
+/// Inspect_media transcribes spoken media through the same provider and disk cache as
 /// get_transcript, and reads cues from subtitle assets. Before this package it answered with
 /// "unsupported: transcription is not wired on Windows yet."
 /// </summary>

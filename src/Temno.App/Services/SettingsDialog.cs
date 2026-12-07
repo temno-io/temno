@@ -7,7 +7,7 @@ namespace Temno.App.Services;
 public static class SettingsDialog
 {
     /// <summary>
-    /// WP-191 / WP-121. <paramref name="initialTab"/> is the pane to open on: the chat gate
+    /// <paramref name="initialTab"/> is the pane to open on: the chat gate
     /// asks for "agent" so Open Settings from the Connect card lands on AI Chat; every other
     /// entry defaults to Account. The dialog is sized to the window so its content fits at
     /// 1080p, and the scroll viewer is constrained horizontally so long lines wrap.
@@ -28,7 +28,7 @@ public static class SettingsDialog
         dialog.PrimaryButtonText = "Save";
         dialog.CloseButtonText = "Close";
         dialog.DefaultButton = ContentDialogButton.Primary;
-        // WP-309: an unsaved skill edit keeps the dialog open, whichever way it is closed.
+        // An unsaved skill edit keeps the dialog open, whichever way it is closed.
         dialog.Closing += (_, args) =>
         {
             if (!settings.HasUnsavedWork)

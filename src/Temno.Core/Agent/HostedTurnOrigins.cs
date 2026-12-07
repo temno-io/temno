@@ -9,7 +9,7 @@ using Temno.Core.Models;
 namespace Temno.Core.Agent;
 
 /// <summary>
-/// WP-400: the hosted turns this install created, by retry key and account. It lives in the per-user data root
+/// The hosted turns this install created, by retry key and account. It lives in the per-user data root
 /// (<c>%LOCALAPPDATA%\Temno\hosted-turn-origins.json</c>, or <c>Temno-Dev</c>), never in a package, so a chat file
 /// cannot claim to have been sent from here. Only a pending turn this record matches resumes without a click.
 /// </summary>

@@ -1,8 +1,8 @@
-# Places Temno's FFmpeg in tools\ffmpeg\win-x64, proves it is the pinned build (WP-401), and returns the manifest
+# Places Temno's FFmpeg in tools\ffmpeg\win-x64, proves it is the pinned build, and returns the manifest
 # build-msix.ps1 checks the MSIX against.
 #
 # A build does not need this script: Temno.App and the Core tests reference the NuGet package
-# Temno.FFmpeg.Runtime.win-x64, which restore fetches and scripts\ffmpeg\Temno.FFmpeg.targets checks (WP-406). This
+# Temno.FFmpeg.Runtime.win-x64, which restore fetches and scripts\ffmpeg\Temno.FFmpeg.targets checks. This
 # script serves the MSIX gates, tools that run ffmpeg.exe from tools\ffmpeg\win-x64, and the maintainer who makes
 # the package's files from source.
 #
@@ -36,7 +36,7 @@ $VersionLine = "ffmpeg version $Version"
 $AllNames = @($pins.Files.Keys)
 $RuntimeNames = @($AllNames | Where-Object { $_ -like "*.exe" -or $_ -like "*.dll" })
 
-# Components FFmpeg advisories name that the build must not contain (docs/verification/wp-401).
+# Components FFmpeg advisories name that the build must not contain.
 $ExcludedDemuxers = @("dash", "imf", "hls", "rtsp", "sdp", "rtp", "sap", "cdxl", "pcx_pipe", "sunrast_pipe")
 $ExcludedDecoders = @("cdxl", "g2m", "pcx", "sunrast")
 
@@ -77,7 +77,7 @@ function Get-TemnoFfmpegPackageDir {
     return $dir
 }
 
-# Replaces FFmpeg's files in $Destination with $Names from $Source; a previous build (WP-264's Gyan files) may be there.
+# Replaces FFmpeg's files in $Destination with $Names from $Source; a previous build (the Gyan files) may be there.
 function Copy-TemnoFfmpegFiles([string]$Source, [string]$Destination, [string[]]$Names) {
     New-Item -ItemType Directory -Path $Destination -Force | Out-Null
     Get-ChildItem -LiteralPath $Destination -File |

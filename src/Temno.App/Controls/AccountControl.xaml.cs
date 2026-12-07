@@ -47,7 +47,7 @@ public sealed partial class AccountControl : UserControl
     private AccountSubscription? _subscription;
     private AccountSubscription? _subscriptionBeforeReturn;
     private CancellationTokenSource? _grantWatch;
-    // Ends the credit watch's current wait when a credits or plan tickle arrives (WP-350); a tickle during a read
+    // Ends the credit watch's current wait when a credits or plan tickle arrives; a tickle during a read
     // makes the next wait zero.
     private CancellationTokenSource? _tickleWait;
     private bool _tickledSinceRead;
@@ -129,7 +129,7 @@ public sealed partial class AccountControl : UserControl
         if (e.WindowActivationState == WindowActivationState.Deactivated)
         {
             _leftForBilling = true;
-            // With push (WP-350) the watch only waits for tickles while the user pays, so it keeps running and
+            // With push the watch only waits for tickles while the user pays, so it keeps running and
             // "credits arrived" shows the moment the grant lands. Without push it stops, and re-arms on return.
             if (AccountSessionService.Current.PushLive)
             {
@@ -205,7 +205,7 @@ public sealed partial class AccountControl : UserControl
                 BalanceText.Foreground = AppTheme.Text.TertiaryBrush;
             }
 
-            // WP-354: the signup credits this sign-in brought, or why it brought none. Drawn from the session on every
+            // The signup credits this sign-in brought, or why it brought none. Drawn from the session on every
             // render, so a redraw or a reopened panel keeps it; it lasts until sign-out.
             var grant = session.SignupGrant;
             var note = GoogleSignInFlow.GrantNote(grant);
@@ -714,7 +714,7 @@ public sealed partial class AccountControl : UserControl
             {
                 if (attempt > 0)
                 {
-                    // With the push socket open (WP-350) a tickle ends the wait and the timer is only a safety poll.
+                    // With the push socket open a tickle ends the wait and the timer is only a safety poll.
                     // Without it, the gaps grow from four seconds as before. Either way the watch lasts ten minutes.
                     var gaps = Temno.Core.Generation.CheckoutWatchSchedule.Gaps();
                     var gap = AccountSessionService.Current.PushLive
@@ -755,7 +755,7 @@ public sealed partial class AccountControl : UserControl
                         Render();
                         return;
                     }
-                    // A refusal Billing just gave the user stays on screen (WP-342: it used to be
+                    // A refusal Billing just gave the user stays on screen ( it used to be
                     // overwritten within four seconds); this watch replaces only its own notices.
                     var refusalShown = _billingCode is not null and not "reused" && !BillingSurfaceCopy.IsNetwork(_billingCode);
                     if (!refusalShown)
@@ -976,7 +976,7 @@ public sealed partial class AccountControl : UserControl
         Process.Start(new ProcessStartInfo { FileName = url, UseShellExecute = true });
     }
 
-    // ------------------------------------------------------------------ first-sign-in email updates prompt (WP-326)
+    // first-sign-in email updates prompt
 
     private void RenderFirstSignInUpdates()
     {

@@ -30,16 +30,16 @@ public sealed class ExportFrameSource : IFrameSource, IDisposable
     public const int CatchUpRestartFrames = 90;
 
     /// <summary>
-    /// WP-216. Overrides the frame transport without a rebuild: <c>named</c> or <c>stdout</c>, in the
+    /// Overrides the frame transport without a rebuild: <c>named</c> or <c>stdout</c>, in the
     /// shape of <c>TEMNO_COMPOSITOR</c>. The sized transport is the default because it measured
     /// <b>84.9 to 16.0 ms/frame</b> at 4K against the threshold fixed in
-    /// <c>docs/verification/wp-216/DECISION.md</c> §S1.5, and is byte-identical by construction —
+    /// §S1.5, and is byte-identical by construction —
     /// it changes which handle the same ffmpeg output lands in, nothing about the ffmpeg command.
     /// </summary>
     public const string TransportOverrideVariable = "TEMNO_EXPORT_TRANSPORT";
 
     /// <summary>
-    /// WP-216. Asks ffmpeg for <c>-hwaccel d3d11va</c> on the export decode path. <b>Off by
+    /// Asks ffmpeg for <c>-hwaccel d3d11va</c> on the export decode path. <b>Off by
     /// default and deliberately so</b>: measured on an RTX 3090 against a 16-core Zen 4 it is a
     /// <i>regression</i> — 8.38 ms/frame against software's 4.65, because the surface has to come
     /// back down to system memory to reach this process at all (DECISION.md §R1, C2). It exists
@@ -259,7 +259,7 @@ public sealed class ExportFrameSource : IFrameSource, IDisposable
         pipe.FrameIntervalSeconds = rateDenominator / (double)rateNumerator;
         // RGBA, not the preview's BGRA: it is the compositor canvas format AND the encoder pipe
         // format, so a full-frame clip needs no channel swap and no composite at all.
-        // WP-405: decode at the shown size; ffmpeg emits the turned coded size, and a non-square pixel
+        // Decode at the shown size; ffmpeg emits the turned coded size, and a non-square pixel
         // aspect is scaled out here so the compositor gets square pixels.
         var (dw, dh) = info.DecodedSize ?? (sw, sh);
         pipe.Decoder = await FfmpegPlaybackDecoder.StartAsync(
@@ -280,10 +280,10 @@ public sealed class ExportFrameSource : IFrameSource, IDisposable
     }
 
     /// <summary>
-    /// WP-274. The rate a pipe asks ffmpeg for, which is also the rate its cursor steps by. ffmpeg's
+    /// The rate a pipe asks ffmpeg for, which is also the rate its cursor steps by. ffmpeg's
     /// fps filter emits frames on the requested rate's own grid, so a cursor stepping by any other
     /// rate drifts: asking for 60 while stepping by 59.94 put the picture 0.6 s behind the sound
-    /// after ten minutes (<c>docs/verification/wp-274/</c>).
+    /// after ten minutes.
     /// <para>
     /// A 1001-family rate (23.976, 29.97, 59.94) is asked for exactly, so every source frame comes
     /// through once and the timeline gets the nearest one. Any other rate is rounded to a whole

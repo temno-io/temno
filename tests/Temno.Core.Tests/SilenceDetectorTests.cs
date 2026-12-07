@@ -190,7 +190,7 @@ public class SilenceDetectorTests
     {
         var schema = McpToolRegistry.Tools.Single(t => t.Name == "remove_silence").InputSchema;
 
-        // WP-461 exposes optional timing/track/dryRun controls while keeping zero-argument calls valid.
+        // Exposes optional timing/track/dryRun controls while keeping zero-argument calls valid.
         Assert.Null(schema["required"]);
         var props = Assert.IsType<System.Text.Json.Nodes.JsonObject>(schema["properties"]);
         Assert.NotNull(props["minPauseMs"]);

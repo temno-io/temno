@@ -9,9 +9,9 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-123 per-word compositing, and the WP-115 timing behaviour it builds on. Every vector here is
+/// Per-word compositing, and the timing behaviour it builds on. Every vector here is
 /// transcribed from Mac <c>Compositing/TextAnimator.swift</c> and <c>TextFrameRenderer.swift</c>
-/// @ cfe9c18 — unlike the gap policy in WP-115, this part of Mac is present and readable.
+/// @ cfe9c18 — unlike the gap policy, this part of Mac is present and readable.
 /// </summary>
 public sealed class CaptionKaraokeTests
 {

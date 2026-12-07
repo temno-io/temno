@@ -5,10 +5,10 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-145: declared extra. Capture encodes compositor RGBA and sequential BGRA through
+/// Declared extra. Capture encodes compositor RGBA and sequential BGRA through
 /// <see cref="FfmpegPngEncoder"/>; the export/media tree must not mention preview guides.
 /// </summary>
-public sealed class Wp145CaptureEncodeTests
+public sealed class PreviewCaptureEncodeTests
 {
     [Fact]
     public async Task EncodeAsync_AcceptsRgbaAndBgra()

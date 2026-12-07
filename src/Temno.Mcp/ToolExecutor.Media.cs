@@ -15,10 +15,10 @@ using Temno.Media;
 
 namespace Temno.Mcp;
 
-// WP-242 hosted video/audio/upscale orchestration. Mirrors ToolExecutor.Images.cs:
+// Hosted video/audio/upscale orchestration. Mirrors ToolExecutor.Images.cs:
 // MCP tools (quote_media, generate_video, generate_audio, upscale_media) and the
 // native generation composer share this implementation. Hosted generation is
-// quote-only (WP-329): every hosted submit routes here, and BYOK/fake calls keep
+// quote-only: every hosted submit routes here, and BYOK/fake calls keep
 // their direct paths. Client-quoted durations are never trusted: the server
 // prices on probed media and placeholders take real metadata at landing.
 
@@ -198,7 +198,7 @@ public static partial class ToolExecutor
                     PaidOnly = true,
                     AllowedEndpoints = ops,
                     QuoteRequired = true,
-                    // WP-331: the allowed values before the first quote, not after a refused one.
+                    // The allowed values before the first quote, not after a refused one.
                     Settings = ops.Count == 0 ? null : profile.Settings
                         .Where(o => o.Operations is not { Count: > 0 } limited || limited.Any(ops.Contains))
                         .Select(o => new CatalogSetting
@@ -314,7 +314,7 @@ public static partial class ToolExecutor
     // this path. Unknown keys and per-operation mismatches are rejected, and the
     // server additionally validates with invalid_request. Provider durations and
     // prices are server-probed; no duration-like setting is trusted for pricing.
-    // WP-331: the gateway's scalar rules, which MediaDefaultsTests pins for every shipped model: a choice is sent as
+    // The gateway's scalar rules, which MediaDefaultsTests pins for every shipped model: a choice is sent as
     // a string, a free-form setting takes the type of its default, and "(omitted)" marks an optional setting with no
     // default (its description says the type).
     private const string OmittedMediaDefault = "(omitted)";
@@ -452,7 +452,7 @@ public static partial class ToolExecutor
             {
                 var entry = session.Manifest.Entries.FirstOrDefault(e => e.Id == input.MediaRef)
                     ?? throw new InvalidOperationException($"Media asset not found: {input.MediaRef}");
-                // WP-399: a file outside the project the user has not allowed is refused by name.
+                // A file outside the project the user has not allowed is refused by name.
                 var resolvedPath = UsablePath(session, entry, input.MediaRef);
                 if (resolvedPath is null || !File.Exists(resolvedPath))
                     throw new InvalidOperationException($"Media {input.MediaRef} is offline; cannot upload it.");
@@ -508,7 +508,7 @@ public static partial class ToolExecutor
                 return (input.Role, input.MediaRef, Path: resolvedPath, Entry: entry);
             })
             .ToList());
-        // WP-399: outside the gate and before any byte is read, an allowed external file must still
+        // Outside the gate and before any byte is read, an allowed external file must still
         // lead where it did when the user allowed it.
         foreach (var file in files)
             TransferPath(session, file.Entry, file.MediaRef);
@@ -714,7 +714,7 @@ public static partial class ToolExecutor
             .ToList());
         foreach (var source in sourcePaths)
         {
-            TransferPath(session, source.Entry, source.MediaRef); // WP-399
+            TransferPath(session, source.Entry, source.MediaRef);
             var bytes = File.ReadAllBytes(source.Path);
             var sha = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
             if (!string.Equals(sha, source.Sha256, StringComparison.Ordinal))

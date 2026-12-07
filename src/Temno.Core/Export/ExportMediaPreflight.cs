@@ -4,7 +4,7 @@ using Temno.Core.Session;
 
 namespace Temno.Core.Export;
 
-/// <summary>How a media reference used by an export looks before the encode starts. WP-154.</summary>
+/// <summary>How a media reference used by an export looks before the encode starts.</summary>
 public enum ExportMediaState
 {
     /// <summary>Resolved to a file that is there.</summary>
@@ -24,7 +24,7 @@ public enum ExportMediaState
 
     /// <summary>
     /// A network path, deliberately not probed and never reported as a problem. Never merge this into
-    /// <see cref="Missing"/>: WP-148 round 2 shipped a healthy <c>\\nas\…</c> file reported as
+    /// <see cref="Missing"/>: round 2 shipped a healthy <c>\\nas\…</c> file reported as
     /// missing, and probing it blocks for seconds on a disconnected share.
     /// </summary>
     NetworkUnchecked,
@@ -33,7 +33,7 @@ public enum ExportMediaState
     NestedSequenceMissing,
 
     /// <summary>
-    /// WP-399: a file outside the project that the user has not allowed this project to use. Decided from
+    /// A file outside the project that the user has not allowed this project to use. Decided from
     /// the declared path alone, before the network rule, so a blocked <c>\\host\…</c> entry is named
     /// rather than skipped, and nothing a project names is contacted. The user can allow it.
     /// </summary>
@@ -61,7 +61,7 @@ public sealed record ExportMediaItem(string Reference, string Name, ExportMediaS
 
 /// <summary>
 /// One reference the export will reach, captured from the session so that classifying it needs no
-/// further session access. WP-154.
+/// further session access.
 /// </summary>
 /// <param name="ReachedByVideo">
 /// False when only the audio decode reaches it. The two paths resolve differently:
@@ -125,7 +125,7 @@ public sealed record ExportMediaPreflightReport
 }
 
 /// <summary>
-/// Judges the media an export will actually reach, before it starts. WP-154.
+/// Judges the media an export will actually reach, before it starts.
 /// <para>
 /// This is deliberately not <c>InspectorProjectSummary</c>. That type is Inspector-shaped: it counts
 /// the whole manifest, keeps a single missing name, and folds <c>failed:</c> generations in with
@@ -374,7 +374,7 @@ public static class ExportMediaPreflight
                 return ExportMediaState.GenerationPending;
         }
 
-        // WP-399: before the network rule, from the path text only. A bare rooted reference with no entry
+        // Before the network rule, from the path text only. A bare rooted reference with no entry
         // is a path the project named: in a restricted session it needs a grant like an external entry.
         if (entry is not null && resolver is not null && resolver.IsBlocked(entry))
             return ExportMediaState.NotAllowed;
@@ -404,7 +404,7 @@ public static class ExportMediaPreflight
             // TimelineExporter.ResolveAudioPath accepts an absolute MediaRef that exists on disk with
             // no manifest entry, so reporting that unresolved would be a figure the exporter itself
             // disagrees with. The picture path has no such fallback for a decoded layer (only smart
-            // render's stream copy has one, gated the same way since WP-399), so for a reference the
+            // render's stream copy has one, gated the same way currently), so for a reference the
             // video path reaches, no entry means the layer will be dropped. An entry that did not resolve
             // never falls back to its id, whatever the id looks like.
             if (candidate.ReachedByVideo || !IsRooted(candidate.Reference) || entry is not null)

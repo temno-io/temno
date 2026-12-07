@@ -84,7 +84,7 @@ public sealed partial class McpDispatcherDisciplineTests
     };
 
     /// <summary>
-    /// Library roots whose awaits must never capture the calling context. WP-240 restored
+    /// Library roots whose awaits must never capture the calling context. restored
     /// <c>Temno.Generation</c> alongside Core and Media (the name predates that addition).
     /// </summary>
     private static readonly string[] LibraryRoots = ["Temno.Core", "Temno.Media", "Temno.Generation"];

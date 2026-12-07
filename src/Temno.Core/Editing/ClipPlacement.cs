@@ -3,7 +3,7 @@ using Temno.Core.Models;
 namespace Temno.Core.Editing;
 
 /// <summary>
-/// WP-405: where a clip's picture lands inside its transform. The transform's centre, width and
+/// Where a clip's picture lands inside its transform. The transform's centre, width and
 /// height (canvas fractions) are the user's box; the picture keeps its own aspect inside that box,
 /// centred, the way Final Cut's Fit and Resolve's "scale entire image to fit" place media. The Mac
 /// app stretches the picture to the box instead. Mac-placed clips draw the same either way, because

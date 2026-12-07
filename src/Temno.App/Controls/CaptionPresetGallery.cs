@@ -502,7 +502,7 @@ public sealed class CaptionPresetGallery : UserControl
 
     private static void ApplyRenderSize(CaptionPreviewImage preview)
     {
-        // CSS pixels. CaptionPreviewImage multiplies by RasterizationScale (WP-130).
+        // CSS pixels. CaptionPreviewImage multiplies by RasterizationScale.
         preview.RenderPixelWidth = Math.Max(1, (int)Math.Round(preview.Width));
         preview.RenderPixelHeight = Math.Max(1, (int)Math.Round(preview.Height));
     }

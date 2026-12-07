@@ -5,11 +5,11 @@ using Temno.Core.IO;
 namespace Temno.Media.Export;
 
 /// <summary>
-/// WP-216. Which transport carried each export decoder's frames, and why.
+/// Which transport carried each export decoder's frames, and why.
 /// <para>
 /// The measured gap between the two transports at 4K is <b>84.9 ms/frame against 16.0</b>
-/// (<c>docs/verification/wp-216/DECISION.md</c> §1), so a fallback that happens quietly turns a
-/// 1.5x-realtime export back into a 0.37x one and leaves nothing behind that says so. WP-215 learned
+/// so a fallback that happens quietly turns a
+/// 1.5x-realtime export back into a 0.37x one and leaves nothing behind that says so. learned
 /// the same lesson about the compositor and this follows its shape deliberately: counters per
 /// process, one log line per <i>transition</i> rather than per frame, and a fallback reason that is
 /// never cleared once seen.

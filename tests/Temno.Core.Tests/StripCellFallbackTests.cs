@@ -4,11 +4,10 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-171: while the transport plays, a filmstrip cell with nothing cached must fall back to the
+/// While the transport plays, a filmstrip cell with nothing cached must fall back to the
 /// nearest already-cached cell for the same media (stale but continuous) instead of drawing
 /// nothing (flat track-colour). The rule is pure so the fallback choice is pinned here; the
-/// no-new-ffmpeg half is structural (the control only reads its cache on this path) and is
-/// covered by the playback-trace strip counts in docs/verification/wp-171/sept10.
+/// no-new-ffmpeg half is structural (the control only reads its cache on this path).
 /// </summary>
 public class StripCellFallbackTests
 {

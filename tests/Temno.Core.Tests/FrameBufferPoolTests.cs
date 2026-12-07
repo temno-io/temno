@@ -5,7 +5,7 @@ using Xunit;
 
 namespace Temno.Core.Tests;
 
-/// <summary>WP-248: preview frame buffers are reused, and never while anyone still holds them.</summary>
+/// <summary>Preview frame buffers are reused, and never while anyone still holds them.</summary>
 public sealed class FrameBufferPoolTests
 {
     [Fact]

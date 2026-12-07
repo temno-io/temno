@@ -5,7 +5,7 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-188. The Mac numbers video tracks upward from the bottom of the video stack and audio tracks
+/// The Mac numbers video tracks upward from the bottom of the video stack and audio tracks
 /// downward from the top of the audio stack. Rows, ids and file order never move.
 /// </summary>
 public sealed class TrackLabelsTests

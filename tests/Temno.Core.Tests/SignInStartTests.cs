@@ -8,7 +8,7 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-354: the desktop opens Temno's sign-in page before Google, carries the sign-in's PKCE verifier to the bootstrap
+/// The desktop opens Temno's sign-in page before Google, carries the sign-in's PKCE verifier to the bootstrap
 /// once, and says why a sign-in brought no signup credits.
 /// </summary>
 public sealed class SignInStartTests

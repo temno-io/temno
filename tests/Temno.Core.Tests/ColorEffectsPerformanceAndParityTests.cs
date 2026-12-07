@@ -65,9 +65,9 @@ public sealed class ColorEffectsPerformanceAndParityTests
 
     private static string WriteTempCubeLut(int dim = 9)
     {
-        var path = Path.Combine(Path.GetTempPath(), $"temno_wp474_{Guid.NewGuid():N}.cube");
+        var path = Path.Combine(Path.GetTempPath(), $"temno_color_lut_{Guid.NewGuid():N}.cube");
         using var sw = new StreamWriter(path);
-        sw.WriteLine("TITLE \"WP474 Test LUT\"");
+        sw.WriteLine("TITLE \"Color Effects Test LUT\"");
         sw.WriteLine($"LUT_3D_SIZE {dim}");
         for (var b = 0; b < dim; b++)
         for (var g = 0; g < dim; g++)
@@ -414,7 +414,7 @@ public sealed class ColorEffectsPerformanceAndParityTests
 
         var timeline = new Timeline
         {
-            Id = "tl-wp474",
+            Id = "tl-color-perf",
             Width = 32,
             Height = 32,
             Rate = 30,

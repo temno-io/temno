@@ -7,14 +7,13 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-214 Scope 5: a throughput budget the suite asserts, so the next change cannot quietly give
+/// A throughput budget the suite asserts, so the next change cannot quietly give
 /// the fixed-point + parallel-scanline win back. Thresholds are wall-clock on a named fixture —
-/// generous (order-of-magnitude headroom over the measured numbers in
-/// <c>docs/verification/wp-214/EVIDENCE.md</c>), warmup + best-of-N, so they catch an algorithmic
+/// generous (order-of-magnitude headroom over baseline measurements), warmup + best-of-N, so they catch an algorithmic
 /// regression (back to serial doubles) rather than a busy machine.
 /// </summary>
 /// <remarks>
-/// WP-215: shares <c>CompositorTiming</c> with <c>GpuCompositorParityTests</c>. These budgets are
+/// Shares <c>CompositorTiming</c> with <c>GpuCompositorParityTests</c>. These budgets are
 /// wall-clock, and that class composites hundreds of frames on both paths — run concurrently they
 /// measure the machine, not the algorithm.
 /// </remarks>
@@ -22,7 +21,7 @@ namespace Temno.Core.Tests;
 public sealed class CompositorThroughputBudgetTests
 {
     /// <summary>
-    /// The WP-214 headline case: 4K source on a 1080p canvas. Measured best-of-5 on the author's
+    /// The headline case: 4K source on a 1080p canvas. Measured best-of-5 on the author's
     /// box (AMD 7950X3D, Release, quiet): 57.8 ms before, 10.2 ms after — so 40 ms fails the old
     /// code and clears the new one with 4x headroom. Recalibrate with a note if slower hardware
     /// trips it; do not silently raise it.
@@ -35,7 +34,7 @@ public sealed class CompositorThroughputBudgetTests
     public const double HdUpscaleBudgetMs = 45.0;
 
     /// <summary>
-    /// Guards the <c>oneToOne</c> memcpy path WP-214 must not regress (baselines 3.9 ms at 720p,
+    /// Guards the <c>oneToOne</c> memcpy path against regressions (baselines 3.9 ms at 720p,
     /// 73.3 ms at 4K). Generous: it only trips if someone routes 1:1 through the resampler.
     /// </summary>
     public const double OneToOne720pBudgetMs = 40.0;

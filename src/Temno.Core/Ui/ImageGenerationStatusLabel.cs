@@ -3,13 +3,13 @@ namespace Temno.Core.Ui;
 public static class ImageGenerationStatusLabel
 {
     /// <param name="blocked">
-    /// WP-399: a linked file this project may not use until the user allows it.
+    /// A linked file this project may not use until the user allows it.
     /// </param>
     /// <param name="offline">
-    /// WP-459: true when the file is provably missing on disk (distinct from pending/failed generation).
+    /// True when the file is provably missing on disk (distinct from pending/failed generation).
     /// </param>
     /// <param name="hasGenerationContext">
-    /// WP-473: true when the manifest entry has a <c>GenerationInput</c> or <c>ImportInput</c>,
+    /// True when the manifest entry has a <c>GenerationInput</c> or <c>ImportInput</c>,
     /// covering BYOK/demo generations whose <c>GenerationInput.Operation</c> is null alongside hosted jobs.
     /// </param>
     public static string Format(

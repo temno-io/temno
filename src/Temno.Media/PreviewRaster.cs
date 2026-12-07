@@ -9,7 +9,7 @@ public static class PreviewRaster
     public const int DefaultMaxDimension = 2560;
 
     /// <summary>
-    /// Longest edge for interactive preview decode and the software composite canvas (WP-163).
+    /// Longest edge for interactive preview decode and the software composite canvas.
     /// 1280 quarters pixel work (decode preroll, composite, BGRA present) versus
     /// <see cref="DefaultMaxDimension"/> while staying above the ~880 px on-screen preview,
     /// so the downscale in XAML hides it. Export never uses this: <c>ExportFrameSource</c>

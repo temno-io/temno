@@ -8,8 +8,8 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-403. export_project judged <c>overwrite: false</c> (and an omitted outputPath, judged the same way
-/// by WP-398) when the call was made, then published a queued render minutes later with a replacing
+/// export_project previously judged <c>overwrite: false</c> (and an omitted outputPath) when the call
+/// was made, then published a queued render minutes later with a replacing
 /// move. A file that reached the destination in between was replaced. Now the intent travels with the
 /// job, the export checks again before it renders, and the publish refuses through the file system's own
 /// move or copy. The file modes also refuse a destination a pending video export holds.
@@ -20,7 +20,7 @@ public sealed class ExportPublishOverwriteTests : IDisposable
     private const int Fps = 30;
     private static readonly TimeSpan Deadline = TimeSpan.FromMinutes(2);
 
-    private readonly string _root = Path.Combine(Path.GetTempPath(), "temno-wp403-" + Guid.NewGuid().ToString("N"));
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "temno-export-publish-" + Guid.NewGuid().ToString("N"));
 
     /// <summary>
     /// A folder on another volume than the temp folder the exporter renders into, so the publish crosses
@@ -35,7 +35,7 @@ public sealed class ExportPublishOverwriteTests : IDisposable
         Environment.SetEnvironmentVariable("TEMNO_REGISTRY_PATH", Path.Combine(_root, "registry.json"));
         Environment.SetEnvironmentVariable("TEMNO_DOWNLOADS_DIR", Path.Combine(_root, "Downloads"));
 
-        var candidate = Path.Combine(AppContext.BaseDirectory, "temno-wp403-" + Guid.NewGuid().ToString("N"));
+        var candidate = Path.Combine(AppContext.BaseDirectory, "temno-export-publish-" + Guid.NewGuid().ToString("N"));
         if (!string.Equals(Path.GetPathRoot(candidate), Path.GetPathRoot(Path.GetTempPath()), StringComparison.OrdinalIgnoreCase))
         {
             Directory.CreateDirectory(candidate);
@@ -397,7 +397,7 @@ public sealed class ExportPublishOverwriteTests : IDisposable
         await StillProjectAsync();
 
         var output = Path.Combine(_root, "held-alias.mp4");
-        var junction = Path.Combine(Path.GetTempPath(), "temno-wp403-alias-" + Guid.NewGuid().ToString("N"));
+        var junction = Path.Combine(Path.GetTempPath(), "temno-export-publish-alias-" + Guid.NewGuid().ToString("N"));
         var spellings = new List<(string Mode, string Path)>
         {
             ("xml", @"\\?\" + output),
@@ -447,7 +447,7 @@ public sealed class ExportPublishOverwriteTests : IDisposable
 
     // ---- helpers -----------------------------------------------------------------------------------
 
-    private static readonly byte[] RenderBytes = Encoding.ASCII.GetBytes("WP-403 finished render");
+    private static readonly byte[] RenderBytes = Encoding.ASCII.GetBytes("finished render payload");
 
     private (string Temp, string Output) PublishPair(string tempFolder, string? outputFolder = null)
     {
@@ -483,7 +483,7 @@ public sealed class ExportPublishOverwriteTests : IDisposable
 
     private static byte[] WriteSentinel(string path)
     {
-        var bytes = Encoding.ASCII.GetBytes($"WP-403 sentinel {Guid.NewGuid():N}");
+        var bytes = Encoding.ASCII.GetBytes($"export sentinel {Guid.NewGuid():N}");
         File.WriteAllBytes(path, bytes);
         return bytes;
     }
@@ -500,7 +500,7 @@ public sealed class ExportPublishOverwriteTests : IDisposable
     /// </summary>
     private ExportJob BlockTheQueue(TaskCompletionSource gate)
         => ToolExecutor.ExportQueue.Enqueue(
-            "wp403-gate",
+            "export-publish-gate",
             Path.Combine(_root, $"gate-{Guid.NewGuid():N}.bin"),
             async (_, cancellationToken) => await gate.Task.WaitAsync(cancellationToken));
 
@@ -560,7 +560,7 @@ public sealed class ExportPublishOverwriteTests : IDisposable
     /// so the render reports every frame.</summary>
     private async Task StillProjectAsync()
     {
-        Call("new_project", new JsonObject { ["name"] = "Wp403 " + Guid.NewGuid().ToString("N")[..6], ["fps"] = Fps });
+        Call("new_project", new JsonObject { ["name"] = "ExportPublish " + Guid.NewGuid().ToString("N")[..6], ["fps"] = Fps });
         Call("set_project_settings", new JsonObject { ["width"] = 320, ["height"] = 180 });
         var still = Path.Combine(_root, $"still-{Guid.NewGuid():N}.png");
         await FfmpegFixture.RunAsync($"-hide_banner -loglevel error -y -f lavfi -i color=c=blue:s=320x180 -frames:v 1 \"{still}\"");

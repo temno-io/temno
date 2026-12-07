@@ -31,7 +31,7 @@ public class TimelineAudioLevelSamplerTests
         Assert.Equal(0.4f, r, 3);
     }
 
-    // ---- WP-172: nested-sequence carriers --------------------------------------
+    // nested-sequence carriers --------------------------------------
 
     [Fact]
     public async Task SampleAsync_NestedOnlyTimeline_MetersTheNestedProgram()

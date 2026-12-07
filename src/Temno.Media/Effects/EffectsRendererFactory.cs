@@ -2,7 +2,7 @@ using Temno.Media.Hardware;
 
 namespace Temno.Media.Effects;
 
-/// <summary>Builds the active effects renderer for preview/export (WP-114).</summary>
+/// <summary>Builds the active effects renderer for preview/export.</summary>
 public static class EffectsRendererFactory
 {
     /// <summary>

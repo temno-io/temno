@@ -1,4 +1,4 @@
-# Writes the notices for FFmpeg's own permissively licensed source files (WP-425). FFmpeg is GPL in Temno's builds,
+# Writes the notices for FFmpeg's own permissively licensed source files. FFmpeg is GPL in Temno's builds,
 # but some of its files carry BSD-, MIT-, ISC-, zlib- or IJG-style terms of their own whose notices must travel with
 # the binaries. This reads the files a build compiled (compiled-sources.txt, from the compiler's dependency files,
 # which list every source and header each object read), takes each one from the pinned source tarball, and copies
@@ -7,7 +7,7 @@
 # terms; any other such file stops the script. Deterministic: the same tarball, list and table give the same bytes.
 #   .\scripts\ffmpeg\source-notices.ps1 -Tarball tools\ffmpeg\cache\ffmpeg-9.1.tar.xz `
 #       -CompiledList tools\ffmpeg\build\9.1-temno1-linux-x64\compiled-sources.txt -OutFile <file>
-# -Rid picks each build's own entries for the libraries it links (WP-427): the Windows build also links libvpl and
+# Rid picks each build's own entries for the libraries it links: the Windows build also links libvpl and
 # compiles AMD's and NVIDIA's headers, and its dav1d adds Windows' thread code.
 #   .\scripts\ffmpeg\source-notices.ps1 -Rid win-x64 -Tarball tools\ffmpeg\cache\ffmpeg-9.1.tar.xz `
 #       -CompiledList tools\ffmpeg\build\9.1-temno1\compiled-sources.txt -OutFile <file>

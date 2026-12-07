@@ -25,7 +25,7 @@
                 VerticalAlignment="Stretch"
                 Orientation="Horizontal"
                 Spacing="{StaticResource AppTheme.Spacing.LgXl}">
-                <!-- WP-189: the selected tab carries a structural indicator (2 px accent bar), not only a foreground change. -->
+                <!-- The selected tab carries a structural indicator (2 px accent bar), not only a foreground change. -->
                 <Grid x:Name="ChatTabCell">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="*" />
@@ -78,7 +78,7 @@
                         Visibility="Collapsed" />
                 </Grid>
             </StackPanel>
-                <!-- WP-251: Mac AgentPanelView's New chat and Chat history, on the Chat tab only. -->
+                <!-- Mac AgentPanelView's New chat and Chat history, on the Chat tab only. -->
                 <StackPanel x:Name="ChatActions" Grid.Column="1" VerticalAlignment="Center" Orientation="Horizontal">
                     <Button x:Name="NewChatButton" Click="NewChat_Click" Background="Transparent" BorderThickness="0"
                             Padding="{StaticResource AppTheme.Padding.Xs}" AutomationProperties.Name="New chat"
@@ -172,7 +172,7 @@
                 <Grid
                     x:Name="MissingKeyState"
                     Padding="{StaticResource AppTheme.Padding.Lg}">
-                    <!-- WP-189: one Connect card. Open Settings lands on the AI Chat tab (WP-191 route);
+                    <!-- One Connect card. Open Settings lands on the AI Chat tab (route)
                          the Tools console is named here so a user without a key still has a path. -->
                     <Border
                         MaxWidth="280"
@@ -260,7 +260,7 @@
                             Text="It reads the open project and can edit the timeline. Start with one of these, or write your own."
                             TextAlignment="Center"
                             TextWrapping="WrapWholeWords" />
-                        <!-- WP-189: suggestion chips prefill the composer and never send (same rule as WP-129 recipes). -->
+                        <!-- Suggestion chips prefill the composer and never send (same rule as recipes). -->
                         <StackPanel x:Name="SuggestionChips" HorizontalAlignment="Center" Spacing="{StaticResource AppTheme.Spacing.Sm}">
                             <Button
                                 HorizontalAlignment="Center"
@@ -326,7 +326,7 @@
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
-                <!-- WP-189: the console keeps a one-line description at the top of its own pane. -->
+                <!-- The console keeps a one-line description at the top of its own pane. -->
                 <TextBlock
                     Padding="{StaticResource AppTheme.Padding.MdXxs}"
                     FontSize="{StaticResource AppTheme.FontSize.Sm}"
@@ -427,7 +427,7 @@
                         Foreground="{StaticResource AppTheme.Text.Secondary}"
                         TextWrapping="WrapWholeWords" />
                 </StackPanel>
-                <!--  WP-400: a pending hosted turn this PC did not send. It runs only on Run; Discard drops it.  -->
+                <!-- A pending hosted turn this PC did not send. It runs only on Run; Discard drops it. -->
                 <InfoBar
                     x:Name="PendingTurnBar"
                     Grid.Row="1"
@@ -482,7 +482,7 @@
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <!--  WP-257: Mac AgentInputBox parity. Wraps, grows to the cap, then scrolls; Enter sends, Shift+Enter adds a line.  -->
+                    <!-- Mac AgentInputBox parity. Wraps, grows to the cap, then scrolls; Enter sends, Shift+Enter adds a line. -->
                     <TextBox
                         x:Name="InputBox"
                         MaxHeight="{StaticResource AppTheme.ComponentSize.ChatComposerMaxHeight}"

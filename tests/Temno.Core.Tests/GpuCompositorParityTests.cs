@@ -10,8 +10,8 @@ using Xunit.Abstractions;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-215. <see cref="CpuCompositor"/> is the oracle; these assert what
-/// <c>docs/verification/wp-215/DECISION.md</c> put in place of byte-identity.
+/// <see cref="CpuCompositor"/> is the oracle; these assert what
+/// put in place of byte-identity.
 /// <para>
 /// R1 (one selection seam) and R3 (geometry is never inside the tolerance) are asserted exactly.
 /// Only R2's colour arithmetic carries a tolerance, and it is stated per case rather than as one
@@ -99,7 +99,7 @@ public sealed partial class GpuCompositorParityTests
     public void AxisAlignedDownscale_NonPowerOfTwo_OpaqueNormal_IsBitIdentical()
     {
         // The headline export shape: an exact 2x ratio on non-power-of-two geometry, which is where
-        // WP-214's own decision found its worst resample case.
+        // the own decision found its worst resample case.
         if (!TryGpu(out var gpu)) return;
         using var source = NoisyFrame(960, 540, seed: 22, alpha: 255);
         AssertDelta(gpu, 0, [new CompositorLayer(source)], 480, 270);
@@ -472,7 +472,7 @@ public sealed partial class GpuCompositorParityTests
         Assert.True(
             parameters.Length == 0,
             "CompositorFactory.Create must take no arguments: the only enum available to pass is the " +
-            "encoder preference, which preview and export do not agree on (WP-215 R1). Parameters: " +
+            "encoder preference, which preview and export do not agree on. Parameters: " +
             string.Join(", ", parameters.Select(p => p.ParameterType.Name)));
 
         var first = CompositorFactory.Create();
@@ -530,7 +530,7 @@ public sealed partial class GpuCompositorParityTests
         Assert.True(
             offenders.Count == 0,
             "These construct a compositor directly instead of resolving through CompositorFactory, " +
-            "which is how preview and export drift onto different implementations (WP-215 R1): " +
+            "which is how preview and export drift onto different implementations: " +
             string.Join(", ", offenders));
     }
 

@@ -3,12 +3,12 @@ using Xunit;
 
 namespace Temno.Core.Tests;
 
-/// <summary>WP-213: file-identity capture/match semantics behind waveform invalidation.</summary>
+/// <summary>File-identity capture/match semantics behind waveform invalidation.</summary>
 public sealed class WaveformFileIdentityTests
 {
     private static string TouchTemp(byte[]? content = null)
     {
-        var path = Path.Combine(Path.GetTempPath(), "wp213-ident-" + Guid.NewGuid().ToString("N") + ".bin");
+        var path = Path.Combine(Path.GetTempPath(), "temno-waveform-ident-" + Guid.NewGuid().ToString("N") + ".bin");
         File.WriteAllBytes(path, content ?? [7, 7, 7]);
         return path;
     }
@@ -89,7 +89,7 @@ public sealed class WaveformFileIdentityTests
     [Fact]
     public void MissingFile_CapturesMissingAndNeverMatches()
     {
-        var path = Path.Combine(Path.GetTempPath(), "wp213-ident-gone-" + Guid.NewGuid().ToString("N") + ".bin");
+        var path = Path.Combine(Path.GetTempPath(), "temno-waveform-ident-gone-" + Guid.NewGuid().ToString("N") + ".bin");
         Assert.Equal(WaveformFileIdentity.Missing, WaveformFileIdentity.Capture(path));
         Assert.False(WaveformFileIdentity.Missing.Matches(path));
 

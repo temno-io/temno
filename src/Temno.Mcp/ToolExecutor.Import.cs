@@ -8,7 +8,7 @@ using Temno.Generation;
 
 namespace Temno.Mcp;
 
-// WP-169: import_media queues what would hold the call open. Mac ToolExecutor+Import.swift adds a
+// Import_media queues what would hold the call open. Mac ToolExecutor+Import.swift adds a
 // placeholder asset with generationStatus "downloading" and importInput, returns
 // {mediaRef, type, status: "downloading"}, and finishes in the background; the caller polls
 // get_media with ids:[mediaRef] until generationStatus clears, or reads "failed: <reason>".
@@ -211,7 +211,7 @@ public static partial class ToolExecutor
         {
             lock (_sessionLock)
             {
-                // WP-399: an entry naming a file outside the project the user has not allowed is left
+                // An entry naming a file outside the project the user has not allowed is left
                 // exactly as written: opening a project must not rewrite it, or settle it, before consent.
                 return session.Manifest.Entries
                     .Where(IsPendingImport)
@@ -580,7 +580,7 @@ public static partial class ToolExecutor
 
     /// <summary>
     /// Public entry point for importing a disk directory into <paramref name="parentFolderId"/>,
-    /// mirroring its subdirectory structure in one undoable commit (WP-459).
+    /// mirroring its subdirectory structure in one undoable commit.
     /// </summary>
     public static DirectoryImportOutcome ImportMediaDirectory(
         ProjectSession session,

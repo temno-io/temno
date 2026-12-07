@@ -11,7 +11,7 @@ public sealed class SettingsDraft
     public string AgentBaseUrl { get; set; } = AgentPrefs.DefaultBaseUrl;
     public string AgentApiKey { get; set; } = "";
     public string AgentModel { get; set; } = AgentPrefs.DefaultModel;
-    /// <summary>WP-422: the hosted model new projects start on; empty is the default model.</summary>
+    /// <summary>The hosted model new projects start on; empty is the default model.</summary>
     public string AgentNewChatModel { get; set; } = "";
     /// <summary>The effort a new project's first chat starts at; empty is High.</summary>
     public string AgentNewChatEffort { get; set; } = "";

@@ -32,10 +32,10 @@ public sealed partial class TimelineControl : UserControl
 {
     private void DrawLanes(Timeline timeline)
     {
-        // WP-161: count lane redraws inside the playback trace window. Unconditional (env-gated
+        // Count lane redraws inside the playback trace window. Unconditional (env-gated
         // inside): this control cannot see the clock, so the analyzer windows by tick lines.
         PreviewHostControl.PlaybackTrace("lanes", _playheadFrame);
-        var dlT0 = System.Diagnostics.Stopwatch.GetTimestamp(); // WP-320 trim probe (TEMNO_TIMELINE_TRACE)
+        var dlT0 = System.Diagnostics.Stopwatch.GetTimestamp(); // Trim probe (TEMNO_TIMELINE_TRACE)
         StopGeneratingOverlaysInCollection(LaneCanvas.Children);
         LaneCanvas.Children.Clear();
         _laneByTrack.Clear();
@@ -62,7 +62,7 @@ public sealed partial class TimelineControl : UserControl
     }
 
     /// <summary>
-    /// WP-320. Replaces the tracks that hold the dragged clips and leaves the ruler, the other
+    /// Replaces the tracks that hold the dragged clips and leaves the ruler, the other
     /// tracks and the headers in place. A trim that extends the timeline widens the content;
     /// the ruler and a shrink wait for the release <see cref="Rebuild"/>.
     /// </summary>
@@ -216,7 +216,7 @@ public sealed partial class TimelineControl : UserControl
 
                 var laneOpacity = track.Hidden ? 0.4 : track.Locked ? 0.62 : 0.92;
                 var clipOpacity = disabled ? Math.Min(laneOpacity, AppTheme.Opacity.Medium) : laneOpacity;
-                // WP-159: the strip goes down first and `body` sits on top of it, transparent, so the
+                // The strip goes down first and `body` sits on top of it, transparent, so the
                 // border, corner radius and selection ring still belong to one element and the clip
                 // keeps a single hit target. A Transparent brush is hit-testable in WinUI; null is not.
                 var fT0 = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -337,7 +337,7 @@ public sealed partial class TimelineControl : UserControl
                         TextTrimming = TextTrimming.CharacterEllipsis,
                     },
                 };
-                // WP-252: the name sits between the head and tail blocks, so neither covers it.
+                // The name sits between the head and tail blocks, so neither covers it.
                 var slot = new ClipLabelSlot(label, vx, vw, cx, cw);
                 _clipLabels[clip.Id] = slot;
                 PlaceClipLabel(clip, slot);
@@ -345,7 +345,7 @@ public sealed partial class TimelineControl : UserControl
                 AddLaneChild(label);
 
                 // Blade must not present trim handles; an edge click would start TrimLeft/TrimRight.
-                // WP-252: they are added after the track's transition blocks, so they stay on top.
+                // They are added after the track's transition blocks, so they stay on top.
                 if (!track.Locked && (selected || mode == EditorToolMode.Trim) && mode != EditorToolMode.Blade)
                 {
                     if (cx >= _viewLeft - 8 && cx <= viewRight + 8 && !EdgeHasCut(clip, left: true))
@@ -449,7 +449,7 @@ public sealed partial class TimelineControl : UserControl
             Canvas.SetTop(tick, rulerH - 8);
             RulerCanvas.Children.Add(tick);
             if (x < -1 || x > _viewWidth + 1) continue;
-            // WP-200: abbreviate by available spacing — the tighter of the next tick and the
+            // Abbreviate by available spacing — the tighter of the next tick and the
             // viewport edge — instead of overlapping or dropping labels. Empty means tick only.
             var availablePx = Math.Min(majorPx, _viewWidth - x)
                 - (TimelineGeometry.RulerLabelOffsetPx + TimelineGeometry.RulerLabelGapPx);
@@ -467,7 +467,7 @@ public sealed partial class TimelineControl : UserControl
             RulerCanvas.Children.Add(label);
         }
 
-        // WP-205: marker glyphs on the ruler — a small diamond in the marker's colour at its
+        // Marker glyphs on the ruler — a small diamond in the marker's colour at its
         // frame, clipped to the visible range like the ticks, tooltip "name · timecode".
         if (timeline is not null)
         {
@@ -630,11 +630,11 @@ public sealed partial class TimelineControl : UserControl
 
     private void DrawRulerMarkers(Timeline timeline, int fps)
     {
-        // WP-205 (Premiere pass): a marker head (diamond) with a stem down through the ruler,
+        // (Premiere pass): a marker head (diamond) with a stem down through the ruler,
         // in the marker's colour. Click seeks to the marker; double-click opens Edit Marker.
         if (timeline.Markers.Count == 0) return;
         var rulerH = Theme.Layout.RulerHeight;
-        // WP-258: the head sits between the timecode labels (top 2) and the 8 px major ticks, as in
+        // The head sits between the timecode labels (top 2) and the 8 px major ticks, as in
         // Premiere. Drawn at the top, it painted over the label digit at its frame.
         var headTop = rulerH - 8 - 1 - MarkerPalette.HeadHalfPx * 2;
         foreach (var marker in timeline.Markers.OrderBy(m => m.Frame))
@@ -711,7 +711,7 @@ public sealed partial class TimelineControl : UserControl
     }
 
     /// <summary>
-    /// WP-205 (Premiere pass): the ruler's Edit Marker path. One <see cref="EditCommands.UpdateMarker"/>
+    /// (Premiere pass): the ruler's Edit Marker path. One <see cref="EditCommands.UpdateMarker"/>
     /// commit, then <see cref="NotifyEdited"/> redraws the ruler and refreshes the Index list.
     /// </summary>
     private async Task EditRulerMarkerAsync(string id, string? name, string? color, string? note, int frame, int fps, bool dropFrame)

@@ -65,7 +65,7 @@ public sealed partial class TimelineControl : UserControl
     private List<DragClipSnapshot> _dragSnapshots = [];
     private bool IsLiveTrim => _dragKind is DragKind.TrimLeft or DragKind.TrimRight;
 
-    // WP-320: a pointer move only records the target. CompositionTarget.Rendering applies it once per frame.
+    // A pointer move only records the target. CompositionTarget.Rendering applies it once per frame.
     private bool _trimRenderHooked;
     private bool _trimApplying;
     private bool _trimTargetPending;
@@ -94,19 +94,19 @@ public sealed partial class TimelineControl : UserControl
     private TrackReorderState? _trackReorder;
     private Border? _trackReorderIndicator;
 
-    /// <summary>DataPackage property key for an in-app media-panel → timeline drag (WP-60).</summary>
+    /// <summary>DataPackage property key for an in-app media-panel → timeline drag.</summary>
     public const string MediaRefDragKey = "temnoMediaRef";
     private Border? _dropGhost;
     private Border? _dropNewTrackIndicator;
     private const double FullViewportBottomDropLip = 4;
     private const int DefaultStillDurationSeconds = 5;
 
-    // WP-63: clip content (thumbnails + waveforms), generated lazily and cached per mediaRef.
-    // WP-213: waveforms are time-indexed envelopes sampled per visible column in source seconds.
+    // Clip content (thumbnails + waveforms), generated lazily and cached per mediaRef.
+    // Waveforms are time-indexed envelopes sampled per visible column in source seconds.
     private const int WaveformColumnsMax = 1024;
     private const double WaveformStateMinWidth = 60;
     private readonly ThumbnailCache _thumbnailCache = new(Temno.Media.Cache.MediaCachePaths.Default);
-    /// <summary>WP-159: one image per (mediaRef, source second). One per asset was the defect.</summary>
+    /// <summary>One image per (mediaRef, source second). One per asset was the defect.</summary>
     private readonly Dictionary<(string MediaRef, double Seconds), ImageSource> _stripCache = new();
     /// <summary>Strip cells already asked for, so a redraw does not re-spawn ffmpeg.</summary>
     private readonly HashSet<(string MediaRef, double Seconds)> _stripRequested = new();
@@ -121,7 +121,7 @@ public sealed partial class TimelineControl : UserControl
     private readonly Dictionary<string, WaveformEntry> _waveformCache = new(StringComparer.Ordinal);
     private readonly Dictionary<string, CancellationTokenSource> _waveformInflight = new(StringComparer.Ordinal);
     private long _waveformGeneration;
-    /// <summary>WP-213: Ready revalidation and offline re-resolve cadence — one stat per mediaRef per interval, never per redraw.</summary>
+    /// <summary>Ready revalidation and offline re-resolve cadence — one stat per mediaRef per interval, never per redraw.</summary>
     private static readonly TimeSpan WaveformRevalidateInterval = TimeSpan.FromSeconds(2);
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _redrawTimer;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _viewportTimer;
@@ -144,18 +144,18 @@ public sealed partial class TimelineControl : UserControl
     public event EventHandler<double>? ZoomChanged;
     public event EventHandler<double>? ViewportWidthChanged;
     public event EventHandler? EmptyImportRequested;
-    /// <summary>WP-184: a clip context-menu command chosen by the user; the page executes it.</summary>
+    /// <summary>A clip context-menu command chosen by the user; the page executes it.</summary>
     public event EventHandler<string>? ContextActionRequested;
 
     private bool _isPlaying;
 
     /// <summary>
-    /// WP-163 (step d). True while the preview transport is playing. While set, filmstrip
+    /// (step d). True while the preview transport is playing. While set, filmstrip
     /// extraction requests are deferred: playhead-follow scroll would otherwise slide the visible
     /// range and spawn one ffmpeg run per new cell per redraw (~12/s on the owner project),
     /// each completion triggering another full lane rebuild. Cells already in <c>_stripCache</c>
     /// keep drawing; new cells load on the transition back to false via a coalesced redraw.
-    /// WP-159's filmstrip design is untouched — this only bounds *when* it asks.
+    /// the filmstrip design is untouched — this only bounds *when* it asks.
     /// </summary>
     public bool IsPlaying
     {
@@ -187,7 +187,7 @@ public sealed partial class TimelineControl : UserControl
                 UpdatePlayheadVisual();
         };
         SyncModeUi();
-        StartTrimProbePoll(); // WP-320 trim probe (TEMNO_TIMELINE_TRACE)
+        StartTrimProbePoll(); // Trim probe (TEMNO_TIMELINE_TRACE)
         // ScrollViewer handles the wheel before children; handledEventsToo lets Shift/Alt
         // convert a vertical notch into a time pan after that default handling.
         BodyScroll.AddHandler(PointerWheelChangedEvent, new PointerEventHandler(Timeline_PointerWheelChanged), true);
@@ -214,7 +214,7 @@ public sealed partial class TimelineControl : UserControl
             _beatStore = null;
         }
 
-        // WP-213: a late waveform completion must not write cache/UI after unload.
+        // A late waveform completion must not write cache/UI after unload.
         Unloaded += (_, _) =>
         {
             _viewportTimer?.Stop();
@@ -228,7 +228,7 @@ public sealed partial class TimelineControl : UserControl
         };
     }
 
-    /// <summary>Optional beat analysis cache used for beat snap targets (WP-65).</summary>
+    /// <summary>Optional beat analysis cache used for beat snap targets.</summary>
     public BeatStore? BeatStore
     {
         get => _beatStore;
@@ -253,7 +253,7 @@ public sealed partial class TimelineControl : UserControl
         }
     }
 
-    /// <summary>WP-185: ruler plus every track at its current height, for the editor's timeline auto-fit.</summary>
+    /// <summary>Ruler plus every track at its current height, for the editor's timeline auto-fit.</summary>
     public double LanesHeight
     {
         get
@@ -545,7 +545,7 @@ public sealed partial class TimelineControl : UserControl
         return true;
     }
 
-    /// <summary>Link currently selected clips into one A/V group (WP-67).</summary>
+    /// <summary>Link currently selected clips into one A/V group.</summary>
     public bool TryLinkSelection()
     {
         if (_session is null || _selectedClipIds.Count < 2) return false;
@@ -555,7 +555,7 @@ public sealed partial class TimelineControl : UserControl
         return true;
     }
 
-    /// <summary>Clear link groups for the selection and its partners (WP-67).</summary>
+    /// <summary>Clear link groups for the selection and its partners.</summary>
     public bool TryUnlinkSelection()
     {
         if (_session is null || _selectedClipIds.Count == 0) return false;
@@ -565,8 +565,8 @@ public sealed partial class TimelineControl : UserControl
         return true;
     }
 
-    /// <summary>Repair path for pre-WP-157 timelines: create the linked audio partner for every
-    /// selected video clip whose media has audio and which has none yet (WP-162).</summary>
+    /// <summary>Repair path for pre- timelines: create the linked audio partner for every
+    /// selected video clip whose media has audio and which has none yet.</summary>
     public bool TryRestoreLinkedAudioSelection()
     {
         if (_session is null || _selectedClipIds.Count == 0) return false;
@@ -576,7 +576,7 @@ public sealed partial class TimelineControl : UserControl
         return true;
     }
 
-    /// <summary>WP-282: marks the selected clip(s), or the clip under the playhead when nothing is selected.</summary>
+    /// <summary>Marks the selected clip(s), or the clip under the playhead when nothing is selected.</summary>
     public bool TryMarkClipSelection()
     {
         if (_session is null) return false;
@@ -617,7 +617,7 @@ public sealed partial class TimelineControl : UserControl
     {
         // A Rebuild raised while one is running (SizeChanged during DrawLanes, or a layout-refresh tick
         // arriving mid-build) is deferred to the next dispatcher turn instead of nesting. The first
-        // WP-185 receipt pass crashed natively (Microsoft.UI.Xaml.dll, stowed exception) with two
+        // Receipt pass crashed natively (Microsoft.UI.Xaml.dll, stowed exception) with two
         // Rebuild frames on the UI thread during a 1366x768 resize with a cold filmstrip cache.
         if (_rebuilding)
         {
@@ -674,7 +674,7 @@ public sealed partial class TimelineControl : UserControl
 
         _rebuilding = true;
         _viewportTimer?.Stop();
-        var rbT0 = System.Diagnostics.Stopwatch.GetTimestamp(); // WP-320 trim probe (TEMNO_TIMELINE_TRACE)
+        var rbT0 = System.Diagnostics.Stopwatch.GetTimestamp(); // Trim probe (TEMNO_TIMELINE_TRACE)
         TimelineTrace.Mark("rb0", LaneCanvas.Children.Count);
         var headerHeightChanged = false;
         try

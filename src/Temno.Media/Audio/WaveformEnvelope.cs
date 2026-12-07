@@ -4,7 +4,7 @@ namespace Temno.Media.Audio;
 /// A compact peak envelope with real time indexing: bucket <c>i</c> covers source seconds
 /// <c>[i / PeaksPerSecond, (i + 1) / PeaksPerSecond)</c>. Unlike the fixed-count array from
 /// <see cref="WaveformExtractor.ComputePeaks"/>, this envelope supports source-time-correct
-/// sampling of any visible clip window (WP-213).
+/// sampling of any visible clip window.
 /// </summary>
 public sealed class WaveformEnvelope
 {

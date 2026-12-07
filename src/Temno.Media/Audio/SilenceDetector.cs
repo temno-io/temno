@@ -1,7 +1,7 @@
 namespace Temno.Media.Audio;
 
 /// <summary>
-/// Dead-air (silence) detector over decoded PCM (WP-55). Mac equivalent:
+/// Dead-air (silence) detector over decoded PCM. Mac equivalent:
 /// Audio/Analysis/SpeechMaskStore.swift dead-air pass over 32 ms VoiceActivity
 /// cells. The Mac gates on a Silero VAD speech mask and flags quiet non-speech
 /// runs; Windows has no on-device VAD, so each cell is gated directly on its

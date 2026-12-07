@@ -183,7 +183,7 @@ public sealed partial class InspectorControl : UserControl
     }
 
     /// <summary>
-    /// WP-148 / WP-459: the no-selection state's project-scope facts and offline recovery actions.
+    /// The no-selection state's project-scope facts and offline recovery actions.
     /// </summary>
     private void ApplyProjectSummary(InspectorProjectSummary summary)
     {

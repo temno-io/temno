@@ -5,7 +5,7 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-405: a phone's portrait video is stored landscape with a display rotation, and some cameras store
+/// A phone's portrait video is stored landscape with a display rotation, and some cameras store
 /// non-square pixels. ffprobe reports the stored size; ffmpeg autorotates on decode. Temno sized every
 /// decode from the stored size, so a rotated clip came back scrambled or stretched into the landscape
 /// frame, and an anamorphic clip drew squeezed. The probe now reports the shown size and every decode
@@ -92,7 +92,7 @@ public sealed class ReshapedMediaTests : IAsyncLifetime
     [InlineData(360.0, false)]
     public void OddRotation_DecodesAtTheCodedSize_ButStillCountsAsTurned(double rotation, bool turned)
     {
-        // WP-405 T1 finding: ffmpeg's autorotate applies only quarter turns; 60 degrees decodes 1920x1080.
+        // T1 finding: ffmpeg's autorotate applies only quarter turns; 60 degrees decodes 1920x1080.
         var shape = FfmpegMediaProbe.Shape(1920, 1080, rotation, null);
         Assert.Equal((1920, 1080), (shape.Width, shape.Height));
         Assert.Equal((1920, 1080), (shape.DecodedWidth, shape.DecodedHeight));

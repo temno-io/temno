@@ -5,11 +5,11 @@ using Xunit;
 
 namespace Temno.Core.Tests;
 
-/// <summary>WP-400: the per-user record of hosted turns this install created.</summary>
+/// <summary>The per-user record of hosted turns this install created.</summary>
 public sealed class HostedTurnOriginsTests : IDisposable
 {
     private const string D = "digest-a";
-    private readonly string _folder = Path.Combine(Path.GetTempPath(), "wp400-origins-" + Guid.NewGuid().ToString("N"));
+    private readonly string _folder = Path.Combine(Path.GetTempPath(), "temno-turn-origins-" + Guid.NewGuid().ToString("N"));
     private string File => Path.Combine(_folder, HostedTurnOrigins.FileName);
 
     public HostedTurnOriginsTests() => HostedTurnOrigins.SetPathForTests(File);

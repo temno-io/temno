@@ -9,7 +9,7 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-115: the Mac add_captions / get_transcript arguments Windows was missing —
+/// The Mac add_captions / get_transcript arguments Windows was missing —
 /// maxCharacters, maximumGapSeconds, trackIndex, subtitleMediaRef, transform.rotation.
 /// </summary>
 [Collection("EnvRegistry")]

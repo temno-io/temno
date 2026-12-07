@@ -1,6 +1,6 @@
 # Build and launch Temno (WinUI app) from the local build output.
 # FFmpeg comes with the build: restore fetches the NuGet package Temno.FFmpeg.Runtime.win-x64 and places it
-# beside the app (WP-406). This script also fetches the pinned Whisper model first, so transcription works
+# beside the app. This script also fetches the pinned Whisper model first, so transcription works
 # offline; CI and -SkipWhisperModel leave it to the app, which fetches it at first use.
 # Usage (from repo root or anywhere):
 #   .\scripts\run-app.ps1

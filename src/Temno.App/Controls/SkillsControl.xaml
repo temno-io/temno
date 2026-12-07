@@ -8,7 +8,7 @@
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d">
 
-    <!--  WP-309: Settings > Skills. The list, then one skill (or a new one, or an import) in place of it:
+    <!-- Settings > Skills. The list, then one skill (or a new one, or an import) in place of it:
           the Settings dialog cannot open a second dialog.  -->
     <Grid>
         <StackPanel x:Name="ListPane" Spacing="{StaticResource AppTheme.Spacing.Md}">

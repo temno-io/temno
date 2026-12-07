@@ -2,7 +2,7 @@ namespace Temno.Core.Account;
 
 /// <summary>
 /// The pages the loopback listener answers with: frame 05 ("You’re signed in") and frame R2 ("Sign-in didn’t finish")
-/// of the sign-in page design (WP-353, docs/verification/wp-353/SPEC.md). Each is self-contained: inline CSS and SVG,
+/// of the sign-in page design. Each is self-contained: inline CSS and SVG,
 /// no script, no web font and no request, so it renders under the listener's <c>default-src 'none'</c> policy with the
 /// network down. The text uses Inter when it is installed and the system sans otherwise.
 /// </summary>

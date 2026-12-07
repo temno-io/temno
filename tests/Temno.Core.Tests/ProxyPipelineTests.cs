@@ -17,7 +17,7 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-164: the proxy pipeline once it is actually wired. WP-25's own tests
+/// The proxy pipeline once it is actually wired. the own tests
 /// (<see cref="MediaCacheTests"/>) cover the cache primitives in isolation; these cover the parts
 /// that only exist now that preview decodes through them - the generation trigger, the budget and
 /// eviction under a real proxy cache, invalidation when the source changes, and the guarantee that
@@ -70,7 +70,7 @@ public sealed class ProxyPipelineTests : IDisposable
     [InlineData(1920, 1080)]
     public void ProxySizedToTheRaster_DecodesToTheSameFrameSizeAsTheOriginal(int sourceWidth, int sourceHeight)
     {
-        // WP-163 made the composite fast partly by handing a full-canvas opaque layer straight
+        // Made the composite fast partly by handing a full-canvas opaque layer straight
         // through (TimelineFrameRenderer.IsFullFrameOpaquePassthrough), which requires the decoded
         // frame to be exactly canvas-sized. Sizing the proxy to Fit() keeps that true: fitting an
         // already-fitted frame is the identity, so swapping in a proxy cannot change the raster.
@@ -228,7 +228,7 @@ public sealed class ProxyPipelineTests : IDisposable
     [Fact]
     public async Task FailedTranscode_IsRetriedAfterTheSourceIsReplaced()
     {
-        // WP-164 T1 finding (P2, reproduced). A failed transcode must retire that CONTENT, not the
+        // T1 finding (P2, reproduced). A failed transcode must retire that CONTENT, not the
         // path: the app holds one selector for the life of the preview surface, so keying the
         // failure by path alone meant a file that failed once could never be proxied again for the
         // session - even after the owner re-rendered it into something that transcodes fine. That
@@ -287,7 +287,7 @@ public sealed class ProxyPipelineTests : IDisposable
     [Fact]
     public async Task ProxyCache_EvictsOldestOnceOverBudget_AndKeepsTheFreshProxy()
     {
-        // WP-179: the handout grace is switched off here so raw LRU ordering is what is under test.
+        // The handout grace is switched off here so raw LRU ordering is what is under test.
         // The grace has its own tests in MediaCacheTests; leaving it on would make this pass because
         // the proxy was handed out a moment ago rather than because it is the freshest entry.
         var cache = new ProxyCache(_paths, maxTotalBytes: 4_096, handoutGrace: TimeSpan.Zero);
@@ -313,7 +313,7 @@ public sealed class ProxyPipelineTests : IDisposable
         // The real case this protects: ffmpeg has the proxy open for a live preview pipe when some
         // other file pushes the cache over budget. Windows refuses the delete, DiskCache catches it
         // and moves on - the pipe must not have the file pulled out from under it.
-        // WP-179: the handout grace is off so this still tests the OS-lock fallback specifically -
+        // The handout grace is off so this still tests the OS-lock fallback specifically -
         // with the grace on, the pin would protect the proxy before the delete was ever attempted.
         var cache = new ProxyCache(_paths, maxTotalBytes: 4_096, handoutGrace: TimeSpan.Zero);
         var openSource = WriteSourceFile("open.mp4");
@@ -550,7 +550,7 @@ public sealed class ProxyPipelineTests : IDisposable
     /// <summary>
     /// Same shape as <see cref="MediaCacheTests"/>: a resolved path is not proof until the
     /// file exists or the process starts. On Windows the resolver returns a file path and
-    /// does not search PATH (WP-264).
+    /// does not search PATH.
     /// </summary>
     private static bool IsFfmpegAvailable()
     {

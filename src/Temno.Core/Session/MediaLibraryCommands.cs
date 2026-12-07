@@ -771,10 +771,10 @@ public static class MediaLibraryCommands
     /// <summary>
     /// <see cref="DestinationPath"/> is inside the package for a copied import and is the user's own
     /// file for a referenced one, which is why <see cref="IsReference"/> exists: the failure paths
-    /// delete that path, and deleting the user's source would be data loss (WP-160).
+    /// delete that path, and deleting the user's source would be data loss.
     /// </summary>
     /// <param name="Grant">
-    /// WP-399: for a referenced import, the grant for the user's file, resolved while preparing (off the UI
+    /// For a referenced import, the grant for the user's file, resolved while preparing (off the UI
     /// thread) so the commit only records it.
     /// </param>
     public readonly record struct PreparedMediaImport(
@@ -852,7 +852,7 @@ public static class MediaLibraryCommands
 
         var id = Guid.NewGuid().ToString().ToUpperInvariant();
 
-        // WP-160: reference-in-place writes no bytes. Nothing is copied, so nothing is cleaned up on
+        // Reference-in-place writes no bytes. Nothing is copied, so nothing is cleaned up on
         // failure either — the "destination" is the user's own file and deleting it would be a
         // catastrophe dressed as tidy-up. PreparedMediaImport.IsReference is what stops that.
         if (referenceInPlace)
@@ -908,7 +908,7 @@ public static class MediaLibraryCommands
     public static EditResult CommitImportedFile(ProjectSession session, PreparedMediaImport prepared)
     {
         // A referenced import owns no bytes in the package. DestinationPath is then the user's own
-        // file, and the rollback below must not touch it (WP-160).
+        // file, and the rollback below must not touch it.
         void RollBackCopiedBytes()
         {
             if (prepared.IsReference) return;
@@ -926,7 +926,7 @@ public static class MediaLibraryCommands
             return EditResult.Fail($"destination folder not found: {prepared.Entry.FolderId}");
         }
 
-        // WP-399: the user (or the MCP caller) chose this file, so the project may use it. Recorded
+        // The user (or the MCP caller) chose this file, so the project may use it. Recorded
         // before the entry lands so the first refresh already resolves it.
         if (prepared.IsReference)
             session.ExternalMedia.AllowPrepared(
@@ -1103,7 +1103,7 @@ public static class MediaLibraryCommands
     private const int CopyBufferBytes = 1 << 20;
 
     /// <summary>
-    /// WP-160: streamed rather than <c>File.Copy</c> so a large import can be cancelled. The owner's
+    /// Streamed rather than <c>File.Copy</c> so a large import can be cancelled. The owner's
     /// 25.9 GB source took minutes inside one uninterruptible call with no way to stop it. The temp
     /// name was already here, so a cancelled copy leaves nothing behind.
     /// </summary>
@@ -1152,7 +1152,7 @@ public static class MediaLibraryCommands
             Type = type,
             Source = MediaSource.Project(relativePath),
             Duration = type == ClipType.image ? 0 : 10,
-            // WP-405: no guessed picture size. The import's probe (prepareEntry) fills it; a guess
+            // No guessed picture size. The import's probe (prepareEntry) fills it; a guess
             // of 1920x1080 read as a canvas match and placed portrait media at full-canvas size.
             SourceWidth = null,
             SourceHeight = null,
@@ -1162,7 +1162,7 @@ public static class MediaLibraryCommands
         };
 
     /// <summary>
-    /// WP-160: an entry that points at the file where it already lives. The on-disk format has always
+    /// An entry that points at the file where it already lives. The on-disk format has always
     /// had this shape — <c>{"external": {"absolutePath": "…"}}</c>, read by <see cref="IO.MediaResolver"/>
     /// — but nothing in the product ever wrote one, so a 25.9 GB source could only be imported by
     /// duplicating it into the package.
@@ -1180,7 +1180,7 @@ public static class MediaLibraryCommands
             Type = type,
             Source = MediaSource.External(absolutePath),
             Duration = type == ClipType.image ? 0 : 10,
-            // WP-405: no guessed picture size. The import's probe (prepareEntry) fills it; a guess
+            // No guessed picture size. The import's probe (prepareEntry) fills it; a guess
             // of 1920x1080 read as a canvas match and placed portrait media at full-canvas size.
             SourceWidth = null,
             SourceHeight = null,

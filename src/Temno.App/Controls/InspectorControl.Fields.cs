@@ -27,7 +27,7 @@ public sealed partial class InspectorControl : UserControl
 {
     private static UnitFieldSpec StartSpec => new() { Unit = " fr", Minimum = 0, Maximum = 1_000_000, Step = 1, Decimals = 0, UnitsPerPixel = 1, Default = 0 };
     private static UnitFieldSpec DurationSpec => new() { Unit = " fr", Minimum = 1, Maximum = 1_000_000, Step = 1, Decimals = 0, UnitsPerPixel = 1, Default = 30 };
-    // WP-183: display units. The model keeps normalised values; the fields show % and canvas px.
+    // Display units. The model keeps normalised values; the fields show % and canvas px.
     private static UnitFieldSpec OpacitySpec => new() { Unit = "%", Minimum = 0, Maximum = 100, Step = 1, Decimals = 0, UnitsPerPixel = 1, Default = 100 };
     private static UnitFieldSpec ScaleSpec => new() { Unit = "%", Minimum = 5, Maximum = 400, Step = 1, Decimals = 0, UnitsPerPixel = 2, Default = 100 };
     private static UnitFieldSpec CenterSpec => new() { Unit = " px", Minimum = -8192, Maximum = 16384, Step = 1, Decimals = 0, UnitsPerPixel = 1, Default = 0 };
@@ -118,7 +118,7 @@ public sealed partial class InspectorControl : UserControl
         GradeGammaMBox.ValueChanged += Grade_ValueChanged;
         GradeGainMBox.ValueChanged += Grade_ValueChanged;
         GradeLutIntensityBox.ValueChanged += Grade_ValueChanged;
-        // WP-269: a scrub drag raises ValueChanged per tick but never takes focus, so the
+        // A scrub drag raises ValueChanged per tick but never takes focus, so the
         // live gesture would stay open without this. ScrubCompleted closes it as one undo step.
         StartBox.ScrubCompleted += Numeric_ScrubCompleted;
         DurationBox.ScrubCompleted += Numeric_ScrubCompleted;
@@ -249,7 +249,7 @@ public sealed partial class InspectorControl : UserControl
         GradeGainMRow.ResetRequested += (_, _) => { GradeGainMBox.ResetToDefault(); EndLiveEdit(commit: true); };
         GradeLutIntensityRow.ResetRequested += (_, _) => { GradeLutIntensityBox.ResetToDefault(); EndLiveEdit(commit: true); };
         TextContentRow.ResetRequested += (_, _) => { TextContentBox.Text = ""; CommitTextPatch(includeContent: true, includeAnimation: false); };
-        // WP-201: discrete shared-style edits commit at once; numeric live edits (scrub, typing)
+        // Discrete shared-style edits commit at once; numeric live edits (scrub, typing)
         // commit on the control's LostFocus request, like the old field-level LostFocus wiring.
         TextStyleRows.StyleChanged += (_, e) =>
         {
@@ -339,7 +339,7 @@ public sealed partial class InspectorControl : UserControl
             : null);
     }
 
-    // --- Live numeric edit (WP-81) ---
+    // Live numeric edit ---
 
     private string? KeyframePropertyForField(UnitNumberField field)
     {
@@ -460,7 +460,7 @@ public sealed partial class InspectorControl : UserControl
     }
 
     /// <summary>
-    /// WP-253: closes an open live edit (a nudge, a scrub, a transition length) as one committed
+    /// Closes an open live edit (a nudge, a scrub, a transition length) as one committed
     /// step. Undo replaces the project, so nothing here may still hold its clips across one.
     /// </summary>
     public void EndPendingEdit()
@@ -495,7 +495,7 @@ public sealed partial class InspectorControl : UserControl
                 {
                     var delta = start - clip.StartFrame;
                     clip.StartFrame = start;
-                    // WP-183: a linked pair moves together.
+                    // A linked pair moves together.
                     if (_pairAudioId is { } partnerId && FindClip(partnerId) is { } partner)
                         partner.StartFrame = Math.Max(0, partner.StartFrame + delta);
                 }
@@ -693,7 +693,7 @@ public sealed partial class InspectorControl : UserControl
             ? (int)Math.Round(Math.Max(0, FadeOutBox.Value) * fps)
             : null;
 
-        // WP-183: Levels target the linked audio partner; a duration change reaches both halves.
+        // Levels target the linked audio partner; a duration change reaches both halves.
         var levelsEdit = source == FadeInBox || source == FadeOutBox;
         var targets = _pairAudioId is { } audioId
             ? (levelsEdit ? new List<string> { audioId } : duration is not null ? new List<string> { _clipId!, audioId } : _clipIds)

@@ -11,7 +11,7 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-177 acceptance: adding a timeline during an export of a nested project must not kill the job.
+/// Acceptance: adding a timeline during an export of a nested project must not kill the job.
 /// This drives the real <see cref="TimelineExporter"/> — the same type the Export dialog and MCP
 /// <c>export_project</c> construct — against a real <see cref="ProjectSession"/>, while the command
 /// behind the New Timeline button runs on another thread.
@@ -25,7 +25,7 @@ public sealed class NestedExportDuringEditTests
     /// <summary>
     /// The nested timeline sits last. A lookup that finds its target at index 1 enumerates two
     /// entries and is almost impossible to interrupt; a real project's sequence is somewhere in a
-    /// list the user has been adding to, which is the window the WP is about.
+    /// list the user has been adding to, which is the concurrency window under test.
     /// </summary>
     private const int TimelinesBeforeTheNestedOne = 48;
 
@@ -65,7 +65,7 @@ public sealed class NestedExportDuringEditTests
             // Not vacuous: timelines really did land in the shared list while the render read it.
             Assert.True(edits > 0, "No timeline was added during the export.");
             Assert.Equal(2 + TimelinesBeforeTheNestedOne + edits, session.ProjectFile.Timelines.Count);
-            Console.WriteLine($"WP-177 export receipt: {ExportFrames} frames exported while {edits} timelines were added.");
+            Console.WriteLine($"Nested export receipt: {ExportFrames} frames exported while {edits} timelines were added.");
         }
         finally
         {
@@ -110,8 +110,8 @@ public sealed class NestedExportDuringEditTests
             var edits = await editor;
 
             Console.WriteLine(died is null
-                ? $"WP-177 export control: the raw lookup survived {edits} timeline additions on this machine."
-                : $"WP-177 export control: the export job died after {edits} additions - {died.GetType().Name}: {died.Message}");
+                ? $"Nested export control: the raw lookup survived {edits} timeline additions on this machine."
+                : $"Nested export control: the export job died after {edits} additions - {died.GetType().Name}: {died.Message}");
         }
         finally
         {
@@ -122,7 +122,7 @@ public sealed class NestedExportDuringEditTests
     /// <summary>A parent whose only clip is a sequence carrier, so every frame hits the lookup.</summary>
     private static ProjectSession NestedProject(out MediaManifest manifest)
     {
-        var still = Path.Combine(Path.GetTempPath(), "temno-wp177-still.png");
+        var still = Path.Combine(Path.GetTempPath(), "temno-nested-export-still.png");
         manifest = new MediaManifest
         {
             Entries = [new MediaManifestEntry { Id = "pic", Type = ClipType.video, Source = MediaSource.External(still) }],
@@ -233,7 +233,7 @@ public sealed class NestedExportDuringEditTests
 
     private static string CreateTempDirectory()
     {
-        var path = Path.Combine(Path.GetTempPath(), $"temno_wp177_{Guid.NewGuid():N}");
+        var path = Path.Combine(Path.GetTempPath(), $"temno_nested_export_{Guid.NewGuid():N}");
         Directory.CreateDirectory(path);
         return path;
     }

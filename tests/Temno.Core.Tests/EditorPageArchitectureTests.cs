@@ -4,11 +4,11 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-472 architectural guardrails for the decomposed editor shell and extracted panel controls.
+/// Architectural guardrails for the decomposed editor shell and extracted panel controls.
 /// Keeps <c>Views/Editor/</c> a thin coordinator, caps <c>EditorPage</c> field sprawl, forbids
 /// sideways sibling-panel references across extracted control folders, preserves the drag-key
 /// contract, enforces <c>IsTabStop="False"</c> on extracted <c>UserControl</c> hosts, and locks
-/// the WP-253 flush-before-Undo/Redo command path.
+/// the flush-before-Undo/Redo command path.
 /// </summary>
 public sealed class EditorPageArchitectureTests
 {

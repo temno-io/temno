@@ -9,13 +9,12 @@ using Vortice.DXGI;
 namespace Temno.Media.Compositing;
 
 /// <summary>
-/// D3D11 compute compositor (WP-215). Same contract as <see cref="CpuCompositor"/>, which stays the
-/// numerical reference: the parity rules and the per-case tolerance are in
-/// <c>docs/verification/wp-215/DECISION.md</c>.
+/// D3D11 compute compositor. Same contract as <see cref="CpuCompositor"/>, which stays the
+/// numerical reference for parity and per-case tolerance.
 /// <para>
 /// The two properties that make the tolerance small enough to ship are both deliberate. First, this
 /// does <b>not</b> use a <c>Texture2D</c> sampler: the fixed-function bilinear filter is specified
-/// to 8 bits of subtexel precision, so it cannot match WP-214's 16-bit fixed-point weights. Instead
+/// to 8 bits of subtexel precision, so it cannot match the CPU path's 16-bit fixed-point weights. Instead
 /// the per-column and per-row weight tables are computed <b>host-side, in <c>double</c>, by the same
 /// arithmetic as <see cref="CpuCompositor"/></b> and uploaded, and the shader lerps in exact 32-bit
 /// integers — which makes the axis-aligned sample bit-identical to the CPU path. Second,
@@ -77,11 +76,11 @@ public sealed class GpuCompositor : ICompositor, IDisposable
     }
 
     /// <summary>
-    /// WP-248. When set, a GPU-composited frame is read back into a buffer rented from this pool,
+    /// When set, a GPU-composited frame is read back into a buffer rented from this pool,
     /// and is a pooled frame its receiver must dispose. Only the preview provider sets it, on its
     /// own instance before its first render; export and the CPU fallback allocate as before. A
     /// property rather than a <see cref="CompositorFactory.Create"/> argument, so the factory's
-    /// choice of compositor still cannot depend on who asks (WP-215 R1).
+    /// choice of compositor still cannot depend on who asks.
     /// </summary>
     public FrameBufferPool? OutputPool { get; set; }
 
@@ -176,7 +175,7 @@ public sealed class GpuCompositor : ICompositor, IDisposable
         var src = layer.Frame;
         if (src.Width <= 0 || src.Height <= 0 || src.Data.Length < src.Width * src.Height * 4) return null;
 
-        // WP-405: the picture keeps its own aspect inside the transform box; it is never stretched.
+        // The picture keeps its own aspect inside the transform box; it is never stretched.
         var t = layer.PlacementIsFinal
             ? layer.Transform
             : ClipPlacement.FitInBox(layer.Transform, src.Width, src.Height, canvasW, canvasH);
@@ -422,8 +421,8 @@ public sealed class GpuCompositor : ICompositor, IDisposable
         context.CSSetUnorderedAccessView(0, null);
         context.CSSetShader(null);
 
-        // Scope 5: the frame still leaves the GPU into managed memory in this package. Removing this
-        // readback (and the per-layer upload above it) is WP-216.
+        // The frame still leaves the GPU into managed memory here; removing this readback
+        // (and the per-layer upload above it) belongs to zero-copy GPU transport.
         var output = OutputPool?.Rent(canvasW, canvasH, "rgba")
                      ?? new VideoFrame(canvasW, canvasH, new byte[pixels * 4], "rgba");
         try

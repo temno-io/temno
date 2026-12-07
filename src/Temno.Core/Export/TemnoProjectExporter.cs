@@ -7,10 +7,10 @@ namespace Temno.Core.Export;
 /// <summary>
 /// Writes a self-contained package (reads <c>.palmier</c>, writes <c>.temno</c>): every resolvable media reference is copied
 /// into the new bundle's <c>media/</c> directory and rewritten as a project-relative source.
-/// Mac: <c>Export/TemnoProjectExporter.swift</c> (WP-112).
+/// Mac: <c>Export/TemnoProjectExporter.swift</c>.
 /// </summary>
 /// <remarks>
-/// WP-399: a file outside the package is copied only when the session's resolver vouches for it
+/// A file outside the package is copied only when the session's resolver vouches for it
 /// (<see cref="MediaResolver.ResolvePathForTransfer"/>): the user allowed that path for this project and it
 /// still leads where it did. Without a resolver no external file is copied. A project cannot bundle a
 /// file of the user's that the user never chose.
@@ -30,7 +30,7 @@ public static class TemnoProjectExporter
         public List<MissingEntry> Missing { get; } = [];
 
         /// <summary>
-        /// WP-399: external entries left out because Temno may not use them. They stay in the new
+        /// External entries left out because Temno may not use them. They stay in the new
         /// manifest as the same dangling external reference, like <see cref="Missing"/>.
         /// </summary>
         public List<MissingEntry> NotAllowed { get; } = [];
@@ -65,12 +65,12 @@ public static class TemnoProjectExporter
 
     /// <param name="destPackageDirectory">Destination package directory path (<c>*.temno</c>).</param>
     /// <param name="replaceExistingPackage">
-    /// WP-398: whether a project package already at the destination may be replaced. Nothing else
+    /// Whether a project package already at the destination may be replaced. Nothing else
     /// that is there (another folder, a file or a link) is ever replaced, whatever this says. Checked
     /// before staging and again just before the swap.
     /// </param>
     /// <param name="resolver">
-    /// WP-399: the open session's resolver. It decides whether an external entry may be copied; with
+    /// The open session's resolver. It decides whether an external entry may be copied; with
     /// none, external entries are reported as <see cref="Report.NotAllowed"/> and nothing outside the
     /// package is read.
     /// </param>
@@ -230,7 +230,7 @@ public static class TemnoProjectExporter
     }
 
     /// <summary>
-    /// By path text, by resolved path (links, 8.3 names) and by folder identity (WP-398: a loopback
+    /// By path text, by resolved path (links, 8.3 names) and by folder identity ( a loopback
     /// share names the open package in a way neither path form shows).
     /// </summary>
     private static bool PathsOverlap(string left, string right) => ExportDestination.Overlaps(left, right);

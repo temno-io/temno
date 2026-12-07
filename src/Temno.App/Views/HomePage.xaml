@@ -20,9 +20,9 @@
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
-            <!-- WP-186: one row owns creation and opening. The empty state below shows the same
+            <!-- One row owns creation and opening. The empty state below shows the same
                  New Project button and hides this one, so there is one primary action on screen.
-                 WP-203: search + sort sit under that row; the GridView is row 3, the empty states row 3 too. -->
+                 Search + sort sit under that row; the GridView is row 3, the empty states row 3 too. -->
             <Grid
                 Grid.Row="0"
                 Margin="{StaticResource AppTheme.Padding.TopSmMdBottomLgXl}"
@@ -56,7 +56,7 @@
                     ToolTipService.ToolTip="Create a project — name, optional canvas preset and frame rate" />
             </Grid>
 
-            <!-- WP-203: search + sort. Hidden while the empty state shows (nothing to search). -->
+            <!-- Search + sort. Hidden while the empty state shows (nothing to search). -->
             <Grid
                 x:Name="SearchSortRow"
                 Grid.Row="1"
@@ -123,7 +123,7 @@
 
                                     <Border Background="{StaticResource AppTheme.Background.Prominent}">
                                         <Grid>
-                                            <!-- WP-186: a deliberate poster fallback — glyph and a line, not an empty slab. -->
+                                            <!-- A deliberate poster fallback — glyph and a line, not an empty slab. -->
                                             <StackPanel
                                                 HorizontalAlignment="Center"
                                                 VerticalAlignment="Center"
@@ -168,7 +168,7 @@
                     </GridView.ItemTemplate>
                 </GridView>
 
-                <!-- Empty state (WP-186): one centred group. The header's New Project hides while this shows. -->
+                <!-- Empty state: one centred group. The header's New Project hides while this shows. -->
                 <StackPanel
                     x:Name="EmptyState"
                     MaxWidth="360"
@@ -200,7 +200,7 @@
                         ToolTipService.ToolTip="Create a project — name, optional canvas preset and frame rate" />
                 </StackPanel>
 
-                <!-- WP-203: search matched nothing. Distinct from EmptyState (which owns creation);
+                <!-- Search matched nothing. Distinct from EmptyState (which owns creation)
                      this one owns clearing the search. -->
                 <StackPanel
                     x:Name="NoResultsState"

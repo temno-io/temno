@@ -86,7 +86,7 @@ public sealed partial class InspectorControl : UserControl
         EffectStackCommands.SetEffectNumericParamsInPlace(_session, clipId, existing.Id, values);
     }
 
-    // --- WP-87 project settings ---
+    // project settings ---
 
     private void ProjectSettings_Changed(object sender, SelectionChangedEventArgs e)
     {
@@ -143,7 +143,7 @@ public sealed partial class InspectorControl : UserControl
         }
     }
 
-    // --- Effects (existing WP-40, under Adjust) ---
+    // Effects (existing, under Adjust) ---
 
     private void PopulateEffects(Clip clip, bool multi = false)
     {
@@ -304,7 +304,7 @@ public sealed partial class InspectorControl : UserControl
 
     private static TextBlock CreateRendererStatus(string effectType)
     {
-        // WP-103: all registry effects render on CPU.
+        // All registry effects render on CPU.
         var renderReady = EffectRegistry.GetDescriptor(effectType) is not null;
         return new TextBlock
         {

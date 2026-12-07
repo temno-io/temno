@@ -171,7 +171,7 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>
-    /// WP-260: a development build says so in the home window's name; WP-334 names it as the Start menu does,
+    /// A development build says so in the home window's name; names it as the Start menu does,
     /// Temno-Dev. The editor's title is the project name, which EditorPage rewrites on every edit, so the Account
     /// panel names the backend there.
     /// </summary>

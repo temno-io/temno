@@ -461,7 +461,7 @@ public class FcpXmlExporterTests
         Assert.Equal("3s", xmlRefClip.Attribute("duration")?.Value);
     }
 
-    // WP-236 E-2: the nest keeps its own frame rate; the carrier converts placement once.
+    // The nest keeps its own frame rate; the carrier converts placement once.
     [Theory]
     [InlineData(30, 24)]
     [InlineData(24, 30)]
@@ -516,7 +516,7 @@ public class FcpXmlExporterTests
         Assert.Equal("r1", nest.Element("sequence")!.Attribute("format")!.Value);
     }
 
-    // WP-236 E-4: a retimed clip keeps its source origin in the timeMap values rather than in
+    // A retimed clip keeps its source origin in the timeMap values rather than in
     // `start`. Whichever way the exporter spells it, the source second at the clip's first frame
     // must be the embedded timecode origin plus the trim.
     [Theory]
@@ -575,7 +575,7 @@ public class FcpXmlExporterTests
     }
 
     /// <summary>
-    /// WP-236 T1 finding 3: an asset is as long as its source, counted on the frame grid its own
+    /// T1 finding 3: an asset is as long as its source, counted on the frame grid its own
     /// <c>format</c> declares, so a 10.1 s 30 fps source is <c>101/10s</c> in a 24 fps sequence as in a
     /// 30 fps one — and so is the timeMap endpoint that scales it. Before: 121/12s at 24.
     /// </summary>

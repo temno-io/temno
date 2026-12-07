@@ -25,9 +25,9 @@ namespace Temno.App.Controls;
 
 public sealed partial class InspectorControl : UserControl
 {
-    // --- WP-252: a transition block selected on the timeline ---
+    // a transition block selected on the timeline ---
     /// <summary>
-    /// WP-252: the block selected on the timeline. A cut transition edits its type, a fade its
+    /// The block selected on the timeline. A cut transition edits its type, a fade its
     /// curve; both edit their length and can be removed. This is the keyboard route to everything
     /// the block's edges and menu do.
     /// </summary>

@@ -51,7 +51,7 @@ public sealed class CatalogEntry
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? QuoteRequired { get; set; }
 
-    // WP-331: a hosted media model's settings and each operation's input roles, so an agent picks values
+    // A hosted media model's settings and each operation's input roles, so an agent picks values
     // quote_media accepts instead of learning them from refused quotes.
     [JsonPropertyName("settings")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

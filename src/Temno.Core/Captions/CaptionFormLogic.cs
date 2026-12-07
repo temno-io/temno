@@ -2,7 +2,7 @@ namespace Temno.Core.Captions;
 
 /// <summary>
 /// Captions-tab surface conversions. The model stays in seconds and normalised centres;
-/// only the panel talks milliseconds and canvas pixels (WP-128).
+/// only the panel talks milliseconds and canvas pixels.
 /// </summary>
 public static class CaptionFormLogic
 {

@@ -8,7 +8,7 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-375: a build carries its update feed beside its other hosts. Production's is compiled in (WP-376:
+/// A build carries its update feed beside its other hosts. Production's is compiled in (
 /// download.temno.io); development's is the developer file's <c>updateFeedUrl</c>. Synthetic identities, no real file.
 /// </summary>
 [Collection("EnvRegistry")]
@@ -70,7 +70,7 @@ public sealed class UpdateFeedEnvironmentTests : IDisposable
     [Fact]
     public void The_shipped_production_identity_reads_download_temno_io()
     {
-        // WP-376: an installed Temno finds its updates with no setting.
+        // An installed Temno finds its updates with no setting.
         Assert.Equal("download.temno.io", EnvironmentIdentity.Production.UpdateHost);
         Assert.Equal("https://download.temno.io/windows/stable.json", EnvironmentIdentity.Production.UpdateFeedUrl);
         Assert.Equal(EnvironmentIdentity.Production.UpdateFeedUrl,
@@ -188,7 +188,7 @@ public sealed class UpdateFeedEnvironmentTests : IDisposable
     [InlineData("https://GATEWAY.PROD.TEST./elsewhere.json")]
     public async Task A_development_build_reads_no_feed_on_a_production_host_wherever_the_URL_came_from(string feed)
     {
-        // The variable and the Settings field reach the checker unfiltered; the checker holds the line (WP-375 T1).
+        // The variable and the Settings field reach the checker unfiltered; the checker holds the line.
         var handler = new FeedHandler();
         var result = await new UpdateChecker(handler, Prod).CheckAsync(feed, "0.1.0.0");
 
@@ -244,13 +244,13 @@ public sealed class UpdateFeedEnvironmentTests : IDisposable
     [Fact]
     public void Production_reads_no_saved_feed_field_because_it_shows_none()
     {
-        // WP-376: the Settings field is development-only, so a value saved before cannot steer production unseen.
+        // The Settings field is development-only, so a value saved before cannot steer production unseen.
         var prefs = new UserPreferences();
         prefs.Updates.FeedUrl = "https://elsewhere.test/stable.json";
         Assert.Equal(Prod.UpdateFeedUrl, prefs.ResolveUpdateFeedUrl(Prod.UpdateFeedUrl, TemnoEnvironment.Production));
         Assert.Null(prefs.ResolveUpdateFeedUrl("", TemnoEnvironment.Production));
 
-        // The variable remains an operator's override, as for WP-266's local-feed receipt.
+        // The variable remains an operator's override, as for the local-feed receipt.
         Environment.SetEnvironmentVariable("TEMNO_UPDATE_FEED_URL", @"C:\feeds\local.json");
         Assert.Equal(@"C:\feeds\local.json", prefs.ResolveUpdateFeedUrl(Prod.UpdateFeedUrl, TemnoEnvironment.Production));
     }
@@ -258,7 +258,7 @@ public sealed class UpdateFeedEnvironmentTests : IDisposable
     [Fact]
     public async Task Production_reads_a_404_from_its_own_feed_as_no_release_yet()
     {
-        // WP-376: Temno ships before its first release reaches download.temno.io, so the built-in feed answers 404.
+        // Temno ships before its first release reaches download.temno.io, so the built-in feed answers 404.
         var handler = new StatusHandler(System.Net.HttpStatusCode.NotFound);
         var result = await new UpdateChecker(handler, refusedHosts: null, ownFeed: Prod.UpdateFeedUrl).CheckAsync(Prod.UpdateFeedUrl, "0.1.0.0");
 

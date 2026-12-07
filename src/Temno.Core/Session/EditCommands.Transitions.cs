@@ -65,7 +65,7 @@ public static partial class EditCommands
     }
 
     /// <summary>
-    /// WP-461: updates an existing cut transition's type and/or duration atomically in a single undo
+    /// Updates an existing cut transition's type and/or duration atomically in a single undo
     /// step. Duration clamps to <see cref="TransitionBlocks.MaxCut"/>; locked tracks and unknown
     /// transition IDs or types are refused cleanly, and a no-op leaves no undo record.
     /// </summary>

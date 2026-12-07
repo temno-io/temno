@@ -6,12 +6,12 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-214 Scope 1: pins the pixel-exactness decision in <c>docs/verification/wp-214/DECISION.md</c>.
+/// Pins the pixel-exactness decision.
 /// The fixed-point bilinear path is NOT bit-identical: max per-channel absolute delta vs the
 /// pre-change <c>double</c> algorithm is 2 LSB, and 0 at integer alignments, exact 2x, solid
 /// colours, rotation (old path retained) and 1:1 (memcpy path). The reference below is the old
 /// algorithm copied verbatim — not the new code calling itself — so this test can actually fail.
-/// WP-217 changes the three minification cases to an independent footprint integral; the old
+/// Changes the three minification cases to an independent footprint integral; the old
 /// reference still guards exact 2x, upscale and rotated 1:1 behavior.
 /// </summary>
 public sealed class CompositorResampleEquivalenceTests
@@ -54,7 +54,7 @@ public sealed class CompositorResampleEquivalenceTests
     private static byte[] ReferenceRender(VideoFrame src, Transform transform, int outW, int outH)
     {
         // Pre-change BlendLayer mapping for a single opaque Normal layer over black, with the
-        // pre-change SampleBilinear. Copied from CpuCompositor before WP-214; any drift in the
+        // pre-change SampleBilinear. Copied from CpuCompositor in legacy builds; any drift in the
         // new implementation shows up as a delta here.
         var canvas = new byte[outW * outH * 4];
         for (var i = 3; i < canvas.Length; i += 4) canvas[i] = 255;
@@ -196,7 +196,7 @@ public sealed class CompositorResampleEquivalenceTests
     public void UglyUpscaleRatio_StaysWithinTwoLsb()
     {
         using var src = GradientFrame(96, 64);
-        // WP-405: 141x94 keeps the 3:2 picture's shape, so the ugly 1.46875 ratio applies on both axes.
+        // 141x94 keeps the 3:2 picture's shape, so the ugly 1.46875 ratio applies on both axes.
         Assert.InRange(RenderDelta(src, null, 141, 94), 0, 2);
     }
 

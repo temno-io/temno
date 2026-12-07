@@ -370,7 +370,7 @@ System.Security.Cryptography.ProtectedData 10.0.14 — MIT, Copyright (c) .NET F
 
 The desktop app is published self-contained, so the MSIX carries the .NET 10 runtime and the Windows Forms
 part of the .NET 10 Windows Desktop runtime beside the app; nobody installs .NET separately. The patch release is the
-one the build's .NET SDK provides (10.0.14 in WP-404's development package). MIT, Copyright (c) .NET
+one the build's .NET SDK provides (10.0.14 in the current release build). MIT, Copyright (c) .NET
 Foundation and Contributors. The runtime's own third-party notices are
 https://github.com/dotnet/runtime/blob/main/THIRD-PARTY-NOTICES.TXT and the matching files in
 https://github.com/dotnet/wpf and https://github.com/dotnet/winforms.

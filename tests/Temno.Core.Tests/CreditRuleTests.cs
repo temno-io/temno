@@ -10,7 +10,7 @@ using Xunit;
 
 namespace Temno.Core.Tests;
 
-// WP-337: Claude Code keeps the first 2,048 characters of an MCP server's instructions (measured on WP-309), so the
+// Claude Code keeps the first 2,048 characters of an MCP server's instructions (measured on), so the
 // rule that generation waits for the user's yes, and quotes first when hosted, sits inside them in every case, and
 // every tool that spends says so in its own description.
 public sealed class CreditRuleTests
@@ -45,7 +45,7 @@ public sealed class CreditRuleTests
     {
         var port = FreeLoopbackPort();
         var server = new McpServer("127.0.0.1", port);
-        server.AccessMode = () => McpExternalAccess.Trusted; // WP-460: hermetic; the modes have their own tests
+        server.AccessMode = () => McpExternalAccess.Trusted; // Hermetic; the modes have their own tests
         server.Start();
         try
         {

@@ -282,7 +282,7 @@ public sealed class ExportJobQueue
     /// <param name="overwrite">
     /// False when the caller may not replace what is at <paramref name="outputPath"/>. The job may run
     /// minutes after the caller checked, so the intent travels with it and the exporter judges it again
-    /// before it renders and when it publishes (WP-403). The editor asks before it replaces, so true.
+    /// before it renders and when it publishes. The editor asks before it replaces, so true.
     /// </param>
     public ExportJob EnqueueVideo(
         TimelineExporter exporter,

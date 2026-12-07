@@ -8,7 +8,7 @@ public enum TimelineWheelAction
 }
 
 /// <summary>
-/// Pointer-wheel mapping and zoom-anchor math for the timeline (WP-146).
+/// Pointer-wheel mapping and zoom-anchor math for the timeline.
 /// WinUI-free so the cursor-stay-put offset can be locked in Core.Tests.
 /// </summary>
 public static class TimelineWheel
@@ -64,7 +64,7 @@ public static class TimelineWheel
     }
 
     /// <summary>
-    /// The pre-WP-146 integer-frame offset. Tests use it as the counterexample.
+    /// The pre- integer-frame offset. Tests use it as the counterexample.
     /// </summary>
     public static double LegacyIntegerFrameOffset(
         double contentX,

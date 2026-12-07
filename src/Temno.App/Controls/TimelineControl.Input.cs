@@ -434,7 +434,7 @@ public sealed partial class TimelineControl : UserControl
         var viewportW = Math.Max(1, LiveViewportWidth());
         var x = e.GetCurrentPoint(BodyScroll).Position.X;
         // Header column is to the left of BodyScroll → negative X. Zoom about centre,
-        // not the viewport edge (WP-146).
+        // not the viewport edge.
         if (double.IsNaN(x) || x < 0)
             return viewportW * 0.5;
         return Math.Clamp(x, 0, viewportW);

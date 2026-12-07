@@ -7,7 +7,7 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-336: a clip's sound plays at its true time and speed whatever the length or start time of the
+/// A clip's sound plays at its true time and speed whatever the length or start time of the
 /// file's audio stream. Audio that ends early leaves silence instead of being stretched, and audio
 /// that starts after the container start gets leading silence. Source seconds are on the container
 /// clock, the picture's; audio that starts before a later picture is not skipped (owner, 2026-10-05).
@@ -34,7 +34,7 @@ public sealed class AudioStaysOnItsPictureTests
     [Fact]
     public void LateAudio_GetsLeadingSilenceAndSeeksToItsFirstSample()
     {
-        // WP-274's late-audio fixture: the audio stream starts 0.178 s after the container (and the picture).
+        // the late-audio fixture: the audio stream starts 0.178 s after the container (and the picture).
         var plan = FfmpegAudioSource.PlanRead(0.178, 0, 121, Rate);
 
         Assert.Equal(8_544, plan.LeadFrames);

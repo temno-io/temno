@@ -9,7 +9,7 @@ namespace Temno.Core.Captions;
 /// platforms).
 ///
 /// Divergence from Mac, deliberate: Mac requires a WEBVTT header and fails without it; the Windows
-/// <see cref="VttParser"/> parses tolerantly and records a warning instead, which WP-115 keeps
+/// <see cref="VttParser"/> parses tolerantly and records a warning instead, which keeps
 /// because the parser and its tests predate this package.
 /// </summary>
 public static class SubtitleFile

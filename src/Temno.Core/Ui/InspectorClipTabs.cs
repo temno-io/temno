@@ -14,15 +14,15 @@ public enum InspectorClipTab
 }
 
 /// <summary>
-/// WP-174. Which Inspector tabs a clip may show. A nested-sequence carrier is visual (Mac
-/// <c>ClipType.isVisual</c> is everything except audio) and the WP-165 mixer honours its
+/// Which Inspector tabs a clip may show. A nested-sequence carrier is visual (Mac
+/// <c>ClipType.isVisual</c> is everything except audio) and the mixer honours its
 /// volume / fade / denoise, so it is not "neither".
 /// </summary>
 public static class InspectorClipTabs
 {
     /// <summary>
     /// Picture-bearing types that get Video + Adjust. Text is visual and gets Style / Animation /
-    /// Video (without Adjust); Lottie joins picture clips in WP-311 with Video (including the Lottie
+    /// Video (without Adjust); Lottie joins picture clips with Video (including the Lottie
     /// metadata/slots section) + Adjust.
     /// </summary>
     public static bool IsPictureClip(ClipType type)
@@ -37,7 +37,7 @@ public static class InspectorClipTabs
 
     /// <summary>
     /// Types whose clip-level volume the mixer actually uses. Image stays silent; sequence
-    /// does not — WP-165 proved the carrier fields.
+    /// does not — verified the carrier fields.
     /// </summary>
     public static bool HasClipAudioLevels(ClipType type)
         => type is ClipType.audio or ClipType.video or ClipType.sequence;

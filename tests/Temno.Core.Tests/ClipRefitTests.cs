@@ -10,7 +10,7 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-405: clips keep their shape when the canvas changes (Mac <c>applyTimelineSettings</c>), take their
+/// Clips keep their shape when the canvas changes (Mac <c>applyTimelineSettings</c>), take their
 /// fit when a size arrives after placement, and export the shape Temno draws.
 /// </summary>
 public sealed class ClipRefitTests
@@ -49,7 +49,7 @@ public sealed class ClipRefitTests
         };
         var portrait = ClipOf("portrait", LayoutEngine.FitTransform(1152, 2048, 1920, 1080), ClipType.image);
         var landscape = ClipOf("landscape", new Transform());
-        // Saved by WP-242's harness: a portrait still at full-canvas size.
+        // Saved 's harness: a portrait still at full-canvas size.
         var legacy = ClipOf("portrait", new Transform(), ClipType.image);
         var scaled = ClipOf("landscape", new Transform { Width = 0.5, Height = 0.5, CenterX = 0.3 });
         var animated = ClipOf("landscape", new Transform());
@@ -222,7 +222,7 @@ public sealed class ClipRefitTests
         var doc = XDocument.Parse(FcpXmlExporter.Render(timeline, resolver));
         var scale = doc.Descendants("adjust-transform").Single().Attribute("scale")!.Value.Split(' ');
 
-        // A half-canvas box holding a portrait draws half its fit, on both axes; before WP-405 this read "1.58 0.5".
+        // A half-canvas box holding a portrait draws half its fit, on both axes; in legacy builds this read "1.58 0.5".
         Assert.Equal(scale[0], scale[1]);
         Assert.Equal("0.5", scale[0]);
     }
@@ -230,7 +230,7 @@ public sealed class ClipRefitTests
     [Fact]
     public void UnprobedImport_HasNoGuessedSize()
     {
-        var root = Path.Combine(Path.GetTempPath(), "wp405-" + Guid.NewGuid().ToString("N"));
+        var root = Path.Combine(Path.GetTempPath(), "clip-refit-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         try
         {

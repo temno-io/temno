@@ -5,7 +5,7 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-177. The nested-sequence lookup is invoked once per nested layer per frame for the whole of a
+/// The nested-sequence lookup is invoked once per nested layer per frame for the whole of a
 /// render and again for the audio pass, so a raw <c>Timelines.FirstOrDefault(...)</c> there leaves
 /// the shared list unsynchronised for the length of the job.
 /// </summary>
@@ -132,7 +132,7 @@ public sealed class SessionTimelineLookupTests
     /// on the nested path catches it — when a timeline lands while it enumerates. The loop body is
     /// where a concurrent New Timeline gets to interleave. On .NET 10, LINQ's FirstOrDefault over a
     /// List reads its array without the list's modification check, so that shape now races
-    /// silently instead of throwing (WP-404); the list's own enumerator still checks.
+    /// silently instead of throwing; the list's own enumerator still checks.
     /// </summary>
     [Fact]
     public void RawEnumerationThrowsWhenATimelineIsAddedMidLookup()
@@ -159,7 +159,7 @@ public sealed class SessionTimelineLookupTests
     }
 
     /// <summary>
-    /// The WP's scenario, driven through the command the New Timeline button calls: a render
+    /// The concurrency scenario, driven through the command the New Timeline button calls: a render
     /// resolving nested layers on one thread while timelines are added on another. Nothing on the
     /// nested path catches <c>InvalidOperationException</c>, so one throw here is the export dying.
     /// </summary>
@@ -206,8 +206,8 @@ public sealed class SessionTimelineLookupTests
 
         await editing;
         Console.WriteLine(observed is null
-            ? "WP-177 control: the raw lookup did not lose the race on this machine."
-            : $"WP-177 control: the raw lookup threw - {observed.Message}");
+            ? "Timeline lookup control: the raw lookup did not lose the race on this machine."
+            : $"Timeline lookup control: the raw lookup threw - {observed.Message}");
     }
 
     private static Task AddTimelinesAsync(ProjectSession session) => Task.Run(() =>

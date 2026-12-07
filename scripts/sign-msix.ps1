@@ -1,5 +1,5 @@
 # Signs a previously validated MSIX package: with an explicit PFX or certificate-store thumbprint for local
-# install tests, or with -ArtifactSigning, the owner-run release step (WP-266, docs/MSIX_RELEASE.md).
+# install tests, or with -ArtifactSigning, the owner-run release step (docs/MSIX_RELEASE.md).
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)]
@@ -33,7 +33,7 @@ $artifactSigningTimestampUrl = 'http://timestamp.acs.microsoft.com'
 # The plugin needs SignTool from Windows SDK 10.0.22621.755 or later, and does not work with the 20348 SDK.
 $artifactSigningMinimumSignTool = [version]'10.0.22621.755'
 # Every credential DefaultAzureCredential tries in the plugin. Only the owner's browser sign-in may stay enabled, so
-# no stored login can sign a release without the owner (AGENTS.md sacred constraint 7).
+# no stored login can sign a release without the owner (interactive owner sign-in only).
 $artifactSigningCredentials = @(
     'EnvironmentCredential',
     'ManagedIdentityCredential',
@@ -157,7 +157,7 @@ function Read-TemnoArtifactSigningMetadata {
     $resolvedPath = (Resolve-Path -LiteralPath $Path -ErrorAction Stop).Path
     $metadata = Get-Content -LiteralPath $resolvedPath -Raw | ConvertFrom-Json
     # Exact names only (PowerShell ignores case; the plugin does not), and nothing else: the plugin also reads fields
-    # such as AccessToken, which would sign with a stored token and skip the owner's sign-in (WP-266 T1 review).
+    # such as AccessToken, which would sign with a stored token and skip the owner's sign-in.
     $names = @($metadata.PSObject.Properties | ForEach-Object { $_.Name })
     $unknown = @($names | Where-Object { $artifactSigningMetadataFields -cnotcontains $_ })
     if ($unknown.Count -gt 0) {
@@ -175,7 +175,7 @@ function Read-TemnoArtifactSigningMetadata {
     }
 
     # The directory that holds the signing account. Without it the browser sign-in goes to /common, and a Microsoft
-    # account lands in the consumer tenant, where the signing account does not exist (WP-266, 2026-12-01). The
+    # account lands in the consumer tenant, where the signing account does not exist. The
     # plugin's metadata has no tenant field; SignTool gets it as AZURE_TENANT_ID.
     $tenantId = if ($names -ccontains 'TenantId') { [string]$metadata.TenantId } else { '' }
     $parsedTenant = [guid]::Empty
@@ -294,15 +294,15 @@ Assert-TemnoAppxManifestInfo -Manifest $package.Manifest -RequireResolvedApplica
 $signTool = Resolve-TemnoSignTool
 $certificate = $null
 # Not $certificateThumbprint: PowerShell names ignore case, so that is the [string] parameter, where $null becomes ''
-# and the store path loses the thumbprint it was given (WP-266, 2026-12-01).
+# and the store path loses the thumbprint it was given.
 $validatedThumbprint = $null
 $pluginMetadataPath = $null
 try {
     if ($ArtifactSigning) {
         if ([string]::Equals($package.Manifest.Publisher.Trim(), $developmentPublisher, [System.StringComparison]::OrdinalIgnoreCase)) {
-            throw "The package publisher is the development publisher '$developmentPublisher'. Set Package.appxmanifest's Publisher to the subject of the Artifact Signing certificate before a release build (WP-266)."
+            throw "The package publisher is the development publisher '$developmentPublisher'. Set Package.appxmanifest's Publisher to the subject of the Artifact Signing certificate before a release build."
         }
-        # Only Temno itself is release-signed: its locked name, publisher and display names (WP-266 T1 review).
+        # Only Temno itself is release-signed: its locked name, publisher and display names.
         Assert-TemnoLockedMsixIdentity -Manifest $package.Manifest
 
         Assert-TemnoArtifactSigningSignTool -Path $signTool
@@ -332,7 +332,7 @@ try {
     }
     else {
         # A local certificate signs Temno-Dev and test packages, never Temno itself: a release is signed only through
-        # Artifact Signing (WP-266 T1 review).
+        # Artifact Signing.
         if ([string]::Equals($package.Manifest.IdentityName, (Get-TemnoLockedMsixIdentity).IdentityName, [System.StringComparison]::OrdinalIgnoreCase)) {
             throw "'$($package.Manifest.IdentityName)' is Temno's release identity, which is signed only with -ArtifactSigning. A local certificate signs Temno-Dev (io.temno.windows.dev)."
         }

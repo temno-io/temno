@@ -19,11 +19,11 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-282: timeline In/Out marks, range export (picture + audio sync + preflight + smart render),
+/// Timeline In/Out marks, range export (picture + audio sync + preflight + smart render),
 /// still-frame export (PNG/JPEG, colour parity with video export, sizing, naming).
 /// </summary>
 [Collection(SmartRenderMediaCollection.Name)]
-public sealed class Wp282MarksRangeStillTests
+public sealed class TimelineMarksRangeStillTests
 {
     // --- 1. Timeline marks: serialization, round-trip, undo/redo, range resolution ---
 
@@ -339,7 +339,7 @@ public sealed class Wp282MarksRangeStillTests
     [Fact]
     public void StillFrameExport_ValidateFileDestination_RejectsPackagesFoldersAndOpenProject()
     {
-        // T1 P1 regression: editor still/video export shares WP-398 package and folder refusal.
+        // T1 P1 regression: editor still/video export shares package and folder refusal.
         var tempDir = FfmpegFixture.CreateTempDirectory();
         try
         {
@@ -1011,16 +1011,16 @@ public sealed class Wp282MarksRangeStillTests
 }
 
 /// <summary>
-/// WP-282 MCP tool surface tests: set_timeline_marks, get_timeline marks, export_project range,
+/// MCP tool surface tests: set_timeline_marks, get_timeline marks, export_project range,
 /// export_frame, and AgentToolGate / McpExternalAccessPolicy consent gating.
 /// </summary>
 [Collection("EnvRegistry")]
-public sealed class Wp282McpMarksAndExportTests : IDisposable
+public sealed class McpMarksAndExportTests : IDisposable
 {
-    private readonly string _root = Path.Combine(Path.GetTempPath(), "temno-wp282-mcp-" + Guid.NewGuid().ToString("N"));
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "temno-marks-mcp-" + Guid.NewGuid().ToString("N"));
     private readonly string _downloads;
 
-    public Wp282McpMarksAndExportTests()
+    public McpMarksAndExportTests()
     {
         _downloads = Path.Combine(_root, "Downloads");
         Directory.CreateDirectory(_root);
@@ -1090,7 +1090,7 @@ public sealed class Wp282McpMarksAndExportTests : IDisposable
     {
         if (!FfmpegFixture.IsAvailable) return;
 
-        Call("new_project", new JsonObject { ["name"] = "Wp282Mcp", ["fps"] = 30, ["aspectRatio"] = "16:9", ["quality"] = "720p" });
+        Call("new_project", new JsonObject { ["name"] = "MarksMcp", ["fps"] = 30, ["aspectRatio"] = "16:9", ["quality"] = "720p" });
         var matte = Call("import_media", new JsonObject
         {
             ["source"] = new JsonObject { ["matte"] = new JsonObject { ["hex"] = "#2C6BED" } },
@@ -1161,7 +1161,7 @@ public sealed class Wp282McpMarksAndExportTests : IDisposable
         Assert.Equal("success", exportRes["status"]!.GetValue<string>());
         Assert.Equal(20, exportRes["range"]!["startFrame"]!.GetValue<int>());
         Assert.Equal(50, exportRes["range"]!["endFrame"]!.GetValue<int>());
-        Assert.Equal(30, await Wp282MarksRangeStillTests.CountVideoFramesAsync(rangeOut));
+        Assert.Equal(30, await TimelineMarksRangeStillTests.CountVideoFramesAsync(rangeOut));
 
         // Export explicit [10, 25) -> 15 frames, and explicit range="entire" reports [0, 90).
         var explicitOut = Path.Combine(_root, "explicit_range.mp4");
@@ -1175,7 +1175,7 @@ public sealed class Wp282McpMarksAndExportTests : IDisposable
         });
         Assert.Equal(10, explicitRes["range"]!["startFrame"]!.GetValue<int>());
         Assert.Equal(25, explicitRes["range"]!["endFrame"]!.GetValue<int>());
-        Assert.Equal(15, await Wp282MarksRangeStillTests.CountVideoFramesAsync(explicitOut));
+        Assert.Equal(15, await TimelineMarksRangeStillTests.CountVideoFramesAsync(explicitOut));
 
         var entireOut = Path.Combine(_root, "entire_range.mp4");
         var entireRes = Call("export_project", new JsonObject
@@ -1187,13 +1187,13 @@ public sealed class Wp282McpMarksAndExportTests : IDisposable
         });
         Assert.Equal(0, entireRes["range"]!["startFrame"]!.GetValue<int>());
         Assert.Equal(90, entireRes["range"]!["endFrame"]!.GetValue<int>());
-        Assert.Equal(90, await Wp282MarksRangeStillTests.CountVideoFramesAsync(entireOut));
+        Assert.Equal(90, await TimelineMarksRangeStillTests.CountVideoFramesAsync(entireOut));
 
         // export_frame with default path -> writes <project>_<timecode>.png into TEMNO_DOWNLOADS_DIR.
         var defaultFrame = Call("export_frame", new JsonObject { ["frame"] = 45 });
         var defaultPath = defaultFrame["outputPath"]!.GetValue<string>();
         Assert.StartsWith(_downloads, defaultPath, StringComparison.OrdinalIgnoreCase);
-        Assert.Equal("Wp282Mcp_00-00-01-15.png", Path.GetFileName(defaultPath));
+        Assert.Equal("MarksMcp_00-00-01-15.png", Path.GetFileName(defaultPath));
         Assert.Equal("png", defaultFrame["format"]!.GetValue<string>());
         Assert.Equal(1280, defaultFrame["width"]!.GetValue<int>());
         Assert.Equal(720, defaultFrame["height"]!.GetValue<int>());
@@ -1201,7 +1201,7 @@ public sealed class Wp282McpMarksAndExportTests : IDisposable
 
         // Second default call does not overwrite; gains " 2".
         var defaultFrame2 = Call("export_frame", new JsonObject { ["frame"] = 45 });
-        Assert.Equal("Wp282Mcp_00-00-01-15 2.png", Path.GetFileName(defaultFrame2["outputPath"]!.GetValue<string>()));
+        Assert.Equal("MarksMcp_00-00-01-15 2.png", Path.GetFileName(defaultFrame2["outputPath"]!.GetValue<string>()));
 
         // Custom JPEG 640x360 + overwrite=false refusal + folder refusal + inside-package refusal.
         var customJpg = Path.Combine(_root, "thumb.jpg");
@@ -1214,7 +1214,7 @@ public sealed class Wp282McpMarksAndExportTests : IDisposable
             ["outputPath"] = customJpg,
         });
         Assert.Equal(("jpeg", 640, 360), (jpgRes["format"]!.GetValue<string>(), jpgRes["width"]!.GetValue<int>(), jpgRes["height"]!.GetValue<int>()));
-        Assert.Equal(("mjpeg", 640, 360), await Wp282MarksRangeStillTests.ProbeImageAsync(customJpg));
+        Assert.Equal(("mjpeg", 640, 360), await TimelineMarksRangeStillTests.ProbeImageAsync(customJpg));
 
         Assert.Contains("overwrite=false", Fail("export_frame", new JsonObject
         {

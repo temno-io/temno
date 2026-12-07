@@ -4,7 +4,7 @@ namespace Temno.Environments;
 
 /// <summary>
 /// The copy of Temno that holds its environment's single-instance lock, as that copy records itself in
-/// <c>instance.json</c> beside <c>instance.pid</c> (WP-402 D-1). A build from source and the installed Temno share one data
+/// <c>instance.json</c> beside <c>instance.pid</c>. A build from source and the installed Temno share one data
 /// folder, sign-in and MCP port, so only one runs at a time. A second launch of the same build brings it forward; a
 /// launch of a different build names the open one instead of switching to it.
 /// </summary>

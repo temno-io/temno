@@ -177,7 +177,7 @@ public class CompositorTests
         data[0] = 255; data[3] = 255;       // red
         data[4 + 2] = 255; data[7] = 255;   // blue
         using var src = new VideoFrame(2, 1, data, "rgba");
-        // WP-405: a 2:1 canvas, so the 2x1 picture fills it rather than fitting a 4x upscale inside an 8:1 box.
+        // A 2:1 canvas, so the 2x1 picture fills it rather than fitting a 4x upscale inside an 8:1 box.
         using var result = compositor.Render([new CompositorLayer(src)], 8, 4);
 
         var mid = 4 * 4; // x=4, y=0

@@ -5,7 +5,7 @@ using Xunit;
 
 namespace Temno.Core.Tests;
 
-/// <summary>WP-400: the in-app agent's dispatch allowlist and per-action consent.</summary>
+/// <summary>The in-app agent's dispatch allowlist and per-action consent.</summary>
 public sealed class AgentToolGateTests
 {
     /// <summary>A user at the prompt: <c>decide</c> answers, or with none the prompt stays open until cancelled.</summary>
@@ -74,7 +74,7 @@ public sealed class AgentToolGateTests
 
     private static readonly JsonObject Export = new() { ["mode"] = "xml", ["outputPath"] = "C:/fixture/agent-target.xml" };
 
-    // The WP-321 F2 reproduction's shape: the model asks for an export the user forbade. With no way to ask the
+    // The reproduction's shape: the model asks for an export the user forbade. With no way to ask the
     // user, the call is refused before the runner, so the file it named is never written.
     [Fact]
     public async Task F2_SyntheticExport_WithNoConsent_NeverReachesTheRunner()

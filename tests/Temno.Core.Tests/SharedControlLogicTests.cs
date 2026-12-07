@@ -6,7 +6,7 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-127 shared editor controls — the logic the WinUI shells bind to. The controls themselves need
+/// Shared editor controls — the logic the WinUI shells bind to. The controls themselves need
 /// a GUI to verify; everything that can be decided by arithmetic is decided here.
 /// </summary>
 public class SharedControlLogicTests

@@ -13,7 +13,7 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-170. WP-154 made <c>export_project</c> refuse a video export that would be missing picture, and
+/// Made <c>export_project</c> refuse a video export that would be missing picture, and
 /// only the editor had a way through: its warning names the offline media and "Export anyway" lets
 /// the render go ahead. <c>allowOfflineMedia</c> is that way through for an agent. The default is
 /// unchanged; the opt-in renders what the editor renders and names what was offline and where.
@@ -22,7 +22,7 @@ namespace Temno.Core.Tests;
 public sealed class ExportAllowOfflineMediaTests : IDisposable
 {
     private const int Fps = 30;
-    private readonly string _root = Path.Combine(Path.GetTempPath(), "temno-wp170-" + Guid.NewGuid().ToString("N"));
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "temno-export-offline-" + Guid.NewGuid().ToString("N"));
 
     public ExportAllowOfflineMediaTests()
     {
@@ -55,7 +55,7 @@ public sealed class ExportAllowOfflineMediaTests : IDisposable
     [Fact]
     public void OtherModes_RefuseTheOptIn_AndAcceptFalse()
     {
-        NewProject("Wp170 modes");
+        NewProject("OfflineExport modes");
         foreach (var mode in new[] { "xml", "fcpxml", "palmier" })
         {
             var error = Fail("export_project", new JsonObject
@@ -264,7 +264,7 @@ public sealed class ExportAllowOfflineMediaTests : IDisposable
     }
 
     /// <summary>
-    /// WP-170 T1 finding 1. The renderer bounds nesting by depth, not by revisiting a timeline, so a
+    /// T1 finding 1. The renderer bounds nesting by depth, not by revisiting a timeline, so a
     /// trimmed cycle reaches media the first pass skipped: A 0..9 shows B 0..9, which shows A 30..39.
     /// </summary>
     [Fact]
@@ -283,7 +283,7 @@ public sealed class ExportAllowOfflineMediaTests : IDisposable
     }
 
     /// <summary>
-    /// A forward-playing carrier is searched, not scanned (WP-170 T1 lead). The search must find exactly
+    /// A forward-playing carrier is searched, not scanned (lead). The search must find exactly
     /// the frames a frame-by-frame pass with the renderer's mapping finds, whatever the trim, speed and
     /// frame rates.
     /// </summary>
@@ -502,7 +502,7 @@ public sealed class ExportAllowOfflineMediaTests : IDisposable
     /// </summary>
     private async Task<(ProjectSession Session, string GreenRef, string GreenPath, string RedPath)> RedThenGreenAsync()
     {
-        var session = NewProject("Wp170 " + Guid.NewGuid().ToString("N")[..6]);
+        var session = NewProject("OfflineExport " + Guid.NewGuid().ToString("N")[..6]);
         Call("set_project_settings", new JsonObject { ["width"] = 320, ["height"] = 180 });
         var refs = new List<string>();
         var paths = new List<string>();

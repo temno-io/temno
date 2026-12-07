@@ -11,7 +11,7 @@ using ClipModel = Temno.Core.Models.Clip;
 
 namespace Temno.App.Controls;
 
-/// <summary>Value×time keyframe graph for scalar channels (WP-82 deep polish).</summary>
+/// <summary>Value×time keyframe graph for scalar channels (deep polish).</summary>
 public sealed partial class KeyframeGraphPanel : UserControl
 {
     private ProjectSession? _session;
@@ -210,7 +210,7 @@ public sealed partial class KeyframeGraphPanel : UserControl
         GraphCanvas.Children.Add(_playheadLine);
         UpdatePlayheadVisual(clip, w, h);
 
-        // WP-183: an empty channel says so, in the graph, with the two ways to add a key.
+        // An empty channel says so, in the graph, with the two ways to add a key.
         var allKeys = KeyframeCommands.GetScalarKeys(clip, _channel);
         var keys = allKeys.Where(k => k.Offset >= 0 && k.Offset < clip.DurationFrames).ToList();
         if (_selectedOffset is int selOff && keys.All(k => k.Offset != selOff))

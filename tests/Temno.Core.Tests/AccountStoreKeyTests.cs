@@ -6,7 +6,7 @@ using Xunit;
 
 namespace Temno.Core.Tests;
 
-/// <summary>WP-260: a stored session belongs to one Supabase project and never crosses to another.</summary>
+/// <summary>A stored session belongs to one Supabase project and never crosses to another.</summary>
 public sealed class AccountStoreKeyTests : IDisposable
 {
     private const string DevOrigin = "https://devref.supabase.co";

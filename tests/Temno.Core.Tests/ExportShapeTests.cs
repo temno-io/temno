@@ -12,7 +12,7 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-335. A named size keeps the timeline's shape, a custom box of another shape is padded,
+/// A named size keeps the timeline's shape, a custom box of another shape is padded,
 /// and a frame past the hardware encoder limit is encoded in software.
 /// </summary>
 public sealed class ExportShapeTests
@@ -21,7 +21,7 @@ public sealed class ExportShapeTests
     public async Task VerticalShort_NamedSizes_MatchTheTimelineScaled()
     {
         if (!FfmpegPresent()) return;
-        var dir = Directory.CreateTempSubdirectory("temno-wp335-").FullName;
+        var dir = Directory.CreateTempSubdirectory("temno-export-shape-").FullName;
         try
         {
             var source = Path.Combine(dir, "src.mp4");
@@ -54,7 +54,7 @@ public sealed class ExportShapeTests
     public async Task CustomSize_OtherShape_IsTheBox_WithBlackBars()
     {
         if (!FfmpegPresent()) return;
-        var dir = Directory.CreateTempSubdirectory("temno-wp335-pad-").FullName;
+        var dir = Directory.CreateTempSubdirectory("temno-export-shape-pad-").FullName;
         try
         {
             var source = Path.Combine(dir, "src.mp4");
@@ -87,7 +87,7 @@ public sealed class ExportShapeTests
     public async Task Wide4k_WithHardwarePreferred_EncodesInSoftware()
     {
         if (!FfmpegPresent()) return;
-        var dir = Directory.CreateTempSubdirectory("temno-wp335-wide-").FullName;
+        var dir = Directory.CreateTempSubdirectory("temno-export-shape-wide-").FullName;
         try
         {
             var source = Path.Combine(dir, "src.mp4");

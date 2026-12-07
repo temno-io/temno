@@ -8,7 +8,7 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-239. Pins must survive every path form the cache root can take, and a format sweep may
+/// Pins must survive every path form the cache root can take, and a format sweep may
 /// delete only recognized obsolete cache entries. Fixtures stay under a disposable temp root or a
 /// uniquely named relative directory that this class deletes.
 /// </summary>
@@ -21,11 +21,11 @@ public class CacheMigrationOwnershipTests : IDisposable
 
     public CacheMigrationOwnershipTests()
     {
-        _tempRoot = Path.Combine(Path.GetTempPath(), $"TemnoWp239_{Guid.NewGuid():N}");
+        _tempRoot = Path.Combine(Path.GetTempPath(), $"TemnoCacheMig_{Guid.NewGuid():N}");
         Directory.CreateDirectory(_tempRoot);
         // Temp and the test cwd are on different drives on the dev machine, so a relative cache
         // root has to live under the cwd or Path.GetRelativePath hands back an absolute path.
-        _relativeTop = "wp239-" + Guid.NewGuid().ToString("N");
+        _relativeTop = "cache-mig-" + Guid.NewGuid().ToString("N");
     }
 
     public void Dispose()

@@ -48,7 +48,7 @@ public static class ProjectHub
 
         if (dispatcher is not null && !dispatcher.HasThreadAccess)
         {
-            // WP-460: the UI dispatcher does not carry the caller's async context, so a commit a tool hands over (an
+            // The UI dispatcher does not carry the caller's async context, so a commit a tool hands over (an
             // import's manifest write) would lose the tag that makes its undo record the agent's. Carry it across.
             var context = ExecutionContext.Capture();
             return context is null

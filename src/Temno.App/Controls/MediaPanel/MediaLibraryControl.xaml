@@ -22,7 +22,7 @@
             Padding="{StaticResource AppTheme.Padding.ChipDense}"
             Spacing="{StaticResource AppTheme.Spacing.Sm}">
 
-            <!-- WP-399: files this project names outside its folder stay blocked until allowed -->
+            <!-- Files this project names outside its folder stay blocked until allowed -->
             <InfoBar
                 x:Name="ExternalMediaBar"
                 HorizontalAlignment="Stretch"

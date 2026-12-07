@@ -9,7 +9,7 @@ using Temno.Core.Session;
 namespace Temno.App.Controls;
 
 /// <summary>
-/// WP-320 measurement aid. Env-gated by <see cref="TimelineTrace"/> (<c>TEMNO_TIMELINE_TRACE</c>),
+/// Measurement aid. Env-gated by <see cref="TimelineTrace"/> (<c>TEMNO_TIMELINE_TRACE</c>),
 /// the same kind of switch as <c>TEMNO_PLAYBACK_TRACE</c>. With that set, a file named
 /// &lt;trace&gt;.go starts a scripted edge trim (right by default, <c>edge=left</c> for the head) that
 /// runs the same methods as a pointer drag (<c>BeginDrag</c>, <c>QueueTrimTarget</c> each move,

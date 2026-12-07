@@ -58,8 +58,8 @@ public sealed class UpdateChecker
     private readonly string? _ownFeed;
 
     /// <summary>
-    /// A development build refuses a feed on any of production's hosts, wherever its URL came from (WP-375). A production
-    /// build reads a 404 from its own compiled feed as no release published yet (WP-376).
+    /// A development build refuses a feed on any of production's hosts, wherever its URL came from. A production
+    /// build reads a 404 from its own compiled feed as no release published yet.
     /// </summary>
     public UpdateChecker(HttpMessageHandler? handler = null)
         : this(handler,
@@ -72,7 +72,7 @@ public sealed class UpdateChecker
     /// <param name="refusedHosts">The identity whose hosts this build reads no feed from, or null for none.</param>
     /// <param name="ownFeed">
     /// The feed compiled into this build, whose 404 means no release is published yet rather than a fault: Temno ships
-    /// before its first release reaches the host (WP-376). Any other feed's 404 is still an error.
+    /// before its first release reaches the host. Any other feed's 404 is still an error.
     /// </param>
     public UpdateChecker(HttpMessageHandler? handler, EnvironmentIdentity? refusedHosts, string? ownFeed = null)
     {
@@ -270,7 +270,7 @@ public sealed class UpdateChecker
                 return false;
             if (uri.IsFile)
             {
-                // LocalPath is already decoded. Decoding it again turned %252F into a second slash (WP-356 review)
+                // LocalPath is already decoded. Decoding it again turned %252F into a second slash
                 // and renamed a file called a%20b.json to a b.json.
                 path = uri.LocalPath;
                 return !string.IsNullOrWhiteSpace(path);

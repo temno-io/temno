@@ -7,15 +7,15 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-152. <see cref="InspectorProjectSummary"/> exists to stop the Inspector displaying a figure
-/// that disagrees with the project, and WP-148's review caught it doing exactly that twice — once
+/// <see cref="InspectorProjectSummary"/> exists to stop the Inspector displaying a figure
+/// that disagrees with the project, and the review caught it doing exactly that twice — once
 /// for in-flight generation placeholders, once for network media after the first fix. Both defects
 /// have a test here that fails if the guard is removed.
 /// </summary>
 public sealed class InspectorProjectSummaryTests : IDisposable
 {
     private readonly string _root =
-        Path.Combine(Path.GetTempPath(), "wp152-" + Guid.NewGuid().ToString("N"));
+        Path.Combine(Path.GetTempPath(), "temno-project-summary-" + Guid.NewGuid().ToString("N"));
 
     public InspectorProjectSummaryTests() => Directory.CreateDirectory(Path.Combine(_root, "media"));
 
@@ -106,7 +106,7 @@ public sealed class InspectorProjectSummaryTests : IDisposable
         Assert.Null(s.ProblemLabel);
     }
 
-    // --- WP-148 reviewer round 1: generation placeholders ----------------------------------
+    // reviewer round 1: generation placeholders ----------------------------------
 
     [Theory]
     [InlineData("preparing")]
@@ -154,7 +154,7 @@ public sealed class InspectorProjectSummaryTests : IDisposable
         Assert.Equal("“real clip” is missing from disk", s.ProblemLabel);
     }
 
-    // --- WP-148 reviewer round 2: the regression the first UNC fix introduced ---------------
+    // reviewer round 2: the regression the first UNC fix introduced ---------------
 
     [Theory]
     [InlineData(@"\\nas\media\clip.mkv")]

@@ -219,7 +219,7 @@ public sealed class HostedChatMetadata
     [JsonPropertyName("lastEventId")]
     public int LastEventId { get; set; }
 
-    // WP-431: this turn's stream subscription key (X-Temno-Stream-Reader), 32 lowercase hex, made before the first open and
+    // This turn's stream subscription key (X-Temno-Stream-Reader), 32 lowercase hex, made before the first open and
     // kept across reconnect and relaunch so a reconnect replaces only its own predecessor. It grants nothing. The scope is
     // a digest of the account, auth session and turn it was made for; when any of them changes the key is made anew.
     [JsonPropertyName("streamReader")]
@@ -234,15 +234,15 @@ public sealed class HostedChatMetadata
     [JsonPropertyName("toolResults")]
     public Dictionary<string, string> ToolResults { get; set; } = new(StringComparer.Ordinal);
 
-    // WP-436: the Gateway's image rules, frozen when the turn's model takes images. Null sends text only.
+    // The Gateway's image rules, frozen when the turn's model takes images. Null sends text only.
     [JsonPropertyName("toolImages")]
     public HostedImagePolicy? ToolImages { get; set; }
 
-    // A cap set by desktops before WP-254, or a hold the user confirmed. Automatic holds leave it null.
+    // A cap set by desktops in legacy builds, or a hold the user confirmed. Automatic holds leave it null.
     [JsonPropertyName("spendingCapCredits")]
     public long? SpendingCapCredits { get; set; }
 
-    // What the quote held for this turn (WP-254); unused credits return at settlement.
+    // What the quote held for this turn; unused credits return at settlement.
     [JsonPropertyName("holdCredits")]
     public long? HoldCredits { get; set; }
 
@@ -261,7 +261,7 @@ public sealed class HostedChatMetadata
     [JsonPropertyName("terminal")]
     public bool? Terminal { get; set; }
 
-    // WP-254: why work stopped early, whether the model began its closing report, and the app report written.
+    // Why work stopped early, whether the model began its closing report, and the app report written.
     [JsonPropertyName("stopReason")]
     public string? StopReason { get; set; }
 

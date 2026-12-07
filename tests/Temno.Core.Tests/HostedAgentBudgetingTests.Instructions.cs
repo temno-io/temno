@@ -7,7 +7,7 @@ using Xunit;
 
 namespace Temno.Core.Tests;
 
-// WP-308. The hosted quote starts with Temno's instructions: one system message, added at each send and never saved.
+// The hosted quote starts with Temno's instructions: one system message, added at each send and never saved.
 public sealed partial class HostedAgentBudgetingTests
 {
     private static readonly string[] SentTools = ["add_marker", "get_timeline", "move_clips"];

@@ -23,7 +23,7 @@
                         <shared:SectionHeader.SectionContent>
                             <Grid ColumnSpacing="{StaticResource AppTheme.Spacing.Md}" RowSpacing="{StaticResource AppTheme.Spacing.Sm}">
                                 <Grid.ColumnDefinitions>
-                                    <!-- DESIGN.md §1 (WP-197): one 96 px label column for Inspector, Captions and Project rows. -->
+                                    <!-- DESIGN.md §1: one 96 px label column for Inspector, Captions and Project rows. -->
                                     <ColumnDefinition Width="96" />
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
@@ -94,7 +94,7 @@
                         <shared:SectionHeader.SectionContent>
                             <Grid ColumnSpacing="{StaticResource AppTheme.Spacing.Md}" RowSpacing="{StaticResource AppTheme.Spacing.Sm}">
                                 <Grid.ColumnDefinitions>
-                                    <!-- DESIGN.md §1 (WP-197): one 96 px label column (was 88). -->
+                                    <!-- DESIGN.md §1: one 96 px label column (was 88). -->
                                     <ColumnDefinition Width="96" />
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
@@ -293,7 +293,7 @@
                         <shared:SectionHeader.SectionContent>
                             <Grid ColumnSpacing="{StaticResource AppTheme.Spacing.Md}" RowSpacing="{StaticResource AppTheme.Spacing.SmMd}">
                                 <Grid.ColumnDefinitions>
-                                    <!-- DESIGN.md §1 (WP-197): one 96 px label column. -->
+                                    <!-- DESIGN.md §1: one 96 px label column. -->
                                     <ColumnDefinition Width="96" />
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
@@ -416,7 +416,7 @@
                         <shared:SectionHeader.SectionContent>
                             <Grid ColumnSpacing="{StaticResource AppTheme.Spacing.Md}" RowSpacing="{StaticResource AppTheme.Spacing.Sm}">
                                 <Grid.ColumnDefinitions>
-                                    <!-- DESIGN.md §1 (WP-197): one 96 px label column. -->
+                                    <!-- DESIGN.md §1: one 96 px label column. -->
                                     <ColumnDefinition Width="96" />
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
@@ -530,7 +530,7 @@
                     </shared:SectionHeader>
                 </StackPanel>
 
-                <!-- WP-252: a transition block selected on the timeline. -->
+                <!-- A transition block selected on the timeline. -->
                 <StackPanel x:Name="TransitionPanel" Spacing="{StaticResource AppTheme.Spacing.Xxs}" Visibility="Collapsed">
                     <TextBlock
                         x:Name="TransitionTitle"
@@ -637,7 +637,7 @@
 
                     <!-- VIDEO tab -->
                     <StackPanel x:Name="VideoTabPane" Spacing="{StaticResource AppTheme.Spacing.Sm}" Visibility="Collapsed">
-                        <!-- WP-311: Lottie animation metadata, missing-font warning, and read-only D-4 slots -->
+                        <!-- Lottie animation metadata, missing-font warning, and read-only D-4 slots -->
                         <shared:SectionHeader
                             x:Name="LottieSection"
                             Title="Lottie"
@@ -739,7 +739,7 @@
                             <shared:SectionHeader.SectionContent>
                                 <StackPanel Spacing="{StaticResource AppTheme.Spacing.Xxs}">
 
-                                    <!-- WP-196: one compact line: three small step buttons + inline status. -->
+                                    <!-- One compact line: three small step buttons + inline status. -->
 
                                     <shared:EditorRow x:Name="ScaleRow" Label="Scale">
                                         <shared:EditorRow.RowContent>
@@ -1198,7 +1198,7 @@
                                                 LostFocus="TextFields_LostFocus" />
                                         </shared:EditorRow.RowContent>
                                     </shared:EditorRow>
-                                    <!-- WP-201: the TextStyle rows live in Shared/TextStyleRows.cs,
+                                    <!-- The TextStyle rows live in Shared/TextStyleRows.cs,
                                          used here and in the Captions Style section. -->
                                     <shared:TextStyleRows x:Name="TextStyleRows" />
                                 </StackPanel>

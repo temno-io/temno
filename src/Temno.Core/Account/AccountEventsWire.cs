@@ -106,7 +106,7 @@ public sealed class AccountEventsPublisher
     public Task<AccountEventsSend> PublishAsync(Guid user, string kind, string id, CancellationToken cancellationToken)
         => SendAsync(PublishPath, JsonSerializer.SerializeToUtf8Bytes(new { user = user.ToString("D"), kind, id }), cancellationToken);
 
-    /// <summary>WP-345's hook: every socket of the account closes with account_suspended.</summary>
+    /// <summary>the hook: every socket of the account closes with account_suspended.</summary>
     public Task<AccountEventsSend> CloseSuspendedAsync(Guid user, CancellationToken cancellationToken)
         => SendAsync(ClosePath, JsonSerializer.SerializeToUtf8Bytes(new { user = user.ToString("D"), reason = "account_suspended" }), cancellationToken);
 

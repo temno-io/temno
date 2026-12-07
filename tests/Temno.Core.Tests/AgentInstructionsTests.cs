@@ -40,7 +40,7 @@ public sealed class AgentInstructionsTests
         Assert.DoesNotContain("# Projects", AgentInstructions.InApp, StringComparison.Ordinal);
     }
 
-    // WP-308: one core, and each mode adds only its own paragraph at the end.
+    // One core, and each mode adds only its own paragraph at the end.
     [Fact]
     public void Every_mode_shares_the_core_and_ends_with_its_own_paragraph()
     {
@@ -77,7 +77,7 @@ public sealed class AgentInstructionsTests
     }
 
     // Each mode names only tools that mode is given: the hosted turn's are the App's selection
-    // (registry ∩ implemented, minus the project tools, WP-400) intersected with the Gateway's approved list.
+    // (registry ∩ implemented, minus the project tools) intersected with the Gateway's approved list.
     [Fact]
     public void Each_mode_names_only_tools_it_is_given()
     {
@@ -92,7 +92,7 @@ public sealed class AgentInstructionsTests
         Assert.Empty(Named(AgentInstructions.InApp, registry).Except(inApp));
         Assert.Empty(Named(AgentInstructions.McpServer, registry).Except(mcp));
         Assert.Empty(Named(AgentInstructions.Hosted(hosted), registry).Except(hosted));
-        // WP-329: the approved list offers the quote tools, so hosted chat gets the quote-first lines.
+        // The approved list offers the quote tools, so hosted chat gets the quote-first lines.
         Assert.All(AgentInstructions.QuoteTools, name => Assert.Contains(name, hosted));
         var text = AgentInstructions.Hosted(hosted);
         Assert.Equal(AgentInstructions.Hosted(AgentInstructions.QuoteTools), text);
@@ -103,7 +103,7 @@ public sealed class AgentInstructionsTests
         Assert.DoesNotContain("This chat cannot quote generations", text, StringComparison.Ordinal);
     }
 
-    // WP-329: the fixed MiniMax and Flux offers are gone, and no mode names MiniMax H3.
+    // The fixed MiniMax and Flux offers are gone, and no mode names MiniMax H3.
     [Fact]
     public void No_mode_describes_the_retired_fixed_offers()
     {

@@ -22,18 +22,18 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-311 acceptance tests: ThorVG Lottie playback, timing across 24/30/60 fps timelines + hold-last-frame,
+/// Acceptance tests: ThorVG Lottie playback, timing across 24/30/60 fps timelines + hold-last-frame,
 /// preview/export frame identity, 200% sharp vector scaling, D-3 font resolution &amp; missing-font honesty,
 /// D-4 slots extraction, .lottie archives, thumbnails, MCP inspect_media, and 1080p60 render budget.
 /// </summary>
 [Collection("EnvRegistry")]
-public sealed class Wp311LottiePlaybackTests : IDisposable
+public sealed class LottiePlaybackTests : IDisposable
 {
     private readonly string _tempDir;
 
-    public Wp311LottiePlaybackTests()
+    public LottiePlaybackTests()
     {
-        _tempDir = Path.Combine(Path.GetTempPath(), "temno-wp311-" + Guid.NewGuid().ToString("N"));
+        _tempDir = Path.Combine(Path.GetTempPath(), "temno-lottie-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(_tempDir);
     }
 
@@ -43,17 +43,6 @@ public sealed class Wp311LottiePlaybackTests : IDisposable
         try { Directory.Delete(_tempDir, recursive: true); } catch { }
     }
 
-    private static string? FindRepoRoot()
-    {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null)
-        {
-            if (File.Exists(Path.Combine(dir.FullName, "TemnoWindows.sln")))
-                return dir.FullName;
-            dir = dir.Parent;
-        }
-        return null;
-    }
 
     [Fact]
     public void Timing_30fpsAnimation_On24And60FpsTimelines_MatchesNaturalLengthAndHoldsLastFrame()
@@ -536,7 +525,7 @@ public sealed class Wp311LottiePlaybackTests : IDisposable
 
         // 2. MCP import_media + inspect_media returns sampled Lottie PNGs + metadata/slots/missingFonts.
         var projDir = Path.Combine(_tempDir, "proj.temno");
-        var session = ProjectSession.CreateNew("WP311 Test");
+        var session = ProjectSession.CreateNew("Lottie Test");
         session.Save(projDir);
         ProjectHub.ActiveSession = session;
         var importRes = ToolExecutor.ImportMediaFile(session, lottiePath, referenceInPlace: false);
@@ -570,58 +559,6 @@ public sealed class Wp311LottiePlaybackTests : IDisposable
         Assert.Contains("composited over gray", metaJson.GetProperty("note").GetString(), StringComparison.OrdinalIgnoreCase);
     }
 
-    [Fact]
-    public void TwelveFixtures_ParseAndRenderNonBlank_AndFullFrame1080p60ClearsBudget()
-    {
-        // Note: pixel-by-pixel lottie-web MAE/PSNR comparison across all 36 sampled frames is recorded
-        // in docs/verification/wp-311/D1-BENCHMARK.md and d1-bench-results.json. This test verifies
-        // every fixture parses and renders non-blank through ThorVgLottieEngine and clears the 1080p60 budget.
-        var repoRoot = FindRepoRoot();
-        Assert.NotNull(repoRoot);
-        var verifyDir = Path.Combine(repoRoot!, "docs", "verification", "wp-311");
-        var fixturesDir = Path.Combine(verifyDir, "fixtures");
-        if (!Directory.Exists(fixturesDir))
-            return; // Fixtures live in docs/ (not exported to public repo).
-
-        var fixtureFiles = Directory.GetFiles(fixturesDir, "*.json")
-            .Where(f => !Path.GetFileName(f).StartsWith("13-", StringComparison.Ordinal))
-            .OrderBy(f => f, StringComparer.Ordinal)
-            .ToList();
-        Assert.True(fixtureFiles.Count >= 12, $"Expected >= 12 fixtures, found {fixtureFiles.Count}");
-
-        foreach (var file in fixtureFiles)
-        {
-            var meta = ThorVgLottieEngine.Shared.Inspect(file);
-            Assert.True(meta.Width > 0 && meta.Height > 0 && meta.FrameCount > 0);
-            var midSec = (meta.FrameCount / 2) / meta.Fps;
-            using var rendered = ThorVgLottieEngine.Shared.RenderFrame(file, midSec, meta.Width, meta.Height);
-            Assert.True(CountNonZeroAlphaPixels(rendered) > 0, $"Fixture {Path.GetFileName(file)} rendered blank at mid frame.");
-        }
-
-        // Full-frame 1080p60 stress playback budget (< 16.67 ms per frame median).
-        var stressPath = Path.Combine(fixturesDir, "13-perf-1080p60-stress.json");
-        Assert.True(File.Exists(stressPath));
-
-        // Warm up session
-        for (var i = 0; i < 5; i++)
-        {
-            using var warm = ThorVgLottieEngine.Shared.RenderFrame(stressPath, i / 60.0, 1920, 1080);
-        }
-
-        var times = new double[60];
-        var sw = new Stopwatch();
-        for (var i = 0; i < 60; i++)
-        {
-            sw.Restart();
-            using var frame = ThorVgLottieEngine.Shared.RenderFrame(stressPath, i / 60.0, 1920, 1080);
-            sw.Stop();
-            times[i] = sw.Elapsed.TotalMilliseconds;
-        }
-        Array.Sort(times);
-        var medianMs = times[times.Length / 2];
-        var p95Ms = times[(int)(times.Length * 0.95)];
-        Assert.True(medianMs < 16.67, $"1080p60 full-frame Lottie median {medianMs:F2} ms (p95 {p95Ms:F2} ms) exceeded 16.67 ms frame budget.");
-    }
 
     private string WriteSlidingBoxLottie(string name, int width, int height, int fps, int frames)
     {

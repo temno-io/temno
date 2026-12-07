@@ -15,7 +15,7 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-169. <c>import_media</c> held the MCP call open for the whole download or copy. A URL import,
+/// <c>import_media</c> held the MCP call open for the whole download or copy. A URL import,
 /// and a large local copy, now add a placeholder with <c>generationStatus: "downloading"</c>, return
 /// <c>{mediaRef, status: "downloading"}</c> at once and finish in the background, as the Mac does.
 /// Every test observes the job through the MCP surface: <c>get_media ids:[mediaRef]</c>.
@@ -26,7 +26,7 @@ public sealed class QueuedImportTests : IDisposable
     private static readonly byte[] Png = Convert.FromBase64String(
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=");
 
-    private readonly string _root = Path.Combine(Path.GetTempPath(), "temno-wp169-" + Guid.NewGuid().ToString("N"));
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "temno-queued-import-" + Guid.NewGuid().ToString("N"));
     private readonly string _projectsDir;
     private int _downloads;
 
@@ -461,7 +461,7 @@ public sealed class QueuedImportTests : IDisposable
         session.Manifest.Entries.Add(placeholder);
         session.Save();
 
-        // WP-399: the package names a file outside itself that nobody here allowed. Opening it must not
+        // The package names a file outside itself that nobody here allowed. Opening it must not
         // settle the entry, rewrite media.json, or touch the file.
         var manifestPath = Path.Combine(package, Temno.Core.Project.ProjectConstants.ManifestFilename);
         var written = File.ReadAllBytes(manifestPath);

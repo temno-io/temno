@@ -55,11 +55,11 @@ public sealed partial class AgentPanelControl : UserControl
     // Chat sends, Run and Discard: each bumps the generation, and only the current one settles _chatBusy.
     private int _sendGeneration;
     private bool _chatBusy;
-    // WP-460: the Tools command that owns the console, or 0. Only its own send or Cancel on the Tools tab clears it,
+    // The Tools command that owns the console, or 0. Only its own send or Cancel on the Tools tab clears it,
     // and chat activity never reads or writes it, so a chat send, a resume or a tab switch cannot strand it.
     private int _toolSendId;
     private int _lastToolSendId;
-    // WP-460: the composer is shared; each tab keeps its own draft. Neither is written to disk.
+    // The composer is shared; each tab keeps its own draft. Neither is written to disk.
     private string _chatDraft = "";
     private string _toolsDraft = "";
     private bool _chatTab = true;
@@ -82,7 +82,7 @@ public sealed partial class AgentPanelControl : UserControl
         // this panel (it scrolls when the panel is shorter), and slides back inside the panel if it pokes out above or below.
         foreach (var box in new[] { HostedModelBox, HostedEffortBox })
             WindowPopout.KeepDropDownWithin(box, this, AppTheme.AgentPanel.DropDownMinHeight);
-        // WP-251: a disabled header button dims (SetActionEnabled); WinUI's grey disabled chip would
+        // A disabled header button dims (SetActionEnabled); WinUI's grey disabled chip would
         // make it read as pressed.
         foreach (var action in new[] { NewChatButton, HistoryButton })
         {
@@ -90,7 +90,7 @@ public sealed partial class AgentPanelControl : UserControl
             action.Resources["ButtonBorderBrushDisabled"] = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         }
         AppendToolsSystem(StartupBanner());
-        // WP-400: exports, files outside the project, downloads and paid generations wait for this dialog.
+        // Exports, files outside the project, downloads and paid generations wait for this dialog.
         _chat.ToolConsent = new DialogConsent(this);
         ApplyTabChrome();
         ApplyChatCapability();
@@ -98,7 +98,7 @@ public sealed partial class AgentPanelControl : UserControl
 
     public bool IsChatConfigured => _chat.IsConfigured;
 
-    /// <summary>WP-129: recipes prefill Chat, never Tools, and never send.</summary>
+    /// <summary>Recipes prefill Chat, never Tools, and never send.</summary>
     public void ShowChatTab()
     {
         SelectTab(chat: true);
@@ -111,7 +111,7 @@ public sealed partial class AgentPanelControl : UserControl
     private bool Busy => _chatTab ? _chatBusy : ToolsBusy;
 
     /// <summary>
-    /// WP-460: the Chat draft wherever it is kept. Restored and withdrawn chat text goes here, never into the Tools
+    /// The Chat draft wherever it is kept. Restored and withdrawn chat text goes here, never into the Tools
     /// box, even while Tools is on screen.
     /// </summary>
     private string ChatDraft
@@ -151,7 +151,7 @@ public sealed partial class AgentPanelControl : UserControl
         InputBox.Select(caret, 0);
     }
 
-    /// <summary>WP-459: starts a fresh Agent chat (if current chat has messages) and prefills a prompt draft without auto-sending.</summary>
+    /// <summary>Starts a fresh Agent chat (if current chat has messages) and prefills a prompt draft without auto-sending.</summary>
     public void StartNewChatWithDraft(string text)
     {
         ShowChatTab();
@@ -239,7 +239,7 @@ public sealed partial class AgentPanelControl : UserControl
         ToolsPane.Visibility = _chatTab ? Visibility.Collapsed : Visibility.Visible;
         ChatTabButton.Foreground = _chatTab ? AppTheme.Text.PrimaryBrush : AppTheme.Text.TertiaryBrush;
         ToolsTabButton.Foreground = _chatTab ? AppTheme.Text.TertiaryBrush : AppTheme.Text.PrimaryBrush;
-        // WP-189: structural selected state — the accent bar under the tab plus the automation name.
+        // Structural selected state — the accent bar under the tab plus the automation name.
         ChatTabIndicator.Visibility = _chatTab ? Visibility.Visible : Visibility.Collapsed;
         ToolsTabIndicator.Visibility = _chatTab ? Visibility.Collapsed : Visibility.Visible;
         AutomationProperties.SetName(ChatTabButton, _chatTab ? "Chat tab, selected" : "Chat tab");
@@ -276,7 +276,7 @@ public sealed partial class AgentPanelControl : UserControl
     }
 
     /// <summary>
-    /// WP-251: New chat and Chat history. Both wait while a reply runs or a hosted turn is
+    /// New chat and Chat history. Both wait while a reply runs or a hosted turn is
     /// unresolved, because that turn is recovered or cancelled in its own chat.
     /// </summary>
     private void ApplyChatActions()
@@ -318,7 +318,7 @@ public sealed partial class AgentPanelControl : UserControl
     {
         _armedDelete = null;
         var body = new StackPanel();
-        // The app's one popover, as a list of rows (TemnoMenu, WP-470), shared with the generation composer.
+        // The app's one popover, as a list of rows (TemnoMenu), shared with the generation composer.
         var flyout = TemnoMenu.Popover(body, out var scroll, list: true);
         flyout.Closed += (_, _) =>
         {
@@ -461,7 +461,7 @@ public sealed partial class AgentPanelControl : UserControl
 
         var chatReady = !_chatTab || _chat.IsConfigured;
         InputBox.IsEnabled = chatReady;
-        // WP-400: a message this PC did not send is resolved with Run or Discard first; the draft can still be typed.
+        // A message this PC did not send is resolved with Run or Discard first; the draft can still be typed.
         SendButton.IsEnabled = chatReady && !(_chatTab && _chat.HasForeignPendingTurn);
     }
 
@@ -474,14 +474,14 @@ public sealed partial class AgentPanelControl : UserControl
     private void FocusComposer_Click(object sender, RoutedEventArgs e)
         => InputBox.Focus(FocusState.Programmatic);
 
-    /// <summary>WP-189: the Connect card's second path. The Tools console needs no model.</summary>
+    /// <summary>The Connect card's second path. The Tools console needs no model.</summary>
     private void UseTools_Click(object sender, RoutedEventArgs e)
     {
         SelectTab(chat: false);
         InputBox.Focus(FocusState.Programmatic);
     }
 
-    /// <summary>WP-189: suggestion chips prefill the composer and never send (WP-129 rule).</summary>
+    /// <summary>Suggestion chips prefill the composer and never send (rule).</summary>
     private void SuggestionChip_Click(object sender, RoutedEventArgs e)
     {
         if (sender is Button { Tag: string text } && !string.IsNullOrWhiteSpace(text))
@@ -512,7 +512,7 @@ public sealed partial class AgentPanelControl : UserControl
             SendTool();
     }
 
-    // WP-257: Preview, because a multi-line TextBox consumes Enter before KeyDown. Shift+Enter falls through to a new line.
+    // Preview, because a multi-line TextBox consumes Enter before KeyDown. Shift+Enter falls through to a new line.
     private void InputBox_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
         if (e.Key != VirtualKey.Enter || InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift)
@@ -529,7 +529,7 @@ public sealed partial class AgentPanelControl : UserControl
 
     /// <summary>
     /// Cancel stops what the tab on screen is waiting for, and only that: a chat turn on Chat, the tool command on
-    /// Tools (WP-460; it used to clear both, so one tab's Cancel could abandon the other's work).
+    /// Tools (it used to clear both, so one tab's Cancel could abandon the other's work).
     /// </summary>
     private void CancelInFlight()
     {
@@ -549,7 +549,7 @@ public sealed partial class AgentPanelControl : UserControl
         AppendToolsAssistant("Cancelled.", error: true);
     }
 
-    // WP-257: the multi-line TextBox reports line breaks as \r; the chat, the estimate and the Tools parser see \n.
+    // The multi-line TextBox reports line breaks as \r; the chat, the estimate and the Tools parser see \n.
     private string Draft => (InputBox.Text ?? "").ReplaceLineEndings("\n");
 
     private async void SendChat()
@@ -586,7 +586,7 @@ public sealed partial class AgentPanelControl : UserControl
                 catch (HostedApiException ex) when (!resuming && hold == HostedAgentConversation.AutomaticHold
                     && ex.Code == "hold_confirmation_required" && ex.SuggestedHoldCredits is { } suggested)
                 {
-                    // WP-254: nothing was held. Ask once; "Continue" resends the same text with the hold named.
+                    // Nothing was held. Ask once; "Continue" resends the same text with the hold named.
                     // Only for this text: a resumed older message comes back to the composer instead (below).
                     // "Don't send" needs no error: the finally returns the text to the composer.
                     if (generation != _sendGeneration)
@@ -640,7 +640,7 @@ public sealed partial class AgentPanelControl : UserControl
         {
             if (generation == _sendGeneration)
             {
-                // The text goes back to the Chat draft, even if Tools is on screen now (WP-460).
+                // The text goes back to the Chat draft, even if Tools is on screen now.
                 var afterSend = _chat.Session;
                 if (string.IsNullOrEmpty(ChatDraft) && (afterSend.Id != beforeSend.Id
                     || afterSend.Messages.Count == beforeSend.Messages.Count))
@@ -652,7 +652,7 @@ public sealed partial class AgentPanelControl : UserControl
         }
     }
 
-    // WP-400: the card for a pending hosted turn this PC did not send. It shows what Run would send, and how.
+    // The card for a pending hosted turn this PC did not send. It shows what Run would send, and how.
     private void RenderPendingTurn()
     {
         if (PendingTurnBar is null)
@@ -687,7 +687,7 @@ public sealed partial class AgentPanelControl : UserControl
             catch (HostedApiException ex) when (ex.Code == "hold_confirmation_required"
                 && ex.SuggestedHoldCredits is { } suggested && ex.WithdrawnText is { Length: > 0 } withdrawn)
             {
-                // Run quotes as a new message does (WP-254): nothing was held. Ask once; Continue sends that text with
+                // Run quotes as a new message does: nothing was held. Ask once; Continue sends that text with
                 // the hold named, and Don't send leaves it in the composer.
                 if (generation != _sendGeneration)
                     return;
@@ -768,7 +768,7 @@ public sealed partial class AgentPanelControl : UserControl
     }
 
     /// <summary>
-    /// WP-400: asks on the UI thread, once per call. The answer is an approval for exactly that request; closing,
+    /// Asks on the UI thread, once per call. The answer is an approval for exactly that request; closing,
     /// Don't allow, a timeout, Cancel or a project switch all answer no. A dialog that cannot open is a no too.
     /// </summary>
     private sealed class DialogConsent(AgentPanelControl panel) : IAgentToolConsent
@@ -805,7 +805,7 @@ public sealed partial class AgentPanelControl : UserControl
     }
 
     // Puts withdrawn text back ahead of anything typed since, on its own line. Chat text only ever returns to the
-    // Chat draft; the Tools box is never touched (WP-460: it used to fuse into a Tools command on relaunch).
+    // Chat draft; the Tools box is never touched (it used to fuse into a Tools command on relaunch).
     private void RestoreDraft(string withdrawn)
     {
         var current = ChatDraft.ReplaceLineEndings("\n").Trim();
@@ -868,7 +868,7 @@ public sealed partial class AgentPanelControl : UserControl
             return;
         }
 
-        // WP-460: this send owns the console until it ends or Tools' Cancel takes it back. Nothing else can clear or
+        // This send owns the console until it ends or Tools' Cancel takes it back. Nothing else can clear or
         // keep the id, so the finally always frees the console for the send that took it.
         var sendId = ++_lastToolSendId;
         _toolSendId = sendId;
@@ -1019,7 +1019,7 @@ public sealed partial class AgentPanelControl : UserControl
                 }
                 else if (block.Kind == AgentContentBlock.KindToolUse)
                 {
-                    // WP-309: a skill the agent reads is named, so the user sees which playbook it follows.
+                    // A skill the agent reads is named, so the user sees which playbook it follows.
                     var skill = block.Name == SkillIndex.Tool ? SkillId(block.Input) : null;
                     if (skill is not null && block.Id is { } useId)
                         skillReads.Add(useId);
@@ -1074,7 +1074,7 @@ public sealed partial class AgentPanelControl : UserControl
 
         ChatErrorBar.Title = "Request failed";
         var cause = text.Length > 280 ? text[..280] + "…" : text;
-        // A hosted cause is already the user's message (HostedApiErrors); the old suffix was a developer note (WP-254 Q11).
+        // A hosted cause is already the user's message (HostedApiErrors); the old suffix was a developer note.
         ChatErrorBar.Message = _chatTab
             ? cause + (_chat.UsesHosted ? "" : " Open Settings → AI Chat to verify the key and endpoint.")
             : cause + " Try help, or check the tool name and JSON arguments.";
@@ -1134,7 +1134,7 @@ public sealed partial class AgentPanelControl : UserControl
     private static bool IsToolImage(TextContent block) => string.Equals(block.Type, "image", StringComparison.Ordinal);
 
     /// <summary>
-    /// WP-460: one Tools result, its blocks in order. Text reads as it always has; each image block (inspect_timeline,
+    /// One Tools result, its blocks in order. Text reads as it always has; each image block (inspect_timeline,
     /// inspect_media) shows in the bubble where the tool put it, instead of vanishing.
     /// </summary>
     private void AppendToolsResult(ToolCallResult result)
@@ -1256,7 +1256,7 @@ public sealed partial class AgentPanelControl : UserControl
     {
         if (HostedChatBar is null)
             return;
-        // WP-249: an open list is mid-interaction. Clearing its items or moving its selection then —
+        // An open list is mid-interaction. Clearing its items or moving its selection then —
         // a session update landing while the user holds it open — fails WinUI fast with 0x8000FFFF.
         // Skip the render and run it once the list closes.
         if (HostedModelBox.IsDropDownOpen || HostedEffortBox.IsDropDownOpen)
@@ -1316,7 +1316,7 @@ public sealed partial class AgentPanelControl : UserControl
         }
     }
 
-    // WP-254: no cap to type. The composer shows the likely charge for the draft and the balance; the quote
+    // No cap to type. The composer shows the likely charge for the draft and the balance; the quote
     // then states what it holds, and settlement what it returned.
     private void UpdateHostedEstimate()
     {
@@ -1380,7 +1380,7 @@ public sealed partial class AgentPanelControl : UserControl
         var model = (HostedModelBox.SelectedItem as ComboBoxItem)?.Tag as string;
         var effort = (HostedEffortBox.SelectedItem as ComboBoxItem)?.Tag as string;
         _chat.ApplyHostedChoices(model, effort, HostedReasoningSwitch.IsOn);
-        // WP-249: this runs inside a ComboBox's own SelectionChanged. Re-rendering here rebuilt that
+        // This runs inside a ComboBox's own SelectionChanged. Re-rendering here rebuilt that
         // ComboBox's items from inside the event and crashed the app (0x8000FFFF, reproduced by
         // picking a model or an effort). Render after the event has finished.
         DispatcherQueue.TryEnqueue(RenderHostedBar);
@@ -1395,7 +1395,7 @@ public sealed partial class AgentPanelControl : UserControl
     }
 
     /// <summary>
-    /// WP-249. Brings <paramref name="box"/> to exactly <paramref name="entries"/> and the entry
+    /// Brings <paramref name="box"/> to exactly <paramref name="entries"/> and the entry
     /// tagged <paramref name="selectedTag"/>, touching it only where it differs. The bar used to
     /// clear and refill both lists on every render — each session update, and each choice from
     /// inside its own SelectionChanged — replacing the very item being selected.

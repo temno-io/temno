@@ -32,7 +32,7 @@ public sealed partial class InspectorControl : UserControl
     private ProjectSession? _session;
     private string? _clipId;
     private List<string> _clipIds = [];
-    // WP-183: when the selection is one video clip plus its linked audio, the pair is one logical
+    // When the selection is one video clip plus its linked audio, the pair is one logical
     // clip. The video clip is shown and edited; timing edits move both; Levels edit the partner.
     private string? _pairAudioId;
     private string? _mediaAssetId;
@@ -46,7 +46,7 @@ public sealed partial class InspectorControl : UserControl
     private bool _lastInspectedWasText;
     private readonly ClipLiveEdit _live = new();
     /// <summary>
-    /// WP-269: whether a live gesture (a scrub, a pad/curve drag) is open. The editor's coalesced
+    /// Whether a live gesture (a scrub, a pad/curve drag) is open. The editor's coalesced
     /// refresh defers while this is true, so a paused drag is one undo step, not two.
     /// </summary>
     public bool IsLiveEditActive => _live.IsActive;
@@ -78,7 +78,7 @@ public sealed partial class InspectorControl : UserControl
     private string _hueCurveChannel = "hue";
     private int _hueDragIndex = -1;
 
-    // WP-135: wheel pad intermediates previously stored in collapsed NumberBoxes
+    // Wheel pad intermediates previously stored in collapsed NumberBoxes
     private double _gradeLiftX;
     private double _gradeLiftY;
     private double _gradeGammaX;
@@ -143,11 +143,11 @@ public sealed partial class InspectorControl : UserControl
     public event EventHandler? ProjectSettingsChanged;
     /// <summary>Request playhead seek (keyframe nav).</summary>
     public event EventHandler<int>? SeekPlayheadRequested;
-    /// <summary>WP-459: open Relink Offline Media dialog (optional focused media ID).</summary>
+    /// <summary>Open Relink Offline Media dialog (optional focused media ID).</summary>
     public event EventHandler<string?>? RelinkRequested;
-    /// <summary>WP-459: jump to Media panel filtered to offline assets.</summary>
+    /// <summary>Jump to Media panel filtered to offline assets.</summary>
     public event EventHandler? ShowOfflineInMediaRequested;
-    /// <summary>WP-459: reveal a specific timeline clip referencing the inspected media asset.</summary>
+    /// <summary>Reveal a specific timeline clip referencing the inspected media asset.</summary>
     public event EventHandler<MediaClipUsage>? RevealClipInTimelineRequested;
 
     public InspectorControl()
@@ -212,7 +212,7 @@ public sealed partial class InspectorControl : UserControl
 
         if (clipIds.Count > 1)
         {
-            // WP-86b: batch-edit common properties across selection.
+            // Batch-edit common properties across selection.
             _clipIds = clipIds.ToList();
             _clipId = focusedClipId ?? _clipIds[0];
             var primary = FindClip(_clipId);
@@ -248,7 +248,7 @@ public sealed partial class InspectorControl : UserControl
             ClipEdited?.Invoke(this, EventArgs.Empty);
     }
 
-    /// <summary>WP-87 / WP-459: show rich library media metadata, labels, tags, timeline usage, and relink controls.</summary>
+    /// <summary>Show rich library media metadata, labels, tags, timeline usage, and relink controls.</summary>
     public void ShowMediaAsset(MediaEntryItem? item)
     {
         EndLiveEdit(commit: true);
@@ -592,7 +592,7 @@ public sealed partial class InspectorControl : UserControl
     }
 
     /// <summary>
-    /// WP-405: what the clip draws, its picture fitted inside its box, so a box saved at another shape
+    /// What the clip draws, its picture fitted inside its box, so a box saved at another shape
     /// (a full-canvas box holding a portrait still) reads as the size it shows, not as 316%.
     /// </summary>
     private TransformModel DrawnFor(ClipModel clip, TransformModel? overrideTransform = null)

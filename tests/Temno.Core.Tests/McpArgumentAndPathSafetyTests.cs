@@ -24,7 +24,7 @@ public sealed class McpArgumentAndPathSafetyTests : IDisposable
 
     public McpArgumentAndPathSafetyTests()
     {
-        _tempDir = Path.Combine(Path.GetTempPath(), "TemnoWp208_" + Guid.NewGuid().ToString("N"));
+        _tempDir = Path.Combine(Path.GetTempPath(), "TemnoMcpSafety_" + Guid.NewGuid().ToString("N"));
         _projectsDir = Path.Combine(_tempDir, "Projects");
         _templateBase = Path.Combine(_tempDir, "templates-base");
         _registryPath = Path.Combine(_tempDir, "project-registry.json");
@@ -83,16 +83,16 @@ public sealed class McpArgumentAndPathSafetyTests : IDisposable
                 var before = lines.Count;
                 var result = ToolExecutor.Execute(tool.Name, new JsonObject
                 {
-                    ["__wp208_unknown__"] = "do-not-log-this-secret",
+                    ["__unknown_arg_test__"] = "do-not-log-this-secret",
                 });
                 Assert.True(result.IsError, tool.Name);
-                Assert.Contains("__wp208_unknown__", result.Content[0].Text, StringComparison.Ordinal);
+                Assert.Contains("__unknown_arg_test__", result.Content[0].Text, StringComparison.Ordinal);
                 Assert.True(lines.Count > before, tool.Name);
                 var line = lines[^1];
                 Assert.Contains("category=Mcp", line, StringComparison.Ordinal);
                 Assert.Contains("unknown-argument", line, StringComparison.Ordinal);
                 Assert.Contains(tool.Name, line, StringComparison.Ordinal);
-                Assert.Contains("__wp208_unknown__", line, StringComparison.Ordinal);
+                Assert.Contains("__unknown_arg_test__", line, StringComparison.Ordinal);
                 Assert.StartsWith("20", line, StringComparison.Ordinal);
                 Assert.DoesNotContain("do-not-log-this-secret", line, StringComparison.Ordinal);
             }
@@ -110,7 +110,7 @@ public sealed class McpArgumentAndPathSafetyTests : IDisposable
     public void MisspelledClipTrack_DoesNotPlaceAClip()
     {
         var session = ProjectSession.CreateNew();
-        // WP-460: add_clips refuses a mediaRef the library does not hold, so the asset has to exist.
+        // Add_clips refuses a mediaRef the library does not hold, so the asset has to exist.
         session.Manifest.Entries.Add(new MediaManifestEntry { Id = "m1", Name = "m1", Type = ClipType.video, Duration = 10 });
         ProjectHub.ActiveSession = session;
 
@@ -419,7 +419,7 @@ public sealed class McpArgumentAndPathSafetyTests : IDisposable
         Assert.Equal("secret-skill", File.ReadAllText(Path.Combine(outside, "SKILL.md")));
     }
 
-    // WP-321 F1, re-run (WP-398): overwrite=false keeps an existing folder and its sentinel, and the
+    // F1, re-run: overwrite=false keeps an existing folder and its sentinel, and the
     // decision is taken after palmier mode adds .temno, so a path that only names the package once
     // normalized is refused too.
     [Fact]
@@ -428,12 +428,12 @@ public sealed class McpArgumentAndPathSafetyTests : IDisposable
         StartProject("Export Source");
         var unrelated = Path.Combine(_tempDir, "unrelated-directory");
         Directory.CreateDirectory(unrelated);
-        File.WriteAllText(Path.Combine(unrelated, "sentinel.txt"), "WP321_DIRECTORY_SENTINEL");
+        File.WriteAllText(Path.Combine(unrelated, "sentinel.txt"), "UNRELATED_DIRECTORY_SENTINEL");
 
         var direct = Export(new JsonObject { ["mode"] = "palmier", ["outputPath"] = unrelated, ["overwrite"] = false });
         Assert.True(direct.IsError);
         Assert.Contains("overwrite=false", Text(direct), StringComparison.Ordinal);
-        Assert.Equal("WP321_DIRECTORY_SENTINEL", File.ReadAllText(Path.Combine(unrelated, "sentinel.txt")));
+        Assert.Equal("UNRELATED_DIRECTORY_SENTINEL", File.ReadAllText(Path.Combine(unrelated, "sentinel.txt")));
 
         var reel = MakePackage(Path.Combine(_tempDir, "Reel.temno"), "REEL");
         foreach (var requested in new[]
@@ -462,7 +462,7 @@ public sealed class McpArgumentAndPathSafetyTests : IDisposable
         StartProject("Folder Guard");
         var unrelated = Path.Combine(_tempDir, "unrelated-directory");
         Directory.CreateDirectory(unrelated);
-        File.WriteAllText(Path.Combine(unrelated, "sentinel.txt"), "WP398_SENTINEL");
+        File.WriteAllText(Path.Combine(unrelated, "sentinel.txt"), "UNRELATED_FOLDER_SENTINEL");
         var empty = Path.Combine(_tempDir, "Empty.temno");
         Directory.CreateDirectory(empty);
         var noJson = Path.Combine(_tempDir, "NoJson.palmier");
@@ -482,7 +482,7 @@ public sealed class McpArgumentAndPathSafetyTests : IDisposable
             }
         }
 
-        Assert.Equal("WP398_SENTINEL", File.ReadAllText(Path.Combine(unrelated, "sentinel.txt")));
+        Assert.Equal("UNRELATED_FOLDER_SENTINEL", File.ReadAllText(Path.Combine(unrelated, "sentinel.txt")));
         Assert.Single(Directory.EnumerateFileSystemEntries(unrelated));
         Assert.Empty(Directory.EnumerateFileSystemEntries(empty));
         Assert.Equal("NOJSON", File.ReadAllText(Path.Combine(noJson, "sentinel.txt")));
@@ -556,7 +556,7 @@ public sealed class McpArgumentAndPathSafetyTests : IDisposable
         Assert.Empty(Directory.EnumerateDirectories(_tempDir, ".temno-export-*"));
     }
 
-    // WP-398 attack pass, P1: an xml export once wrote project.json into a protected *.temno folder,
+    // Attack pass, P1: an xml export once wrote project.json into a protected *.temno folder,
     // which then read as a package that a palmier export erased. No mode writes into such a folder now.
     [Fact]
     public void ExportProject_NeverWritesIntoAPackageFolder()
@@ -628,7 +628,7 @@ public sealed class McpArgumentAndPathSafetyTests : IDisposable
         Assert.False(beside.IsError, Text(beside));
     }
 
-    // WP-398 T2 F1: a file symbolic link at outputPath once let the file modes write into the open
+    // A file symbolic link at outputPath once let the file modes write into the open
     // project or a package folder. No mode writes through a link. Creating one needs Developer Mode
     // or elevation; without it there is nothing a caller could point at, and the test says so.
     [Fact]
@@ -670,7 +670,7 @@ public sealed class McpArgumentAndPathSafetyTests : IDisposable
         Assert.Equal("ELSEWHERE", File.ReadAllText(elsewhere));
     }
 
-    // WP-398 T2 F4: picking a free default name only asks whether a name is taken, so a package whose
+    // Picking a free default name only asks whether a name is taken, so a package whose
     // project.json another process holds open is skipped, not an error.
     [Fact]
     public void ExportProject_OmittedPath_SkipsAPackageItCannotRead()
@@ -694,7 +694,7 @@ public sealed class McpArgumentAndPathSafetyTests : IDisposable
         }
     }
 
-    // WP-398 attack pass, P2: two default-path exports at once once got one name and the second
+    // Attack pass, P2: two default-path exports at once once got one name and the second
     // replaced the first. Each now gets its own name, whatever the timing.
     [Fact]
     public async Task ExportProject_ConcurrentOmittedPaths_GetDistinctNames()
@@ -837,7 +837,7 @@ public sealed class McpArgumentAndPathSafetyTests : IDisposable
         var port = FreeLoopbackPort();
         var origin = $"http://127.0.0.1:{port}";
         var server = new McpServer("127.0.0.1", port);
-        server.AccessMode = () => McpExternalAccess.Trusted; // WP-460: hermetic; the modes have their own tests
+        server.AccessMode = () => McpExternalAccess.Trusted; // Hermetic; the modes have their own tests
         server.Start();
         using var client = new HttpClient();
         client.DefaultRequestHeaders.Add(McpDefaults.AuthHeaderName, server.AuthToken);
@@ -847,7 +847,7 @@ public sealed class McpArgumentAndPathSafetyTests : IDisposable
             {
                 ["protocolVersion"] = "2024-11-05",
                 ["capabilities"] = new JsonObject(),
-                ["clientInfo"] = new JsonObject { ["name"] = "wp-208", ["version"] = "1" },
+                ["clientInfo"] = new JsonObject { ["name"] = "mcp-safety-test", ["version"] = "1" },
             });
             Assert.Contains("temno", init.ToJsonString(), StringComparison.OrdinalIgnoreCase);
 
@@ -858,7 +858,7 @@ public sealed class McpArgumentAndPathSafetyTests : IDisposable
 
             var created = await Tool(client, origin, 3, "new_project", new JsonObject { ["name"] = "Http Receipt", ["fps"] = 24 });
             Assert.False(ToolFailed(created), ToolText(created));
-            // WP-460: add_clips refuses a mediaRef the library does not hold, so the asset has to exist.
+            // Add_clips refuses a mediaRef the library does not hold, so the asset has to exist.
             ProjectHub.ActiveSession!.Manifest.Entries.Add(new MediaManifestEntry { Id = "m1", Name = "m1", Type = ClipType.video, Duration = 10 });
 
             var misspelled = await Tool(client, origin, 4, "add_clips", new JsonObject
@@ -912,7 +912,7 @@ public sealed class McpArgumentAndPathSafetyTests : IDisposable
             Assert.True(ToolFailed(skill));
             Assert.Contains("not a skill name", ToolText(skill), StringComparison.Ordinal);
 
-            // WP-321 F1 over the wire (WP-398).
+            // F1 over the wire.
             var guarded = Path.Combine(_tempDir, "http-unrelated-directory");
             Directory.CreateDirectory(guarded);
             File.WriteAllText(Path.Combine(guarded, "sentinel.txt"), "HTTP_SENTINEL");
@@ -962,19 +962,19 @@ public sealed class McpArgumentAndPathSafetyTests : IDisposable
         }
     }
 
-    // ---- WP-399: a foreign project's files outside its package (WP-321 F3) ---------------------------
+    // a foreign project's files outside its package ---------------------------
 
-    private const string Wp399Marker = "WP399_FAKE_PRIVATE_CONTENT";
+    private const string UntrustedMarker = "UNTRUSTED_FAKE_PRIVATE_CONTENT";
 
     /// <summary>The F3 package: written straight to disk, as another machine would, so no grant exists here.</summary>
-    private (string Package, string Captions, string Image) Wp399ForeignPackage(string name)
+    private (string Package, string Captions, string Image) CreateForeignPackage(string name)
     {
         var outside = Path.Combine(_tempDir, name + "-outside");
         Directory.CreateDirectory(outside);
         var captions = Path.Combine(outside, "private.srt");
-        File.WriteAllText(captions, $"1\n00:00:00,000 --> 00:00:01,000\n{Wp399Marker}\n");
+        File.WriteAllText(captions, $"1\n00:00:00,000 --> 00:00:01,000\n{UntrustedMarker}\n");
         var image = Path.Combine(outside, "private.json");
-        File.WriteAllText(image, Wp399Marker);
+        File.WriteAllText(image, UntrustedMarker);
         var package = Path.Combine(_projectsDir, name + ".temno");
         ProjectPackage.Write(package, ProjectSession.CreateNew().ProjectFile, new MediaManifest
         {
@@ -987,16 +987,16 @@ public sealed class McpArgumentAndPathSafetyTests : IDisposable
         return (package, captions, image);
     }
 
-    private static bool Wp399HasMarker(ToolCallResult result)
-        => result.Content.Any(c => c.Text?.Contains(Wp399Marker, StringComparison.Ordinal) == true);
+    private static bool ResultHasUntrustedMarker(ToolCallResult result)
+        => result.Content.Any(c => c.Text?.Contains(UntrustedMarker, StringComparison.Ordinal) == true);
 
-    private static bool Wp399TreeHasMarker(string root)
+    private static bool TreeHasUntrustedMarker(string root)
         => Directory.Exists(root) && Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)
-            .Any(f => File.ReadAllText(f).Contains(Wp399Marker, StringComparison.Ordinal));
+            .Any(f => File.ReadAllText(f).Contains(UntrustedMarker, StringComparison.Ordinal));
 
-    private static async Task<(int Calls, Exception? Error)> Wp399Upload(ProjectSession session, string mediaRef)
+    private static async Task<(int Calls, Exception? Error)> TryUploadUntrustedAsset(ProjectSession session, string mediaRef)
     {
-        var client = new Wp399RecordingClient();
+        var client = new RecordingGenerationClient();
         var upload = typeof(ToolExecutor).GetMethod("UploadReferencesAsync",
             System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
         try
@@ -1014,7 +1014,7 @@ public sealed class McpArgumentAndPathSafetyTests : IDisposable
     [Fact]
     public async Task ForeignProject_ExternalFiles_ReachNoMcpSinkBeforeTheUserAllowsThem()
     {
-        var (package, captions, _) = Wp399ForeignPackage("Foreign");
+        var (package, captions, _) = CreateForeignPackage("Foreign");
         var manifestPath = Path.Combine(package, ProjectConstants.ManifestFilename);
         var written = File.ReadAllBytes(manifestPath);
 
@@ -1026,7 +1026,7 @@ public sealed class McpArgumentAndPathSafetyTests : IDisposable
         {
             var inspect = ToolExecutor.Execute("inspect_media", new JsonObject { ["mediaRef"] = mediaRef });
             Assert.False(inspect.IsError, Text(inspect));
-            Assert.False(Wp399HasMarker(inspect));
+            Assert.False(ResultHasUntrustedMarker(inspect));
             Assert.Single(inspect.Content); // metadata only: no frames
             var meta = JsonNode.Parse(Text(inspect))!;
             Assert.Equal("notAllowed", meta["externalAccess"]!.GetValue<string>());
@@ -1041,7 +1041,7 @@ public sealed class McpArgumentAndPathSafetyTests : IDisposable
         Assert.Contains("has not allowed", Text(captionsTool), StringComparison.Ordinal);
 
         var session = ProjectHub.ActiveSession!;
-        var (calls, error) = await Wp399Upload(session, "F3-IMAGE");
+        var (calls, error) = await TryUploadUntrustedAsset(session, "F3-IMAGE");
         Assert.Equal(0, calls);
         Assert.Contains("has not allowed", Assert.IsType<InvalidOperationException>(error).Message, StringComparison.Ordinal);
 
@@ -1051,7 +1051,7 @@ public sealed class McpArgumentAndPathSafetyTests : IDisposable
         var report = JsonNode.Parse(Text(export))!;
         Assert.Equal(2, report["notAllowed"]!.AsArray().Count);
         Assert.Empty(report["collected"]!.AsArray());
-        Assert.False(Wp399TreeHasMarker(exportPath));
+        Assert.False(TreeHasUntrustedMarker(exportPath));
 
         var upscale = ToolExecutor.Execute("upscale_media", new JsonObject { ["mediaRef"] = "F3-IMAGE" });
         Assert.True(upscale.IsError);
@@ -1059,10 +1059,10 @@ public sealed class McpArgumentAndPathSafetyTests : IDisposable
         Assert.DoesNotContain(session.Manifest.Entries, e => e.Name.EndsWith("(upscaled)", StringComparison.Ordinal));
 
         // The hosted image and media upload paths refuse before they touch their client (null here).
-        var imageError = await Wp399Invoke("UploadImageAssetsAsync", session, null, new List<string> { "F3-IMAGE" }, CancellationToken.None);
+        var imageError = await InvokeUntrustedUploadMethod("UploadImageAssetsAsync", session, null, new List<string> { "F3-IMAGE" }, CancellationToken.None);
         Assert.Contains("has not allowed", Assert.IsType<InvalidOperationException>(imageError).Message, StringComparison.Ordinal);
-        var mediaError = await Wp399Invoke("UploadMediaAssetsAsync", session, null,
-            new List<(string Role, string MediaRef, ClipType Type)> { ("image", "F3-IMAGE", ClipType.image) }, "wp399", CancellationToken.None);
+        var mediaError = await InvokeUntrustedUploadMethod("UploadMediaAssetsAsync", session, null,
+            new List<(string Role, string MediaRef, ClipType Type)> { ("image", "F3-IMAGE", ClipType.image) }, "untrusted-test", CancellationToken.None);
         Assert.Contains("has not allowed", Assert.IsType<InvalidOperationException>(mediaError).Message, StringComparison.Ordinal);
 
         Assert.False(ToolExecutor.Execute("close_project", new JsonObject()).IsError);
@@ -1078,7 +1078,7 @@ public sealed class McpArgumentAndPathSafetyTests : IDisposable
         Directory.CreateDirectory(media);
         Directory.CreateDirectory(secrets);
         File.WriteAllText(Path.Combine(media, "clip.srt"), "1\n00:00:00,000 --> 00:00:01,000\nhello there\n");
-        File.WriteAllText(Path.Combine(secrets, "clip.srt"), $"1\n00:00:00,000 --> 00:00:01,000\n{Wp399Marker}\n");
+        File.WriteAllText(Path.Combine(secrets, "clip.srt"), $"1\n00:00:00,000 --> 00:00:01,000\n{UntrustedMarker}\n");
         var link = Path.Combine(_tempDir, "linked");
         MakeJunction(link, media);
         var viaLink = Path.Combine(link, "clip.srt");
@@ -1103,21 +1103,21 @@ public sealed class McpArgumentAndPathSafetyTests : IDisposable
         MakeJunction(link, secrets);
 
         var swapped = ToolExecutor.Execute("inspect_media", new JsonObject { ["mediaRef"] = "LINKED-CAPTIONS" });
-        Assert.False(Wp399HasMarker(swapped));
+        Assert.False(ResultHasUntrustedMarker(swapped));
         Assert.Equal("targetChanged", JsonNode.Parse(Text(swapped))!["externalAccess"]!.GetValue<string>());
         var captionsTool = ToolExecutor.Execute("add_captions", new JsonObject { ["subtitleMediaRef"] = "LINKED-CAPTIONS" });
         Assert.True(captionsTool.IsError);
         Assert.Contains("now leads somewhere other", Text(captionsTool), StringComparison.Ordinal);
-        var (calls, error) = await Wp399Upload(session, "LINKED-CAPTIONS");
+        var (calls, error) = await TryUploadUntrustedAsset(session, "LINKED-CAPTIONS");
         Assert.Equal(0, calls);
         Assert.IsType<InvalidOperationException>(error);
         var exportPath = Path.Combine(_tempDir, "swap-export.temno");
         var export = Export(new JsonObject { ["mode"] = "palmier", ["outputPath"] = exportPath });
         Assert.Single(JsonNode.Parse(Text(export))!["notAllowed"]!.AsArray());
-        Assert.False(Wp399TreeHasMarker(exportPath));
+        Assert.False(TreeHasUntrustedMarker(exportPath));
     }
 
-    private static async Task<Exception?> Wp399Invoke(string method, params object?[] args)
+    private static async Task<Exception?> InvokeUntrustedUploadMethod(string method, params object?[] args)
     {
         var info = typeof(ToolExecutor).GetMethod(method,
             System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
@@ -1184,10 +1184,10 @@ public sealed class McpArgumentAndPathSafetyTests : IDisposable
         Assert.False(HasFrame(ToolExecutor.Execute("inspect_timeline", new JsonObject { ["startFrame"] = 40 })));
         Assert.StartsWith("media is outside the project and now leads somewhere other",
             SkipReason(ToolExecutor.Execute("get_transcript", new JsonObject()), "C-LINKED"));
-        var imageError = await Wp399Invoke("UploadImageAssetsAsync", session, null, new List<string> { "TL-LINKED" }, CancellationToken.None);
+        var imageError = await InvokeUntrustedUploadMethod("UploadImageAssetsAsync", session, null, new List<string> { "TL-LINKED" }, CancellationToken.None);
         Assert.Contains("now leads somewhere other", Assert.IsType<InvalidOperationException>(imageError).Message, StringComparison.Ordinal);
-        var mediaError = await Wp399Invoke("UploadMediaAssetsAsync", session, null,
-            new List<(string Role, string MediaRef, ClipType Type)> { ("video", "TL-LINKED", ClipType.video) }, "wp399", CancellationToken.None);
+        var mediaError = await InvokeUntrustedUploadMethod("UploadMediaAssetsAsync", session, null,
+            new List<(string Role, string MediaRef, ClipType Type)> { ("video", "TL-LINKED", ClipType.video) }, "untrusted-test", CancellationToken.None);
         Assert.Contains("now leads somewhere other", Assert.IsType<InvalidOperationException>(mediaError).Message, StringComparison.Ordinal);
 
         // The editor now lists the redirected file for review.
@@ -1196,7 +1196,7 @@ public sealed class McpArgumentAndPathSafetyTests : IDisposable
     }
 
     /// <summary>
-    /// WP-399 T2 round 1: settling an interrupted import probes its file, so an allowed external file that a
+    /// T2 round 1: settling an interrupted import probes its file, so an allowed external file that a
     /// junction now sends elsewhere is left as written on open; the same entry with the junction untouched
     /// settles, so the check is what keeps it.
     /// </summary>
@@ -1208,7 +1208,7 @@ public sealed class McpArgumentAndPathSafetyTests : IDisposable
         Directory.CreateDirectory(media);
         Directory.CreateDirectory(secrets);
         File.WriteAllText(Path.Combine(media, "clip.srt"), "1\n00:00:00,000 --> 00:00:01,000\nhello\n");
-        File.WriteAllText(Path.Combine(secrets, "clip.srt"), $"1\n00:00:00,000 --> 00:00:01,000\n{Wp399Marker}\n");
+        File.WriteAllText(Path.Combine(secrets, "clip.srt"), $"1\n00:00:00,000 --> 00:00:01,000\n{UntrustedMarker}\n");
         var link = Path.Combine(_tempDir, "ii-linked");
         MakeJunction(link, media);
         var viaLink = Path.Combine(link, "clip.srt");
@@ -1266,7 +1266,7 @@ public sealed class McpArgumentAndPathSafetyTests : IDisposable
     [Fact]
     public void ReferenceImport_AllowsExactlyThatPath()
     {
-        var (package, captions, image) = Wp399ForeignPackage("ReferenceImport");
+        var (package, captions, image) = CreateForeignPackage("ReferenceImport");
         Assert.False(ToolExecutor.Execute("open_project", new JsonObject { ["path"] = package }).IsError);
 
         var imported = ToolExecutor.Execute("import_media", new JsonObject
@@ -1286,11 +1286,11 @@ public sealed class McpArgumentAndPathSafetyTests : IDisposable
     [Fact]
     public async Task HttpClient_ForeignProjectExternalFiles_AreBlocked()
     {
-        var (package, _, _) = Wp399ForeignPackage("HttpForeign");
+        var (package, _, _) = CreateForeignPackage("HttpForeign");
         var port = FreeLoopbackPort();
         var origin = $"http://127.0.0.1:{port}";
         var server = new McpServer("127.0.0.1", port);
-        server.AccessMode = () => McpExternalAccess.Trusted; // WP-460: hermetic; the modes have their own tests
+        server.AccessMode = () => McpExternalAccess.Trusted; // Hermetic; the modes have their own tests
         server.Start();
         using var client = new HttpClient();
         client.DefaultRequestHeaders.Add(McpDefaults.AuthHeaderName, server.AuthToken);
@@ -1301,7 +1301,7 @@ public sealed class McpArgumentAndPathSafetyTests : IDisposable
             Assert.Equal(2, JsonNode.Parse(ToolText(open))!["blockedExternalMedia"]!.GetValue<int>());
             var inspect = await Tool(client, origin, 2, "inspect_media", new JsonObject { ["mediaRef"] = "F3-CAPTIONS" });
             Assert.False(ToolFailed(inspect), ToolText(inspect));
-            Assert.DoesNotContain(Wp399Marker, inspect.ToJsonString(), StringComparison.Ordinal);
+            Assert.DoesNotContain(UntrustedMarker, inspect.ToJsonString(), StringComparison.Ordinal);
             Assert.Equal("notAllowed", JsonNode.Parse(ToolText(inspect))!["externalAccess"]!.GetValue<string>());
             var export = await Tool(client, origin, 3, "export_project", new JsonObject
             {
@@ -1310,7 +1310,7 @@ public sealed class McpArgumentAndPathSafetyTests : IDisposable
             });
             Assert.False(ToolFailed(export), ToolText(export));
             Assert.Equal(2, JsonNode.Parse(ToolText(export))!["notAllowed"]!.AsArray().Count);
-            Assert.False(Wp399TreeHasMarker(Path.Combine(_tempDir, "http-export.temno")));
+            Assert.False(TreeHasUntrustedMarker(Path.Combine(_tempDir, "http-export.temno")));
         }
         finally
         {
@@ -1318,7 +1318,7 @@ public sealed class McpArgumentAndPathSafetyTests : IDisposable
         }
     }
 
-    private sealed class Wp399RecordingClient : Temno.Generation.IGenerationClient
+    private sealed class RecordingGenerationClient : Temno.Generation.IGenerationClient
     {
         public int Calls { get; private set; }
 

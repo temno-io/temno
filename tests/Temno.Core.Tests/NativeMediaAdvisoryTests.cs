@@ -9,14 +9,14 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-401: the FFmpeg advisories in docs/verification/wp-321/native-disposition.md, replayed against
+/// The FFmpeg advisories, replayed against
 /// the FFmpeg the resolver finds. Each fixture is generated here, every process is bounded, and none
 /// opens a network address. The pinned build is win-x64, so other hosts skip.
 /// </summary>
 public sealed class NativeMediaAdvisoryTests : IDisposable
 {
     private static readonly TimeSpan Bound = TimeSpan.FromSeconds(20);
-    private readonly string _root = Path.Combine(Path.GetTempPath(), "temno-wp401-" + Guid.NewGuid().ToString("N"));
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "temno-ffmpeg-advisory-" + Guid.NewGuid().ToString("N"));
 
     public NativeMediaAdvisoryTests() => Directory.CreateDirectory(_root);
 

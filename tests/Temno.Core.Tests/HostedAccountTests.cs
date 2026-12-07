@@ -147,7 +147,7 @@ public sealed class HostedAccountTests
         Assert.Equal("invalid_transcription_request", ex.Code);
     }
 
-    // WP-393: the desktop refuses past the hosted 30-minute cap before any upload, with the Gateway's own message.
+    // The desktop refuses past the hosted 30-minute cap before any upload, with the Gateway's own message.
     [Fact]
     public void Pcm16Wav_RefusesPastThirtyMinutesWithASplitMessage()
     {
@@ -290,7 +290,7 @@ public sealed class HostedAccountTests
         conversation.Session.Hosted.ToolResults["call_1"] = "already";
         conversation.Session.Hosted.TurnId = turnId.ToString("D");
         conversation.Session.Hosted.QuoteId = quoteId.ToString("D");
-        // WP-400: only a turn this install recorded resumes on its own.
+        // Only a turn this install recorded resumes on its own.
         conversation.Session.Hosted.AccountId = "fixture-owner";
         conversation.Session.Hosted.IdempotencyKey = Guid.NewGuid().ToString("D");
         HostedTurnOrigins.Record(conversation.Session.Hosted.IdempotencyKey, "fixture-owner", HostedTurnOrigins.Digest(conversation.Session.Hosted.Submission));

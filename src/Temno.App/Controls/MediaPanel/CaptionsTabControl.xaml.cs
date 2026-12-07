@@ -128,7 +128,7 @@ public sealed partial class CaptionsTabControl : UserControl, IEditorPanelSurfac
     }
 
     /// <summary>
-    /// Overlay drag writes normalised centres; the Style fields speak canvas pixels (WP-130).
+    /// Overlay drag writes normalised centres; the Style fields speak canvas pixels.
     /// </summary>
     public void SetOverlayPosition(double centerX, double centerY)
     {
@@ -476,7 +476,7 @@ public sealed partial class CaptionsTabControl : UserControl, IEditorPanelSurfac
         var rows = new StackPanel { Spacing = AppTheme.Spacing.Xxs };
         CaptionsOutlineColorWell = new ColorWell { Purpose = "Outline color", ColorValue = CloneRgba(DefaultOutlineColor) };
         rows.Children.Add(BindColorRow(
-            "Color", "Outline color. Width is not modelled on Windows yet (WP-126).",
+            "Color", "Outline color. Outline width is not configurable yet.",
             CaptionsOutlineColorWell, DefaultOutlineColor));
 
         CaptionsOutlineSection = new SectionHeader
@@ -563,7 +563,7 @@ public sealed partial class CaptionsTabControl : UserControl, IEditorPanelSurfac
         var rows = new StackPanel { Spacing = AppTheme.Spacing.Xxs };
         CaptionsBackgroundColorWell = new ColorWell { Purpose = "Background color", ColorValue = CloneRgba(DefaultBackgroundColor) };
         rows.Children.Add(BindColorRow(
-            "Color", "Caption pill color. Padding and corner radius wait on WP-126.",
+            "Color", "Caption pill background color.",
             CaptionsBackgroundColorWell, DefaultBackgroundColor));
         CaptionsBackgroundColorWell.ColorChanged += (_, _) => SyncBackgroundOpacityFromColor();
 

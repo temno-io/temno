@@ -2,7 +2,7 @@
 
 namespace Temno.App.ViewModels;
 
-// WP-158: the view-mode enums, MediaLibraryViewState and MediaLibraryViewStore moved to
+// The view-mode enums, MediaLibraryViewState and MediaLibraryViewStore moved to
 // Temno.Core.Ui so the folder-scope rules that decide what the panel shows can be reached from
 // Temno.Core.Tests. MediaKindGroup stays here because it holds MediaEntryItem, an App type.
 

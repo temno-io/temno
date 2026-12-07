@@ -71,10 +71,10 @@ public static partial class EditCommands
 
     /// <summary>
     /// Points a media entry at a replacement file path (offline relink).
-    /// WP-459: files strictly inside <c>&lt;package&gt;/media/</c> (verified by
+    /// Files strictly inside <c>&lt;package&gt;/media/</c> (verified by
     /// <see cref="IO.MediaResolver.ResolveProjectPath"/>, no reparse escape) stay portable as
-    /// <see cref="MediaSource.Project"/> without needing a WP-399 external grant; files outside
-    /// stay <see cref="MediaSource.External"/> with a WP-399 grant.
+    /// <see cref="MediaSource.Project"/> without needing a external grant; files outside
+    /// stay <see cref="MediaSource.External"/> with a grant.
     /// </summary>
     public static EditResult RelinkMediaEntry(
         ProjectSession session,
@@ -87,7 +87,7 @@ public static partial class EditCommands
             [new RelinkMediaRequest(mediaRef, absolutePath, updateDisplayName)],
             probeEntry);
 
-    /// <summary>Relinks one or more media entries in a single undoable step (WP-459).</summary>
+    /// <summary>Relinks one or more media entries in a single undoable step.</summary>
     public static EditResult RelinkMediaEntries(
         ProjectSession session,
         IReadOnlyList<RelinkMediaRequest> requests,
@@ -145,7 +145,7 @@ public static partial class EditCommands
                 }
                 else
                 {
-                    // WP-399: the user picked this external file, so the project may use it.
+                    // The user picked this external file, so the project may use it.
                     session.ExternalMedia.Allow(targetPath);
                     target.Source = MediaSource.External(targetPath);
                 }
@@ -172,7 +172,7 @@ public static partial class EditCommands
 
     /// <summary>
     /// Recursively matches every currently offline asset by filename under <paramref name="folderPath"/>
-    /// and relinks all compatible matches in one undoable step (WP-459 / Mac EditorViewModel+Relink).
+    /// and relinks all compatible matches in one undoable step (/ Mac EditorViewModel+Relink).
     /// </summary>
     public static EditResult RelinkOfflineMediaFromFolder(
         ProjectSession session,
@@ -270,7 +270,7 @@ public static partial class EditCommands
             if (newWidth < 2 || newHeight < 2)
                 return EditResult.Fail("Canvas width and height must be at least 2 px.");
 
-            // WP-405 + project-wide canvas settings: canvas resolution and frame rate apply across
+            // + project-wide canvas settings: canvas resolution and frame rate apply across
             // every timeline in the project. Refit all timelines before mutating dimensions so
             // nested sequence lookups read consistent pre-change source dimensions.
             var timelines = session.ProjectFile.Timelines;

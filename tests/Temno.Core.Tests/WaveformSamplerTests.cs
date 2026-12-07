@@ -5,10 +5,9 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-213: visible waveform columns must sample source audio time, not stretch the whole-file
+/// Visible waveform columns must sample source audio time, not stretch the whole-file
 /// envelope across the clipped viewport rectangle. Each test pins a mapping the old
-/// DrawLanes/AddClipWaveform equations got wrong (see
-/// docs/verification/waveform-accuracy-20260910/EVIDENCE.md).
+/// legacy DrawLanes/AddClipWaveform equations got wrong.
 /// </summary>
 public sealed class WaveformSamplerTests
 {

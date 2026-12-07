@@ -10,7 +10,7 @@ using Temno.Media.Audio;
 
 namespace Temno.Mcp;
 
-/// <summary>WP-96: presets, validate, duck/denoise, crop, feedback, skills, organize.</summary>
+/// <summary>Presets, validate, duck/denoise, crop, feedback, skills, organize.</summary>
 public static partial class ToolExecutor
 {
     // --- validate_timeline ---
@@ -50,7 +50,7 @@ public static partial class ToolExecutor
                     continue;
                 }
 
-                // WP-460: a nested sequence clip (or its linked audio) names a timeline, not a library asset.
+                // A nested sequence clip (or its linked audio) names a timeline, not a library asset.
                 if (clip.MediaType == ClipType.sequence || clip.SourceClipType == ClipType.sequence)
                 {
                     var nested = session.ProjectFile.Timelines.FirstOrDefault(t => t.Id == clip.MediaRef);
@@ -331,7 +331,7 @@ public static partial class ToolExecutor
         });
     }
 
-    // --- organize_media (WP-459: Mac ToolExecutor+Organize.swift parity) ---
+    // organize_media (Mac ToolExecutor+Organize.swift parity) ---
 
     private enum OrganizeItemKind { Asset, Timeline, Folder }
 
@@ -939,7 +939,7 @@ public static partial class ToolExecutor
         };
     }
 
-    // WP-309: only a skill that is on, and for a user skill only the text the user approved. No path (R-2):
+    // Only a skill that is on, and for a user skill only the text the user approved. No path (R-2):
     // it holds the Windows user name, and in hosted chat this result goes to the model provider.
     private static object ReadSkill(JsonObject args)
     {
@@ -1023,9 +1023,9 @@ public static partial class ToolExecutor
 }
 
 /// <summary>
-/// Resolves a skill id to a <c>SKILL.md</c> under one of the skill roots (WP-309: <c>~/.temno/skills</c>, then the
+/// Resolves a skill id to a <c>SKILL.md</c> under one of the skill roots ( <c>~/.temno/skills</c>, then the
 /// app's <c>skills</c> folder). Identifiers that leave a root, including through a reparse point, are rejected
-/// (WP-208). The rules live in <see cref="SkillPaths"/>; this keeps the MCP layer's name for them.
+/// The rules live in <see cref="SkillPaths"/>; this keeps the MCP layer's name for them.
 /// </summary>
 public static class SkillPathResolver
 {

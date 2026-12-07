@@ -4,7 +4,7 @@ using Temno.Core.Models;
 namespace Temno.Core.Session;
 
 /// <summary>
-/// Multicam group create / ungroup / angle switch (WP-93) and multi-angle layout overlays (WP-107).
+/// Multicam group create / ungroup / angle switch and multi-angle layout overlays.
 /// Sync maps are computed outside Core (Media audio correlation); this layer only mutates the project.
 /// </summary>
 public static class MulticamCommands
@@ -700,7 +700,7 @@ public static class MulticamCommands
         {
             if (clip.MulticamGroupId != groupId) continue;
             if (clip.StartFrame >= frame || clip.EndFrame <= frame) continue;
-            // WP-235: full state preservation (effects, all keyframe tracks, blend,
+            // Full state preservation (effects, all keyframe tracks, blend,
             // fades, word timings) with right-side retiming; see ClipSplitPreservation.
             track.Clips.Add(ClipSplitPreservation.SplitOffRight(clip, frame));
         }

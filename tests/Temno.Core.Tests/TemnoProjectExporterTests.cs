@@ -43,7 +43,7 @@ public sealed class TemnoProjectExporterTests
                 ],
             };
 
-            // An in-memory manifest's resolver vouches for its own entries (WP-399).
+            // An in-memory manifest's resolver vouches for its own entries.
             var report = TemnoProjectExporter.Export(project, manifest, sourcePackageDirectory: null, dest,
                 resolver: new MediaResolver(() => manifest, () => null));
             Assert.Contains("asset1", report.Collected);
@@ -105,7 +105,7 @@ public sealed class TemnoProjectExporterTests
     }
 
     /// <summary>
-    /// WP-321 F3 / WP-399: a foreign package names a private file outside itself, used by no clip. The
+    /// A foreign package names a private file outside itself, used by no clip. The
     /// self-contained export of the opened project must not carry it until the user allows that path.
     /// </summary>
     [Fact]
@@ -113,7 +113,7 @@ public sealed class TemnoProjectExporterTests
     {
         using var temp = new TempRoot("temno-exp-f3-");
         var secret = Path.Combine(temp.Root, "private.srt");
-        File.WriteAllText(secret, "WP399_FAKE_PRIVATE_CONTENT");
+        File.WriteAllText(secret, "UNTRUSTED_FAKE_PRIVATE_CONTENT");
         var package = Path.Combine(temp.Root, "foreign.temno");
         ProjectPackage.Write(package, Temno.Core.Session.ProjectSession.CreateNew().ProjectFile, new MediaManifest
         {
@@ -128,7 +128,7 @@ public sealed class TemnoProjectExporterTests
         Assert.Contains(report.Warnings, w => w.Contains("not been allowed", StringComparison.Ordinal));
         Assert.Empty(Directory.EnumerateFiles(Path.Combine(blocked, "media")));
         Assert.DoesNotContain(Directory.EnumerateFiles(blocked, "*", SearchOption.AllDirectories),
-            f => File.ReadAllText(f).Contains("WP399_FAKE_PRIVATE_CONTENT", StringComparison.Ordinal));
+            f => File.ReadAllText(f).Contains("UNTRUSTED_FAKE_PRIVATE_CONTENT", StringComparison.Ordinal));
         Assert.Equal(secret, Assert.IsType<MediaSource.ExternalSource>(
             Assert.Single(ProjectPackage.Read(blocked).Manifest!.Entries).Source).AbsolutePath);
 
@@ -153,7 +153,7 @@ public sealed class TemnoProjectExporterTests
         Directory.CreateDirectory(media);
         Directory.CreateDirectory(secrets);
         File.WriteAllText(Path.Combine(media, "clip.mp4"), "VIDEO");
-        File.WriteAllText(Path.Combine(secrets, "clip.mp4"), "WP399_FAKE_PRIVATE_CONTENT");
+        File.WriteAllText(Path.Combine(secrets, "clip.mp4"), "UNTRUSTED_FAKE_PRIVATE_CONTENT");
         var link = Path.Combine(temp.Root, "linked");
         temp.Junction(link, media);
         var viaLink = Path.Combine(link, "clip.mp4");
@@ -254,7 +254,7 @@ public sealed class TemnoProjectExporterTests
         }
     }
 
-    // WP-398: an existing project package is replaced only when the caller says so.
+    // An existing project package is replaced only when the caller says so.
     [Fact]
     public void Export_RefusesExistingPackage_UnlessReplaceIsAsked()
     {
@@ -269,7 +269,7 @@ public sealed class TemnoProjectExporterTests
         Assert.Empty(temp.Leftovers());
     }
 
-    // WP-398 / WP-321 F1: a folder that is not a project package is never replaced, whatever the flag.
+    // A folder that is not a project package is never replaced, whatever the flag.
     [Theory]
     [InlineData("unrelated-directory", false)]
     [InlineData("unrelated-directory", true)]
@@ -281,13 +281,13 @@ public sealed class TemnoProjectExporterTests
         using var temp = new TempRoot("temno-exp-folder-");
         var dest = Path.Combine(temp.Root, name);
         Directory.CreateDirectory(dest);
-        File.WriteAllText(Path.Combine(dest, "sentinel.txt"), "WP398_DIRECTORY_SENTINEL");
+        File.WriteAllText(Path.Combine(dest, "sentinel.txt"), "UNRELATED_DIRECTORY_SENTINEL");
 
         var error = Assert.Throws<InvalidOperationException>(() =>
             TemnoProjectExporter.Export(new ProjectFile(), new MediaManifest(), null, dest, replaceExistingPackage: replace));
 
         Assert.Contains("not a Temno project package", error.Message, StringComparison.Ordinal);
-        Assert.Equal("WP398_DIRECTORY_SENTINEL", File.ReadAllText(Path.Combine(dest, "sentinel.txt")));
+        Assert.Equal("UNRELATED_DIRECTORY_SENTINEL", File.ReadAllText(Path.Combine(dest, "sentinel.txt")));
         Assert.Single(Directory.EnumerateFileSystemEntries(dest));
         Assert.Empty(temp.Leftovers());
     }
@@ -483,7 +483,7 @@ public sealed class TemnoProjectExporterTests
         Assert.True(ExportDestination.IsWithin(temp.Root, package));
     }
 
-    // WP-398 attack pass: a file that is merely named project.json does not make a folder a package.
+    // Attack pass: a file that is merely named project.json does not make a folder a package.
     [Theory]
     [InlineData("<?xml version=\"1.0\"?><xmeml version=\"4\"/>")]
     [InlineData("[]")]

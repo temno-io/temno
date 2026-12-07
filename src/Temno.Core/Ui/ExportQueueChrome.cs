@@ -1,7 +1,7 @@
 namespace Temno.Core.Ui;
 
 /// <summary>
-/// WP-190. What the Export dialog's cancel button says and whether it is enabled, decided from the
+/// What the Export dialog's cancel button says and whether it is enabled, decided from the
 /// number of pending jobs so the button's scope is explicit. Before this the button read
 /// "Cancel active" whether the queue was empty or held five jobs, and a click cancelled every
 /// pending job (Waiting and Rendering alike) while the label promised the active one.

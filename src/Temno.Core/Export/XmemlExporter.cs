@@ -8,7 +8,7 @@ namespace Temno.Core.Export;
 
 /// <summary>
 /// Exports a timeline as XMEML 4 (Final Cut Pro 7 XML) for Premiere / Resolve interchange.
-/// Mac: <c>Export/XMLExporter.swift</c> (WP-112 traced <c>xml</c> mode).
+/// Mac: <c>Export/XMLExporter.swift</c> (traced <c>xml</c> mode).
 /// </summary>
 /// <remarks>
 /// Transports: clip placement/trims, speed (time remap), static volume, static opacity, nested
@@ -362,7 +362,7 @@ public static class XmemlExporter
             _emittedFiles.Add(key);
 
             var entry = _resolver.Entry(mediaRef);
-            // WP-399: written as text, never read, so a file the session may not use keeps its path.
+            // Written as text, never read, so a file the session may not use keeps its path.
             var path = _resolver.ReferencePath(mediaRef);
             var fileName = path is not null ? Path.GetFileName(path) : entry?.Name ?? mediaRef;
             var pathUrl = path is not null

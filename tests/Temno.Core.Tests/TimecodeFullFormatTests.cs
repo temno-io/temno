@@ -4,7 +4,7 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-184. The transport prints HH:MM:SS:FF always; the older formatter keeps dropping the hours so
+/// The transport prints HH:MM:SS:FF always; the older formatter keeps dropping the hours so
 /// the ruler and every existing caller are unchanged.
 /// </summary>
 public sealed class TimecodeFullFormatTests

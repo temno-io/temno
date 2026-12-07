@@ -13,13 +13,13 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// WP-461 Core unit tests covering <see cref="Clip.Enabled"/> serialization/cloning/hit-testing/preflight,
+/// Core unit tests covering <see cref="Clip.Enabled"/> serialization/cloning/hit-testing/preflight,
 /// extended <see cref="EditCommands.SetClipPropertiesForAgent"/>, <see cref="EditCommands.SetClipsEnabled"/>,
 /// <see cref="EditCommands.ToggleClipsEnabled"/>, <see cref="EditCommands.CopyClipAttributes(ProjectSession, string, IReadOnlyList{string}, IReadOnlyList{string})"/>,
 /// <see cref="EditCommands.UpdateTransition"/>, atomic batch <see cref="TextClipCommands.UpdateTextEntries"/>,
 /// <see cref="PresetStore.SaveExportPreset"/> custom dimensions, and <see cref="AgentToolGate"/> <c>relink_media</c> consent.
 /// </summary>
-public sealed class Wp461CoreTests
+public sealed class ClipEnableAndEditingCoreTests
 {
     private static Clip MakeVideoClip(string id, int start = 0, int duration = 120, string mediaRef = "VID-1") => new()
     {
@@ -670,7 +670,7 @@ public sealed class Wp461CoreTests
     [Fact]
     public void PresetStore_SaveExportPreset_PersistsCustomWidthAndHeight_OnCreateAndUpdate()
     {
-        var tempRoot = Path.Combine(Path.GetTempPath(), "temno-wp461-presets-" + Guid.NewGuid().ToString("N"));
+        var tempRoot = Path.Combine(Path.GetTempPath(), "temno-clip-presets-" + Guid.NewGuid().ToString("N"));
         try
         {
             var store = new PresetStore(baseDirectory: tempRoot);

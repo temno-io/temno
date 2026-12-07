@@ -27,13 +27,13 @@ public class McpServer
     public int Port => _port;
 
     /// <summary>
-    /// WP-460: asks the user in Temno about an external call that needs consent when the access mode is
+    /// Asks the user in Temno about an external call that needs consent when the access mode is
     /// <see cref="McpExternalAccess.Ask"/> (the app sets it). Null refuses those calls instead of running them.
     /// </summary>
     public Temno.Core.Agent.IAgentToolConsent? ExternalConsent { get; set; }
 
     /// <summary>
-    /// WP-460: the external agent access mode, read on every call so Settings applies without a restart. Defaults to
+    /// The external agent access mode, read on every call so Settings applies without a restart. Defaults to
     /// the saved preference.
     /// </summary>
     public Func<McpExternalAccess> AccessMode { get; set; } = () => McpPreferences.ReadExternalAccess();
@@ -61,7 +61,7 @@ public class McpServer
         _cts = new CancellationTokenSource();
         _listener = new HttpListener();
         
-        // Bind to loopback IP only as per WP-10 sacred rule
+        // Bind to loopback IP only as sacred rule
         _listener.Prefixes.Add($"http://{_host}:{_port}/");
         _listener.Start();
         _isRunning = true;
@@ -228,7 +228,7 @@ public class McpServer
                     return;
                 }
 
-                // WP-460: the access mode decides a tool call before it queues for the session. A consent prompt can
+                // The access mode decides a tool call before it queues for the session. A consent prompt can
                 // wait minutes for the user, and other clients' requests must not wait behind it.
                 ExternalAdmission? admission = null;
                 if (rpcRequest.Method == "tools/call" && rpcRequest.Params?["name"] is JsonValue toolNode
@@ -319,7 +319,7 @@ public class McpServer
             && CryptographicOperations.FixedTimeEquals(actual, expected);
     }
 
-    // WP-309: the skill index and its pointer from one scan, as they are when this client connects.
+    // The skill index and its pointer from one scan, as they are when this client connects.
     private static string McpInstructions()
     {
         var (section, pointer) = Temno.Core.Agent.Skills.SkillLibrary.Index();
@@ -360,7 +360,7 @@ public class McpServer
     }
 
     /// <summary>
-    /// WP-460 T1: the decision is taken again when the call reaches the session, because it may have queued behind
+    /// The decision is taken again when the call reaches the session, because it may have queued behind
     /// another client. A mode made stricter in the meantime applies, and a call the user allowed runs only on the
     /// project and timeline that were open when they were asked.
     /// </summary>
@@ -412,7 +412,7 @@ public class McpServer
     }
 
     /// <summary>
-    /// WP-460: the external agent access mode. Trusted runs everything, as before. Read-only runs only tools that change
+    /// The external agent access mode. Trusted runs everything, as before. Read-only runs only tools that change
     /// nothing. Ask applies the in-app chat's consent (AgentToolGate): an export, a file outside the project, a
     /// download or a paid generation runs only after the user allows that exact call in Temno, with the arguments
     /// they saw. Unknown tools pass through so the executor reports them as it always has.
@@ -509,7 +509,7 @@ public class McpServer
                             name = "temno",
                             version = "1.0.0"
                         },
-                        // WP-309: the skills as they are when this client connects.
+                        // The skills as they are when this client connects.
                         instructions = McpInstructions()
                     };
                     break;
@@ -519,7 +519,7 @@ public class McpServer
                     response.Result = new
                     {
                         // Only advertise tools the executor actually implements, so the agent never
-                        // discovers advertised-but-unimplemented tools that error at call time. WP-460: in
+                        // discovers advertised-but-unimplemented tools that error at call time. in
                         // Read-only inspection, only the tools that change nothing.
                         tools = McpToolRegistry.Tools
                             .Where(t => ToolExecutor.ImplementedTools.Contains(t.Name))
@@ -603,7 +603,7 @@ public class McpServer
         return response;
     }
 
-    // WP-193: temno:// is canonical; palmier:// stays as an alias, not a redirect. A palmier:// read answers the same
+    // Temno:// is canonical; palmier:// stays as an alias, not a redirect. A palmier:// read answers the same
     // content under the uri it was asked for, as the Mac answers palmier:// reads.
     private const string ResourceScheme = "temno://";
     private const string LegacyResourceScheme = "palmier://";

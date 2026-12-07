@@ -78,7 +78,7 @@ public sealed class TextAnimation
     /// <summary>Mac Preset.usesHighlight — only per-word presets read the highlight colour.</summary>
     public static bool UsesHighlight(string? preset) => ModeOf(preset) == RenderMode.PerWord;
 
-    /// <summary>Mac Preset.displayName — user-facing label for the preset gallery (WP-125).</summary>
+    /// <summary>Mac Preset.displayName — user-facing label for the preset gallery.</summary>
     public static string DisplayName(string? preset) => preset switch
     {
         "fadeIn" => "Fade In",
