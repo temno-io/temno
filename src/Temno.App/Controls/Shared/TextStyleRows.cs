@@ -82,12 +82,32 @@ public sealed partial class TextStyleRows : UserControl
     private readonly ToggleColorRow _backgroundRow = new()
     {
         Label = "Background",
-        LabelHelp = "Pill behind the text. Padding and corner radius are not modelled on Windows yet.",
+        LabelHelp = "Box behind the text. Style, roundness and padding are below when it is on.",
     };
     private readonly ToggleColorRow _outlineRow = new()
     {
         Label = "Outline",
-        LabelHelp = "Outline color. Outline width is not configurable yet.",
+        LabelHelp = "Outline color. Set the thickness with Outline width.",
+    };
+    private readonly BoxLookRows _backgroundLookRows = new("Background", DefaultBackgroundRoundnessPercent, DefaultBackgroundPaddingPercent);
+    private readonly UnitNumberField _outlineWidthField = new();
+    private readonly EditorRow _outlineWidthRow = new()
+    {
+        Label = "Outline width",
+        LabelHelp = "Thickness of the outline outside each letter, as a percentage of the font size.",
+    };
+
+    /// <summary>Roundness the default caption background reads as.</summary>
+    public const double DefaultBackgroundRoundnessPercent = 20;
+
+    /// <summary>Vertical padding of the default caption background, % of font size.</summary>
+    public const double DefaultBackgroundPaddingPercent = 16;
+
+    /// <summary>The outline width field's spec, shared with the Captions style dialog.</summary>
+    public static UnitFieldSpec OutlineWidthSpec => new()
+    {
+        Unit = "%", Minimum = 0, Maximum = TextStyle.MaxOutlineWidth * 100, Step = 0.5, Decimals = 1,
+        UnitsPerPixel = 0.1, Default = TextStyle.DefaultOutlineWidth * 100,
     };
     private readonly ToggleSwitch _shadowSwitch = new() { OffContent = "Off", OnContent = "On" };
     private readonly EditorRow _shadowRow = new() { Label = "Shadow", LabelHelp = "Shadow on or off." };
@@ -115,6 +135,10 @@ public sealed partial class TextStyleRows : UserControl
         _offsetXRow.RowContent = _offsetXField;
         _offsetYRow.RowContent = _offsetYField;
         _blurRow.RowContent = _blurField;
+        _outlineWidthField.Spec = OutlineWidthSpec;
+        _outlineWidthField.Value = TextStyle.DefaultOutlineWidth * 100;
+        _outlineWidthRow.RowContent = _outlineWidthField;
+        AutomationProperties.SetName(_outlineWidthField, "Outline width");
 
         Content = new StackPanel
         {
@@ -122,7 +146,8 @@ public sealed partial class TextStyleRows : UserControl
             Children =
             {
                 _fontRow, _sizeRow, _weightRow, _alignRow, _colorRow,
-                _backgroundRow, _outlineRow, _shadowRow, _offsetXRow, _offsetYRow, _blurRow,
+                _backgroundRow, _backgroundLookRows, _outlineRow, _outlineWidthRow,
+                _shadowRow, _offsetXRow, _offsetYRow, _blurRow,
             },
         };
         IsTabStop = false;
@@ -159,12 +184,15 @@ public sealed partial class TextStyleRows : UserControl
         _sizeField.ValueChanged += (_, _) => { _style.FontSize = _sizeField.Value; SyncSizeReset(); RaiseChanged(isLiveNumeric: true); };
         _sizeField.LostFocus += (_, _) => RaiseCommitted();
         _sizeField.CommitRequested += (_, _) => RaiseCommitted();
+        _sizeField.ScrubCompleted += (_, _) => RaiseCommitted();
+        _sizeField.EditCanceled += (_, _) => RaiseCanceled();
         _sizeRow.ResetRequested += (_, _) => ResetNumeric(_sizeField);
         _alignLeftBtn.Click += (_, _) => SetAlignment(TextAlign.Left);
         _alignCenterBtn.Click += (_, _) => SetAlignment(TextAlign.Center);
         _alignRightBtn.Click += (_, _) => SetAlignment(TextAlign.Right);
         _alignRow.ResetRequested += (_, _) => SetAlignment(_defaults.Alignment);
-        _colorWell.ColorChanged += (_, c) => { _style.Color = CloneRgba(c); SyncColorReset(); RaiseChanged(isLiveNumeric: false); };
+        _colorWell.ColorChanged += (_, c) => { _style.Color = CloneRgba(c); SyncColorReset(); RaiseChanged(isLiveNumeric: true); };
+        _colorWell.CommitRequested += (_, _) => RaiseCommitted();
         _colorRow.ResetRequested += (_, _) =>
         {
             _style.Color = CloneRgba(_defaults.Color);
@@ -177,22 +205,26 @@ public sealed partial class TextStyleRows : UserControl
             finally { _syncing = false; }
             RaiseChanged(isLiveNumeric: false);
         };
-        _backgroundRow.IsOnChanged += (_, on) => { _style.Background.Enabled = on; SyncBackgroundReset(); RaiseChanged(isLiveNumeric: false); };
-        _backgroundRow.ColorChanged += (_, c) => { _style.Background.Color = CloneRgba(c); SyncBackgroundReset(); RaiseChanged(isLiveNumeric: false); };
+        _backgroundRow.IsOnChanged += (_, on) => { _style.Background.Enabled = on; SyncBackgroundReset(); ApplyShownRows(); RaiseChanged(isLiveNumeric: false); };
+        _backgroundRow.ColorChanged += (_, c) => { _style.Background.Color = CloneRgba(c); SyncBackgroundReset(); RaiseChanged(isLiveNumeric: true); };
+        _backgroundRow.ColorCommitRequested += (_, _) => RaiseCommitted();
         _backgroundRow.ResetRequested += (_, _) =>
         {
             _style.Background.Enabled = _defaults.Background.Enabled;
             _style.Background.Color = CloneRgba(_defaults.Background.Color);
             SyncBackgroundReset();
+            ApplyShownRows();
             RaiseChanged(isLiveNumeric: false);
         };
-        _outlineRow.IsOnChanged += (_, on) => { _style.Border.Enabled = on; SyncOutlineReset(); RaiseChanged(isLiveNumeric: false); };
-        _outlineRow.ColorChanged += (_, c) => { _style.Border.Color = CloneRgba(c); SyncOutlineReset(); RaiseChanged(isLiveNumeric: false); };
+        _outlineRow.IsOnChanged += (_, on) => { _style.Border.Enabled = on; SyncOutlineReset(); ApplyShownRows(); RaiseChanged(isLiveNumeric: false); };
+        _outlineRow.ColorChanged += (_, c) => { _style.Border.Color = CloneRgba(c); SyncOutlineReset(); RaiseChanged(isLiveNumeric: true); };
+        _outlineRow.ColorCommitRequested += (_, _) => RaiseCommitted();
         _outlineRow.ResetRequested += (_, _) =>
         {
             _style.Border.Enabled = _defaults.Border.Enabled;
             _style.Border.Color = CloneRgba(_defaults.Border.Color);
             SyncOutlineReset();
+            ApplyShownRows();
             RaiseChanged(isLiveNumeric: false);
         };
         _shadowSwitch.Toggled += (_, _) =>
@@ -218,14 +250,39 @@ public sealed partial class TextStyleRows : UserControl
         _offsetYField.ValueChanged += (_, _) => { _style.Shadow.OffsetY = _offsetYField.Value; SyncOffsetReset(); RaiseChanged(isLiveNumeric: true); };
         _offsetXField.LostFocus += (_, _) => RaiseCommitted();
         _offsetXField.CommitRequested += (_, _) => RaiseCommitted();
+        _offsetXField.ScrubCompleted += (_, _) => RaiseCommitted();
+        _offsetXField.EditCanceled += (_, _) => RaiseCanceled();
         _offsetYField.LostFocus += (_, _) => RaiseCommitted();
         _offsetYField.CommitRequested += (_, _) => RaiseCommitted();
+        _offsetYField.ScrubCompleted += (_, _) => RaiseCommitted();
+        _offsetYField.EditCanceled += (_, _) => RaiseCanceled();
         _offsetXRow.ResetRequested += (_, _) => ResetNumeric(_offsetXField);
         _offsetYRow.ResetRequested += (_, _) => ResetNumeric(_offsetYField);
         _blurField.ValueChanged += (_, _) => { _style.Shadow.Blur = _blurField.Value; SyncBlurReset(); RaiseChanged(isLiveNumeric: true); };
         _blurField.LostFocus += (_, _) => RaiseCommitted();
         _blurField.CommitRequested += (_, _) => RaiseCommitted();
+        _blurField.ScrubCompleted += (_, _) => RaiseCommitted();
+        _blurField.EditCanceled += (_, _) => RaiseCanceled();
         _blurRow.ResetRequested += (_, _) => ResetNumeric(_blurField);
+        _backgroundLookRows.Changed += (_, live) =>
+        {
+            if (_syncing) return;
+            _style.BackgroundLook = _backgroundLookRows.Look;
+            RaiseChanged(isLiveNumeric: live);
+        };
+        _backgroundLookRows.CommitRequested += (_, _) => RaiseCommitted();
+        _backgroundLookRows.CancelRequested += (_, _) => RaiseCanceled();
+        _outlineWidthField.ValueChanged += (_, _) =>
+        {
+            _style.OutlineWidth = _outlineWidthField.Value / 100.0;
+            _outlineWidthRow.CanReset = _outlineWidthField.DiffersFromDefault;
+            RaiseChanged(isLiveNumeric: true);
+        };
+        _outlineWidthField.LostFocus += (_, _) => RaiseCommitted();
+        _outlineWidthField.CommitRequested += (_, _) => RaiseCommitted();
+        _outlineWidthField.ScrubCompleted += (_, _) => RaiseCommitted();
+        _outlineWidthField.EditCanceled += (_, _) => RaiseCanceled();
+        _outlineWidthRow.ResetRequested += (_, _) => ResetNumeric(_outlineWidthField);
 
         RefreshFromStyle();
         ApplyShownRows();
@@ -255,6 +312,12 @@ public sealed partial class TextStyleRows : UserControl
         _colorRow.Visibility = RowVisibility(TextStyleRowKind.Color);
         _backgroundRow.Visibility = RowVisibility(TextStyleRowKind.Background);
         _outlineRow.Visibility = RowVisibility(TextStyleRowKind.Outline);
+        _backgroundLookRows.Visibility = _shownRows.HasFlag(TextStyleRowKind.Background) && _style.Background.Enabled
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        _outlineWidthRow.Visibility = _shownRows.HasFlag(TextStyleRowKind.Outline) && _style.Border.Enabled
+            ? Visibility.Visible
+            : Visibility.Collapsed;
         _shadowRow.Visibility = RowVisibility(TextStyleRowKind.Shadow);
         var geometry = RowVisibility(TextStyleRowKind.ShadowGeometry);
         _offsetXRow.Visibility = geometry;
@@ -268,8 +331,22 @@ public sealed partial class TextStyleRows : UserControl
     /// <summary>Raised on discrete edits and on numeric live edits (<see cref="TextStyleChangedEventArgs"/>).</summary>
     public event EventHandler<TextStyleChangedEventArgs>? StyleChanged;
 
-    /// <summary>Raised when a numeric field loses focus — the Inspector commits here.</summary>
+    /// <summary>Raised when a live gesture commits (focus loss, Enter, scrub end, or picker close).</summary>
     public event EventHandler<TextStyle>? StyleCommitRequested;
+
+    /// <summary>Raised when Escape cancels a live typed edit.</summary>
+    public event EventHandler? StyleCancelRequested;
+
+    /// <summary>Flushes any pending typed text in numeric style fields.</summary>
+    public void CommitPendingEdits()
+    {
+        _sizeField.CommitPendingEdit();
+        _outlineWidthField.CommitPendingEdit();
+        _offsetXField.CommitPendingEdit();
+        _offsetYField.CommitPendingEdit();
+        _blurField.CommitPendingEdit();
+        _backgroundLookRows.CommitPendingEdits();
+    }
 
     /// <summary>
     /// The working copy. Set clones (host keeps ownership); get returns the live working copy —
@@ -308,6 +385,12 @@ public sealed partial class TextStyleRows : UserControl
     {
         if (_syncing) return;
         StyleCommitRequested?.Invoke(this, _style);
+    }
+
+    private void RaiseCanceled()
+    {
+        if (_syncing) return;
+        StyleCancelRequested?.Invoke(this, EventArgs.Empty);
     }
 
     /// <summary>
@@ -360,7 +443,11 @@ public sealed partial class TextStyleRows : UserControl
             _offsetXField.Value = _style.Shadow.OffsetX;
             _offsetYField.Value = _style.Shadow.OffsetY;
             _blurField.Value = _style.Shadow.Blur;
+            _backgroundLookRows.Look = _style.BackgroundLook;
+            _outlineWidthField.Value = _style.EffectiveOutlineWidth * 100;
+            _outlineWidthRow.CanReset = _outlineWidthField.DiffersFromDefault;
             SyncAllResets();
+            ApplyShownRows();
         }
         finally
         {
@@ -568,6 +655,8 @@ public sealed partial class TextStyleRows : UserControl
             Enabled = source.Border.Enabled,
             Color = CloneRgba(source.Border.Color),
         },
+        BackgroundLook = source.BackgroundLook?.Clone(),
+        OutlineWidth = source.OutlineWidth,
         // Unknown Mac JSON rides along untouched in both directions.
         ExtensionData = source.ExtensionData,
     };

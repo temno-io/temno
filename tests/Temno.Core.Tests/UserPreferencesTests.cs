@@ -395,4 +395,26 @@ public sealed class UserPreferencesTests : IDisposable
             Environment.SetEnvironmentVariable("TEMNO_PREFER_HARDWARE_ENCODE", null);
         }
     }
+
+    [Fact]
+    public void HomePrefs_RoundTrips_AndDefaultsSafely()
+    {
+        var defaults = UserPreferences.Load();
+        Assert.Equal("grid", defaults.Home.ViewMode);
+        Assert.Equal("opened", defaults.Home.SortBy);
+
+        defaults.Home.ViewMode = "list";
+        defaults.Home.SortBy = "size";
+        UserPreferences.Save(defaults);
+
+        var loaded = UserPreferences.Load();
+        Assert.Equal("list", loaded.Home.ViewMode);
+        Assert.Equal("size", loaded.Home.SortBy);
+
+        // Null section reads as defaults.
+        File.WriteAllText(_file, """{ "home": null }""");
+        var fromNull = UserPreferences.Load();
+        Assert.Equal("grid", fromNull.Home.ViewMode);
+        Assert.Equal("opened", fromNull.Home.SortBy);
+    }
 }

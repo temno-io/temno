@@ -133,7 +133,10 @@ public sealed partial class MediaRailControl : UserControl, IEditorPanelSurface
     }
 
     public void SetPlayheadFrame(int frame)
-        => TranscriptIndex.SetPlayheadFrame(frame);
+    {
+        TranscriptIndex.SetPlayheadFrame(frame);
+        MediaLibrary.SetPlayheadFrame(frame);
+    }
 
     public void FlushPendingEdits()
     {

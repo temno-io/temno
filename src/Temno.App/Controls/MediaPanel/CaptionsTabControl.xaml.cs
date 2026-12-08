@@ -64,6 +64,9 @@ public sealed partial class CaptionsTabControl : UserControl, IEditorPanelSurfac
     private SectionHeader CaptionsBackgroundSection = null!;
     private StackPanel CaptionsAnimationHost = null!;
     private EditorRow CaptionsHighlightRow = null!;
+    private UnitNumberField CaptionsOutlineWidthField = null!;
+    private BoxLookRows CaptionsBackgroundLookRows = null!;
+    private HighlightOptionsRows CaptionsHighlightOptions = null!;
     private EditorRow CaptionsSourceRow = null!;
     private EditorRow CaptionsCaseRow = null!;
     private EditorRow CaptionsLanguageRow = null!;
@@ -476,8 +479,17 @@ public sealed partial class CaptionsTabControl : UserControl, IEditorPanelSurfac
         var rows = new StackPanel { Spacing = AppTheme.Spacing.Xxs };
         CaptionsOutlineColorWell = new ColorWell { Purpose = "Outline color", ColorValue = CloneRgba(DefaultOutlineColor) };
         rows.Children.Add(BindColorRow(
-            "Color", "Outline color. Outline width is not configurable yet.",
+            "Color", "Outline color.",
             CaptionsOutlineColorWell, DefaultOutlineColor));
+        CaptionsOutlineWidthField = new UnitNumberField
+        {
+            Spec = TextStyleRows.OutlineWidthSpec,
+            Value = TextStyle.DefaultOutlineWidth * 100,
+        };
+        AutomationProperties.SetName(CaptionsOutlineWidthField, "Outline width");
+        rows.Children.Add(BindValueRow(
+            "Width", "Thickness of the outline outside each letter, as a percentage of the font size.",
+            CaptionsOutlineWidthField));
 
         CaptionsOutlineSection = new SectionHeader
         {
@@ -570,6 +582,13 @@ public sealed partial class CaptionsTabControl : UserControl, IEditorPanelSurfac
         CaptionsBackgroundOpacityField = new UnitNumberField { Spec = OpacitySpec(60), Value = 60 };
         rows.Children.Add(BindValueRow("Opacity", "Background opacity.", CaptionsBackgroundOpacityField, SyncBackgroundColorFromOpacity));
 
+        CaptionsBackgroundLookRows = new BoxLookRows(
+            "Background",
+            TextStyleRows.DefaultBackgroundRoundnessPercent,
+            TextStyleRows.DefaultBackgroundPaddingPercent);
+        CaptionsBackgroundLookRows.Changed += (_, _) => OnCaptionFormChanged();
+        rows.Children.Add(CaptionsBackgroundLookRows);
+
         CaptionsBackgroundSection = new SectionHeader
         {
             SectionId = "captions.background",
@@ -609,6 +628,14 @@ public sealed partial class CaptionsTabControl : UserControl, IEditorPanelSurfac
                 _captionPresetGallery.Highlight = CaptionsHighlightWell.ColorValue;
         };
         rows.Children.Add(CaptionsHighlightRow);
+
+        CaptionsHighlightOptions = new HighlightOptionsRows();
+        CaptionsHighlightOptions.Changed += (_, _) =>
+        {
+            SyncGalleryHighlightOptions();
+            OnCaptionFormChanged();
+        };
+        rows.Children.Add(CaptionsHighlightOptions);
 
         return new SectionHeader
         {
@@ -706,6 +733,8 @@ public sealed partial class CaptionsTabControl : UserControl, IEditorPanelSurfac
                     ? CloneRgba(CaptionsHighlightWell?.ColorValue) ?? TextAnimation.DefaultHighlight
                     : null,
             };
+            if (preset == "highlightBlock")
+                CaptionsHighlightOptions?.WriteTo(request.Animation, forPatch: false);
         }
 
         request.Language = CaptionsLanguageBox?.SelectedItem is ComboBoxItem { Tag: string language }
@@ -739,11 +768,15 @@ public sealed partial class CaptionsTabControl : UserControl, IEditorPanelSurfac
                 Enabled = CaptionsOutlineSection?.IsOn ?? false,
                 Color = CloneRgba(CaptionsOutlineColorWell?.ColorValue) ?? CloneRgba(DefaultOutlineColor),
             },
+            OutlineWidth = CaptionsOutlineWidthField is { DiffersFromDefault: true } width
+                ? width.Value / 100.0
+                : null,
             Background = new TextStyle.FillStyle
             {
                 Enabled = CaptionsBackgroundSection?.IsOn ?? false,
                 Color = CloneRgba(CaptionsBackgroundColorWell?.ColorValue) ?? CloneRgba(DefaultBackgroundColor),
             },
+            BackgroundLook = CaptionsBackgroundLookRows?.Look,
         };
     }
 
@@ -758,6 +791,16 @@ public sealed partial class CaptionsTabControl : UserControl, IEditorPanelSurfac
         gallery.Highlight = CloneRgba(CaptionsHighlightWell?.ColorValue) ?? TextAnimation.DefaultHighlight;
         _captionPresetGallery = gallery;
         CaptionsAnimationHost.Children.Add(gallery);
+        SyncGalleryHighlightOptions();
+    }
+
+    /// <summary>The Highlight Block tile previews the chosen motion, look and active text.</summary>
+    private void SyncGalleryHighlightOptions()
+    {
+        if (_captionPresetGallery is null || CaptionsHighlightOptions is null) return;
+        var options = new TextAnimation { Preset = "highlightBlock" };
+        CaptionsHighlightOptions.WriteTo(options, forPatch: false);
+        _captionPresetGallery.HighlightOptions = options;
     }
 
     private void CaptionsAnimationGallery_SelectionChanged(object? sender, EventArgs e)
@@ -1065,6 +1108,10 @@ public sealed partial class CaptionsTabControl : UserControl, IEditorPanelSurfac
         CaptionsHighlightRow.Visibility = TextAnimation.UsesHighlight(preset)
             ? Visibility.Visible
             : Visibility.Collapsed;
+        if (CaptionsHighlightOptions is not null)
+            CaptionsHighlightOptions.Visibility = TextAnimation.CanonicalPreset(preset) == "highlightBlock"
+                ? Visibility.Visible
+                : Visibility.Collapsed;
     }
 
     private void OnPositionFieldChanged(bool isX)

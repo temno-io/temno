@@ -11,9 +11,21 @@ namespace Temno.Media.Compositing;
 /// </summary>
 public sealed class CpuCompositor : ICompositor
 {
+    public CpuCompositor(bool transparentCanvas = false)
+    {
+        TransparentCanvas = transparentCanvas;
+    }
+
+    /// <summary>
+    /// When true, composites layers onto a transparent RGBA canvas (<c>alpha = 0</c>) instead of
+    /// the opaque black base canvas used for timeline export and program preview.
+    /// </summary>
+    public bool TransparentCanvas { get; }
+
     /// <summary>
     /// Alpha-blends <paramref name="layers"/> bottom-up over an opaque black
-    /// canvas and returns a straight-alpha RGBA frame at the given output size.
+    /// canvas (or transparent canvas when <see cref="TransparentCanvas"/> is true)
+    /// and returns a straight-alpha RGBA frame at the given output size.
     /// Layers with opacity ≤ 0 are skipped. Transform values are in normalized
     /// canvas units (0–1): CenterX/CenterY is the center, Width/Height is the
     /// fraction of the canvas the source occupies.
@@ -23,21 +35,24 @@ public sealed class CpuCompositor : ICompositor
         if (outputWidth <= 0) throw new ArgumentOutOfRangeException(nameof(outputWidth));
         if (outputHeight <= 0) throw new ArgumentOutOfRangeException(nameof(outputHeight));
 
-        // RGBA8 canvas, initialized to opaque black (Mac base canvas).
+        // RGBA8 canvas: opaque black for timeline output (Mac base canvas), or transparent for overlays.
         var canvas = new byte[outputWidth * outputHeight * 4];
-        for (var i = 3; i < canvas.Length; i += 4) canvas[i] = 255; // alpha = 1
+        if (!TransparentCanvas)
+        {
+            for (var i = 3; i < canvas.Length; i += 4) canvas[i] = 255; // alpha = 1
+        }
 
         // List is ordered bottom→top, so iterate forward.
         foreach (var layer in layers)
         {
             if (layer.Opacity <= 0) continue;
-            BlendLayer(canvas, outputWidth, outputHeight, layer);
+            BlendLayer(canvas, outputWidth, outputHeight, layer, TransparentCanvas);
         }
 
         return new VideoFrame(outputWidth, outputHeight, canvas, "rgba");
     }
 
-    private static void BlendLayer(byte[] canvas, int canvasW, int canvasH, CompositorLayer layer)
+    private static void BlendLayer(byte[] canvas, int canvasW, int canvasH, CompositorLayer layer, bool transparentCanvas)
     {
         var src = layer.Frame;
         if (src.Width <= 0 || src.Height <= 0 || src.Data.Length < src.Width * src.Height * 4) return;
@@ -109,7 +124,7 @@ public sealed class CpuCompositor : ICompositor
             BlendLayerResampleFast(
                 canvas, canvasW, minX, minY, maxX, maxY,
                 dstCx, dstCy, dstW, dstH, t.FlipHorizontal, t.FlipVertical,
-                src, bgra, opacity, blendMode);
+                src, bgra, opacity, blendMode, transparentCanvas);
             return;
         }
 
@@ -175,6 +190,11 @@ public sealed class CpuCompositor : ICompositor
                 if (alpha <= 0) continue;
 
                 var canvasIdx = (y * canvasW + x) * 4;
+                if (transparentCanvas)
+                {
+                    WriteTransparentCanvasPixel(canvas, canvasIdx, sr, sg, sb, sa, opacity, alpha, blendMode);
+                    continue;
+                }
 
                 // Fully opaque source over the canvas in Normal mode resolves to the source pixel,
                 // so skip the background read, the blend and the float round trip entirely.
@@ -274,7 +294,7 @@ public sealed class CpuCompositor : ICompositor
         int minX, int minY, int maxX, int maxY,
         double dstCx, double dstCy, double dstW, double dstH,
         bool flipHorizontal, bool flipVertical,
-        VideoFrame src, bool bgra, double opacity, CpuBlendModes.Kind blendMode)
+        VideoFrame src, bool bgra, double opacity, CpuBlendModes.Kind blendMode, bool transparentCanvas)
     {
         var cols = maxX - minX + 1;
         var rows = maxY - minY + 1;
@@ -389,6 +409,11 @@ public sealed class CpuCompositor : ICompositor
                 if (alpha <= 0) continue;
 
                 var canvasIdx = (y * canvasW + minX + xi) * 4;
+                if (transparentCanvas)
+                {
+                    WriteTransparentCanvasPixel(canvas, canvasIdx, sr, sg, sb, sa, opacity, alpha, blendMode);
+                    continue;
+                }
 
                 if (alpha >= 1.0 && blendMode == CpuBlendModes.Kind.Normal)
                 {
@@ -427,6 +452,52 @@ public sealed class CpuCompositor : ICompositor
 
     private static int LerpFixed(int a, int b, int w)
         => (a * (BilinearWeightScale - w) + b * w) >> BilinearWeightShift;
+
+    private static void WriteTransparentCanvasPixel(
+        byte[] canvas, int canvasIdx,
+        int sr, int sg, int sb, int sa,
+        double opacity, double alpha, CpuBlendModes.Kind blendMode)
+    {
+        var dstAByte = canvas[canvasIdx + 3];
+        if (dstAByte == 0)
+        {
+            canvas[canvasIdx] = (byte)sr;
+            canvas[canvasIdx + 1] = (byte)sg;
+            canvas[canvasIdx + 2] = (byte)sb;
+            canvas[canvasIdx + 3] = opacity >= 1.0
+                ? (byte)sa
+                : (byte)Math.Clamp((int)Math.Round(alpha * 255.0), 0, 255);
+            return;
+        }
+
+        if (alpha >= 1.0 && blendMode == CpuBlendModes.Kind.Normal)
+        {
+            canvas[canvasIdx] = (byte)sr;
+            canvas[canvasIdx + 1] = (byte)sg;
+            canvas[canvasIdx + 2] = (byte)sb;
+            canvas[canvasIdx + 3] = 255;
+            return;
+        }
+
+        var dstA = dstAByte / 255.0;
+        var outA = alpha + dstA * (1.0 - alpha);
+        if (outA <= 1e-6) return;
+
+        var br = canvas[canvasIdx] / 255.0;
+        var bg = canvas[canvasIdx + 1] / 255.0;
+        var bb = canvas[canvasIdx + 2] / 255.0;
+        var srF = sr / 255.0;
+        var sgF = sg / 255.0;
+        var sbF = sb / 255.0;
+        var (blendR, blendG, blendB) = CpuBlendModes.Apply(blendMode, br, bg, bb, srF, sgF, sbF);
+
+        var invDstA = 1.0 - dstA;
+        var dstWeight = dstA * (1.0 - alpha);
+        canvas[canvasIdx] = ToByte((alpha * (invDstA * srF + dstA * blendR) + dstWeight * br) / outA);
+        canvas[canvasIdx + 1] = ToByte((alpha * (invDstA * sgF + dstA * blendG) + dstWeight * bg) / outA);
+        canvas[canvasIdx + 2] = ToByte((alpha * (invDstA * sbF + dstA * blendB) + dstWeight * bb) / outA);
+        canvas[canvasIdx + 3] = (byte)Math.Clamp((int)Math.Round(outA * 255.0), 0, 255);
+    }
 
     private static byte ToByte(double value) => (byte)Math.Clamp(value * 255, 0, 255);
 }

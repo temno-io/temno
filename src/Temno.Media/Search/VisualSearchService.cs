@@ -17,7 +17,10 @@ public sealed class VisualSearchService : IVisualSearchService
     private readonly IFrameSource _frameSource;
     private readonly VisualSearchCache _cache;
     private readonly ISemanticVisualEmbedder _embedder;
+    private readonly bool _hasExplicitEmbedder;
     private readonly SemaphoreSlim _searchGate = new(1, 1);
+    private readonly object _similarityLock = new();
+    private VisualSimilarityDetector? _similarityDetector;
 
     public VisualSearchService(
         IFrameSource frameSource,
@@ -26,7 +29,43 @@ public sealed class VisualSearchService : IVisualSearchService
     {
         _frameSource = frameSource ?? throw new ArgumentNullException(nameof(frameSource));
         _cache = cache ?? new VisualSearchCache();
+        _hasExplicitEmbedder = semanticEmbedder is not null;
         _embedder = semanticEmbedder ?? SearchIndexConfig.CreateDefault();
+    }
+
+    /// <summary>
+    /// D-3 query-by-example visual similarity ("find frames like this") on a single media file.
+    /// Uses the SigLIP 2 ONNX image tower when installed (falling back cleanly to perceptual hash + VisualSignature).
+    /// </summary>
+    public Task<VisualSimilarityResult> FindSimilarFramesAsync(
+        string mediaPath,
+        VisualSimilarityExample example,
+        string? mediaRef = null,
+        VisualSimilarityOptions? options = null,
+        IProgress<double>? progress = null,
+        CancellationToken cancellationToken = default)
+        => GetOrCreateSimilarityDetector().FindSimilarFramesAsync(mediaPath, example, mediaRef, options, progress, cancellationToken);
+
+    /// <summary>
+    /// D-3 query-by-example visual similarity ("find frames like this") across multiple visual assets.
+    /// </summary>
+    public Task<VisualSimilarityResult> FindSimilarFramesAsync(
+        IReadOnlyList<VisualSearchAsset> assets,
+        VisualSimilarityExample example,
+        VisualSimilarityOptions? options = null,
+        IProgress<double>? progress = null,
+        CancellationToken cancellationToken = default)
+        => GetOrCreateSimilarityDetector().FindSimilarFramesAsync(assets, example, options, progress, cancellationToken);
+
+    private VisualSimilarityDetector GetOrCreateSimilarityDetector()
+    {
+        lock (_similarityLock)
+        {
+            return _similarityDetector ??= new VisualSimilarityDetector(
+                _frameSource,
+                _cache,
+                embedder: _hasExplicitEmbedder && _embedder.EncodesPixels ? _embedder : null);
+        }
     }
 
     public async Task<VisualSearchResponse> SearchAsync(VisualSearchRequest request, CancellationToken cancellationToken = default)
@@ -325,6 +364,65 @@ public sealed class VisualSearchService : IVisualSearchService
         var relativeCutoff = onnxActive ? OnnxRelativeCutoff : HeuristicRelativeCutoff;
 
         var textVec = _embedder.EncodeText(query.TextQuery ?? "");
+        if (textVec is null && _embedder is OnnxSiglipEmbedder { SupportsTextEncoding: false })
+        {
+            // Image-tower-only ONNX cannot encode text queries; fall back cleanly to concept-space-v1.
+            var fallback = new SemanticConceptEmbedder(
+                "SigLIP2 ONNX is image-tower-only; free-text Moments search is using concept-space-v1.");
+            var fallbackText = fallback.EncodeText(query.TextQuery ?? "");
+            if (fallbackText is null)
+            {
+                return MakeResponse(
+                    [],
+                    request.Limit,
+                    "semantic",
+                    counters,
+                    "Could not embed the query text — try a color word, scene cue, or similar:<mediaRef>.",
+                    status: "unsupported_query",
+                    indexStatus: "fallback",
+                    modelId: fallback.ModelId);
+            }
+
+            var fallbackHits = new List<VisualSearchHit>();
+            foreach (var item in indexed.Values)
+            {
+                if (!MatchesMediaFilter(item.Asset, request.MediaRef)) continue;
+                foreach (var frame in item.Entry.Frames)
+                {
+                    var frameVec = fallback.EncodeSignature(frame.Signature);
+                    if (frameVec is null) continue;
+                    var score = SemanticConceptEmbedder.Cosine(fallbackText, frameVec);
+                    if (score < HeuristicMinScore) continue;
+                    fallbackHits.Add(new VisualSearchHit(
+                        item.Asset.MediaRef,
+                        item.Asset.Name,
+                        frame.TimestampSeconds,
+                        score,
+                        frame.Signature.MeanColorHex));
+                }
+            }
+
+            if (fallbackHits.Count > 0)
+            {
+                var top = fallbackHits.Max(h => h.Score);
+                var floor = top * HeuristicRelativeCutoff;
+                fallbackHits = fallbackHits.Where(h => h.Score >= floor).ToList();
+            }
+
+            var fallbackResponse = MakeResponse(
+                fallbackHits,
+                request.Limit,
+                "semantic",
+                counters,
+                "No locally indexable visual media matched the Moments query.",
+                indexStatus: "fallback",
+                modelId: fallback.ModelId);
+            fallbackResponse.IndexMode = "fallback";
+            if (fallbackResponse.Status == "ok")
+                fallbackResponse.Message = fallback.Message ?? fallbackResponse.Message;
+            return fallbackResponse;
+        }
+
         if (textVec is null)
         {
             return MakeResponse(

@@ -75,9 +75,14 @@ public sealed partial class SettingsControl : UserControl
     private void LoadFromDisk()
     {
         var draft = SettingsPrefsMapper.FromPreferences(UserPreferences.Load());
-        AgentBaseUrlBox.Text = draft.AgentBaseUrl;
-        AgentApiKeyBox.Password = draft.AgentApiKey;
-        AgentModelBox.Text = draft.AgentModel;
+        // Both providers' fields are kept; the boxes show the chosen provider's.
+        _ownKey = new OwnKeyFields(draft.AgentBaseUrl, draft.AgentApiKey, draft.AgentModel,
+            draft.AgentOpenAiBaseUrl, draft.AgentOpenAiApiKey, draft.AgentOpenAiModel);
+        _effort = draft.AgentEffort;
+        _loadingProvider = true;
+        AgentProviderBox.SelectedIndex = string.Equals(draft.AgentProvider, AgentPrefs.OpenAiProvider, StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+        _loadingProvider = false;
+        ShowProviderFields();
         _hostedChoice = draft.AgentNewChatModel;
         _hostedEffort = draft.AgentNewChatEffort;
         RenderDefaultModel();
@@ -107,7 +112,11 @@ public sealed partial class SettingsControl : UserControl
         var version = AppUpdateService.InstalledVersion();
         CurrentVersionText.Text = "Installed version " + version.Split('+')[0];
         ToolTipService.SetToolTip(CurrentVersionText, version);
-        AgentStatusText.Text = string.IsNullOrWhiteSpace(UserPreferences.Load().ResolveAgentApiKey())
+        var prefs = UserPreferences.Load();
+        var ownKey = prefs.UsesOpenAiCompatibleChat
+            ? OpenAiCompatibleAgentClient.FromPreferences(prefs).HasApiKey && prefs.ResolveOpenAiModel().Length > 0
+            : !string.IsNullOrWhiteSpace(prefs.ResolveAgentApiKey());
+        AgentStatusText.Text = !ownKey
             ? (HostedEndpoints.GatewayConfigured() && AccountSessionService.Current.IsSignedIn
                 ? "Hosted chat is available while signed in."
                 : "No chat model configured.")
@@ -170,17 +179,24 @@ public sealed partial class SettingsControl : UserControl
             : HostedModelNames.EffortFor(profile, null, chatNamesModel: false, _hostedEffort);
 
         string text;
+        string markKey;
         if (state == HostedChoiceState.NotAvailable)
+        {
             text = HostedModelNames.LabelFor(_hostedChoice) + " (not available)";
+            markKey = HostedModelNames.AuthorFor(_hostedChoice);
+        }
         else
         {
             var label = profile is not null ? HostedModelNames.Label(profile) : HostedModelNames.LabelFor(_hostedChoice.Length > 0 ? _hostedChoice : defaultId);
+            markKey = profile is not null
+                ? HostedModelNames.AuthorFor(profile)
+                : HostedModelNames.AuthorFor(_hostedChoice.Length > 0 ? _hostedChoice : defaultId);
             text = $"{label} · {AgentChatController.EffortLabel(effort)}";
             // The default is a model at a level, so "(default)" follows the level, and only while nothing is chosen.
             if (_hostedChoice.Length == 0 && _hostedEffort.Length == 0)
                 text = HostedModelNames.WithDefaultMark(text);
         }
-        AgentDefaultModelButton.Content = text;
+        AgentDefaultModelButton.Content = ProviderMarks.CreateLabelContent(text, markKey);
         AutomationProperties.SetHelpText(AgentDefaultModelButton, text);
         AgentDefaultModelButton.Flyout = BuildDefaultModelMenu(state, profile, effort, defaultId);
 
@@ -200,19 +216,37 @@ public sealed partial class SettingsControl : UserControl
         WindowPopout.AttachMenu(menu, AgentDefaultModelButton, PopoutSide.Bottom, PopoutAlignment.Center, maxCap: AppTheme.ComponentSize.MenuMaxHeight);
         if (state == HostedChoiceState.NotAvailable)
         {
-            menu.Items.Add(NamedItem(new MenuFlyoutItem { Text = HostedModelNames.LabelFor(_hostedChoice) + " (not available)", IsEnabled = false, Style = TemnoMenu.ItemStyle(dense: true) }));
+            menu.Items.Add(NamedItem(new MenuFlyoutItem
+            {
+                Text = HostedModelNames.LabelFor(_hostedChoice) + " (not available)",
+                Icon = ProviderMarks.CreateMenuIcon(HostedModelNames.AuthorFor(_hostedChoice)),
+                IsEnabled = false,
+                Style = TemnoMenu.BrandItemStyle(),
+            }));
             menu.Items.Add(new MenuFlyoutSeparator());
         }
 
         if (_hostedModels is not { Count: > 0 } models)
         {
             // No catalog: the efforts are not known, so the default and the saved choice are plain entries.
-            var plain = NamedItem(new MenuFlyoutItem { Text = HostedModelNames.WithDefaultMark(HostedModelNames.LabelFor(defaultId)), Tag = new DefaultPick("", ""), Style = TemnoMenu.ItemStyle(dense: true) });
+            var plain = NamedItem(new MenuFlyoutItem
+            {
+                Text = HostedModelNames.WithDefaultMark(HostedModelNames.LabelFor(defaultId)),
+                Icon = ProviderMarks.CreateMenuIcon(HostedModelNames.AuthorFor(defaultId)),
+                Tag = new DefaultPick("", ""),
+                Style = TemnoMenu.BrandItemStyle(),
+            });
             plain.Click += DefaultModelPlain_Click;
             menu.Items.Add(plain);
             if (_hostedChoice.Length > 0 && state == HostedChoiceState.CatalogUnknown)
             {
-                var saved = NamedItem(new MenuFlyoutItem { Text = HostedModelNames.LabelFor(_hostedChoice), Tag = new DefaultPick(_hostedChoice, _hostedEffort), Style = TemnoMenu.ItemStyle(dense: true) });
+                var saved = NamedItem(new MenuFlyoutItem
+                {
+                    Text = HostedModelNames.LabelFor(_hostedChoice),
+                    Icon = ProviderMarks.CreateMenuIcon(HostedModelNames.AuthorFor(_hostedChoice)),
+                    Tag = new DefaultPick(_hostedChoice, _hostedEffort),
+                    Style = TemnoMenu.BrandItemStyle(),
+                });
                 saved.Click += DefaultModelPlain_Click;
                 menu.Items.Add(saved);
             }
@@ -231,7 +265,12 @@ public sealed partial class SettingsControl : UserControl
             {
                 var isDefault = string.Equals(model.Id, defaultId, StringComparison.Ordinal);
                 var label = isDefault ? HostedModelNames.WithDefaultMark(HostedModelNames.Label(model)) : HostedModelNames.Label(model);
-                var sub = new MenuFlyoutSubItem { Text = label, Style = TemnoMenu.SubItemStyle(dense: true) };
+                var sub = new MenuFlyoutSubItem
+                {
+                    Text = label,
+                    Icon = ProviderMarks.CreateMenuIcon(HostedModelNames.AuthorFor(model)),
+                    Style = TemnoMenu.BrandSubItemStyle(),
+                };
                 AutomationProperties.SetName(sub, label);
                 foreach (var level in model.Efforts)
                 {
@@ -281,11 +320,80 @@ public sealed partial class SettingsControl : UserControl
         DispatcherQueue.TryEnqueue(RenderDefaultModel);
     }
 
-    private SettingsDraft ReadDraft() => new()
+    // Each provider's endpoint, key and model, so switching the provider never loses the other's.
+    private sealed record OwnKeyFields(string AnthropicUrl, string AnthropicKey, string AnthropicModel,
+        string OpenAiUrl, string OpenAiKey, string OpenAiModel);
+    private OwnKeyFields _ownKey = new(AgentPrefs.DefaultBaseUrl, "", AgentPrefs.DefaultModel, "", "", "");
+    private string _effort = "";
+    // The level the effort box was set to when it was filled, so a provider switch that only falls back (a level the other
+    // provider lacks) never overwrites the user's choice.
+    private string _effortShown = "";
+    private bool _loadingProvider;
+    private bool _showingOpenAi;
+
+    private bool OpenAiSelected => (AgentProviderBox.SelectedItem as ComboBoxItem)?.Tag as string == AgentPrefs.OpenAiProvider;
+
+    // Keeps what the boxes hold for the provider they show.
+    private void CaptureProviderFields()
     {
-        AgentBaseUrl = AgentBaseUrlBox.Text ?? "",
-        AgentApiKey = AgentApiKeyBox.Password ?? "",
-        AgentModel = AgentModelBox.Text ?? "",
+        _ownKey = _showingOpenAi
+            ? _ownKey with { OpenAiUrl = AgentBaseUrlBox.Text ?? "", OpenAiKey = AgentApiKeyBox.Password ?? "", OpenAiModel = AgentModelBox.Text ?? "" }
+            : _ownKey with { AnthropicUrl = AgentBaseUrlBox.Text ?? "", AnthropicKey = AgentApiKeyBox.Password ?? "", AnthropicModel = AgentModelBox.Text ?? "" };
+        if (AgentEffortBox.SelectedItem is ComboBoxItem { Tag: string effort } && effort != _effortShown)
+            _effort = effort;
+    }
+
+    private void ShowProviderFields()
+    {
+        _showingOpenAi = OpenAiSelected;
+        AgentBaseUrlBox.Text = _showingOpenAi ? _ownKey.OpenAiUrl : _ownKey.AnthropicUrl;
+        AgentApiKeyBox.Password = _showingOpenAi ? _ownKey.OpenAiKey : _ownKey.AnthropicKey;
+        AgentModelBox.Text = _showingOpenAi ? _ownKey.OpenAiModel : _ownKey.AnthropicModel;
+        AgentBaseUrlBox.PlaceholderText = _showingOpenAi ? OpenAiCompatibleAgentClient.DefaultBaseUrl : AgentPrefs.DefaultBaseUrl;
+        ToolTipService.SetToolTip(AgentBaseUrlBox, _showingOpenAi
+            ? "The API root, such as https://api.openai.com/v1, https://openrouter.ai/api/v1 or http://localhost:1234/v1. TEMNO_OPENAI_BASE_URL overlays this when set."
+            : "Anthropic-compatible base URL. TEMNO_ANTHROPIC_BASE_URL overlays this when set.");
+        AgentModelLabel.Text = _showingOpenAi ? "Model (your OpenAI-compatible endpoint)" : "Model (your Anthropic key)";
+        AgentModelBox.PlaceholderText = _showingOpenAi ? "Enter model ID, such as gpt-6.2-sol" : "Enter model ID";
+        ToolTipService.SetToolTip(AgentModelBox, _showingOpenAi ? "TEMNO_OPENAI_MODEL overlays this when set." : "TEMNO_ANTHROPIC_MODEL overlays this when set.");
+        ToolTipService.SetToolTip(AgentApiKeyBox, _showingOpenAi
+            ? "TEMNO_OPENAI_API_KEY overlays this when set. A server on this PC usually needs none."
+            : "ANTHROPIC_API_KEY and TEMNO_ANTHROPIC_API_KEY overlay this when set.");
+        AgentEffortBox.Items.Clear();
+        AgentEffortBox.Items.Add(new ComboBoxItem { Content = _showingOpenAi ? "Model default" : "Automatic (Low on the default model)", Tag = "" });
+        if (!_showingOpenAi) AgentEffortBox.Items.Add(new ComboBoxItem { Content = "Model default", Tag = AgentEffort.ModelDefault });
+        foreach (var level in _showingOpenAi ? AgentEffort.OpenAiLevels : AgentEffort.AnthropicLevels)
+            AgentEffortBox.Items.Add(new ComboBoxItem { Content = AgentChatController.EffortLabel(level), Tag = level });
+        var wanted = _showingOpenAi && _effort == AgentEffort.ModelDefault ? "" : _effort;
+        AgentEffortBox.SelectedItem = AgentEffortBox.Items.OfType<ComboBoxItem>().FirstOrDefault(i => i.Tag as string == wanted)
+            ?? AgentEffortBox.Items[0];
+        _effortShown = (AgentEffortBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "";
+    }
+
+    private void AgentProvider_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loadingProvider || AgentBaseUrlBox is null)
+            return;
+        CaptureProviderFields();
+        ShowProviderFields();
+    }
+
+    private SettingsDraft ReadDraft()
+    {
+        CaptureProviderFields();
+        return ReadDraftFields();
+    }
+
+    private SettingsDraft ReadDraftFields() => new()
+    {
+        AgentBaseUrl = _ownKey.AnthropicUrl,
+        AgentApiKey = _ownKey.AnthropicKey,
+        AgentModel = _ownKey.AnthropicModel,
+        AgentProvider = OpenAiSelected ? AgentPrefs.OpenAiProvider : AgentPrefs.AnthropicProvider,
+        AgentOpenAiBaseUrl = _ownKey.OpenAiUrl,
+        AgentOpenAiApiKey = _ownKey.OpenAiKey,
+        AgentOpenAiModel = _ownKey.OpenAiModel,
+        AgentEffort = _effort,
         AgentNewChatModel = _hostedChoice,
         AgentNewChatEffort = _hostedEffort,
         GenerationBaseUrl = GenerationBaseUrlBox.Text ?? "",

@@ -210,6 +210,16 @@
 
     <x:Double x:Key="AppTheme.ComponentSize.ProjectCardWidth">372</x:Double>
     <x:Double x:Key="AppTheme.ComponentSize.ProjectCardHeight">320</x:Double>
+    <!-- Home project manager list rows and controls -->
+    <x:Double x:Key="AppTheme.ComponentSize.ProjectListThumbWidth">64</x:Double>
+    <x:Double x:Key="AppTheme.ComponentSize.ProjectListThumbHeight">36</x:Double>
+    <x:Double x:Key="AppTheme.ComponentSize.ProjectListRowMinHeight">56</x:Double>
+    <x:Double x:Key="AppTheme.ComponentSize.ProjectCheckboxSlotSize">24</x:Double>
+    <x:Double x:Key="AppTheme.ComponentSize.ProjectSortWidth">150</x:Double>
+    <x:Double x:Key="AppTheme.ComponentSize.ProjectListMetaWidth">196</x:Double>
+    <x:Double x:Key="AppTheme.ComponentSize.ProjectListSizeWidth">84</x:Double>
+    <x:Double x:Key="AppTheme.ComponentSize.ProjectListDateWidth">96</x:Double>
+    <Thickness x:Key="AppTheme.Padding.DialogButton">16,8</Thickness>
 
     <!-- Corner radius types for Border/CornerRadius props -->
     <CornerRadius x:Key="AppTheme.CornerRadius.Hairline">1</CornerRadius>
@@ -267,6 +277,8 @@
     <Thickness x:Key="AppTheme.Padding.LeftXlXxl">24,0,0,0</Thickness>
     <Thickness x:Key="AppTheme.Padding.MenuGlyphPlaceholder">26,0,0,0</Thickness>
     <Thickness x:Key="AppTheme.Padding.MenuGlyphDoublePlaceholder">52,0,0,0</Thickness>
+    <!-- Model brand-mark menu rows: 14-DIP mark (IconSize.Xs) plus 4-DIP gap (Spacing.Xs). -->
+    <Thickness x:Key="AppTheme.Padding.ModelMarkPlaceholder">18,0,0,0</Thickness>
     <Thickness x:Key="AppTheme.Padding.TransportTab">6,0,10,0</Thickness>
     <!-- Exact-geometry tokens for the raw values the ux-remaining audit counted (owner
          precedent: add the token rather than rounding the geometry). -->
@@ -396,10 +408,18 @@
     </Style>
     <Style x:Key="TemnoDialogCloseButton" TargetType="Button">
         <Setter Property="CornerRadius" Value="{StaticResource AppTheme.CornerRadius.Sm}" />
-        <Setter Property="Padding" Value="16,8" />
+        <Setter Property="Padding" Value="{StaticResource AppTheme.Padding.DialogButton}" />
         <Setter Property="Background" Value="{StaticResource AppTheme.Background.Raised}" />
         <Setter Property="Foreground" Value="{StaticResource AppTheme.Text.Primary}" />
         <Setter Property="BorderBrush" Value="{StaticResource AppTheme.Border.Subtle}" />
+        <Setter Property="BorderThickness" Value="1" />
+    </Style>
+    <Style x:Key="TemnoDialogDangerButton" TargetType="Button">
+        <Setter Property="CornerRadius" Value="{StaticResource AppTheme.CornerRadius.Sm}" />
+        <Setter Property="Padding" Value="{StaticResource AppTheme.Padding.DialogButton}" />
+        <Setter Property="Background" Value="{StaticResource AppTheme.Status.ErrorFill}" />
+        <Setter Property="Foreground" Value="{StaticResource AppTheme.Text.Primary}" />
+        <Setter Property="BorderBrush" Value="{StaticResource AppTheme.Status.Error}" />
         <Setter Property="BorderThickness" Value="1" />
     </Style>
     <Style TargetType="ContentDialog">
@@ -719,6 +739,83 @@
     <Style x:Key="TemnoMenuFlyoutItemDenseStyle" TargetType="MenuFlyoutItem" BasedOn="{StaticResource TemnoMenuFlyoutItemStyle}">
         <Setter Property="MinHeight" Value="{StaticResource AppTheme.ComponentSize.MenuRowDenseHeight}" />
     </Style>
+    <Style x:Key="TemnoMenuFlyoutBrandItemDenseStyle" TargetType="MenuFlyoutItem" BasedOn="{StaticResource TemnoMenuFlyoutItemDenseStyle}">
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="MenuFlyoutItem">
+                    <Grid
+                        x:Name="LayoutRoot"
+                        Padding="{TemplateBinding Padding}"
+                        Background="{TemplateBinding Background}"
+                        CornerRadius="{TemplateBinding CornerRadius}">
+                        <VisualStateManager.VisualStateGroups>
+                            <VisualStateGroup x:Name="CommonStates">
+                                <VisualState x:Name="Normal" />
+                                <VisualState x:Name="PointerOver">
+                                    <VisualState.Setters>
+                                        <Setter Target="LayoutRoot.Background" Value="{ThemeResource MenuFlyoutItemBackgroundPointerOver}" />
+                                        <Setter Target="TextBlock.Foreground" Value="{ThemeResource MenuFlyoutItemForegroundPointerOver}" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Pressed">
+                                    <VisualState.Setters>
+                                        <Setter Target="LayoutRoot.Background" Value="{ThemeResource MenuFlyoutItemBackgroundPressed}" />
+                                        <Setter Target="TextBlock.Foreground" Value="{ThemeResource MenuFlyoutItemForegroundPressed}" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Disabled">
+                                    <VisualState.Setters>
+                                        <Setter Target="LayoutRoot.Opacity" Value="{StaticResource AppTheme.Opacity.Strong}" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                            </VisualStateGroup>
+                            <VisualStateGroup x:Name="CheckPlaceholderStates">
+                                <VisualState x:Name="NoPlaceholder" />
+                                <VisualState x:Name="CheckPlaceholder">
+                                    <VisualState.Setters>
+                                        <Setter Target="TextBlock.Margin" Value="{StaticResource AppTheme.Padding.ModelMarkPlaceholder}" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="IconPlaceholder">
+                                    <VisualState.Setters>
+                                        <Setter Target="TextBlock.Margin" Value="{StaticResource AppTheme.Padding.ModelMarkPlaceholder}" />
+                                        <Setter Target="IconRoot.Visibility" Value="Visible" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="CheckAndIconPlaceholder">
+                                    <VisualState.Setters>
+                                        <Setter Target="TextBlock.Margin" Value="{StaticResource AppTheme.Padding.ModelMarkPlaceholder}" />
+                                        <Setter Target="IconRoot.Visibility" Value="Visible" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                            </VisualStateGroup>
+                        </VisualStateManager.VisualStateGroups>
+                        <Viewbox
+                            x:Name="IconRoot"
+                            Width="{StaticResource AppTheme.IconSize.Xs}"
+                            Height="{StaticResource AppTheme.IconSize.Xs}"
+                            HorizontalAlignment="Left"
+                            VerticalAlignment="Center"
+                            AutomationProperties.AccessibilityView="Raw"
+                            Visibility="Collapsed">
+                            <ContentPresenter
+                                x:Name="IconContent"
+                                AutomationProperties.AccessibilityView="Raw"
+                                Content="{TemplateBinding Icon}"
+                                Foreground="{TemplateBinding Foreground}" />
+                        </Viewbox>
+                        <TextBlock
+                            x:Name="TextBlock"
+                            HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                            VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                            Foreground="{TemplateBinding Foreground}"
+                            Text="{TemplateBinding Text}"
+                            TextTrimming="{ThemeResource MenuFlyoutItemTextTrimming}" />
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
 
     <!--  A section label inside a menu: a disabled item the pointer and the keyboard pass over. It keeps its own colour.  -->
     <Style x:Key="TemnoMenuHeadingItemStyle" TargetType="MenuFlyoutItem">
@@ -857,6 +954,102 @@
     <Style TargetType="MenuFlyoutSubItem" BasedOn="{StaticResource TemnoMenuFlyoutSubItemStyle}" />
     <Style x:Key="TemnoMenuFlyoutSubItemDenseStyle" TargetType="MenuFlyoutSubItem" BasedOn="{StaticResource TemnoMenuFlyoutSubItemStyle}">
         <Setter Property="MinHeight" Value="{StaticResource AppTheme.ComponentSize.MenuRowDenseHeight}" />
+    </Style>
+    <Style x:Key="TemnoMenuFlyoutBrandSubItemDenseStyle" TargetType="MenuFlyoutSubItem" BasedOn="{StaticResource TemnoMenuFlyoutSubItemDenseStyle}">
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="MenuFlyoutSubItem">
+                    <Grid
+                        x:Name="LayoutRoot"
+                        Padding="{TemplateBinding Padding}"
+                        Background="{TemplateBinding Background}"
+                        CornerRadius="{TemplateBinding CornerRadius}">
+                        <VisualStateManager.VisualStateGroups>
+                            <VisualStateGroup x:Name="CommonStates">
+                                <VisualState x:Name="Normal" />
+                                <VisualState x:Name="PointerOver">
+                                    <VisualState.Setters>
+                                        <Setter Target="LayoutRoot.Background" Value="{ThemeResource MenuFlyoutSubItemBackgroundPointerOver}" />
+                                        <Setter Target="TextBlock.Foreground" Value="{ThemeResource MenuFlyoutSubItemForegroundPointerOver}" />
+                                        <Setter Target="SubItemChevron.Foreground" Value="{ThemeResource MenuFlyoutSubItemChevronPointerOver}" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Pressed">
+                                    <VisualState.Setters>
+                                        <Setter Target="LayoutRoot.Background" Value="{ThemeResource MenuFlyoutSubItemBackgroundPressed}" />
+                                        <Setter Target="TextBlock.Foreground" Value="{ThemeResource MenuFlyoutSubItemForegroundPressed}" />
+                                        <Setter Target="SubItemChevron.Foreground" Value="{ThemeResource MenuFlyoutSubItemChevronPressed}" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="SubMenuOpened">
+                                    <VisualState.Setters>
+                                        <Setter Target="LayoutRoot.Background" Value="{ThemeResource MenuFlyoutSubItemBackgroundSubMenuOpened}" />
+                                        <Setter Target="TextBlock.Foreground" Value="{ThemeResource MenuFlyoutSubItemForegroundSubMenuOpened}" />
+                                        <Setter Target="SubItemChevron.Foreground" Value="{ThemeResource MenuFlyoutSubItemChevronSubMenuOpened}" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Disabled">
+                                    <VisualState.Setters>
+                                        <Setter Target="LayoutRoot.Opacity" Value="{StaticResource AppTheme.Opacity.Strong}" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                            </VisualStateGroup>
+                            <VisualStateGroup x:Name="CheckPlaceholderStates">
+                                <VisualState x:Name="NoPlaceholder" />
+                                <VisualState x:Name="CheckPlaceholder">
+                                    <VisualState.Setters>
+                                        <Setter Target="TextBlock.Margin" Value="{StaticResource AppTheme.Padding.ModelMarkPlaceholder}" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="IconPlaceholder">
+                                    <VisualState.Setters>
+                                        <Setter Target="TextBlock.Margin" Value="{StaticResource AppTheme.Padding.ModelMarkPlaceholder}" />
+                                        <Setter Target="IconRoot.Visibility" Value="Visible" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="CheckAndIconPlaceholder">
+                                    <VisualState.Setters>
+                                        <Setter Target="TextBlock.Margin" Value="{StaticResource AppTheme.Padding.ModelMarkPlaceholder}" />
+                                        <Setter Target="IconRoot.Visibility" Value="Visible" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                            </VisualStateGroup>
+                        </VisualStateManager.VisualStateGroups>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Viewbox
+                            x:Name="IconRoot"
+                            Width="{StaticResource AppTheme.IconSize.Xs}"
+                            Height="{StaticResource AppTheme.IconSize.Xs}"
+                            HorizontalAlignment="Left"
+                            VerticalAlignment="Center"
+                            AutomationProperties.AccessibilityView="Raw"
+                            Visibility="Collapsed">
+                            <ContentPresenter
+                                x:Name="IconContent"
+                                AutomationProperties.AccessibilityView="Raw"
+                                Content="{TemplateBinding Icon}"
+                                Foreground="{TemplateBinding Foreground}" />
+                        </Viewbox>
+                        <TextBlock
+                            x:Name="TextBlock"
+                            HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                            VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                            Foreground="{TemplateBinding Foreground}"
+                            Text="{TemplateBinding Text}"
+                            TextTrimming="{ThemeResource MenuFlyoutItemTextTrimming}" />
+                        <shared:MenuGlyph
+                            x:Name="SubItemChevron"
+                            Grid.Column="1"
+                            Margin="{StaticResource AppTheme.Padding.LeftMd}"
+                            Foreground="{ThemeResource MenuFlyoutSubItemChevron}"
+                            Kind="ChevronRight" />
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
     </Style>
 
     <!--  A checked command: the check keeps the brand colour under the pointer; the row takes no fill of its own.  -->
@@ -1250,6 +1443,9 @@
         </Setter>
     </Style>
     <Style TargetType="ComboBoxItem" BasedOn="{StaticResource TemnoComboBoxItemStyle}" />
+    <Style x:Key="TemnoComboBoxItemDenseStyle" TargetType="ComboBoxItem" BasedOn="{StaticResource TemnoComboBoxItemStyle}">
+        <Setter Property="MinHeight" Value="{StaticResource AppTheme.ComponentSize.MenuRowDenseHeight}" />
+    </Style>
 
     <!--  A section label in a dropdown (TemnoMenu.ComboHeading): its content as built, in no state of its own.  -->
     <Style x:Key="TemnoComboBoxHeadingItemStyle" TargetType="ComboBoxItem">

@@ -118,6 +118,7 @@ public sealed partial class InspectorControl : UserControl
         GradeGammaMBox.ValueChanged += Grade_ValueChanged;
         GradeGainMBox.ValueChanged += Grade_ValueChanged;
         GradeLutIntensityBox.ValueChanged += Grade_ValueChanged;
+        TextAnimPerWordBox.ValueChanged += TextAnimPerWord_ValueChanged;
         // A scrub drag raises ValueChanged per tick but never takes focus, so the
         // live gesture would stay open without this. ScrubCompleted closes it as one undo step.
         StartBox.ScrubCompleted += Numeric_ScrubCompleted;
@@ -152,6 +153,24 @@ public sealed partial class InspectorControl : UserControl
         GradeGainMBox.ScrubCompleted += Grade_ScrubCompleted;
         GradeLutIntensityBox.ScrubCompleted += Grade_ScrubCompleted;
         TextAnimPerWordBox.ScrubCompleted += Numeric_ScrubCompleted;
+        foreach (var field in new[]
+        {
+            StartBox, DurationBox, OpacityBox, ScaleBox, PosXBox, PosYBox, RotBox, SpeedBox,
+            CropLBox, CropTBox, CropRBox, CropBBox, VolumeDbBox, FadeInBox, FadeOutBox,
+            VideoFadeInBox, VideoFadeOutBox, TextAnimPerWordBox,
+        })
+        {
+            field.EditCanceled += (_, _) => CancelLiveEdit();
+        }
+        foreach (var field in new[]
+        {
+            GradeExposureBox, GradeContrastBox, GradeSaturationBox, GradeTemperatureBox, GradeTintBox,
+            GradeHighlightsBox, GradeShadowsBox, GradeBlacksBox, GradeWhitesBox, GradeVibranceBox,
+            GradeLiftMBox, GradeGammaMBox, GradeGainMBox, GradeLutIntensityBox,
+        })
+        {
+            field.EditCanceled += (_, _) => CancelLiveGradeEdit();
+        }
         StartBox.LostFocus += Numeric_LostFocus;
         StartBox.CommitRequested += Numeric_CommitRequested;
         DurationBox.LostFocus += Numeric_LostFocus;
@@ -233,7 +252,7 @@ public sealed partial class InspectorControl : UserControl
         FadeOutRow.ResetRequested += (_, _) => { FadeOutBox.ResetToDefault(); EndLiveEdit(commit: true); };
         VideoFadeInRow.ResetRequested += (_, _) => { VideoFadeInBox.ResetToDefault(); EndLiveEdit(commit: true); };
         VideoFadeOutRow.ResetRequested += (_, _) => { VideoFadeOutBox.ResetToDefault(); EndLiveEdit(commit: true); };
-        TextAnimPerWordRow.ResetRequested += (_, _) => TextAnimPerWordBox.ResetToDefault();
+        TextAnimPerWordRow.ResetRequested += (_, _) => { TextAnimPerWordBox.ResetToDefault(); EndLiveEdit(commit: true); };
         GradeExposureRow.ResetRequested += (_, _) => { GradeExposureBox.ResetToDefault(); EndLiveEdit(commit: true); };
         GradeContrastRow.ResetRequested += (_, _) => { GradeContrastBox.ResetToDefault(); EndLiveEdit(commit: true); };
         GradeSaturationRow.ResetRequested += (_, _) => { GradeSaturationBox.ResetToDefault(); EndLiveEdit(commit: true); };
@@ -249,17 +268,53 @@ public sealed partial class InspectorControl : UserControl
         GradeGainMRow.ResetRequested += (_, _) => { GradeGainMBox.ResetToDefault(); EndLiveEdit(commit: true); };
         GradeLutIntensityRow.ResetRequested += (_, _) => { GradeLutIntensityBox.ResetToDefault(); EndLiveEdit(commit: true); };
         TextContentRow.ResetRequested += (_, _) => { TextContentBox.Text = ""; CommitTextPatch(includeContent: true, includeAnimation: false); };
-        // Discrete shared-style edits commit at once; numeric live edits (scrub, typing)
-        // commit on the control's LostFocus request, like the old field-level LostFocus wiring.
+        // Live text/style/animation/colour edits preview immediately inside one ClipLiveEdit gesture
+        // and commit as one undo step when the gesture ends; discrete edits commit at once.
         TextStyleRows.StyleChanged += (_, e) =>
         {
-            if (_suppress || e.IsLiveNumeric) return;
-            CommitTextPatch(includeContent: false, includeAnimation: false);
+            if (_suppress) return;
+            if (e.IsLiveNumeric)
+                ApplyLiveTextPatch(includeContent: false, includeAnimation: false);
+            else
+                CommitTextPatch(includeContent: false, includeAnimation: false);
         };
         TextStyleRows.StyleCommitRequested += (_, _) =>
         {
             if (_suppress) return;
-            CommitTextPatch(includeContent: false, includeAnimation: false);
+            EndLiveEdit(commit: true);
+        };
+        TextStyleRows.StyleCancelRequested += (_, _) =>
+        {
+            if (_suppress) return;
+            CancelLiveEdit();
+        };
+        TextHighlightWell.ColorChanged += (_, _) =>
+        {
+            if (_suppress) return;
+            ApplyLiveTextPatch(includeContent: false, includeAnimation: true);
+        };
+        TextHighlightWell.CommitRequested += (_, _) =>
+        {
+            if (_suppress) return;
+            EndLiveEdit(commit: true);
+        };
+        TextHighlightOptions.Changed += (_, live) =>
+        {
+            if (_suppress) return;
+            if (live)
+                ApplyLiveTextPatch(includeContent: false, includeAnimation: true);
+            else
+                CommitTextPatch(includeContent: false, includeAnimation: true);
+        };
+        TextHighlightOptions.CommitRequested += (_, _) =>
+        {
+            if (_suppress) return;
+            EndLiveEdit(commit: true);
+        };
+        TextHighlightOptions.CancelRequested += (_, _) =>
+        {
+            if (_suppress) return;
+            CancelLiveEdit();
         };
         void BindCanReset(UnitNumberField field, EditorRow row)
         {
@@ -303,10 +358,10 @@ public sealed partial class InspectorControl : UserControl
         BindCanReset(GradeLutIntensityBox, GradeLutIntensityRow);
     }
 
-    private void TextFields_ValueChanged(object? sender, double _)
+    private void TextAnimPerWord_ValueChanged(object? sender, double _)
     {
         if (_suppress) return;
-        CommitTextPatch(includeContent: false, includeAnimation: ReferenceEquals(sender, TextAnimPerWordBox));
+        ApplyLiveTextPatch(includeContent: false, includeAnimation: true);
     }
 
     private void SelectBlend(string? blend)
@@ -361,9 +416,15 @@ public sealed partial class InspectorControl : UserControl
             StartBox, DurationBox, OpacityBox, ScaleBox, PosXBox, PosYBox, RotBox, SpeedBox,
             CropLBox, CropTBox, CropRBox, CropBBox, VolumeDbBox, FadeInBox, FadeOutBox,
             VideoFadeInBox, VideoFadeOutBox,
+            GradeExposureBox, GradeContrastBox, GradeSaturationBox, GradeTemperatureBox, GradeTintBox,
+            GradeHighlightsBox, GradeShadowsBox, GradeBlacksBox, GradeWhitesBox, GradeVibranceBox,
+            GradeLiftMBox, GradeGammaMBox, GradeGainMBox, GradeLutIntensityBox,
+            TextAnimPerWordBox,
         ];
         foreach (var field in fields)
             field?.CommitPendingEdit();
+        TextStyleRows?.CommitPendingEdits();
+        TextHighlightOptions?.CommitPendingEdits();
     }
 
     private bool CommitPendingNumericFields(bool raiseClipEdited)
@@ -397,7 +458,7 @@ public sealed partial class InspectorControl : UserControl
         var wroteKeyframe = false;
         _live.Mutate(() => wroteKeyframe = ApplyLiveFieldsToClip(numericField));
 
-        if (numericField.IsCommittingFromLostFocus
+        if ((numericField.IsCommittingFromLostFocus || numericField.IsLiveTyping)
             && kfProp is not null && !hadKeyBefore && !string.IsNullOrEmpty(kfTargetId) && FindClip(kfTargetId) is { } afterClip
             && KeyframeCommands.HasKeyframeAt(afterClip, kfProp, PlayheadFrame))
         {
@@ -467,15 +528,34 @@ public sealed partial class InspectorControl : UserControl
     {
         CommitPendingNumericFields(raiseClipEdited: true);
         EndLiveEdit(commit: true);
+        if (_transitionRef is not null)
+            TransitionDurationBox?.CommitPendingEdit();
         EndTransitionEdit(commit: true);
     }
 
     private void EndLiveEdit(bool commit)
     {
+        _liveContentBaselines = null;
         if (!_live.IsActive) return;
         _live.End(keep: commit);
         if (commit)
             ClipEdited?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void CancelLiveEdit()
+    {
+        if (_suppress || !_live.IsActive) return;
+        _recentAutoStamped = null;
+        EndLiveEdit(commit: false);
+        ClipPreviewing?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void CancelLiveGradeEdit()
+    {
+        if (_suppress || !_live.IsActive) return;
+        EndLiveEdit(commit: false);
+        RefreshMasterCurveCanvas();
+        ClipPreviewing?.Invoke(this, EventArgs.Empty);
     }
 
     private bool ApplyLiveFieldsToClip(UnitNumberField source)

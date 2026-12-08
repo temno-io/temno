@@ -11,8 +11,8 @@ public class McpRegistryTests
     {
         var tools = McpToolRegistry.Tools;
 
-        // 73 prior tools plus image operations, quote_media (+10) (+2), and (+2).
-        Assert.Equal(91, tools.Count);
+        // 73 prior tools plus image operations, quote_media (+10) (+2) (+2), and (+3).
+        Assert.Equal(94, tools.Count);
 
         // Verify key tools exist
         var toolNames = tools.Select(t => t.Name).ToHashSet();
@@ -44,6 +44,9 @@ public class McpRegistryTests
         Assert.Contains("get_credit_balance", toolNames);
         Assert.Contains("list_effects", toolNames);
         Assert.Contains("list_fonts", toolNames);
+        Assert.Contains("detect_shot_cuts", toolNames);
+        Assert.Contains("detect_audio_moments", toolNames);
+        Assert.Contains("find_similar_frames", toolNames);
         var manageProject = tools.First(t => t.Name == "manage_project");
         Assert.Contains("action", manageProject.InputSchema["required"]!.AsArray().Select(n => n!.GetValue<string>()));
 

@@ -28,17 +28,19 @@ public static class HostedModelNames
         ("meta", "Meta"),
         ("moonshotai", "MoonshotAI"),
         ("x-ai", "SpaceXAI"),
+        ("z-ai", "Z.ai"),
     ];
 
     // Strongest first inside each creator; a model not listed follows them, by ID.
     private static readonly string[] Order =
     [
-        "claude-opus-5.5", "claude-opus-5", "claude-sonnet-5.5", "claude-sonnet-5", "claude-haiku-5.5",
-        "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-luna",
+        "claude-fable-5.2", "claude-opus-5.5", "claude-opus-4.6", "claude-opus-5", "claude-sonnet-5.5", "claude-sonnet-5", "claude-haiku-5.5",
+        "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-luna",
         "gemini-4-carbon", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-argon", "gemini-3.8-flash",
-        "muse-spark-1.3",
+        "muse-spark-1.3", "muse-ember",
         "kimi-k3.1-pro",
         "grok-4.7",
+        "glm-5.4",
     ];
 
     public static string Label(HostedAgentProfile profile) =>
@@ -54,11 +56,14 @@ public static class HostedModelNames
     // so Anthropic's say "Claude" too. The creator's own name is the group heading.
     private static string? KnownLabel(string id) => id switch
     {
+        "claude-fable-5.2" => "Claude Fable 5.2",
         "claude-opus-5.5" => "Claude Opus 5.5",
+        "claude-opus-4.6" => "Claude Opus 4.6",
         "claude-opus-5" => "Claude Opus 5",
         "claude-sonnet-5.5" => "Claude Sonnet 5.5",
         "claude-sonnet-5" => "Claude Sonnet 5",
         "claude-haiku-5.5" => "Claude Haiku 5.5",
+        "gpt-6.2-astra" => "GPT-6.2 Astra",
         "gpt-6.2-sol" => "GPT-6.2 Sol",
         "gpt-6.1-sol" => "GPT-6.1 Sol",
         "gpt-6.1-terra" => "GPT-6.1 Terra",
@@ -69,8 +74,10 @@ public static class HostedModelNames
         "gemini-4-argon" => "Gemini 4 Argon",
         "gemini-3.8-flash" => "Gemini 3.8 Flash",
         "muse-spark-1.3" => "Muse Spark 1.3",
+        "muse-ember" => "Muse Ember",
         "kimi-k3.1-pro" => "Kimi K3.1 Pro",
         "grok-4.7" => "Grok 4.7",
+        "glm-5.4" => "GLM-5.4",
         _ => null,
     };
 
@@ -81,6 +88,44 @@ public static class HostedModelNames
             if (string.Equals(author, key, StringComparison.Ordinal))
                 return creator;
         return author.Length > 0 ? author : "Other";
+    }
+
+    /// <summary>
+    /// Lowercase OpenRouter author slug for a hosted profile (e.g. <c>anthropic</c>, <c>openai</c>,
+    /// <c>google</c>, <c>meta</c>, <c>moonshotai</c>, <c>x-ai</c>, <c>z-ai</c>), or <c>""</c> when unknown.
+    /// Keys off the model's author prefix first, then falls back to known profile IDs so saved choices
+    /// still resolve before the catalog loads.
+    /// </summary>
+    public static string AuthorFor(HostedAgentProfile? profile)
+    {
+        if (profile is null)
+            return "";
+        var fromModel = AuthorFor(profile.Model);
+        return fromModel.Length > 0 ? fromModel : AuthorFor(profile.Id);
+    }
+
+    /// <summary>
+    /// Lowercase OpenRouter author slug for a full model string (<c>author/model</c>) or bare catalog ID
+    /// (including legacy aliases and <c>z-ai</c> models), or <c>""</c> when unknown.
+    /// </summary>
+    public static string AuthorFor(string? modelId)
+    {
+        if (string.IsNullOrWhiteSpace(modelId))
+            return "";
+        var trimmed = modelId.Trim();
+        var slash = trimmed.IndexOf('/');
+        if (slash > 0)
+            return trimmed[..slash].ToLowerInvariant();
+
+        var lower = trimmed.ToLowerInvariant();
+        if (lower.StartsWith("claude-", StringComparison.Ordinal)) return "anthropic";
+        if (lower.StartsWith("gpt-", StringComparison.Ordinal)) return "openai";
+        if (lower.StartsWith("gemini-", StringComparison.Ordinal)) return "google";
+        if (lower.StartsWith("muse-", StringComparison.Ordinal)) return "meta";
+        if (lower.StartsWith("kimi-", StringComparison.Ordinal) || lower.StartsWith("moonshot-", StringComparison.Ordinal)) return "moonshotai";
+        if (lower.StartsWith("grok-", StringComparison.Ordinal)) return "x-ai";
+        if (lower.StartsWith("glm-", StringComparison.Ordinal)) return "z-ai";
+        return "";
     }
 
     /// <summary>Creators in picker order, each with its models strongest first.</summary>

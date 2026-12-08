@@ -12,6 +12,8 @@ public sealed class HostedImagePolicy
 {
     public string[] MediaTypes { get; set; } = [];
     public int MaxPerResult { get; set; }
+    // The catalog's userImages rules carry this instead of maxPerResult.
+    public int MaxPerMessage { get; set; }
     public int MaxPerRequest { get; set; }
     public int MaxBytes { get; set; }
     public int MaxSide { get; set; }
@@ -24,6 +26,47 @@ public sealed class HostedToolImage
 {
     public string MediaType { get; set; } = "";
     public string Data { get; set; } = "";
+}
+
+/// <summary>
+/// What the composer fits an attached image to before it joins a message. Well inside the Gateway's per-image
+/// rules (1 MiB, 4,096 px a side, 4,194,304 px), so four attachments, the history and the tool results share one 4 MiB
+/// request; 1,568 px is the long edge Claude reads without downscaling, and the pixel cap keeps each hold's image
+/// allowance near 8,700 tokens.
+/// </summary>
+public static class ChatImageLimits
+{
+    public const int MaxPerMessage = 4;
+    public const int MaxLongEdge = 1568;
+    public const int MaxPixels = 1_200_000;
+    public const int MaxEncodedBytes = 384 * 1024;
+    public static readonly string[] MediaTypes = ["image/png", "image/jpeg"];
+
+    private static readonly HostedImagePolicy Rules = new()
+    {
+        MediaTypes = MediaTypes, MaxPerMessage = MaxPerMessage, MaxBytes = MaxEncodedBytes, MaxSide = MaxLongEdge,
+        MaxPixels = MaxPixels,
+    };
+
+    /// <summary>The largest size inside the long edge and the pixel cap with the same aspect, never upscaled.</summary>
+    public static (int Width, int Height) Fit(int width, int height)
+    {
+        if (width < 1 || height < 1) return (Math.Max(1, width), Math.Max(1, height));
+        double scale = Math.Min(1.0, Math.Min((double)MaxLongEdge / Math.Max(width, height),
+            Math.Sqrt((double)MaxPixels / ((long)width * height))));
+        int w = Math.Max(1, (int)Math.Floor(width * scale)), h = Math.Max(1, (int)Math.Floor(height * scale));
+        // Floor keeps both inside the caps; the guard covers a rounding edge on the pixel cap.
+        while ((long)w * h > MaxPixels) { w = Math.Max(1, w - 1); h = Math.Max(1, (int)Math.Floor((double)height * w / width)); }
+        return (w, h);
+    }
+
+    /// <summary>The attachment's real size when its bytes are a PNG or JPEG inside these limits, else null.</summary>
+    public static (int Width, int Height)? Validate(string? mediaType, string? base64) =>
+        HostedImages.Accepted(Rules, mediaType, base64);
+
+    /// <summary>True when <paramref name="image"/> is one the composer could have made, with its stated size.</summary>
+    public static bool IsValid(AgentImageAttachment image) =>
+        Validate(image.MediaType, image.Base64) is { } size && size.Width == image.Width && size.Height == image.Height;
 }
 
 /// <summary>
@@ -47,7 +90,7 @@ public static class HostedImages
     /// <summary>The image's size when it meets the policy, or null when the Gateway would refuse it.</summary>
     public static (int Width, int Height)? Accepted(HostedImagePolicy policy, string? mediaType, string? data)
     {
-        if (mediaType is null || data is not { Length: > 0 } || !policy.MediaTypes.Contains(mediaType, StringComparer.Ordinal)
+        if (mediaType is null || data is not { Length: > 0 } || policy.MediaTypes is not { } types || !types.Contains(mediaType, StringComparer.Ordinal)
             || data.Length % 4 != 0 || data.Length > (policy.MaxBytes + 2L) / 3 * 4
             || data.Any(c => !(c is >= 'A' and <= 'Z' or >= 'a' and <= 'z' or >= '0' and <= '9' or '+' or '/' or '=')))
             return null;
@@ -176,13 +219,31 @@ public static class HostedImages
     /// An older picture is named in a note.
     /// </summary>
     public static void AttachToHistory(JsonArray messages, IReadOnlyDictionary<JsonObject, IReadOnlyList<AgentToolResultBlock>> blocks,
-        HostedImagePolicy policy)
+        HostedImagePolicy policy) =>
+        AttachToHistory(messages, blocks, policy, new Dictionary<JsonObject, IReadOnlyList<AgentImageAttachment>>(), null);
+
+    /// <summary>
+    /// Tool results' images under <paramref name="toolPolicy"/> and the user's own attachments under
+    /// <paramref name="userPolicy"/>, sharing one budget, newest first. The final message, when it is the user's, is the
+    /// one being sent: its attachments always go (up to the policy's per-message limit), and count against the budget
+    /// before anything older. Without a user policy (a model or Gateway that takes no user images) each user message
+    /// keeps its text and names what it held.
+    /// </summary>
+    public static void AttachToHistory(JsonArray messages,
+        IReadOnlyDictionary<JsonObject, IReadOnlyList<AgentToolResultBlock>> blocks, HostedImagePolicy? toolPolicy,
+        IReadOnlyDictionary<JsonObject, IReadOnlyList<AgentImageAttachment>> userImages, HostedImagePolicy? userPolicy)
     {
         long room = Math.Min(HistoryImageChars, HistoryRequestChars - (long)Encoding.UTF8.GetByteCount(messages.ToJsonString()));
         int count = 0;
         for (var i = messages.Count - 1; i >= 0; i--)
         {
-            if (messages[i] is not JsonObject message || !blocks.TryGetValue(message, out var content)) continue;
+            if (messages[i] is not JsonObject message) continue;
+            if (userImages.TryGetValue(message, out var attached))
+            {
+                AttachUserImages(message, attached, userPolicy, sending: i == messages.Count - 1, ref count, ref room);
+                continue;
+            }
+            if (toolPolicy is not { } policy || !blocks.TryGetValue(message, out var content)) continue;
             var all = ImageBlocks(content).ToList();
             var images = new JsonArray();
             var omitted = new List<int>();
@@ -206,6 +267,46 @@ public static class HostedImages
                     + $"\n[Temno: {Positions(omitted, all.Count)} from this tool result {(omitted.Count == 1 ? "is" : "are")} not attached.]";
             if (images.Count > 0) message["images"] = images;
         }
+    }
+
+    private static void AttachUserImages(JsonObject message, IReadOnlyList<AgentImageAttachment> all, HostedImagePolicy? policy,
+        bool sending, ref int count, ref long room)
+    {
+        if (all.Count == 0) return;
+        if (policy is null)
+        {
+            AppendNote(message, $"[Temno: the user attached {all.Count} image{(all.Count == 1 ? "" : "s")} to this message; this model does not take images, so {(all.Count == 1 ? "it was" : "they were")} not sent.]");
+            return;
+        }
+        var images = new JsonArray();
+        var omitted = new List<int>();
+        int perMessage = policy.MaxPerMessage > 0 ? policy.MaxPerMessage : ChatImageLimits.MaxPerMessage;
+        // The catalog's userImages names no per-request cap (the Gateway's is toolResultImages', 20, above this history's
+        // 8), so an absent one means the history cap alone.
+        int historyCap = policy.MaxPerRequest > 0 ? Math.Min(HistoryImages, policy.MaxPerRequest) : HistoryImages;
+        for (var p = 0; p < all.Count; p++)
+        {
+            var image = all[p];
+            var cost = (image.Base64?.Length ?? 0) + PartOverheadBytes;
+            if (Accepted(policy, image.MediaType, image.Base64) is null || images.Count >= perMessage
+                || (!sending && (count >= historyCap || cost > room)))
+            {
+                omitted.Add(p + 1);
+                continue;
+            }
+            images.Add(new JsonObject { ["mediaType"] = image.MediaType, ["data"] = image.Base64 });
+            count++;
+            room -= cost;
+        }
+        if (omitted.Count > 0)
+            AppendNote(message, $"[Temno: {Positions(omitted, all.Count)} the user attached to this message {(omitted.Count == 1 ? "is" : "are")} no longer attached.]");
+        if (images.Count > 0) message["images"] = images;
+    }
+
+    private static void AppendNote(JsonObject message, string note)
+    {
+        var text = message["content"]?.GetValue<string>() ?? "";
+        message["content"] = text.Length == 0 ? note : text + "\n" + note;
     }
 
     /// <summary>

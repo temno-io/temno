@@ -107,6 +107,8 @@ public sealed class TimelineFrameRenderer : IDisposable
 
             if (layers.Count == 0)
             {
+                if (_compositor is CpuCompositor { TransparentCanvas: true })
+                    return null;
                 if (PictureAtFrameIsFullyTransparent(timeline, frame))
                     return new VideoFrame(outputWidth, outputHeight, OpaqueBlack(outputWidth, outputHeight), "rgba");
                 return null;
@@ -412,7 +414,8 @@ public sealed class TimelineFrameRenderer : IDisposable
                 var boxWidthNorm = Math.Clamp(clip.Transform.Width, 0.05, 1);
                 var boxHeightNorm = Math.Clamp(clip.Transform.Height, 0.05, 1);
                 var wordRuns = WordRuns(state);
-                var cached = GetOrRasterizeText(visible, style, outputWidth, outputHeight, boxWidthNorm, boxHeightNorm, wordRuns, crop);
+                var highlight = HighlightOptions(anim, state);
+                var cached = GetOrRasterizeText(visible, style, outputWidth, outputHeight, boxWidthNorm, boxHeightNorm, wordRuns, highlight, crop);
                 if (cached.Bgra is null)
                     continue;
 
@@ -468,7 +471,8 @@ public sealed class TimelineFrameRenderer : IDisposable
         bool BorderEnabled, double BorderR, double BorderG, double BorderB, double BorderA,
         bool ShadowEnabled, double ShadowR, double ShadowG, double ShadowB, double ShadowA, double ShadowOffsetX, double ShadowOffsetY, double ShadowBlur,
         double CropLeft, double CropTop, double CropRight, double CropBottom,
-        string? WordRunsSignature);
+        string? WordRunsSignature,
+        string? LookSignature);
 
     private CachedTextRaster GetOrRasterizeText(
         string visible,
@@ -478,9 +482,10 @@ public sealed class TimelineFrameRenderer : IDisposable
         double boxWidthNorm,
         double boxHeightNorm,
         IReadOnlyList<TextWordRun>? wordRuns,
+        TextHighlightOptions? highlight,
         Crop crop)
     {
-        var key = BuildTextRasterKey(visible, style, outputWidth, outputHeight, boxWidthNorm, boxHeightNorm, wordRuns, crop);
+        var key = BuildTextRasterKey(visible, style, outputWidth, outputHeight, boxWidthNorm, boxHeightNorm, wordRuns, highlight, crop);
         lock (_textCacheGate)
         {
             if (_textCache.TryGetValue(key, out var node))
@@ -499,7 +504,8 @@ public sealed class TimelineFrameRenderer : IDisposable
                 visible, style, outputWidth, outputHeight,
                 layoutCenterX: 0.5, layoutCenterY: 0.5,
                 boxWidthNorm, boxHeightNorm,
-                wordRuns)
+                wordRuns,
+                highlight)
             : _textRasterizer.Rasterize(visible, style, outputWidth, outputHeight);
 
         CachedTextRaster result;
@@ -593,6 +599,7 @@ public sealed class TimelineFrameRenderer : IDisposable
         double boxWidthNorm,
         double boxHeightNorm,
         IReadOnlyList<TextWordRun>? wordRuns,
+        TextHighlightOptions? highlight,
         Crop crop)
     {
         string? runsSig = null;
@@ -639,7 +646,8 @@ public sealed class TimelineFrameRenderer : IDisposable
             style.Shadow.Enabled, style.Shadow.Color.R, style.Shadow.Color.G, style.Shadow.Color.B, style.Shadow.Color.A,
             style.Shadow.OffsetX, style.Shadow.OffsetY, style.Shadow.Blur,
             crop.Left, crop.Top, crop.Right, crop.Bottom,
-            runsSig);
+            runsSig,
+            $"{BoxLook.Signature(style.BackgroundLook)}|{style.OutlineWidth?.ToString("R", System.Globalization.CultureInfo.InvariantCulture) ?? "-"}|{highlight?.Signature() ?? "-"}");
     }
 
     public void ClearTextCache()
@@ -713,6 +721,14 @@ public sealed class TimelineFrameRenderer : IDisposable
         foreach (var w in words)
             runs.Add(new TextWordRun(w.Start, w.Length, w.Opacity, w.Scale, w.OffsetY, w.Color, w.Background));
         return runs;
+    }
+
+    /// <summary>Highlight Block look and sliding pill, or null for every other preset.</summary>
+    private static TextHighlightOptions? HighlightOptions(TextAnimation? anim, TextAnimator.ClipState state)
+    {
+        if (anim is null || anim.Preset != "highlightBlock") return null;
+        if (state.Pill is null && (anim.HighlightLook is null || anim.HighlightLook.IsDefault)) return null;
+        return new TextHighlightOptions(anim.HighlightLook, state.Pill);
     }
 
     private async Task<CompositorLayer?> DecodeClipAsLayerAsync(

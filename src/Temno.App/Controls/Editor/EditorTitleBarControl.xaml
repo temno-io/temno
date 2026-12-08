@@ -117,6 +117,13 @@
                         <MenuFlyoutSeparator />
                         <MenuFlyoutItem Click="MenuSplit_Click" Text="Split at Playhead" KeyboardAcceleratorTextOverride="B" />
                         <MenuFlyoutItem Click="MenuAddMarker_Click" Text="Add Marker" KeyboardAcceleratorTextOverride="M" />
+                        <MenuFlyoutSubItem Text="Detect Moments">
+                            <MenuFlyoutItem Click="MenuDetectShotCuts_Click" Text="Shot Cuts" />
+                            <MenuFlyoutItem Click="MenuDetectAudioMoments_Click" Text="Audio Moments" />
+                            <MenuFlyoutItem Click="MenuFindSimilarFrames_Click" Text="Find Similar Frames…" />
+                            <MenuFlyoutSeparator />
+                            <MenuFlyoutItem Click="MenuClearDetectedMarkers_Click" Text="Clear Detected Markers" />
+                        </MenuFlyoutSubItem>
                         <MenuFlyoutSubItem Text="Mark">
                             <MenuFlyoutItem Click="MenuMarkIn_Click" Text="Mark In" KeyboardAcceleratorTextOverride="I" />
                             <MenuFlyoutItem Click="MenuMarkOut_Click" Text="Mark Out" KeyboardAcceleratorTextOverride="O" />
@@ -240,6 +247,62 @@
                     <TextBlock Text="Agent" FontSize="{StaticResource AppTheme.FontSize.Md}" />
                 </StackPanel>
             </ToggleButton>
+            <Button
+                x:Name="TitleBarMomentButton"
+                Height="{StaticResource AppTheme.IconSize.Lg}"
+                MinWidth="0"
+                Padding="{StaticResource AppTheme.Padding.HSmMd}"
+                Margin="{StaticResource AppTheme.Padding.RightXs}"
+                Background="{StaticResource AppTheme.Accent.Selected}"
+                BorderBrush="{StaticResource AppTheme.Accent.Brand}"
+                BorderThickness="1"
+                CornerRadius="{StaticResource AppTheme.CornerRadius.Capsule}"
+                AutomationProperties.Name="Cancel moment detection"
+                Click="TitleBarMoment_Click"
+                ToolTipService.ToolTip="Detecting moments — click to cancel"
+                Visibility="Collapsed">
+                <!-- The percentage sits in a cell sized to "100%" so the pill keeps one width while it
+                     counts, and a hairline sets the cancel mark apart from the status it cancels. -->
+                <StackPanel Orientation="Horizontal" Spacing="{StaticResource AppTheme.Spacing.Sm}">
+                    <ProgressRing
+                        x:Name="TitleBarMomentRing"
+                        Width="{StaticResource AppTheme.IconSize.Xs}"
+                        Height="{StaticResource AppTheme.IconSize.Xs}"
+                        VerticalAlignment="Center"
+                        IsActive="False" />
+                    <TextBlock
+                        x:Name="TitleBarMomentLabel"
+                        VerticalAlignment="Center"
+                        FontSize="{StaticResource AppTheme.FontSize.Sm}"
+                        FontWeight="SemiBold"
+                        Foreground="{StaticResource AppTheme.Accent.Readable}"
+                        Text="Detecting…" />
+                    <Grid x:Name="TitleBarMomentPercentCell" VerticalAlignment="Center" Visibility="Collapsed">
+                        <TextBlock
+                            AutomationProperties.AccessibilityView="Raw"
+                            FontSize="{StaticResource AppTheme.FontSize.Sm}"
+                            Opacity="0"
+                            Text="100%" />
+                        <TextBlock
+                            x:Name="TitleBarMomentPercent"
+                            HorizontalAlignment="Left"
+                            FontSize="{StaticResource AppTheme.FontSize.Sm}"
+                            Foreground="{StaticResource AppTheme.Accent.Readable}" />
+                    </Grid>
+                    <Border
+                        Width="{StaticResource AppTheme.Spacing.Hairline}"
+                        Height="{StaticResource AppTheme.IconSize.Xs}"
+                        VerticalAlignment="Center"
+                        Background="{StaticResource AppTheme.Accent.Brand}"
+                        Opacity="{StaticResource AppTheme.Opacity.Strong}" />
+                    <shared:FluentIcon
+                        Width="{StaticResource AppTheme.IconSize.Xs}"
+                        Height="{StaticResource AppTheme.IconSize.Xs}"
+                        VerticalAlignment="Center"
+                        Fill="{StaticResource AppTheme.Accent.Readable}"
+                        Icon="{x:Bind shared:Icons.Dismiss}" />
+                </StackPanel>
+            </Button>
             <Button
                 x:Name="TitleBarUpdateButton"
                 Height="{StaticResource AppTheme.IconSize.Lg}"

@@ -51,6 +51,7 @@ public sealed partial class ToggleColorRow : UserControl
             IsOnChanged?.Invoke(this, IsOn);
         };
         _well.ColorChanged += (_, c) => ColorChanged?.Invoke(this, c);
+        _well.CommitRequested += (_, _) => ColorCommitRequested?.Invoke(this, EventArgs.Empty);
 
         Content = _row;
         IsTabStop = false;
@@ -59,6 +60,7 @@ public sealed partial class ToggleColorRow : UserControl
 
     public event EventHandler<bool>? IsOnChanged;
     public event EventHandler<TextStyle.RGBA>? ColorChanged;
+    public event EventHandler? ColorCommitRequested;
     public event EventHandler? ResetRequested;
 
     public static readonly DependencyProperty LabelProperty = DependencyProperty.Register(

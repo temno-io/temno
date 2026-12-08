@@ -53,11 +53,60 @@ public sealed class AgentMessage
     [JsonPropertyName("origin")]
     public string? Origin { get; set; }
 
+    // Reference images the user attached to this message. A field beside the blocks rather than a block kind:
+    // the Mac decoder refuses an unknown block kind and would drop the whole chat, while it skips an unknown field.
+    // Null (omitted) on every message without attachments, so those serialize exactly as before.
+    [JsonPropertyName("images")]
+    public List<AgentImageAttachment>? Images
+    {
+        get => _images;
+        // A chat file is untrusted: a null entry is dropped as it loads, so nothing downstream meets one.
+        set => _images = value is null ? null : value.Exists(i => i is null) ? value.Where(i => i is not null).ToList() : value;
+    }
+    private List<AgentImageAttachment>? _images;
+
     public static AgentMessage UserText(string text) =>
         new() { Role = AgentMessageRole.user, Blocks = [AgentContentBlock.FromText(text)] };
 
+    /// <summary>A user message with attachments; <paramref name="images"/> empty or null makes a text message.</summary>
+    public static AgentMessage User(string text, IReadOnlyList<AgentImageAttachment>? images) => new()
+    {
+        Role = AgentMessageRole.user,
+        Blocks = text.Length > 0 ? [AgentContentBlock.FromText(text)] : [],
+        Images = images is { Count: > 0 } ? [.. images] : null,
+    };
+
     public static AgentMessage Assistant(params AgentContentBlock[] blocks) =>
         new() { Role = AgentMessageRole.assistant, Blocks = [.. blocks] };
+
+    // The provider's own content array for this assistant reply, thinking blocks and signatures included, kept
+    // only in memory while the reply's tool loop runs: Anthropic requires the latest assistant turn back unmodified during
+    // tool use. Never saved, so no chat file holds opaque reasoning; an older reply is rebuilt from its blocks.
+    [JsonIgnore]
+    public System.Text.Json.Nodes.JsonArray? ProviderContent { get; set; }
+}
+
+/// <summary>
+/// One reference image a user attached to a chat message, PNG or JPEG, already fitted by the composer to the
+/// limits in <see cref="ChatImageLimits"/>.
+/// </summary>
+public sealed class AgentImageAttachment
+{
+    [JsonPropertyName("mediaType")]
+    public string MediaType { get; set; } = "";
+
+    [JsonPropertyName("base64")]
+    public string Base64 { get; set; } = "";
+
+    [JsonPropertyName("width")]
+    public int Width { get; set; }
+
+    [JsonPropertyName("height")]
+    public int Height { get; set; }
+
+    // The file or source it came from, for the chip and the accessible name. Never sent to a model.
+    [JsonPropertyName("name")]
+    public string? Name { get; set; }
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter))]
@@ -237,6 +286,11 @@ public sealed class HostedChatMetadata
     // The Gateway's image rules, frozen when the turn's model takes images. Null sends text only.
     [JsonPropertyName("toolImages")]
     public HostedImagePolicy? ToolImages { get; set; }
+
+    // The catalog's tool groups, limited to this turn's tools, frozen when the turn offers the loader. Temno
+    // answers a load_tools call from these alone, so a resubmitted answer is identical. Null on every other turn.
+    [JsonPropertyName("toolGroups")]
+    public HostedToolGroupSet? ToolGroups { get; set; }
 
     // A cap set by desktops in legacy builds, or a hold the user confirmed. Automatic holds leave it null.
     [JsonPropertyName("spendingCapCredits")]

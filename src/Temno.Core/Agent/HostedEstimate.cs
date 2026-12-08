@@ -62,7 +62,8 @@ public static class HostedEstimate
     public static long HistoryBytes(IEnumerable<AgentMessage> history, HostedAgentProfile? profile)
     {
         var images = profile is { ImageInput: true } ? profile.ImagePolicy : null;
-        return HostedImages.MeasuredBytes(HostedHistory.ToQuoteMessages(history, images), images);
+        var userImages = profile is { ImageInput: true } ? profile.UserImagePolicy : null;
+        return HostedImages.MeasuredBytes(HostedHistory.ToQuoteMessages(history, images, userImages), images ?? userImages);
     }
 
     /// <summary>The serialized size of the system message every quote now starts with.</summary>
@@ -70,8 +71,12 @@ public static class HostedEstimate
         Encoding.UTF8.GetByteCount(HostedHistory.InstructionsMessage(tools).ToJsonString());
 
     /// <summary>The composer's estimate for sending <paramref name="draft"/> now, or null when the catalog cannot price it.</summary>
+    /// <param name="attached"> the tools whose schemas the first call carries (<see cref="HostedToolGroups.Attached"/>)
+    /// null counts every offered tool, as a Gateway without groups sends them.</param>
+    /// <param name="images"> the draft's attachments, measured as the Gateway measures them: their token allowance.</param>
     public static (long Low, long High)? ForDraft(HostedAgentCatalog? catalog, HostedAgentProfile? profile, string effort,
-        bool reasoningEnabled, long historyBytes, string draft, IReadOnlyCollection<string> tools)
+        bool reasoningEnabled, long historyBytes, string draft, IReadOnlyCollection<string> tools,
+        IReadOnlyCollection<string>? attached = null, IReadOnlyList<AgentImageAttachment>? images = null)
     {
         if (catalog?.BillingPolicy is not { EstimatedHolds: true } policy || profile is null
             || profile.InputUsdPerMillion <= 0 || profile.OutputUsdPerMillion <= 0 || profile.Completion is null
@@ -79,12 +84,19 @@ public static class HostedEstimate
             return null;
         var typical = reasoningEnabled ? capacity.Typical : profile.CompletionOff?.Typical ?? Math.Min(capacity.Typical, OffTypicalTokens);
         long bytes = historyBytes + EnvelopeBytes + InstructionsBytes(tools) + 1;
-        if (!string.IsNullOrWhiteSpace(draft))
+        var hasImages = images is { Count: > 0 } && profile.UserImagePolicy is not null;
+        if (!string.IsNullOrWhiteSpace(draft) || hasImages)
             bytes += Encoding.UTF8.GetByteCount(new JsonObject { ["role"] = "user", ["content"] = draft.Trim() }.ToJsonString()) + 1;
-        foreach (var tool in tools)
+        if (hasImages)
+            foreach (var image in images!)
+                bytes += HostedImages.Tokens(profile.UserImagePolicy!, image.Width, image.Height) + ImageEntryBytes;
+        foreach (var tool in attached ?? tools)
             bytes += (catalog.ToolSchemaBytes?.GetValueOrDefault(tool) ?? 0) + 1;
         return Likely(profile, typical, bytes, tools.Count > 0, policy.LikelySteps, policy.StepGrowthBytes, policy.CreditsPerUpstreamUsd);
     }
+
+    // An image's part wrapping and its stored entry without the data, as the Gateway counts them.
+    private const int ImageEntryBytes = 112;
 
     /// <summary>"60–205": the low end rounded down and the high end up, to 5 credits, so it reads as an estimate.</summary>
     public static string Range(long low, long high)

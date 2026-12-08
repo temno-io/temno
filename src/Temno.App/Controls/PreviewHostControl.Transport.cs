@@ -310,10 +310,12 @@ public sealed partial class PreviewHostControl : UserControl
     private (double Width, double Height, double OffsetX, double OffsetY) CaptionOverlayContentRect()
     {
         var overlay = _captionOverlay;
-        if (overlay is null) return (0, 0, 0, 0);
+        var viewW = overlay is { ActualWidth: > 0 } ? overlay.ActualWidth : PreviewCanvasGrid.ActualWidth;
+        var viewH = overlay is { ActualHeight: > 0 } ? overlay.ActualHeight : PreviewCanvasGrid.ActualHeight;
+        if (viewW <= 0 || viewH <= 0) return (0, 0, 0, 0);
         return LetterboxRect(
-            overlay.ActualWidth,
-            overlay.ActualHeight,
+            viewW,
+            viewH,
             (double)_captionCanvasWidth / _captionCanvasHeight);
     }
 

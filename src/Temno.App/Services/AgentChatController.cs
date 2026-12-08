@@ -31,7 +31,9 @@ public sealed class AgentChatController : IDisposable
     private static string ReadHostedEffortChoice() => UserPreferences.Load().Agent.NewChatEffort ?? "";
 
     // UI consumers never receive the mutable worker-owned message graph.
-    public ChatSession Session => ChatSessionStore.Snapshot(_hosted.Session);
+    // While a reply on the user's own key streams, its private session is the one shown.
+    public ChatSession Session => ChatSessionStore.Snapshot(_byokLive ?? _hosted.Session);
+    private volatile ChatSession? _byokLive;
     public HostedAgentCatalog? Catalog => _catalog;
     public string? CatalogError => _catalogError;
     public string? HostedStatus { get; private set; }
@@ -40,7 +42,21 @@ public sealed class AgentChatController : IDisposable
     public event EventHandler? SessionUpdated;
     public event EventHandler? ToolsMutated;
     public bool IsBusy => _operation.CurrentCount == 0 || !_cancelTask.IsCompleted || _switching;
-    public bool HasByokKey => !string.IsNullOrWhiteSpace(UserPreferences.Load().ResolveAgentApiKey());
+    // The own-key provider's credentials: an Anthropic key, or an OpenAI-compatible endpoint (a loopback server
+    // needs no key).
+    public bool HasByokKey => OwnKeyReady(UserPreferences.Load());
+
+    // An OpenAI-compatible endpoint also needs a model ID: without one every send fails before it leaves.
+    private static bool OwnKeyReady(UserPreferences prefs) => prefs.UsesOpenAiCompatibleChat
+        ? OpenAiCompatibleAgentClient.FromPreferences(prefs) is { HasApiKey: true, Model.Length: > 0 }
+        : !string.IsNullOrWhiteSpace(prefs.ResolveAgentApiKey());
+
+    /// <summary>
+    /// True once the running reply has shown text, so the panel can lift its waiting scrim and let the reply be read
+    /// as it streams. Cleared when each operation starts and ends.
+    /// </summary>
+    public bool ReplyStreaming => _replyStreaming;
+    private volatile bool _replyStreaming;
     public bool HostedAvailable => HostedRuntime.IsSignedIn && HostedEndpoints.GatewayConfigured();
     public bool PreferByok => UserPreferences.Load().Agent.PreferByok;
     public bool UsesHosted => HostedAvailable && !PreferByok;
@@ -194,28 +210,35 @@ public sealed class AgentChatController : IDisposable
     }
 
     /// <param name="explicitHold">0 lets the gateway estimate the hold; a larger value is a hold the user confirmed.</param>
-    public async Task SendAsync(string text, long explicitHold = HostedAgentConversation.AutomaticHold)
+    public Task SendAsync(string text, long explicitHold = HostedAgentConversation.AutomaticHold) =>
+        SendAsync(text, null, explicitHold);
+
+    /// <param name="images"> the user's attachments for this message.</param>
+    public async Task SendAsync(string text, IReadOnlyList<AgentImageAttachment>? images,
+        long explicitHold = HostedAgentConversation.AutomaticHold)
     {
         if (IsBusy || !await _operation.WaitAsync(0).ConfigureAwait(true))
             throw new HostedApiException("Chat is already running or changing projects. Wait or cancel it.");
         using var sendCts = new CancellationTokenSource();
         _sendCts = sendCts;
+        _replyStreaming = false;
         try
         {
             if (!IsConfigured)
                 throw new AnthropicClientException(AnthropicClientErrorKind.MissingApiKey, AgentSetup.MissingKeyError);
             if (UsesHosted)
-                await SendHostedAsync(text, explicitHold, sendCts.Token).ConfigureAwait(true);
+                await SendHostedAsync(text, images, explicitHold, sendCts.Token).ConfigureAwait(true);
             else
             {
                 if (_hosted.HasPendingTurn)
                     throw new HostedApiException("Resolve the pending hosted turn before switching to BYOK.");
-                await SendByokAsync(text, sendCts.Token).ConfigureAwait(true);
+                await SendByokAsync(text, images, sendCts.Token).ConfigureAwait(true);
             }
         }
         finally
         {
             _sendCts = null;
+            _replyStreaming = false;
             _operation.Release();
             Persist();
             SessionUpdated?.Invoke(this, EventArgs.Empty);
@@ -247,10 +270,13 @@ public sealed class AgentChatController : IDisposable
                 ? $"Its file asks for a {HostedApiErrors.Credits(cap)}-credit cap. Run holds automatically instead, as a new message does."
                 : null;
         static bool Visible(AgentMessage m) => m.Role == AgentMessageRole.user && m.Origin is null
-            && m.Blocks.Exists(b => b.Kind == AgentContentBlock.KindText && !string.IsNullOrWhiteSpace(b.Text));
+            && (m.Blocks.Exists(b => b.Kind == AgentContentBlock.KindText && !string.IsNullOrWhiteSpace(b.Text))
+                || m.Images is { Count: > 0 });
         var text = Session.Messages.LastOrDefault(m => m.Id == hosted.UserMessageId && Visible(m))
             ?? Session.Messages.LastOrDefault(Visible);
         var message = string.Join(" ", text?.Blocks.Where(b => b.Kind == AgentContentBlock.KindText).Select(b => b.Text) ?? []).Trim();
+        if (text?.Images is { Count: > 0 } pictures)
+            message = (message + $" ({HostedAgentConversation.AttachmentTitle(pictures.Count).ToLowerInvariant()} attached)").Trim();
         if (message.Length > 160) message = message[..157] + "…";
         string? blocked = !HostedAvailable ? "Sign in to hosted chat to run it."
             : admitted && hosted.AccountId != HostedRuntime.Session?.UserId ? "It was started by another account, so it can only be discarded here."
@@ -281,6 +307,7 @@ public sealed class AgentChatController : IDisposable
             throw new HostedApiException("Chat is already running or changing projects. Wait or cancel it.");
         using var sendCts = new CancellationTokenSource();
         _sendCts = sendCts;
+        _replyStreaming = false;
         try
         {
             var client = TryHostedClient()
@@ -303,6 +330,7 @@ public sealed class AgentChatController : IDisposable
         finally
         {
             _sendCts = null;
+            _replyStreaming = false;
             _operation.Release();
             Persist();
             SessionUpdated?.Invoke(this, EventArgs.Empty);
@@ -419,16 +447,24 @@ public sealed class AgentChatController : IDisposable
         SessionUpdated?.Invoke(this, EventArgs.Empty);
     }
 
-    private async Task SendByokAsync(string text, CancellationToken ct)
+    private async Task SendByokAsync(string text, IReadOnlyList<AgentImageAttachment>? images, CancellationToken ct)
     {
-        // BYOK works on a private copy; tool events can render the published session safely.
+        // BYOK works on a private copy. the panel shows that copy while the reply streams; every change to it is
+        // made under its lock, and SessionUpdated is coalesced by the panel to one render per 100 ms.
         var conversation = new AgentConversation(Session);
+        // The timeout covers the response headers; a streaming reply is bounded by the client's idle timeout instead.
         using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(2) };
-        var client = AnthropicClient.FromPreferences(UserPreferences.Load(), http);
+        var client = OwnKeyClient(UserPreferences.Load(), http);
+        _byokLive = conversation.Session;
         try
         {
             await conversation.SendUserAsync(text, client, InAppTools(), Runner(),
-                maxIterations: MaxIterations, cancellationToken: ct, gate: Gate()).ConfigureAwait(true);
+                maxIterations: MaxIterations, cancellationToken: ct, gate: Gate(), images: images,
+                onUpdate: () =>
+                {
+                    if (!_replyStreaming && LastIsReplyText(conversation.Session)) _replyStreaming = true;
+                    SessionUpdated?.Invoke(this, EventArgs.Empty);
+                }).ConfigureAwait(true);
         }
         finally
         {
@@ -437,7 +473,56 @@ public sealed class AgentChatController : IDisposable
                 _library.ReplaceCurrent(conversation.Session);
                 _hosted = new HostedAgentConversation(conversation.Session);
             }
+            _byokLive = null;
         }
+    }
+
+    private static bool LastIsReplyText(ChatSession session)
+    {
+        lock (session.SyncRoot)
+            return session.Messages.Count > 0 && session.Messages[^1] is { Role: AgentMessageRole.assistant } last
+                && last.Blocks.Exists(b => b.Kind == AgentContentBlock.KindText && !string.IsNullOrEmpty(b.Text));
+    }
+
+    /// <summary>The own-key client Settings chose: Anthropic Messages or an OpenAI-compatible endpoint.</summary>
+    public static IAgentChatClient OwnKeyClient(UserPreferences prefs, HttpClient http) => prefs.UsesOpenAiCompatibleChat
+        ? OpenAiCompatibleAgentClient.FromPreferences(prefs, http)
+        : AnthropicClient.FromPreferences(prefs, http);
+
+    /// <summary>What the panel's own-key bar shows and offers: the provider, its model and the effort choice.</summary>
+    public sealed record OwnKeyChoices(bool OpenAiCompatible, string Model, string Effort, string Endpoint,
+        IReadOnlyList<string> Models, IReadOnlyList<string> Efforts);
+
+    public static OwnKeyChoices ReadOwnKeyChoices()
+    {
+        var prefs = UserPreferences.Load();
+        if (prefs.UsesOpenAiCompatibleChat)
+        {
+            var url = prefs.ResolveOpenAiBaseUrl();
+            var host = Uri.TryCreate(string.IsNullOrEmpty(url) ? OpenAiCompatibleAgentClient.DefaultBaseUrl : url, UriKind.Absolute, out var uri)
+                ? uri.Authority : url;
+            var model = prefs.ResolveOpenAiModel();
+            return new(true, model, prefs.Agent.Effort ?? "", host, model.Length > 0 ? [model] : [], AgentEffort.OpenAiLevels);
+        }
+        var anthropicModel = prefs.ResolveAgentModel();
+        IReadOnlyList<string> known = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2", AgentPrefs.DefaultModel];
+        var models = known.Contains(anthropicModel, StringComparer.Ordinal) ? known : [anthropicModel, .. known];
+        return new(false, anthropicModel, prefs.Agent.Effort ?? "", "Anthropic", models, AgentEffort.AnthropicLevels);
+    }
+
+    /// <summary>Saves the panel's own-key model or effort pick (empty effort keeps the model's old default rule).</summary>
+    public void ApplyOwnKeyChoices(string? model, string? effort)
+    {
+        if (IsBusy) return;
+        var prefs = UserPreferences.Load();
+        if (model is { } m && m.Trim().Length > 0)
+        {
+            if (prefs.UsesOpenAiCompatibleChat) prefs.Agent.OpenAiModel = m.Trim();
+            else prefs.Agent.Model = m.Trim();
+        }
+        if (effort is not null) prefs.Agent.Effort = effort.Trim().ToLowerInvariant();
+        UserPreferences.Save(prefs);
+        SessionUpdated?.Invoke(this, EventArgs.Empty);
     }
 
     /// <summary>
@@ -445,7 +530,10 @@ public sealed class AgentChatController : IDisposable
     /// cannot price it. The history's size is cached per session revision so typing stays cheap.
     /// </summary>
     /// Called per keystroke: it reads the live session under its lock (no snapshot copy, no preferences read).
-    public (long Low, long High)? DraftEstimate(string draft)
+    public (long Low, long High)? DraftEstimate(string draft) => DraftEstimate(draft, null);
+
+    /// <param name="images"> the draft's attachments, priced by their token allowance as the Gateway prices them.</param>
+    public (long Low, long High)? DraftEstimate(string draft, IReadOnlyList<AgentImageAttachment>? images)
     {
         var catalog = _catalog;
         if (catalog is null) return null;
@@ -453,6 +541,7 @@ public sealed class AgentChatController : IDisposable
         string effort;
         bool reasoning;
         long historyBytes;
+        IReadOnlyCollection<string>? attached = null;
         lock (_hosted.Session.SyncRoot)
         {
             var session = _hosted.Session;
@@ -465,16 +554,23 @@ public sealed class AgentChatController : IDisposable
             {
                 _estimateHistoryBytes = HostedEstimate.HistoryBytes(session.Messages, profile);
                 _estimateKey = key;
+                _estimateAttached = null;
             }
             historyBytes = _estimateHistoryBytes;
+            if (!ReferenceEquals(_estimateToolsCatalog, catalog))
+            {
+                _estimateTools = catalog.SelectTools(InAppTools().Select(t => t.Name));
+                _estimateToolsCatalog = catalog;
+                _estimateAttached = null;
+            }
+            // The schemas the next call carries: the core group, the loader and what the chat has loaded. The groups are
+            // limited to the offered tools first, as a turn freezes them and the Gateway plans them, so a history call to a
+            // tool this build does not offer loads nothing here either.
+            attached = _estimateAttached ??= HostedToolGroups.Attached(catalog.ToolGroups?.For(_estimateTools), _estimateTools, session.Messages);
         }
-        if (!ReferenceEquals(_estimateToolsCatalog, catalog))
-        {
-            _estimateTools = catalog.SelectTools(InAppTools().Select(t => t.Name));
-            _estimateToolsCatalog = catalog;
-        }
-        return HostedEstimate.ForDraft(catalog, profile, effort, reasoning, historyBytes, draft, _estimateTools);
+        return HostedEstimate.ForDraft(catalog, profile, effort, reasoning, historyBytes, draft, _estimateTools, attached, images);
     }
+    private IReadOnlyCollection<string>? _estimateAttached;
     private (Guid, int, DateTimeOffset, string)? _estimateKey;
     private long _estimateHistoryBytes;
     private HostedAgentCatalog? _estimateToolsCatalog;
@@ -487,7 +583,11 @@ public sealed class AgentChatController : IDisposable
     public string? TakeWithdrawnDraft() => Interlocked.Exchange(ref _withdrawnDraft, null);
     private string? _withdrawnDraft;
 
-    private async Task SendHostedAsync(string text, long explicitHold, CancellationToken ct)
+    /// <summary>The attachments of that withdrawn message, once, for the composer.</summary>
+    public IReadOnlyList<AgentImageAttachment>? TakeWithdrawnImages() => Interlocked.Exchange(ref _withdrawnImages, null);
+    private IReadOnlyList<AgentImageAttachment>? _withdrawnImages;
+
+    private async Task SendHostedAsync(string text, IReadOnlyList<AgentImageAttachment>? images, long explicitHold, CancellationToken ct)
     {
         var client = TryHostedClient()
             ?? throw new HostedApiException("Hosted chat is not configured.", code: "agent_not_ready");
@@ -515,13 +615,14 @@ public sealed class AgentChatController : IDisposable
         var toolNames = _catalog.SelectTools(InAppTools().Select(t => t.Name));
         if (toolNames.Length == 0)
             throw new HostedApiException("The hosted tool catalog is unavailable. Refresh the account connection and try again.");
-        await _hosted.SendUserAsync(text, client, profile, toolNames,
+        await _hosted.SendUserAsync(text, images, client, profile, toolNames,
             Runner(), explicitHold, Progress(), Persist, ct, Gate()).ConfigureAwait(true);
     }
 
     private IProgress<HostedTurnProgress> Progress() => new InlineProgress(p =>
     {
         if (p.Status is not null) HostedStatus = p.Status;
+        if (!string.IsNullOrEmpty(p.VisibleText)) _replyStreaming = true;
         SessionUpdated?.Invoke(this, EventArgs.Empty);
     });
 
@@ -538,6 +639,7 @@ public sealed class AgentChatController : IDisposable
             || !await _operation.WaitAsync(0).ConfigureAwait(true)) return;
         using var cts = new CancellationTokenSource();
         _sendCts = cts;
+        _replyStreaming = false;
         try
         {
             SessionUpdated?.Invoke(this, EventArgs.Empty);
@@ -546,15 +648,18 @@ public sealed class AgentChatController : IDisposable
         catch (Exception ex)
         {
             HostedStatus = HostedApiErrors.Describe(ex);
-            if (ex is HostedApiException { WithdrawnText: { Length: > 0 } withdrawn })
+            if (ex is HostedApiException { WithdrawnText: { } withdrawn } refused
+                && (withdrawn.Length > 0 || refused.WithdrawnImages is { Count: > 0 }))
             {
                 _withdrawnDraft = withdrawn;
+                _withdrawnImages = refused.WithdrawnImages;
                 HostedStatus = "Your earlier message was not sent and is back in the composer. " + HostedStatus;
             }
         }
         finally
         {
             _sendCts = null;
+            _replyStreaming = false;
             _operation.Release();
             SessionUpdated?.Invoke(this, EventArgs.Empty);
         }

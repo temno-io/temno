@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices.WindowsRuntime;
+using System.Threading.Tasks;
+using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media.Imaging;
@@ -40,25 +42,36 @@ public sealed partial class CaptionPreviewImage : UserControl
     private byte[]? _scratch;
     private int _frame;
     private bool _rendering;
+    private bool _dirty;
+    private bool _suppressInvalidate;
     private bool _joined;
 
     private XamlRoot? _hookedRoot;
 
+    public event EventHandler? RasterizationScaleChanged;
+
     public CaptionPreviewImage()
     {
-        Content = _image;
+        var host = new Grid
+        {
+            Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Colors.Transparent),
+        };
+        host.Children.Add(_image);
+        Content = host;
         IsHitTestVisible = false;
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
     }
 
     /// <summary>
-    /// Device pixels after <see cref="XamlRoot.RasterizationScale"/>. Callers pass CSS / canvas
-    /// pixels in <see cref="RenderPixelWidth"/>; this is what actually gets rasterized.
+    /// Device pixels after <see cref="XamlRoot.RasterizationScale"/>, uniformly fitted within
+    /// <see cref="CaptionPreview.MaxRenderDimension"/> so aspect ratio is always preserved.
+    /// Callers pass CSS / logical pixels in <see cref="RenderPixelWidth"/>; this is what actually
+    /// gets rasterized.
     /// </summary>
-    public int EffectiveRenderWidth => ScalePixels(RenderPixelWidth);
+    public int EffectiveRenderWidth => ComputeEffectiveRenderSize().Width;
 
-    public int EffectiveRenderHeight => ScalePixels(RenderPixelHeight);
+    public int EffectiveRenderHeight => ComputeEffectiveRenderSize().Height;
 
     public double CurrentRasterizationScale => XamlRoot?.RasterizationScale ?? 1.0;
 
@@ -73,10 +86,10 @@ public sealed partial class CaptionPreviewImage : UserControl
         set => SetValue(AnimateProperty, value);
     }
 
-    /// <summary>Pixel size to rasterize at, in CSS / canvas pixels. Device pixels are this times <see cref="XamlRoot.RasterizationScale"/>.</summary>
+    /// <summary>Pixel size to rasterize at, in CSS / logical pixels. Device pixels are scaled uniformly by <see cref="XamlRoot.RasterizationScale"/>.</summary>
     public static readonly DependencyProperty RenderPixelWidthProperty = DependencyProperty.Register(
         nameof(RenderPixelWidth), typeof(int), typeof(CaptionPreviewImage),
-        new PropertyMetadata(168, (d, _) => ((CaptionPreviewImage)d).Invalidate()));
+        new PropertyMetadata(168, (d, _) => ((CaptionPreviewImage)d).OnRenderPixelSizePropertyChanged()));
 
     public int RenderPixelWidth
     {
@@ -86,12 +99,38 @@ public sealed partial class CaptionPreviewImage : UserControl
 
     public static readonly DependencyProperty RenderPixelHeightProperty = DependencyProperty.Register(
         nameof(RenderPixelHeight), typeof(int), typeof(CaptionPreviewImage),
-        new PropertyMetadata(96, (d, _) => ((CaptionPreviewImage)d).Invalidate()));
+        new PropertyMetadata(96, (d, _) => ((CaptionPreviewImage)d).OnRenderPixelSizePropertyChanged()));
 
     public int RenderPixelHeight
     {
         get => (int)GetValue(RenderPixelHeightProperty);
         set => SetValue(RenderPixelHeightProperty, value);
+    }
+
+    /// <summary>
+    /// Updates <see cref="RenderPixelWidth"/> and <see cref="RenderPixelHeight"/> together so a
+    /// size change never triggers an intermediate render with mismatched dimensions.
+    /// </summary>
+    public void SetRenderPixelSize(int width, int height, bool invalidate = true)
+    {
+        var w = Math.Max(1, width);
+        var h = Math.Max(1, height);
+        if (RenderPixelWidth == w && RenderPixelHeight == h)
+            return;
+
+        _suppressInvalidate = true;
+        try
+        {
+            RenderPixelWidth = w;
+            RenderPixelHeight = h;
+        }
+        finally
+        {
+            _suppressInvalidate = false;
+        }
+
+        if (invalidate)
+            Invalidate();
     }
 
     /// <summary>Replaces what the preview shows and restarts its loop from frame 0.</summary>
@@ -140,13 +179,21 @@ public sealed partial class CaptionPreviewImage : UserControl
         _hookedRoot = null;
     }
 
-    private void OnXamlRootChanged(XamlRoot sender, XamlRootChangedEventArgs args) => Invalidate();
-
-    private int ScalePixels(int cssPixels)
+    private void OnRenderPixelSizePropertyChanged()
     {
-        var scale = XamlRoot?.RasterizationScale ?? 1.0;
-        return Math.Clamp((int)Math.Round(Math.Max(1, cssPixels) * scale), 1, 4096);
+        if (!_suppressInvalidate)
+            Invalidate();
     }
+
+    private void OnXamlRootChanged(XamlRoot sender, XamlRootChangedEventArgs args)
+    {
+        RasterizationScaleChanged?.Invoke(this, EventArgs.Empty);
+        Invalidate();
+    }
+
+    private (int Width, int Height) ComputeEffectiveRenderSize()
+        => CaptionPreview.ComputeRenderPixels(
+            RenderPixelWidth, RenderPixelHeight, CurrentRasterizationScale, CaptionPreview.MaxRenderDimension);
 
     private void Sync()
     {
@@ -180,18 +227,37 @@ public sealed partial class CaptionPreviewImage : UserControl
 
     private async void Invalidate()
     {
-        if (_rendering) return;              // drop a tick rather than queue work behind a slow frame
-        if (!IsLoaded) return;
+        if (!IsLoaded || Visibility != Visibility.Visible) return;
+        if (_rendering)
+        {
+            _dirty = true;
+            return;
+        }
+
         HookXamlRoot();
-        var width = EffectiveRenderWidth;
-        var height = EffectiveRenderHeight;
+        var (width, height) = ComputeEffectiveRenderSize();
         var frame = Animate ? _frame : LoopFrames - 1;
+        var content = _content;
+        var style = _style;
+        var animation = _animation;
+        var transform = new Transform
+        {
+            CenterX = _transform.CenterX,
+            CenterY = _transform.CenterY,
+            Width = _transform.Width,
+            Height = _transform.Height,
+            Rotation = _transform.Rotation,
+            FlipHorizontal = _transform.FlipHorizontal,
+            FlipVertical = _transform.FlipVertical,
+        };
 
         _rendering = true;
         try
         {
-            var clip = CaptionPreview.BuildClip(_content, _style, _transform, _animation);
-            using var rendered = await CaptionPreview.RenderAsync(clip, frame, width, height);
+            var clip = CaptionPreview.BuildClip(content, style, transform, animation);
+            using var rendered = await Task.Run(() => CaptionPreview.RenderAsync(clip, frame, width, height));
+            if (!IsLoaded || Visibility != Visibility.Visible)
+                return;
             if (rendered is null)
             {
                 _image.Source = null;
@@ -202,11 +268,17 @@ public sealed partial class CaptionPreviewImage : UserControl
         catch (Exception)
         {
             // A preview must never take the editor down. Showing nothing is the honest failure.
-            _image.Source = null;
+            if (IsLoaded)
+                _image.Source = null;
         }
         finally
         {
             _rendering = false;
+            if (_dirty && IsLoaded && Visibility == Visibility.Visible)
+            {
+                _dirty = false;
+                Invalidate();
+            }
         }
     }
 
@@ -222,20 +294,7 @@ public sealed partial class CaptionPreviewImage : UserControl
             _scratch = bgra;
         }
 
-        if (string.Equals(frame.PixelFormat, "bgra", StringComparison.OrdinalIgnoreCase))
-        {
-            Buffer.BlockCopy(frame.Data, 0, bgra, 0, length);
-        }
-        else
-        {
-            for (var i = 0; i + 3 < length; i += 4)
-            {
-                bgra[i] = frame.Data[i + 2];
-                bgra[i + 1] = frame.Data[i + 1];
-                bgra[i + 2] = frame.Data[i];
-                bgra[i + 3] = frame.Data[i + 3];
-            }
-        }
+        var written = CaptionPreview.ToPremultipliedBgra(frame, bgra);
 
         var bitmap = _bitmap;
         if (bitmap is null || bitmap.PixelWidth != frame.Width || bitmap.PixelHeight != frame.Height)
@@ -244,7 +303,7 @@ public sealed partial class CaptionPreviewImage : UserControl
             _bitmap = bitmap;
         }
         using (var stream = bitmap.PixelBuffer.AsStream())
-            stream.Write(bgra, 0, Math.Min(bgra.Length, (int)bitmap.PixelBuffer.Capacity));
+            stream.Write(bgra, 0, Math.Min(written, (int)bitmap.PixelBuffer.Capacity));
         bitmap.Invalidate();
         return bitmap;
     }

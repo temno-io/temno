@@ -65,6 +65,17 @@ public sealed class HostedAgentConversation
         IReadOnlyList<string> toolNames, IToolRunner toolRunner, long spendingCapCredits,
         IProgress<HostedTurnProgress>? progress, Action? persist = null,
         CancellationToken cancellationToken = default, AgentToolGate? gate = null) =>
+        SendUserAsync(text, null, client, profile, toolNames, toolRunner, spendingCapCredits, progress, persist,
+            cancellationToken, gate);
+
+    /// <summary>
+    /// <paramref name="images"/> are the user's attachments, sent on the message itself when the model takes
+    /// images (the catalog's userImages). A model that does not is refused here, before anything is recorded or sent.
+    /// </summary>
+    public Task SendUserAsync(string text, IReadOnlyList<AgentImageAttachment>? images, HostedAgentClient client,
+        HostedAgentProfile profile, IReadOnlyList<string> toolNames, IToolRunner toolRunner, long spendingCapCredits,
+        IProgress<HostedTurnProgress>? progress, Action? persist = null,
+        CancellationToken cancellationToken = default, AgentToolGate? gate = null) =>
         RunAsync(async ct =>
         {
             ArgumentNullException.ThrowIfNull(profile);
@@ -76,12 +87,14 @@ public sealed class HostedAgentConversation
                 return;
             }
             var trimmed = text.Trim();
-            if (trimmed.Length == 0) return;
+            var attached = images is { Count: > 0 } ? images : null;
+            if (trimmed.Length == 0 && attached is null) return;
+            if (attached is not null) RequireImageInput(profile, attached);
             var maxTokens = MaxTokensFor(profile);
             if (spendingCapCredits is < 0 or (> 0 and < 5))
                 throw new ArgumentOutOfRangeException(nameof(spendingCapCredits));
             RequireAccount(client);
-            var user = AgentMessage.UserText(trimmed);
+            var user = AgentMessage.User(trimmed, attached);
             HostedChatMetadata next;
             lock (Session.SyncRoot)
             {
@@ -97,11 +110,34 @@ public sealed class HostedAgentConversation
             {
                 Session.Messages.Add(user);
                 if (Session.Messages.Count == 1)
-                    Session.Title = trimmed.Length <= 48 ? trimmed : trimmed[..45] + "…";
+                    Session.Title = trimmed.Length == 0 ? AttachmentTitle(attached!.Count)
+                        : trimmed.Length <= 48 ? trimmed : trimmed[..45] + "…";
                 Session.Hosted = next;
             });
             await RecoverAsync(client, toolRunner, progress, persist, ct, gate).ConfigureAwait(false);
         }, cancellationToken, rejectBusy: true);
+
+    /// <summary>A chat title for a first message that is only images.</summary>
+    public static string AttachmentTitle(int count) => count == 1 ? "Image" : $"{count} images";
+
+    /// <summary>
+    /// The attachments a send may carry on <paramref name="profile"/>: within the composer's limits, and only on a
+    /// model whose catalog entry takes images under userImages. Throws a message for the user otherwise.
+    /// </summary>
+    public static void RequireImageInput(HostedAgentProfile profile, IReadOnlyList<AgentImageAttachment> images)
+    {
+        if (profile.UserImagePolicy is not { } policy)
+            throw new HostedApiException(profile.ImageInput
+                ? "Hosted chat cannot take images until the service update finishes. Remove the images or try again later."
+                : $"{HostedModelNames.Label(profile)} does not take images. Choose a model that does, or remove the images.",
+                400, "model_no_image_input");
+        var limit = Math.Min(policy.MaxPerMessage > 0 ? policy.MaxPerMessage : ChatImageLimits.MaxPerMessage, ChatImageLimits.MaxPerMessage);
+        if (images.Count > limit)
+            throw new HostedApiException($"A message can carry up to {limit} images.", 400, "invalid_user_images");
+        if (images.Any(i => !ChatImageLimits.IsValid(i) || HostedImages.Accepted(policy, i.MediaType, i.Base64) is null))
+            throw new HostedApiException("An attached image could not be read as a PNG or JPEG. Remove it and attach it again.",
+                400, "invalid_user_images");
+    }
 
     /// <summary>
     /// Recovers a turn this install started. Any other pending turn throws <see cref="NotStartedHereCode"/> before
@@ -159,6 +195,9 @@ public sealed class HostedAgentConversation
                 user = PendingUserMessage();
             if (user is null)
                 throw new HostedApiException("This pending turn has no message to send. Discard it to continue.");
+            // Run is a new send, so its images meet the same check as Send's before anything is quoted.
+            if (user.Images is { Count: > 0 } images)
+                RequireImageInput(profile, images);
             var maxTokens = MaxTokensFor(profile);
             RequireAccount(client);
             var effort = hosted.Effort is { Length: > 0 } e && profile.Efforts.Contains(e, StringComparer.OrdinalIgnoreCase)
@@ -256,7 +295,8 @@ public sealed class HostedAgentConversation
     {
         var hosted = Session.Hosted!;
         static bool Visible(AgentMessage m) => m.Role == AgentMessageRole.user && m.Origin is null
-            && m.Blocks.Exists(b => b.Kind == AgentContentBlock.KindText && !string.IsNullOrWhiteSpace(b.Text));
+            && (m.Blocks.Exists(b => b.Kind == AgentContentBlock.KindText && !string.IsNullOrWhiteSpace(b.Text))
+                || m.Images is { Count: > 0 });
         return (hosted.UserMessageId is { } id ? Session.Messages.FirstOrDefault(m => m.Id == id && Visible(m)) : null)
             ?? Session.Messages.LastOrDefault(Visible);
     }
@@ -308,6 +348,7 @@ public sealed class HostedAgentConversation
     {
         Model = profile.Id,
         ToolImages = ImagesFor(profile),
+        ToolGroups = GroupsFor(profile, toolNames),
         AccountId = account,
         Effort = effort,
         ReasoningEnabled = reasoning,
@@ -323,13 +364,21 @@ public sealed class HostedAgentConversation
             ReasoningEnabled = reasoning,
             MaxOutputTokens = maxTokens,
             SpendingCapCredits = spendingCapCredits,
-            Messages = HostedHistory.ToQuoteMessages(history, ImagesFor(profile)),
+            Messages = HostedHistory.ToQuoteMessages(history, ImagesFor(profile), UserImagesFor(profile)),
             Tools = [.. toolNames],
         },
     };
 
     // Images go only to a model the catalog says takes them, under the rules it published.
     private static HostedImagePolicy? ImagesFor(HostedAgentProfile profile) => profile.ImageInput ? profile.ImagePolicy : null;
+    private static HostedImagePolicy? UserImagesFor(HostedAgentProfile profile) => profile.ImageInput ? profile.UserImagePolicy : null;
+
+    // Frozen only when the turn offers the loader, limited to the turn's own tools.
+    private static HostedToolGroupSet? GroupsFor(HostedAgentProfile profile, IEnumerable<string> toolNames)
+    {
+        var offered = toolNames as IReadOnlyCollection<string> ?? toolNames.ToArray();
+        return profile.ToolGroups is { Loader: { Length: > 0 } loader } groups && offered.Contains(loader) ? groups.For(offered) : null;
+    }
 
     private async Task RunAsync(Func<CancellationToken, Task> action, CancellationToken ct, bool rejectBusy = false)
     {
@@ -423,7 +472,7 @@ public sealed class HostedAgentConversation
                         ? "Not sent yet: this needs a larger hold. No credits charged."
                         : "Quote rejected. No credits charged.", Pending = false });
                     throw new HostedApiException(ex.Message, ex.StatusCode, ex.Code)
-                    { SuggestedHoldCredits = ex.SuggestedHoldCredits, WithdrawnText = withdrawn };
+                    { SuggestedHoldCredits = ex.SuggestedHoldCredits, WithdrawnText = withdrawn, WithdrawnImages = _withdrawnImages };
                 }
                 if (quote.Id == Guid.Empty) throw new HostedApiException("The hosted quote id is missing.");
                 quoteId = quote.Id;
@@ -449,7 +498,7 @@ public sealed class HostedAgentConversation
                 var withdrawn = Withdraw(hosted, code, persist);
                 progress?.Report(new() { Status = "Not sent. No credits charged.", Pending = false });
                 throw new HostedApiException(ex.StatusCode == 410 ? HostedApiErrors.Describe(null, "quote_expired", null) : ex.Message,
-                    ex.StatusCode, code) { WithdrawnText = withdrawn };
+                    ex.StatusCode, code) { WithdrawnText = withdrawn, WithdrawnImages = _withdrawnImages };
             }
             if (turn.Id == Guid.Empty) throw new HostedApiException("The hosted turn id is missing.");
             turnId = turn.Id;
@@ -603,7 +652,28 @@ public sealed class HostedAgentConversation
         foreach (var call in parsed)
         {
             ct.ThrowIfCancellationRequested();
-            if (!hosted.ToolResults.TryGetValue(call.Id, out var content))
+            if (!hosted.ToolResults.TryGetValue(call.Id, out var content)
+                && hosted.ToolGroups is { Loader: { Length: > 0 } loader } groups && call.Name == loader)
+            {
+                // The loader changes nothing in the project, so Temno answers it here, past the gate and the runner,
+                // from the turn's frozen groups; the Gateway attaches the named groups' schemas from the next call.
+                var answer = HostedToolGroups.Answer(groups, call.Json);
+                var loaded = answer.Content[0].Text ?? "";
+                Update(persist, () =>
+                {
+                    Session.Messages.Add(AgentMessage.Assistant(AgentContentBlock.ToolUse(call.Id, call.Name, call.Json)));
+                    hosted.ExecutedToolIds.Add(call.Id);
+                    hosted.ToolResults[call.Id] = loaded;
+                    Session.Messages.Add(new AgentMessage
+                    {
+                        Role = AgentMessageRole.user,
+                        Blocks = [AgentContentBlock.ToolResult(call.Id, answer.Content, answer.IsError)],
+                    });
+                });
+                results.Add(new() { Id = call.Id, Content = loaded });
+                continue;
+            }
+            if (!hosted.ToolResults.TryGetValue(call.Id, out content))
             {
                 // Legacy sessions can contain a tool-use checkpoint without the new started marker.
                 var alreadyStarted = hosted.StartedToolIds.Contains(call.Id)
@@ -741,15 +811,19 @@ public sealed class HostedAgentConversation
         string? text = null;
         Update(persist, () =>
         {
-            text = Session.Messages.FirstOrDefault(m => m.Id == hosted.UserMessageId)?.Blocks
-                .FirstOrDefault(b => b.Kind == AgentContentBlock.KindText)?.Text;
+            var message = Session.Messages.FirstOrDefault(m => m.Id == hosted.UserMessageId);
+            text = message?.Blocks.FirstOrDefault(b => b.Kind == AgentContentBlock.KindText)?.Text;
+            // The attachments go back to the composer with the text.
+            _withdrawnImages = message?.Images is { Count: > 0 } images ? [.. images] : null;
             hosted.Terminal = true;
             hosted.LastChargeCredits = 0;
             hosted.LastError = code;
             Session.Messages.RemoveAll(m => m.Id == hosted.UserMessageId);
         });
-        return text;
+        // An image-only message withdraws as empty text, so the caller still restores its draft.
+        return text ?? (_withdrawnImages is not null ? "" : null);
     }
+    private List<AgentImageAttachment>? _withdrawnImages;
 
     private static long? ReadInt64(JsonNode? data, string name) =>
         data?[name] is JsonValue value && value.TryGetValue<long>(out var number) ? number : null;
@@ -846,10 +920,19 @@ public static class HostedHistory
     /// With a <paramref name="images"/> policy (the turn's model takes images), tool messages carry the newest
     /// images their tools returned (<see cref="HostedImages.AttachToHistory"/>).
     /// </summary>
-    public static JsonArray ToQuoteMessages(IEnumerable<AgentMessage> messages, HostedImagePolicy? images)
+    public static JsonArray ToQuoteMessages(IEnumerable<AgentMessage> messages, HostedImagePolicy? images) =>
+        ToQuoteMessages(messages, images, null);
+
+    /// <summary>
+    /// With a <paramref name="userImages"/> policy (the catalog's userImages, for a model that takes images) the
+    /// user's attachments ride as <c>images</c> on their own messages, the message being sent first; without one, each
+    /// message that had attachments says so in its text.
+    /// </summary>
+    public static JsonArray ToQuoteMessages(IEnumerable<AgentMessage> messages, HostedImagePolicy? images, HostedImagePolicy? userImages)
     {
         var array = new JsonArray();
         var toolBlocks = new Dictionary<JsonObject, IReadOnlyList<AgentToolResultBlock>>(ReferenceEqualityComparer.Instance);
+        var attachments = new Dictionary<JsonObject, IReadOnlyList<AgentImageAttachment>>(ReferenceEqualityComparer.Instance);
         foreach (var message in messages)
         {
             // Temno-authored text (a turn report) was never said by the model; it is not model history. A system message
@@ -908,16 +991,22 @@ public static class HostedHistory
             var body = string.Join("\n", message.Blocks
                 .Where(b => b.Kind == AgentContentBlock.KindText)
                 .Select(b => b.Text ?? ""));
-            if (string.IsNullOrWhiteSpace(body))
+            var attached = message.Role == AgentMessageRole.user ? message.Images : null;
+            if (string.IsNullOrWhiteSpace(body) && attached is not { Count: > 0 })
                 continue;
-            array.Add(new JsonObject
+            var entry = new JsonObject
             {
                 ["role"] = message.Role == AgentMessageRole.assistant ? "assistant" : "user",
                 ["content"] = body,
-            });
+            };
+            array.Add(entry);
+            if (attached is { Count: > 0 }) attachments[entry] = attached;
         }
 
-        if (images is not null) HostedImages.AttachToHistory(array, toolBlocks, images);
+        if (attachments.Count > 0)
+            HostedImages.AttachToHistory(array, toolBlocks, images, attachments, userImages);
+        else if (images is not null)
+            HostedImages.AttachToHistory(array, toolBlocks, images);
         return array;
     }
 }

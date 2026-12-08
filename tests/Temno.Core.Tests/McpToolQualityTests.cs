@@ -151,6 +151,7 @@ public sealed class McpToolQualityTests
             AssertHints(byName["add_texts"], readOnly: false, destructive: false, idempotent: false, openWorld: false);
             AssertHints(byName["apply_layout"], readOnly: false, destructive: false, idempotent: false, openWorld: false);
             AssertHints(byName["apply_effect"], readOnly: false, destructive: true, idempotent: true, openWorld: false);
+            AssertHints(byName["detect_shot_cuts"], readOnly: false, destructive: true, idempotent: false, openWorld: false);
             AssertHints(byName["remove_clips"], readOnly: false, destructive: true, idempotent: false, openWorld: false);
             AssertHints(byName["export_project"], readOnly: false, destructive: true, idempotent: false, openWorld: false);
             AssertHints(byName["generate_video"], readOnly: false, destructive: false, idempotent: false, openWorld: true);

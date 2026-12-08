@@ -177,6 +177,170 @@ public sealed class TranscriptIndexViewModelTests
         }
     }
 
+    [Fact]
+    public void CutPlan_LinkedAvPair_RipplesBothTracksInOneUndoStep()
+    {
+        var words = new[]
+        {
+            Word(0, "keep", 10, 20, clipEnd: 100, clipId: "a1", trackIndex: 2),
+            Word(1, "um", 30, 40, clipEnd: 100, clipId: "a1", trackIndex: 2),
+            Word(2, "keep", 50, 60, clipEnd: 100, clipId: "a1", trackIndex: 2),
+        };
+        var vm = ViewModel(words);
+        var plan = vm.CreateCutPlan(1, 1);
+
+        var session = ProjectSession.CreateNew(fps: 30);
+        session.ActiveTimeline.Tracks[0].Clips.Add(new Clip
+        {
+            Id = "v1", MediaRef = "media", MediaType = ClipType.video,
+            StartFrame = 0, DurationFrames = 100, LinkGroupId = "L1",
+        });
+        session.ActiveTimeline.Tracks[2].Clips.Add(new Clip
+        {
+            Id = "a1", MediaRef = "media", MediaType = ClipType.audio,
+            StartFrame = 0, DurationFrames = 100, LinkGroupId = "L1",
+        });
+
+        var result = plan.ApplyTo(session);
+        Assert.True(result.Ok, result.Error);
+
+        var videoClips = session.ActiveTimeline.Tracks[0].Clips.OrderBy(c => c.StartFrame).ToList();
+        var audioClips = session.ActiveTimeline.Tracks[2].Clips.OrderBy(c => c.StartFrame).ToList();
+        Assert.Equal(
+            videoClips.Select(c => (c.StartFrame, c.DurationFrames, c.TrimStartFrame)),
+            audioClips.Select(c => (c.StartFrame, c.DurationFrames, c.TrimStartFrame)));
+        Assert.Equal(100 - plan.RemovedFrames, videoClips.Sum(c => c.DurationFrames));
+
+        // Left and right surviving A/V pairs must hold distinct LinkGroupIds so moving one pair
+        // never drags the surviving pair across the cut.
+        Assert.Equal(2, videoClips.Count);
+        Assert.Equal("L1", videoClips[0].LinkGroupId);
+        Assert.Equal("L1", audioClips[0].LinkGroupId);
+        Assert.False(string.IsNullOrEmpty(videoClips[1].LinkGroupId));
+        Assert.Equal(videoClips[1].LinkGroupId, audioClips[1].LinkGroupId);
+        Assert.NotEqual(videoClips[0].LinkGroupId, videoClips[1].LinkGroupId);
+
+        // Moving the right pair moves both right V+A fragments together while leaving left [0, 30) untouched.
+        var rightStartBefore = videoClips[1].StartFrame;
+        var move = EditCommands.MoveLinkedClips(session, [new LinkedClipMove(videoClips[1].Id, TrackIndex: 0, NewStartFrame: rightStartBefore + 20)]);
+        Assert.True(move.Ok, move.Error);
+        Assert.Equal(0, videoClips[0].StartFrame);
+        Assert.Equal(0, audioClips[0].StartFrame);
+        Assert.Equal(rightStartBefore + 20, videoClips[1].StartFrame);
+        Assert.Equal(rightStartBefore + 20, audioClips[1].StartFrame);
+
+        // Undo move, then one undo restores the entire linked cut.
+        session.Undo();
+        Assert.True(session.CanUndo());
+        session.Undo();
+        Assert.False(session.CanUndo());
+        var restoredV = Assert.Single(session.ActiveTimeline.Tracks[0].Clips);
+        var restoredA = Assert.Single(session.ActiveTimeline.Tracks[2].Clips);
+        Assert.Equal(100, restoredV.DurationFrames);
+        Assert.Equal(100, restoredA.DurationFrames);
+        Assert.Equal("L1", restoredV.LinkGroupId);
+        Assert.Equal("L1", restoredA.LinkGroupId);
+    }
+
+    [Fact]
+    public void CutPlan_LinkedAvPartnerTrackWithStrayClip_RefusesCleanly()
+    {
+        var words = new[]
+        {
+            Word(0, "keep", 10, 20, clipEnd: 100, clipId: "a1", trackIndex: 2),
+            Word(1, "um", 30, 40, clipEnd: 100, clipId: "a1", trackIndex: 2),
+            Word(2, "keep", 50, 60, clipEnd: 100, clipId: "a1", trackIndex: 2),
+        };
+        var vm = ViewModel(words);
+        var plan = vm.CreateCutPlan(1, 1);
+
+        var session = ProjectSession.CreateNew(fps: 30);
+        session.Manifest.Entries.Add(new MediaManifestEntry
+        {
+            Id = "otherMedia", Name = "broll", Type = ClipType.video,
+            Source = MediaSource.External("broll.mp4"), Duration = 10,
+        });
+        session.ActiveTimeline.Tracks[0].Clips.Add(new Clip
+        {
+            Id = "v1", MediaRef = "media", MediaType = ClipType.video,
+            StartFrame = 0, DurationFrames = 10, LinkGroupId = "L1",
+        });
+        session.ActiveTimeline.Tracks[0].Clips.Add(new Clip
+        {
+            Id = "stray", MediaRef = "otherMedia", MediaType = ClipType.video,
+            StartFrame = 10, DurationFrames = 90,
+        });
+        session.ActiveTimeline.Tracks[2].Clips.Add(new Clip
+        {
+            Id = "a1", MediaRef = "media", MediaType = ClipType.audio,
+            StartFrame = 0, DurationFrames = 100, LinkGroupId = "L1",
+        });
+
+        var result = plan.ApplyTo(session);
+        Assert.False(result.Ok);
+        Assert.Contains("unlinked clip", result.Error, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("broll", result.Error, StringComparison.Ordinal);
+        Assert.Equal(2, session.ActiveTimeline.Tracks[0].Clips.Count);
+        Assert.Equal(100, Assert.Single(session.ActiveTimeline.Tracks[2].Clips).DurationFrames);
+    }
+
+    [Fact]
+    public async Task ClearCachedForTimeline_RemovesOnlyTimelineCache_AndFlipsToUncached()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "temno-index-clear-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var timelineMedia = Path.Combine(root, "timeline.mp4");
+        var unrelatedMedia = Path.Combine(root, "other.mp4");
+        File.WriteAllText(timelineMedia, "timeline speech");
+        File.WriteAllText(unrelatedMedia, "other speech");
+        TranscriptDiskCache.SetRootForTests(Path.Combine(root, "cache"));
+        try
+        {
+            TranscriptDiskCache.Store(timelineMedia, FakeTranscriptionProvider.MakeTranscript(["hello", "world"]));
+            TranscriptDiskCache.Store(unrelatedMedia, FakeTranscriptionProvider.MakeTranscript(["stay"]));
+
+            var session = SpeechSession(timelineMedia);
+            // Add a linked audio partner to match real timelines.
+            session.ActiveTimeline.Tracks[0].Clips[0].LinkGroupId = "L1";
+            session.ActiveTimeline.Tracks[2].Clips.Add(new Clip
+            {
+                Id = "a1", MediaRef = "media", MediaType = ClipType.audio,
+                StartFrame = 0, DurationFrames = 60, LinkGroupId = "L1",
+            });
+
+            Assert.Equal(TranscriptIndexAvailability.Cached, TranscriptIndexViewModel.Classify(session));
+
+            var removed = TranscriptIndexViewModel.ClearCachedForTimeline(session);
+
+            Assert.Equal(1, removed);
+            Assert.False(TranscriptDiskCache.HasCached(timelineMedia));
+            Assert.True(TranscriptDiskCache.HasCached(unrelatedMedia));
+            Assert.Equal(TranscriptIndexAvailability.UncachedSpeech, TranscriptIndexViewModel.Classify(session));
+            Assert.True((await TranscriptIndexViewModel.LoadCachedAsync(session)).IsEmpty);
+        }
+        finally
+        {
+            TranscriptDiskCache.SetRootForTests(null);
+            try { Directory.Delete(root, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void SelectableRangeForTrack_ReturnsContiguousSingleTrackRun()
+    {
+        var vm = ViewModel(
+            Word(0, "a", 0, 10, clipId: "c1", trackIndex: 0),
+            Word(1, "b", 12, 22, clipId: "c1", trackIndex: 0),
+            Word(2, "c", 30, 40, clipId: "c2", trackIndex: 1),
+            Word(3, "d", 42, 52, clipId: "c2", trackIndex: 1),
+            Word(4, "e", 60, 70, clipId: "c3", trackIndex: 0),
+            Word(5, "f", 72, 82, clipId: "c3", trackIndex: 0));
+
+        Assert.Equal((0, 1), vm.SelectableRangeForTrack());
+        Assert.Equal((2, 3), vm.SelectableRangeForTrack(2));
+        Assert.Equal((4, 5), vm.SelectableRangeForTrack(5));
+    }
+
     private static ProjectSession SpeechSession(string mediaPath)
     {
         var session = ProjectSession.CreateNew(fps: 30);
@@ -208,11 +372,13 @@ public sealed class TranscriptIndexViewModelTests
         string text,
         int start,
         int end,
-        int clipEnd = 600)
+        int clipEnd = 600,
+        string clipId = "clip",
+        int trackIndex = 0)
         => new(
             Index: index,
-            ClipId: "clip",
-            TrackIndex: 0,
+            ClipId: clipId,
+            TrackIndex: trackIndex,
             ClipStartFrame: 0,
             ClipEndFrame: clipEnd,
             Text: text,

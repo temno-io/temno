@@ -137,6 +137,7 @@ public sealed partial class TimelineControl : UserControl
     private long _scrollCommitVersion;
     private ulong _lastWheelTimestamp;
     private bool _pinningVerticalScroll;
+    private bool _markerFilterSubscribed;
 
     public event EventHandler<int>? PlayheadChanged;
     public event EventHandler<string?>? SelectionChanged;
@@ -214,9 +215,23 @@ public sealed partial class TimelineControl : UserControl
             _beatStore = null;
         }
 
+        Loaded += (_, _) =>
+        {
+            if (!_markerFilterSubscribed)
+            {
+                MarkerPalette.FilterChanged += OnMarkerFilterChanged;
+                _markerFilterSubscribed = true;
+            }
+        };
+
         // A late waveform completion must not write cache/UI after unload.
         Unloaded += (_, _) =>
         {
+            if (_markerFilterSubscribed)
+            {
+                MarkerPalette.FilterChanged -= OnMarkerFilterChanged;
+                _markerFilterSubscribed = false;
+            }
             _viewportTimer?.Stop();
             _redrawTimer?.Stop();
             _zoomSettleTimer?.Stop();
@@ -227,6 +242,9 @@ public sealed partial class TimelineControl : UserControl
             _waveformGeneration++;
         };
     }
+
+    private void OnMarkerFilterChanged(object? sender, EventArgs e)
+        => DispatcherQueue?.TryEnqueue(RedrawRulerMarksOnly);
 
     /// <summary>Optional beat analysis cache used for beat snap targets.</summary>
     public BeatStore? BeatStore

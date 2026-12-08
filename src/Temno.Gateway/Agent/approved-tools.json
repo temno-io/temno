@@ -1,6 +1,7 @@
 [
   {
     "type": "function",
+    "group": "projects",
     "function": {
       "name": "get_projects",
       "description": "List known Temno projects, most recently opened first. Read-only; shortcut equivalent to manage_project with action=\u0027list\u0027 (use open_project, new_project, or close_project to change projects). Returns openCount, projects (id, name, path), and the active project.",
@@ -11,6 +12,7 @@
   },
   {
     "type": "function",
+    "group": "projects",
     "function": {
       "name": "open_project",
       "description": "Open an existing Temno project and make it active for this MCP session. Identify the project by id, name, or path (shortcut for manage_project action=\u0027open\u0027; use new_project to create one). Replaces the session\u0027s active project handle without deleting files (in the desktop app, binding a project with an unfinished hosted generation may auto-resume and download its remote result); fails if not found. Returns the active project snapshot.",
@@ -35,6 +37,7 @@
   },
   {
     "type": "function",
+    "group": "projects",
     "function": {
       "name": "new_project",
       "description": "Create a new project inside the user\u0027s configured Temno projects folder and make it active. Shortcut for manage_project action=\u0027create\u0027 (use open_project for existing projects). Supply a single folder name (no path separators); fails if an invalid name or unknown template is given. Passing template copies that template\u0027s initial state; fpsNumerator/fpsDenominator override fps when both are set. Returns the new active project snapshot.",
@@ -93,6 +96,7 @@
   },
   {
     "type": "function",
+    "group": "projects",
     "function": {
       "name": "close_project",
       "description": "Save and close an open project without deleting any files. Shortcut for manage_project action=\u0027close\u0027 (use open_project or new_project to switch projects). Omit all arguments to close the active project, or target it by id, name, or path; fails if no matching project is open. Always saves before closing and returns {status, name, openCount}.",
@@ -117,6 +121,7 @@
   },
   {
     "type": "function",
+    "group": "projects",
     "function": {
       "name": "manage_project",
       "description": "Combined router to list, open, create, or close Temno projects for this MCP session (single-action shortcuts: get_projects, open_project, new_project, close_project). Set action to \u0027list\u0027, \u0027open\u0027 (by id/name/path; in the desktop app, opening a project with an unfinished hosted generation may auto-resume/download it), \u0027create\u0027 (optional name, template, fps/aspectRatio/quality), or \u0027close\u0027 (saves first). Never deletes projects or files. Returns the project list or updated session snapshot.",
@@ -196,6 +201,7 @@
   },
   {
     "type": "function",
+    "group": "core",
     "function": {
       "name": "get_timeline",
       "description": "Read the active timeline\u0027s structured state as JSON: project settings, inFrame/outFrame range marks, tracks, clips, gaps, and captionGroups. Read-only; use inspect_timeline to view rendered preview images or validate_timeline for pre-export health checks.",
@@ -220,6 +226,7 @@
   },
   {
     "type": "function",
+    "group": "core",
     "function": {
       "name": "inspect_timeline",
       "description": "Render composited preview PNG frame(s) showing what the viewer displays on the active timeline. Read-only and free of credits; use get_timeline for structured clip/track data or export_frame to save a full-resolution still to disk. Omit startFrame and endFrame to render the current playhead frame, or supply endFrame and maxFrames to sample a range. Returns PNG image content blocks with frame timestamps.",
@@ -244,6 +251,7 @@
   },
   {
     "type": "function",
+    "group": "core",
     "function": {
       "name": "validate_timeline",
       "description": "Run a read-only pre-export diagnostic scan of the active timeline (offline media, audio/video issues, preset compatibility). Use get_timeline for raw structure or inspect_timeline for visual preview frames. Returns structured warnings and blocking errors without modifying the project.",
@@ -260,6 +268,7 @@
   },
   {
     "type": "function",
+    "group": "timeline",
     "function": {
       "name": "create_timeline",
       "description": "Create a new empty timeline (inheriting active project fps and resolution) or duplicate an existing timeline via \u0060from\u0060, and switch to it in one undoable step. Use set_active_timeline to switch between existing timelines without creating one. Duplicated timelines receive fresh clip and track IDs; re-read with get_timeline before editing. Returns {timelineId, name, active, note}.",
@@ -280,6 +289,7 @@
   },
   {
     "type": "function",
+    "group": "timeline",
     "function": {
       "name": "set_active_timeline",
       "description": "Switch which existing timeline in the open project receives subsequent timeline reads and edits. Use create_timeline to add a new timeline or get_media to list available timeline IDs. Keeps all other timelines untouched; fails if timelineId is unknown. Returns {timelineId, name, active}.",
@@ -299,6 +309,7 @@
   },
   {
     "type": "function",
+    "group": "timeline",
     "function": {
       "name": "set_project_settings",
       "description": "Update frame rate, canvas resolution, or aspect ratio across every timeline in the open project in one undoable step. Use set_clip_properties for per-clip framing instead. Canvas size changes automatically refit existing clip transforms; quality scales the short edge (720p-4K) preserving aspect ratio and overrides explicit width/height. Returns {fps, fpsNumerator, fpsDenominator, dropFrame, resolution, note}.",
@@ -357,6 +368,7 @@
   },
   {
     "type": "function",
+    "group": "markers",
     "function": {
       "name": "set_timeline_marks",
       "description": "Set or clear the active timeline\u0027s In and Out range marks [inFrame, outFrame) in one undoable step; used by export_project with range=\u0027inToOut\u0027. Use add_marker for named point/span annotations instead. Returns updated inFrame/outFrame marks.",
@@ -394,6 +406,7 @@
   },
   {
     "type": "function",
+    "group": "export",
     "function": {
       "name": "export_project",
       "description": "Export the current timeline to disk as video (H.264, H.265, ProRes, HEVC 10-bit HDR), FCPXML, XMEML (xml), or a self-contained .temno package (mode \u0027palmier\u0027 writes .temno). Use export_frame for a single PNG/JPEG still or save_export_preset to save reusable settings. Requires user approval in Ask mode; refuses offline media unless allowOfflineMedia=true and overwrites existing destinations unless overwrite=false. Pass background=true to queue and poll with manage_exports. Returns output path/metrics or queued jobId.",
@@ -563,6 +576,7 @@
   },
   {
     "type": "function",
+    "group": "export",
     "function": {
       "name": "export_frame",
       "description": "Export a single composited timeline frame to disk as PNG or JPEG through the full-resolution export pipeline, matching exported video color. Use inspect_timeline for in-chat visual inspection without writing a file, or export_project for video/XML exports. Defaults to the current playhead frame at timeline size in ~/Downloads; overwrites existing paths unless overwrite=false. Returns the written file path and dimensions.",
@@ -611,6 +625,7 @@
   },
   {
     "type": "function",
+    "group": "export",
     "function": {
       "name": "manage_exports",
       "description": "List queued or running background exports and their progress, or cancel one by jobId. Use export_project with background=true to queue a render. action=\u0027list\u0027 is read-only; action=\u0027cancel\u0027 aborts the target job. Returns job records with jobId, status, progress, path, warnings, and missingPicture.",
@@ -638,9 +653,10 @@
   },
   {
     "type": "function",
+    "group": "markers",
     "function": {
       "name": "add_marker",
-      "description": "Add a timeline marker at a given frame on the active timeline in one undoable step (name is optional). Use update_marker to edit an existing marker, remove_marker to delete a marker, or set_timeline_marks for export In/Out ranges. Multiple markers may share a frame. Returns {status, markerId, frame, name, color}.",
+      "description": "Add a timeline marker at a given frame on the active timeline in one undoable step (name is optional). Use update_marker to edit an existing marker, remove_marker to delete markers, or set_timeline_marks for export In/Out ranges. Optional kind, score (0-1), and endFrame support detector moment markers; multiple markers may share a frame. Returns {status, markerId, frame, name, color}.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -667,6 +683,23 @@
           "comment": {
             "type": "string",
             "description": "Optional longer note."
+          },
+          "kind": {
+            "type": "string",
+            "description": "Optional detector marker kind. Omit for a manual user marker.",
+            "enum": [
+              "shot_cut",
+              "audio_moment",
+              "visual_match"
+            ]
+          },
+          "score": {
+            "type": "number",
+            "description": "Optional normalized confidence or intensity score (0-1)."
+          },
+          "endFrame": {
+            "type": "integer",
+            "description": "Optional range end frame (\u003E frame) for span markers."
           }
         },
         "required": [
@@ -677,16 +710,34 @@
   },
   {
     "type": "function",
+    "group": "markers",
     "function": {
       "name": "list_markers",
-      "description": "List every marker on the active timeline, sorted by frame. Read-only; use add_marker, update_marker, or remove_marker to modify markers, or get_timeline for clips. Returns {markers: [{id, frame, name, color, comment}]}.",
+      "description": "List markers on the active timeline, sorted by frame. Read-only; use add_marker, update_marker, or remove_marker to modify markers, or get_timeline for clips. Optional kind and minScore filter manual or detected moment markers. Returns {markers: [{id, frame, endFrame, name, color, comment, kind, score}]}.",
       "parameters": {
-        "type": "object"
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "Optional marker kind filter: \u0027manual\u0027 (no kind), \u0027shot_cut\u0027, \u0027audio_moment\u0027, or \u0027visual_match\u0027. Omit to return all markers.",
+            "enum": [
+              "manual",
+              "shot_cut",
+              "audio_moment",
+              "visual_match"
+            ]
+          },
+          "minScore": {
+            "type": "number",
+            "description": "Optional minimum score filter (0-1). Excludes markers without a score or below minScore."
+          }
+        }
       }
     }
   },
   {
     "type": "function",
+    "group": "markers",
     "function": {
       "name": "update_marker",
       "description": "Update one or more fields of an existing marker on the active timeline in one undoable step. Use add_marker to create a new marker, list_markers to look up markerId, or remove_marker to delete it. Omitted fields keep their current values; fails if markerId is not found. Returns the updated marker fields.",
@@ -720,6 +771,24 @@
           "comment": {
             "type": "string",
             "description": "Optional new comment note."
+          },
+          "kind": {
+            "type": "string",
+            "description": "Optional new marker kind, or \u0027manual\u0027 to clear kind back to a manual marker.",
+            "enum": [
+              "manual",
+              "shot_cut",
+              "audio_moment",
+              "visual_match"
+            ]
+          },
+          "score": {
+            "type": "number",
+            "description": "Optional new normalized confidence or intensity score (0-1)."
+          },
+          "endFrame": {
+            "type": "integer",
+            "description": "Optional new range end frame (\u003E frame) for span markers."
           }
         },
         "required": [
@@ -730,25 +799,34 @@
   },
   {
     "type": "function",
+    "group": "markers",
     "function": {
       "name": "remove_marker",
-      "description": "Delete a marker by markerId from the active timeline in one undoable step. Use list_markers to look up markerId or update_marker to edit instead. Fails if markerId is not found or no project is open. Returns {status, markerId}.",
+      "description": "Delete a single marker by markerId, or clear every marker of one kind on the active timeline in one undoable step. Supply exactly one of markerId or kind; use update_marker to edit instead. Fails if markerId is not found or no project is open. Returns {status, markerId} or {status, kind, removedCount}.",
       "parameters": {
         "type": "object",
         "properties": {
           "markerId": {
             "type": "string",
-            "description": "Marker id from list_markers to delete."
+            "description": "Marker id from list_markers to delete. Mutually exclusive with kind."
+          },
+          "kind": {
+            "type": "string",
+            "description": "Remove every marker of this kind in one undo step (\u0027manual\u0027, \u0027shot_cut\u0027, \u0027audio_moment\u0027, or \u0027visual_match\u0027). Mutually exclusive with markerId.",
+            "enum": [
+              "manual",
+              "shot_cut",
+              "audio_moment",
+              "visual_match"
+            ]
           }
-        },
-        "required": [
-          "markerId"
-        ]
+        }
       }
     }
   },
   {
     "type": "function",
+    "group": "transitions",
     "function": {
       "name": "add_transition",
       "description": "Add a transition at an adjacent cut between two clips on one track in one undoable step. Use update_transition to adjust an existing transition or remove_transition to delete one. Video defaults to crossDissolve; audio defaults to constantPower and requires source handles on both clips. Refuses locked tracks or non-adjacent clips. Returns the updated timeline summary.",
@@ -794,6 +872,7 @@
   },
   {
     "type": "function",
+    "group": "transitions",
     "function": {
       "name": "list_transitions",
       "description": "List every transition on the active timeline with its transitionId, type, durationFrames, and adjacent clip IDs. Read-only; use add_transition, update_transition, or remove_transition to modify transitions. Requires an open project and returns {transitions: [...]}.",
@@ -804,6 +883,7 @@
   },
   {
     "type": "function",
+    "group": "transitions",
     "function": {
       "name": "update_transition",
       "description": "Update the type and/or duration of an existing cut transition on the active timeline in one undoable step. Use list_transitions to look up transitionId, add_transition to create one, or remove_transition to delete it. Refuses locked tracks or unknown transitionId. Returns the updated timeline summary.",
@@ -843,6 +923,7 @@
   },
   {
     "type": "function",
+    "group": "transitions",
     "function": {
       "name": "remove_transition",
       "description": "Delete a transition from the active timeline in one undoable step, restoring a hard cut between its clips without removing the clips. Use update_transition to change a transition or list_transitions to find transitionId. Refuses locked tracks or unknown transitionId. Returns the updated timeline summary.",
@@ -862,6 +943,7 @@
   },
   {
     "type": "function",
+    "group": "core",
     "function": {
       "name": "get_media",
       "description": "List the open project\u0027s media library inventory: assets (id, name, type, duration, resolution, folder, tags, offline/generation status), folders, and timelines. Read-only query for normal assets (may also settle stale interrupted-import placeholders left by a prior crash); use search_media to find moments by visual or spoken content, or inspect_media to view frames and transcripts of one asset.",
@@ -889,6 +971,7 @@
   },
   {
     "type": "function",
+    "group": "core",
     "function": {
       "name": "inspect_media",
       "description": "Inspect one media asset\u0027s metadata, sample frames (or storyboard overview), and spoken transcript before placing or editing it. Read-only; use get_media to list all assets or search_media to search across the library. startSeconds/endSeconds scope frames, overview, and transcript (transcribing only that span on demand); clipId maps times to project frames. overview=true returns one storyboard PNG of distinct moments.",
@@ -936,6 +1019,7 @@
   },
   {
     "type": "function",
+    "group": "core",
     "function": {
       "name": "search_media",
       "description": "Search the open project\u0027s media library by on-screen visual content and/or spoken transcript text. Read-only; use get_media to list all assets by metadata/folder or inspect_media to inspect one asset\u0027s frames and transcript. Defaults to scope=\u0027both\u0027; spoken hits require prior transcription. Returns ranked matches with mediaRef, timestamps in source seconds, and snippets.",
@@ -972,6 +1056,7 @@
   },
   {
     "type": "function",
+    "group": "media",
     "function": {
       "name": "import_media",
       "description": "Import external media into the project\u0027s library (local path, HTTPS URL, base64 bytes, or solid color matte). Use relink_media to point an existing offline asset at a replacement file instead. Local paths copy into the project by default (set source.reference=true to link in place). URLs and local copies \u003E= 64 MB run asynchronously returning {mediaRef, status:\u0027downloading\u0027}; poll get_media with ids:[mediaRef] until generationStatus clears. Smaller local imports finish inline with status:\u0027ready\u0027.",
@@ -1056,6 +1141,7 @@
   },
   {
     "type": "function",
+    "group": "media",
     "function": {
       "name": "relink_media",
       "description": "Relink an existing library asset to a replacement local file path in one undoable step. Use import_media to add a new asset instead. Files inside the project\u0027s media/ folder stay portable; files outside use an external reference. Re-probes metadata and rejects incompatible media types or missing/non-absolute paths. Requires user approval in In-App Chat and external MCP Ask mode. Returns updated asset metadata.",
@@ -1080,6 +1166,7 @@
   },
   {
     "type": "function",
+    "group": "media",
     "function": {
       "name": "organize_media",
       "description": "Reorganize the project\u0027s media library in one undoable step: create nested folders, move assets/timelines/folders, rename items, or delete unused items (timelines inside deleted folders reparent to root). Use import_media to add files or get_media to inspect existing IDs and paths. Returns updated library counts and folder paths.",
@@ -1150,6 +1237,7 @@
   },
   {
     "type": "function",
+    "group": "timeline",
     "function": {
       "name": "manage_tracks",
       "description": "Reorder tracks, toggle track flags (muted, hidden, syncLocked, locked), or remove tracks together with all clips on them in one undoable step. Use add_clips (omitting trackIndex) to auto-create new tracks, or remove_clips to delete individual clips without removing the track. trackId takes precedence over index when both are supplied; removing a locked track is refused. Returns the updated tracks list.",
@@ -1260,6 +1348,7 @@
   },
   {
     "type": "function",
+    "group": "core",
     "function": {
       "name": "add_clips",
       "description": "Place media assets (or nested timelineIds) on the timeline in one undoable step, overwriting anything covered on the target track. Use insert_clips to ripple-push later clips instead, or add_texts for text titles. Video with audio automatically creates a linked audio clip; set trackIndex on every entry or omit it on every entry to auto-create new tracks. Returns updated timeline summary and created clip IDs.",
@@ -1311,6 +1400,7 @@
   },
   {
     "type": "function",
+    "group": "core",
     "function": {
       "name": "insert_clips",
       "description": "Insert media assets (or nested timelineIds) at atFrame on an existing track and ripple later clips right in one undoable step. Use add_clips for overwrite placement or auto-creating tracks. Video with audio spawns a linked audio clip and ripples its audio track to stay synced. Returns updated timeline summary.",
@@ -1363,6 +1453,7 @@
   },
   {
     "type": "function",
+    "group": "core",
     "function": {
       "name": "move_clips",
       "description": "Move one or more clips to a target track and/or start frame in one undoable step, overwriting anything covered at the destination. Use insert_clips to ripple-insert or trim_clips to adjust edges. Time moves shift all linked partners by the same delta to preserve split edits; refuses locked tracks. Returns updated timeline summary.",
@@ -1402,6 +1493,7 @@
   },
   {
     "type": "function",
+    "group": "audio",
     "function": {
       "name": "split_av_trim",
       "description": "Trim a linked video/audio pair\u0027s video and audio edges to independent absolute timeline frames (J/L cuts) in one undoable batch. Use trim_clips for ordinary single-clip edge trims or set_clip_properties for duration/speed edits. Out edges are exclusive; rollNeighbour=true also trims the touching neighbor. Returns updated timeline summary.",
@@ -1454,6 +1546,7 @@
   },
   {
     "type": "function",
+    "group": "core",
     "function": {
       "name": "remove_clips",
       "description": "Delete one or more clips from the active timeline in one undoable step, leaving gaps in place. Use ripple_delete_ranges to remove time ranges and close gaps, or trim_clips to shorten clip edges. Automatically expands to linked partners (removing a video clip also removes its linked audio) while skipping locked tracks; fails if all targets are locked. Returns updated timeline summary.",
@@ -1476,6 +1569,7 @@
   },
   {
     "type": "function",
+    "group": "audio",
     "function": {
       "name": "restore_linked_audio",
       "description": "Create missing linked audio partner clips for video clips whose source media has audio, in one undoable step without overwriting existing audio. Use link_clips to link existing clips instead. Clips that already have linked audio or lack source audio are skipped with a reason. Returns updated timeline summary and skipped notes.",
@@ -1498,6 +1592,7 @@
   },
   {
     "type": "function",
+    "group": "audio",
     "function": {
       "name": "link_clips",
       "description": "Link two or more clips into a shared link group in one undoable step (merging any prior groups) so moves and deletes stay synchronized. Use unlink_clips to separate them or restore_linked_audio to recreate missing audio partners. Refuses locked tracks. Returns updated timeline summary.",
@@ -1520,6 +1615,7 @@
   },
   {
     "type": "function",
+    "group": "audio",
     "function": {
       "name": "unlink_clips",
       "description": "Unlink the listed clips (and every unlocked clip sharing their link group) in one undoable step so video and audio edit independently. Use link_clips to re-link them or split_av_trim for J/L cuts while linked. Refuses locked tracks. Returns updated timeline summary.",
@@ -1542,6 +1638,7 @@
   },
   {
     "type": "function",
+    "group": "core",
     "function": {
       "name": "trim_clips",
       "description": "Trim the start or end edge of one or more clips to an absolute timeline frame in one undoable step. Use split_av_trim for independent video/audio J/L cuts or split_clips to divide a clip into two. Refuses locked tracks and duplicate clipIds. Returns updated timeline summary.",
@@ -1587,6 +1684,7 @@
   },
   {
     "type": "function",
+    "group": "core",
     "function": {
       "name": "split_clips",
       "description": "Split clips into two adjacent clips at one or more cut frames in one undoable step without deleting content. Pass either \u0060splits\u0060 (per-clip cuts) OR \u0060trackIndex\u0060 with \u0060frames\u0060 (cut every clip on that track at those frames). Use trim_clips to shorten edges, split_av_trim for J/L cuts, or ripple_delete_ranges to cut and remove spans. Refuses locked tracks or frames outside a clip. Returns updated timeline summary with new clip IDs.",
@@ -1631,6 +1729,7 @@
   },
   {
     "type": "function",
+    "group": "core",
     "function": {
       "name": "ripple_delete_ranges",
       "description": "Cut one or more frame/second ranges out and close the resulting gaps in one undoable step. Give exactly one of clipId or trackIndex; use remove_clips to delete whole clips while leaving gaps, or remove_silence/remove_words for audio-driven cuts. Linked partners and multicam siblings are cut by the same frames; refuses before mutating if a partner track holds an unrelated clip inside the cut. Returns updated timeline summary and removedFrames.",
@@ -1681,6 +1780,7 @@
   },
   {
     "type": "function",
+    "group": "core",
     "function": {
       "name": "set_clip_properties",
       "description": "Apply property values to one or more clips in one undoable step; omitted fields keep their current values. Use set_keyframes for animated values or apply_color/apply_effect for grading and VFX. Timing changes (durationFrames, trimStartFrame, trimEndFrame, speed) propagate to linked partners (refused on multicam clips \u2014 use change_cam); static volume/opacity/crop/rotation clear their keyframe track. Refuses locked tracks; returns updated clips and notes.",
@@ -1835,6 +1935,7 @@
   },
   {
     "type": "function",
+    "group": "look",
     "function": {
       "name": "copy_clip_attributes",
       "description": "Copy selected attribute domains (color, effects, transform, crop, fades, audio) from one source clip onto one or more target clips in one undoable step. Use apply_color, apply_effect, or set_clip_properties to author attributes directly instead. Deep-clones mutable state, replaces the chosen domains on targets, and refuses locked target tracks. Returns updated timeline summary.",
@@ -1879,6 +1980,7 @@
   },
   {
     "type": "function",
+    "group": "look",
     "function": {
       "name": "set_keyframes",
       "description": "Set animated keyframes on one property of one clip in one undoable step, replacing that property\u0027s whole keyframe track (use set_clip_properties for static values). Frames are clip-relative (0 = the clip\u0027s first frame), so keyframes move with the clip. Each row is [frame, ...values, interpolation?]; interpolation, toward the next keyframe, is linear, hold or smooth (default smooth). A row with too few values is skipped; a later row for the same frame wins. Rows by property: volume [frame, dB], a gain multiplying the static volume (0 = unchanged); opacity [frame, 0-1], replacing the static opacity; rotation [frame, degrees clockwise]; position [frame, x, y], the TOP-LEFT corner of the clip box in 0-1 canvas units (set_clip_properties\u0027 transform is center-based); scale [frame, width, height], the box size as 0-1 canvas fractions, not a multiplier; crop [frame, top, right, bottom, left], edge insets as 0-1 fractions of the source. Active position, scale and rotation keyframes override the static transform; returns updated timeline summary.",
@@ -1929,6 +2031,7 @@
   },
   {
     "type": "function",
+    "group": "framing",
     "function": {
       "name": "apply_layout",
       "description": "Arrange existing clips or media assets into a multi-video layout preset (split screen, picture-in-picture, grid) in one undoable step. Use set_clip_properties or set_keyframes for custom freeform positioning, or change_cam for multicam angle layouts. Replaces existing transforms on targeted clipIds (or creates new tracks and clips when slots use mediaRef; refuses locked tracks) and returns {layout, slots}.",
@@ -2027,6 +2130,7 @@
   },
   {
     "type": "function",
+    "group": "framing",
     "function": {
       "name": "suggest_crop",
       "description": "Compute a centered aspect-ratio reframe crop for one video/image clip, and optionally write it to the clip when apply=true. Read-only preview by default (apply=false); set apply=true to overwrite the clip\u0027s existing crop in one undoable step (use set_clip_properties for custom asymmetric insets). targetAspect defaults to the active timeline\u0027s aspect ratio. Returns {crop, targetAspect, applied}.",
@@ -2054,6 +2158,7 @@
   },
   {
     "type": "function",
+    "group": "audio",
     "function": {
       "name": "sync_clips",
       "description": "Align one or more target clips to a reference clip by shifting target start frames on the timeline in one undoable step (audio waveform correlation or timecode). Use move_clips for manual frame shifts, link_clips to lock clips together afterward, or manage_multicam to build a full multicam group. Linked partners move with each shifted clip; targets below minConfidence are reported in failed without moving. Returns {referenceClipId, synced, shiftedFrames, failed}.",
@@ -2101,6 +2206,7 @@
   },
   {
     "type": "function",
+    "group": "framing",
     "function": {
       "name": "manage_multicam",
       "description": "Create a synchronized multicam group from library media or ungroup an existing multicam group in one undoable step. Supply either \u0060create\u0060 or \u0060ungroup\u0060, not both; use get_multicam to inspect a group and change_cam to switch camera angles. \u0060ungroup\u0060 strips multicam metadata while preserving all underlying timeline clips. Returns the groupId, members, and track indexes (or ungrouped status).",
@@ -2182,6 +2288,7 @@
   },
   {
     "type": "function",
+    "group": "framing",
     "function": {
       "name": "change_cam",
       "description": "Switch an existing multicam group\u0027s active camera angle (or multi-angle layout) over timeline frame ranges in one undoable step. Requires an existing group (create one with manage_multicam; read angle labels with get_multicam). Overwrites prior angle switches inside each range (and recreates multi-angle overlay clips); pass either groupId or any clipId in the group. Full-frame: {range, angle}; multi-angle overlay: {range, layout, angles}. Returns {groupId, switched, cutsMerged, overlayClipIds, program, clamped, skipped}.",
@@ -2251,6 +2358,7 @@
   },
   {
     "type": "function",
+    "group": "framing",
     "function": {
       "name": "get_multicam",
       "description": "Inspect an existing multicam group\u0027s member angles, program cut rows, and track indexes. Read-only; use manage_multicam to create or ungroup, and change_cam to switch angles. Identify the group by groupId or clipId (groupId takes precedence if both are passed; omits default to the sole group when only one exists). Returns {groupId, name, members, program, trackIndexes}.",
@@ -2279,6 +2387,7 @@
   },
   {
     "type": "function",
+    "group": "core",
     "function": {
       "name": "undo",
       "description": "Undo the most recent edit made by the assistant (one call reverts one full tool call). Never touches the user\u0027s own manual edits and refuses if the latest change wasn\u0027t the assistant\u0027s; use redo to re-apply an undone assistant edit. Returns undoneAction; re-read get_timeline before editing again.",
@@ -2289,6 +2398,7 @@
   },
   {
     "type": "function",
+    "group": "core",
     "function": {
       "name": "redo",
       "description": "Re-apply the assistant\u0027s most recently undone tool call. Use undo to revert an assistant edit; refuses if the most recently undone change was the user\u0027s or no redo entry is available. Returns the re-applied action summary.",
@@ -2299,6 +2409,7 @@
   },
   {
     "type": "function",
+    "group": "text",
     "function": {
       "name": "get_transcript",
       "description": "Return the spoken transcript of the active timeline in project frames using packaged on-device Whisper (cached on disk, read-only). Use inspect_media for a single library asset\u0027s source-seconds transcript, remove_words to cut speech, or add_captions to place caption clips. Returns timed segments or words with frame indices.",
@@ -2339,6 +2450,7 @@
   },
   {
     "type": "function",
+    "group": "text",
     "function": {
       "name": "remove_words",
       "description": "Ripple-delete spoken words from the active timeline by transcript word indices or text phrases in one undoable step. Call get_transcript with granularity=\u0027words\u0027 first to inspect indices; use remove_silence for quiet pauses or ripple_delete_ranges for arbitrary frame spans. Supply either \u0060words\u0060 or \u0060matches\u0060 (not both); linked audio/video partners are cut together and locked/conflicting tracks refuse before mutating. Returns {removedWords, removedFrames, removedText, cutAggressiveness, indicesIgnored}.",
@@ -2390,6 +2502,7 @@
   },
   {
     "type": "function",
+    "group": "audio",
     "function": {
       "name": "remove_silence",
       "description": "Ripple-delete quiet, speech-free dead-air spans from the active timeline\u0027s audio (and linked video partners) in one undoable step. Use remove_words to cut specific spoken phrases or ripple_delete_ranges for manual spans. Pass dryRun=true to preview detected silence ranges without modifying the timeline or undo stack; refuses if a linked partner track holds an unrelated clip inside a cut. Returns {ranges, totalRemovedFrames, sectionsFound, trackIndex}.",
@@ -2422,9 +2535,10 @@
   },
   {
     "type": "function",
+    "group": "audio",
     "function": {
       "name": "detect_beats",
-      "description": "Detect musical tempo (BPM), beats, and downbeats in a media asset\u0027s audio on-device. Read-only and free of credits; use inspect_audio for loudness/peak metrics or remove_silence for quiet pauses. Requires an online audio or video asset (images and offline assets fail). Returns BPM, beat timestamps, and downbeat timestamps in source seconds (optionally windowed by startSeconds/endSeconds).",
+      "description": "Detect musical tempo (BPM), beats, and downbeats in a media asset\u0027s audio on-device. Read-only and free of credits; use inspect_audio for loudness/peak metrics or detect_audio_moments for excitement spikes. Requires an online audio or video asset (images and offline assets fail). Returns BPM, beat timestamps, and downbeat timestamps in source seconds (optionally windowed by startSeconds/endSeconds).",
       "parameters": {
         "type": "object",
         "properties": {
@@ -2449,6 +2563,162 @@
   },
   {
     "type": "function",
+    "group": "markers",
+    "function": {
+      "name": "detect_shot_cuts",
+      "description": "Detect hard cuts and fades in a video asset or on the active timeline on-device (cached by media hash). Read-only unless writeMarkers=true, which writes or replaces \u0027shot_cut\u0027 markers in one undoable step without cutting any clips; use detect_audio_moments for loudness spikes or find_similar_frames for visual matches. Returns scored cut/fade timestamps and counts.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "mediaRef": {
+            "type": "string",
+            "description": "Video asset ID to analyze. Omit (or pass timeline: true) to analyze the active timeline. Mutually exclusive with timeline: true."
+          },
+          "timeline": {
+            "type": "boolean",
+            "description": "Analyze the active timeline when true (default when mediaRef is omitted). Mutually exclusive with mediaRef."
+          },
+          "sensitivity": {
+            "type": "number",
+            "description": "Adaptive detection sensitivity from 0 to 1 (default 0.5; higher detects subtler cuts)."
+          },
+          "threshold": {
+            "type": "number",
+            "description": "Optional explicit cut-difference threshold from 0 to 1 overriding sensitivity."
+          },
+          "includeFades": {
+            "type": "boolean",
+            "description": "Include fades and dissolves in addition to hard cuts (default true)."
+          },
+          "minScore": {
+            "type": "number",
+            "description": "Minimum normalized score (0-1) required to keep a detected moment (default 0)."
+          },
+          "maxResults": {
+            "type": "integer",
+            "description": "Optional maximum number of top-scored moments to return (1-2000)."
+          },
+          "writeMarkers": {
+            "type": "boolean",
+            "description": "When true, writes scored \u0027shot_cut\u0027 markers onto the active timeline without cutting clips (default false)."
+          },
+          "replaceExistingKind": {
+            "type": "boolean",
+            "description": "When writeMarkers is true, replaces prior \u0027shot_cut\u0027 markers in one undo step without touching manual markers or other kinds (default true)."
+          }
+        }
+      }
+    }
+  },
+  {
+    "type": "function",
+    "group": "audio",
+    "function": {
+      "name": "detect_audio_moments",
+      "description": "Detect loudness-jump excitement moments in an audio/video asset or per track on the active timeline on-device (cached by media hash). Read-only unless writeMarkers=true, which writes or replaces \u0027audio_moment\u0027 range markers in one undoable step without cutting clips; use inspect_audio for overall LUFS/peak measurement or detect_beats for musical tempo. Returns scored ranges per track.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "mediaRef": {
+            "type": "string",
+            "description": "Audio or video asset ID to analyze. Omit (or pass timeline: true) to analyze the active timeline. Mutually exclusive with timeline: true and trackIndex."
+          },
+          "timeline": {
+            "type": "boolean",
+            "description": "Analyze the active timeline when true (default when mediaRef is omitted). Mutually exclusive with mediaRef."
+          },
+          "trackIndex": {
+            "type": "integer",
+            "description": "Optional audio track index on the active timeline to analyze alone. Mutually exclusive with mediaRef."
+          },
+          "perTrack": {
+            "type": "boolean",
+            "description": "When analyzing the timeline without trackIndex, score each audio track separately (true, default) or as one combined mix (false)."
+          },
+          "minScore": {
+            "type": "number",
+            "description": "Minimum normalized score (0-1) required to keep a detected moment (default 0.25)."
+          },
+          "minDurationSeconds": {
+            "type": "number",
+            "description": "Minimum audio moment duration in seconds (\u003E= 0, default 0.4)."
+          },
+          "mergeGapSeconds": {
+            "type": "number",
+            "description": "Merge adjacent peaks separated by at most this many seconds (\u003E= 0, default 1.0)."
+          },
+          "maxResults": {
+            "type": "integer",
+            "description": "Optional maximum number of top-scored moments to return (1-2000)."
+          },
+          "writeMarkers": {
+            "type": "boolean",
+            "description": "When true, writes scored \u0027audio_moment\u0027 range markers onto the active timeline without cutting clips (default false)."
+          },
+          "replaceExistingKind": {
+            "type": "boolean",
+            "description": "When writeMarkers is true, replaces prior \u0027audio_moment\u0027 markers in one undo step without touching manual markers or other kinds (default true)."
+          }
+        }
+      }
+    }
+  },
+  {
+    "type": "function",
+    "group": "markers",
+    "function": {
+      "name": "find_similar_frames",
+      "description": "Find frames visually similar to a reference image or library frame across one asset, the active timeline, or all visual library media on-device via SigLIP 2 (with perceptual-hash fallback, cached by media hash). Read-only unless writeMarkers=true, which writes or replaces \u0027visual_match\u0027 markers in one undoable step without cutting clips; use search_media for text queries. Returns scored match ranges.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "mediaRef": {
+            "type": "string",
+            "description": "Optional target visual asset ID. Omit both mediaRef and timeline to search all locally available visual media. Mutually exclusive with timeline: true."
+          },
+          "timeline": {
+            "type": "boolean",
+            "description": "When true, searches visual clips placed on the active timeline and reports timeline frames. Mutually exclusive with mediaRef."
+          },
+          "exampleMediaRef": {
+            "type": "string",
+            "description": "Library video or image asset ID supplying the example frame. Supply exactly one of exampleMediaRef or exampleImagePath."
+          },
+          "exampleTimeSeconds": {
+            "type": "number",
+            "description": "Source timestamp in seconds within exampleMediaRef (\u003E= 0, default 0). Cannot be combined with exampleImagePath."
+          },
+          "exampleImagePath": {
+            "type": "string",
+            "description": "Absolute local path to a reference image file. Mutually exclusive with exampleMediaRef/exampleTimeSeconds. Requires user consent in In-App Chat and external MCP Ask mode."
+          },
+          "minScore": {
+            "type": "number",
+            "description": "Optional minimum normalized similarity score (0-1)."
+          },
+          "sampleFps": {
+            "type": "number",
+            "description": "Frame sampling rate in frames per second (0.1-10, default 2.0)."
+          },
+          "maxResults": {
+            "type": "integer",
+            "description": "Optional maximum number of top-scored match ranges to return (1-500)."
+          },
+          "writeMarkers": {
+            "type": "boolean",
+            "description": "When true, writes scored \u0027visual_match\u0027 markers onto the active timeline without cutting clips (default false)."
+          },
+          "replaceExistingKind": {
+            "type": "boolean",
+            "description": "When writeMarkers is true, replaces prior \u0027visual_match\u0027 markers in one undo step without touching manual markers or other kinds (default true)."
+          }
+        }
+      }
+    }
+  },
+  {
+    "type": "function",
+    "group": "text",
     "function": {
       "name": "add_texts",
       "description": "Create one or more styled title or overlay text clips on the active timeline in one undoable step. Use add_captions for speech-synced subtitles, update_text to edit existing text clips, or add_clips for video/audio/image media. Either set trackIndex on every entry (unlocked video tracks) or omit trackIndex on every entry to auto-create a shared new top video track; refuses mixed trackIndex or overlapping spans (never overwrites). Returns updated timeline summary and created clip IDs.",
@@ -2532,9 +2802,66 @@
                   "type": "string",
                   "description": "Text outline hex; enables outline."
                 },
+                "borderEnabled": {
+                  "type": "boolean",
+                  "description": "Enable or disable text outline."
+                },
+                "outlineWidth": {
+                  "type": "number",
+                  "description": "Visible outline thickness outside glyphs as a fraction of font size (0-0.25, default 0.04)."
+                },
                 "backgroundColor": {
                   "type": "string",
                   "description": "Text box fill hex; enables fill."
+                },
+                "backgroundEnabled": {
+                  "type": "boolean",
+                  "description": "Enable or disable the text background box."
+                },
+                "backgroundLook": {
+                  "type": "object",
+                  "description": "Caption background box style, roundness, and padding (Windows-only; pass {} to reset to default).",
+                  "properties": {
+                    "material": {
+                      "type": "string",
+                      "description": "Box style (default \u0027solid\u0027).",
+                      "enum": [
+                        "solid",
+                        "gradient",
+                        "glass",
+                        "glow",
+                        "underline"
+                      ]
+                    },
+                    "roundness": {
+                      "type": "number",
+                      "description": "Corner roundness from 0 (square) to 1 (full pill)."
+                    },
+                    "padding": {
+                      "type": "number",
+                      "description": "Vertical padding around text ink as a fraction of font size (0-0.8)."
+                    }
+                  }
+                },
+                "shadowEnabled": {
+                  "type": "boolean",
+                  "description": "Enable or disable drop shadow."
+                },
+                "shadowColor": {
+                  "type": "string",
+                  "description": "Drop shadow color hex; enables shadow."
+                },
+                "shadowBlur": {
+                  "type": "number",
+                  "description": "Gaussian shadow blur in 1080p points (\u003E= 0; 0 = hard shadow, default 6)."
+                },
+                "shadowOffsetX": {
+                  "type": "number",
+                  "description": "Horizontal shadow offset in 1080p points (default 0)."
+                },
+                "shadowOffsetY": {
+                  "type": "number",
+                  "description": "Vertical shadow offset in 1080p points, positive up (default -2)."
                 },
                 "animation": {
                   "type": "string",
@@ -2553,9 +2880,59 @@
                     "highlightBlock"
                   ]
                 },
+                "perWordFrames": {
+                  "type": "integer",
+                  "description": "Animation duration per word (or entrance duration) in project frames (\u003E= 1, default 6)."
+                },
                 "highlightColor": {
                   "type": "string",
-                  "description": "Optional highlight color hex for word highlight animations (e.g. \u0027#5160FE\u0027)."
+                  "description": "Highlight color hex for word highlight animations (e.g. \u0027#5160FE\u0027)."
+                },
+                "highlightMotion": {
+                  "type": "string",
+                  "description": "Highlight Block motion between words (Windows-only; default \u0027fade\u0027; \u0027slide\u0027 glides one pill with a per-letter colour wipe).",
+                  "enum": [
+                    "fade",
+                    "slide"
+                  ]
+                },
+                "highlightLook": {
+                  "type": "object",
+                  "description": "Highlight Block style, roundness, and padding (Windows-only; pass {} to reset to default).",
+                  "properties": {
+                    "material": {
+                      "type": "string",
+                      "description": "Box style (default \u0027solid\u0027).",
+                      "enum": [
+                        "solid",
+                        "gradient",
+                        "glass",
+                        "glow",
+                        "underline"
+                      ]
+                    },
+                    "roundness": {
+                      "type": "number",
+                      "description": "Corner roundness from 0 (square) to 1 (full pill)."
+                    },
+                    "padding": {
+                      "type": "number",
+                      "description": "Vertical padding around text ink as a fraction of font size (0-0.8)."
+                    }
+                  }
+                },
+                "activeText": {
+                  "type": "string",
+                  "description": "Spoken-word text color mode inside Highlight Block (Windows-only; \u0027auto\u0027 picks contrasting dark/white, \u0027custom\u0027 uses activeTextColor, \u0027base\u0027 keeps caption color).",
+                  "enum": [
+                    "base",
+                    "auto",
+                    "custom"
+                  ]
+                },
+                "activeTextColor": {
+                  "type": "string",
+                  "description": "Custom spoken-word text color hex inside Highlight Block; implies activeText=\u0027custom\u0027 unless activeText is set."
                 }
               },
               "required": [
@@ -2574,9 +2951,10 @@
   },
   {
     "type": "function",
+    "group": "text",
     "function": {
       "name": "update_text",
-      "description": "Update existing text clips or a captionGroupId in one undoable step; use add_texts to create new titles or apply_style to apply a saved style preset. BATCH MODE (for translating, rewriting, fixing spelling, or restyling multiple caption/text clips): call get_timeline with captionDetail:true, then pass entries: [{clipId, content?, transform?, ...style, animation?, highlightColor?}] in ONE update_text call so 60-200\u002B caption clips update atomically in a single undo step instead of per-clip calls. Use either entries OR (clipIds / captionGroupId with top-level patch fields), not both. Returns updated timeline summary.",
+      "description": "Update existing text clips or a captionGroupId in one undoable step; use add_texts to create new titles or apply_style to apply a saved style preset. BATCH MODE (for translating, rewriting, fixing spelling, or restyling multiple caption/text clips): call get_timeline with captionDetail:true, then pass entries: [{clipId, content?, transform?, ...style, animation?, highlightColor?, ...}] in ONE update_text call so 60-200\u002B caption clips update atomically in a single undo step instead of per-clip calls. Use either entries OR (clipIds / captionGroupId with top-level patch fields), not both. Returns updated timeline summary.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -2649,13 +3027,70 @@
                   "type": "string",
                   "description": "Text outline hex; enables outline."
                 },
+                "borderEnabled": {
+                  "type": "boolean",
+                  "description": "Enable or disable text outline."
+                },
+                "outlineWidth": {
+                  "type": "number",
+                  "description": "Visible outline thickness outside glyphs as a fraction of font size (0-0.25, default 0.04)."
+                },
                 "backgroundColor": {
                   "type": "string",
                   "description": "Text box fill hex; enables fill."
                 },
+                "backgroundEnabled": {
+                  "type": "boolean",
+                  "description": "Enable or disable the text background box."
+                },
+                "backgroundLook": {
+                  "type": "object",
+                  "description": "Caption background box style, roundness, and padding (Windows-only; pass {} to reset to default).",
+                  "properties": {
+                    "material": {
+                      "type": "string",
+                      "description": "Box style (default \u0027solid\u0027).",
+                      "enum": [
+                        "solid",
+                        "gradient",
+                        "glass",
+                        "glow",
+                        "underline"
+                      ]
+                    },
+                    "roundness": {
+                      "type": "number",
+                      "description": "Corner roundness from 0 (square) to 1 (full pill)."
+                    },
+                    "padding": {
+                      "type": "number",
+                      "description": "Vertical padding around text ink as a fraction of font size (0-0.8)."
+                    }
+                  }
+                },
+                "shadowEnabled": {
+                  "type": "boolean",
+                  "description": "Enable or disable drop shadow."
+                },
+                "shadowColor": {
+                  "type": "string",
+                  "description": "Drop shadow color hex; enables shadow."
+                },
+                "shadowBlur": {
+                  "type": "number",
+                  "description": "Gaussian shadow blur in 1080p points (\u003E= 0; 0 = hard shadow, default 6)."
+                },
+                "shadowOffsetX": {
+                  "type": "number",
+                  "description": "Horizontal shadow offset in 1080p points (default 0)."
+                },
+                "shadowOffsetY": {
+                  "type": "number",
+                  "description": "Vertical shadow offset in 1080p points, positive up (default -2)."
+                },
                 "animation": {
                   "type": "string",
-                  "description": "Animation preset; off clears.",
+                  "description": "Optional entrance/word animation preset; \u0027off\u0027 clears.",
                   "enum": [
                     "off",
                     "fadeIn",
@@ -2670,9 +3105,59 @@
                     "highlightBlock"
                   ]
                 },
+                "perWordFrames": {
+                  "type": "integer",
+                  "description": "Animation duration per word (or entrance duration) in project frames (\u003E= 1, default 6)."
+                },
                 "highlightColor": {
                   "type": "string",
-                  "description": "Highlight color hex."
+                  "description": "Highlight color hex for word highlight animations (e.g. \u0027#5160FE\u0027)."
+                },
+                "highlightMotion": {
+                  "type": "string",
+                  "description": "Highlight Block motion between words (Windows-only; default \u0027fade\u0027; \u0027slide\u0027 glides one pill with a per-letter colour wipe).",
+                  "enum": [
+                    "fade",
+                    "slide"
+                  ]
+                },
+                "highlightLook": {
+                  "type": "object",
+                  "description": "Highlight Block style, roundness, and padding (Windows-only; pass {} to reset to default).",
+                  "properties": {
+                    "material": {
+                      "type": "string",
+                      "description": "Box style (default \u0027solid\u0027).",
+                      "enum": [
+                        "solid",
+                        "gradient",
+                        "glass",
+                        "glow",
+                        "underline"
+                      ]
+                    },
+                    "roundness": {
+                      "type": "number",
+                      "description": "Corner roundness from 0 (square) to 1 (full pill)."
+                    },
+                    "padding": {
+                      "type": "number",
+                      "description": "Vertical padding around text ink as a fraction of font size (0-0.8)."
+                    }
+                  }
+                },
+                "activeText": {
+                  "type": "string",
+                  "description": "Spoken-word text color mode inside Highlight Block (Windows-only; \u0027auto\u0027 picks contrasting dark/white, \u0027custom\u0027 uses activeTextColor, \u0027base\u0027 keeps caption color).",
+                  "enum": [
+                    "base",
+                    "auto",
+                    "custom"
+                  ]
+                },
+                "activeTextColor": {
+                  "type": "string",
+                  "description": "Custom spoken-word text color hex inside Highlight Block; implies activeText=\u0027custom\u0027 unless activeText is set."
                 }
               },
               "required": [
@@ -2750,13 +3235,70 @@
             "type": "string",
             "description": "Text outline hex; enables outline."
           },
+          "borderEnabled": {
+            "type": "boolean",
+            "description": "Enable or disable text outline."
+          },
+          "outlineWidth": {
+            "type": "number",
+            "description": "Visible outline thickness outside glyphs as a fraction of font size (0-0.25, default 0.04)."
+          },
           "backgroundColor": {
             "type": "string",
             "description": "Text box fill hex; enables fill."
           },
+          "backgroundEnabled": {
+            "type": "boolean",
+            "description": "Enable or disable the text background box."
+          },
+          "backgroundLook": {
+            "type": "object",
+            "description": "Caption background box style, roundness, and padding (Windows-only; pass {} to reset to default).",
+            "properties": {
+              "material": {
+                "type": "string",
+                "description": "Box style (default \u0027solid\u0027).",
+                "enum": [
+                  "solid",
+                  "gradient",
+                  "glass",
+                  "glow",
+                  "underline"
+                ]
+              },
+              "roundness": {
+                "type": "number",
+                "description": "Corner roundness from 0 (square) to 1 (full pill)."
+              },
+              "padding": {
+                "type": "number",
+                "description": "Vertical padding around text ink as a fraction of font size (0-0.8)."
+              }
+            }
+          },
+          "shadowEnabled": {
+            "type": "boolean",
+            "description": "Enable or disable drop shadow."
+          },
+          "shadowColor": {
+            "type": "string",
+            "description": "Drop shadow color hex; enables shadow."
+          },
+          "shadowBlur": {
+            "type": "number",
+            "description": "Gaussian shadow blur in 1080p points (\u003E= 0; 0 = hard shadow, default 6)."
+          },
+          "shadowOffsetX": {
+            "type": "number",
+            "description": "Horizontal shadow offset in 1080p points (default 0)."
+          },
+          "shadowOffsetY": {
+            "type": "number",
+            "description": "Vertical shadow offset in 1080p points, positive up (default -2)."
+          },
           "animation": {
             "type": "string",
-            "description": "Animation preset; off clears.",
+            "description": "Optional entrance/word animation preset; \u0027off\u0027 clears.",
             "enum": [
               "off",
               "fadeIn",
@@ -2771,9 +3313,59 @@
               "highlightBlock"
             ]
           },
+          "perWordFrames": {
+            "type": "integer",
+            "description": "Animation duration per word (or entrance duration) in project frames (\u003E= 1, default 6)."
+          },
           "highlightColor": {
             "type": "string",
-            "description": "Highlight color hex."
+            "description": "Highlight color hex for word highlight animations (e.g. \u0027#5160FE\u0027)."
+          },
+          "highlightMotion": {
+            "type": "string",
+            "description": "Highlight Block motion between words (Windows-only; default \u0027fade\u0027; \u0027slide\u0027 glides one pill with a per-letter colour wipe).",
+            "enum": [
+              "fade",
+              "slide"
+            ]
+          },
+          "highlightLook": {
+            "type": "object",
+            "description": "Highlight Block style, roundness, and padding (Windows-only; pass {} to reset to default).",
+            "properties": {
+              "material": {
+                "type": "string",
+                "description": "Box style (default \u0027solid\u0027).",
+                "enum": [
+                  "solid",
+                  "gradient",
+                  "glass",
+                  "glow",
+                  "underline"
+                ]
+              },
+              "roundness": {
+                "type": "number",
+                "description": "Corner roundness from 0 (square) to 1 (full pill)."
+              },
+              "padding": {
+                "type": "number",
+                "description": "Vertical padding around text ink as a fraction of font size (0-0.8)."
+              }
+            }
+          },
+          "activeText": {
+            "type": "string",
+            "description": "Spoken-word text color mode inside Highlight Block (Windows-only; \u0027auto\u0027 picks contrasting dark/white, \u0027custom\u0027 uses activeTextColor, \u0027base\u0027 keeps caption color).",
+            "enum": [
+              "base",
+              "auto",
+              "custom"
+            ]
+          },
+          "activeTextColor": {
+            "type": "string",
+            "description": "Custom spoken-word text color hex inside Highlight Block; implies activeText=\u0027custom\u0027 unless activeText is set."
           }
         }
       }
@@ -2781,6 +3373,7 @@
   },
   {
     "type": "function",
+    "group": "text",
     "function": {
       "name": "add_captions",
       "description": "Generate timed caption text clips on the active timeline in one undoable step, either by transcribing spoken audio on-device with Whisper (free, no credits) or by placing cues from an imported SRT/VTT asset via subtitleMediaRef (exclusive with all other arguments). Use add_texts for manual titles, update_text to edit existing captions, or get_transcript to read speech without adding clips. Creates a new captionGroupId without replacing existing captions (trackIndex overrides speech-track auto-detection). Returns {captionsCreated, captionGroupId, transcriptionSource, skipped}.",
@@ -2875,13 +3468,70 @@
             "type": "string",
             "description": "Text outline hex; enables outline."
           },
+          "borderEnabled": {
+            "type": "boolean",
+            "description": "Enable or disable text outline."
+          },
+          "outlineWidth": {
+            "type": "number",
+            "description": "Visible outline thickness outside glyphs as a fraction of font size (0-0.25, default 0.04)."
+          },
           "backgroundColor": {
             "type": "string",
             "description": "Text box fill hex; enables fill."
           },
+          "backgroundEnabled": {
+            "type": "boolean",
+            "description": "Enable or disable the text background box."
+          },
+          "backgroundLook": {
+            "type": "object",
+            "description": "Caption background box style, roundness, and padding (Windows-only; pass {} to reset to default).",
+            "properties": {
+              "material": {
+                "type": "string",
+                "description": "Box style (default \u0027solid\u0027).",
+                "enum": [
+                  "solid",
+                  "gradient",
+                  "glass",
+                  "glow",
+                  "underline"
+                ]
+              },
+              "roundness": {
+                "type": "number",
+                "description": "Corner roundness from 0 (square) to 1 (full pill)."
+              },
+              "padding": {
+                "type": "number",
+                "description": "Vertical padding around text ink as a fraction of font size (0-0.8)."
+              }
+            }
+          },
+          "shadowEnabled": {
+            "type": "boolean",
+            "description": "Enable or disable drop shadow."
+          },
+          "shadowColor": {
+            "type": "string",
+            "description": "Drop shadow color hex; enables shadow."
+          },
+          "shadowBlur": {
+            "type": "number",
+            "description": "Gaussian shadow blur in 1080p points (\u003E= 0; 0 = hard shadow, default 6)."
+          },
+          "shadowOffsetX": {
+            "type": "number",
+            "description": "Horizontal shadow offset in 1080p points (default 0)."
+          },
+          "shadowOffsetY": {
+            "type": "number",
+            "description": "Vertical shadow offset in 1080p points, positive up (default -2)."
+          },
           "animation": {
             "type": "string",
-            "description": "Animation preset; off clears.",
+            "description": "Optional entrance/word animation preset; \u0027off\u0027 clears.",
             "enum": [
               "off",
               "fadeIn",
@@ -2896,9 +3546,59 @@
               "highlightBlock"
             ]
           },
+          "perWordFrames": {
+            "type": "integer",
+            "description": "Animation duration per word (or entrance duration) in project frames (\u003E= 1, default 6)."
+          },
           "highlightColor": {
             "type": "string",
-            "description": "Highlight color hex."
+            "description": "Highlight color hex for word highlight animations (e.g. \u0027#5160FE\u0027)."
+          },
+          "highlightMotion": {
+            "type": "string",
+            "description": "Highlight Block motion between words (Windows-only; default \u0027fade\u0027; \u0027slide\u0027 glides one pill with a per-letter colour wipe).",
+            "enum": [
+              "fade",
+              "slide"
+            ]
+          },
+          "highlightLook": {
+            "type": "object",
+            "description": "Highlight Block style, roundness, and padding (Windows-only; pass {} to reset to default).",
+            "properties": {
+              "material": {
+                "type": "string",
+                "description": "Box style (default \u0027solid\u0027).",
+                "enum": [
+                  "solid",
+                  "gradient",
+                  "glass",
+                  "glow",
+                  "underline"
+                ]
+              },
+              "roundness": {
+                "type": "number",
+                "description": "Corner roundness from 0 (square) to 1 (full pill)."
+              },
+              "padding": {
+                "type": "number",
+                "description": "Vertical padding around text ink as a fraction of font size (0-0.8)."
+              }
+            }
+          },
+          "activeText": {
+            "type": "string",
+            "description": "Spoken-word text color mode inside Highlight Block (Windows-only; \u0027auto\u0027 picks contrasting dark/white, \u0027custom\u0027 uses activeTextColor, \u0027base\u0027 keeps caption color).",
+            "enum": [
+              "base",
+              "auto",
+              "custom"
+            ]
+          },
+          "activeTextColor": {
+            "type": "string",
+            "description": "Custom spoken-word text color hex inside Highlight Block; implies activeText=\u0027custom\u0027 unless activeText is set."
           }
         }
       }
@@ -2906,6 +3606,7 @@
   },
   {
     "type": "function",
+    "group": "text",
     "function": {
       "name": "list_fonts",
       "description": "List installed DirectWrite system font family names available for text clips and captions (fontName in add_texts, update_text, add_captions, save_text_style). Read-only and machine-local. Returns {fonts: [...]}.",
@@ -2916,6 +3617,7 @@
   },
   {
     "type": "function",
+    "group": "look",
     "function": {
       "name": "apply_color",
       "description": "Author, merge, or reset a color grade on one or more video/image clips in one undoable step. Use inspect_color to measure scopes first or apply_effect for non-color effects. Individual knobs merge into each clip\u0027s current grade (set reset=true to clear prior color adjustments first, or pass \u0060color\u0060 alone to replace the entire grade; hueCurves replaces existing hue curves). Refuses audio/text clips and locked tracks. Returns updated timeline summary.",
@@ -3110,6 +3812,7 @@
   },
   {
     "type": "function",
+    "group": "look",
     "function": {
       "name": "apply_effect",
       "description": "Add, update, or remove non-color visual effects on video/image clips in one undoable step (use apply_color for color grading or list_effects to inspect schemas). Merges by type: each effect you pass is added or updated, others stay; optional position sets the final stack index. Params are clamped to their range; omitted ones keep their current value or default. An unknown param or a color.* type is refused. Effects, type (name): param min..max (default): detail.clarity (Clarity \u0026 Haze): clarity -1..1 (0), dehaze -1..1 (0); key.chroma (Chroma Key): keyHue 0..1 (0.333), tolerance 0..1 (0), softness 0..1 (0.5), spill 0..1 (0.5); blur.gaussian (Gaussian Blur): radius 0..100 (8); blur.sharpen (Sharpen): amount 0..2 (0.4); blur.noiseReduction (Noise Reduction): amount 0..1 (0); blur.motion (Motion Blur): radius 0..100 (0), angle -180..180 (0); stylize.grain (Film Grain): amount 0..1 (0), size 0.5..4 (1.5); stylize.vignette (Vignette): amount -1..1 (0), midpoint 0..1 (0.5), roundness -1..1 (0), feather 0..1 (0.5); stylize.glow (Glow): intensity 0..1 (0), radius 0..100 (20), threshold 0..1 (0.6), warmth 0..1 (0). Returns updated timeline summary.",
@@ -3167,6 +3870,7 @@
   },
   {
     "type": "function",
+    "group": "look",
     "function": {
       "name": "list_effects",
       "description": "List every built-in effect with its ID, display name, category, target tool (apply_effect or apply_color), and parameter schemas (key, min, max, default) from EffectRegistry. Read-only; call before apply_effect or apply_color when verifying supported parameter keys and ranges.",
@@ -3177,6 +3881,7 @@
   },
   {
     "type": "function",
+    "group": "look",
     "function": {
       "name": "inspect_color",
       "description": "Measure numeric color scopes (lumaBlack, lumaWhite, lumaMean, warmCool, greenMagenta, saturation) of a graded timeline clip or raw media asset, and optionally compare against a reference asset. Read-only; use inspect_timeline to visually view a rendered PNG frame or apply_color to adjust the grade. Supply clipId or mediaRef (required; omit atFrame to sample the clip\u0027s midpoint). Returns {subject, lumaBlack, lumaWhite, lumaMean, warmCool, greenMagenta, saturation, referenceGap?}.",
@@ -3205,9 +3910,10 @@
   },
   {
     "type": "function",
+    "group": "audio",
     "function": {
       "name": "inspect_audio",
-      "description": "Measure loudness and peak metrics of the audible timeline mix (before master limiting), or one clip, audio track, or source asset. Read-only; use detect_beats for musical tempo or duck_audio/denoise_audio to modify audio. Returns LUFS, loudness range, RMS, true peak, clipping, silence spans, and optional compareTrackIndex RMS difference over a half-open frame range.",
+      "description": "Measure loudness and peak metrics of the audible timeline mix (before master limiting), or one clip, audio track, or source asset. Read-only; use detect_beats for musical tempo, detect_audio_moments for excitement peaks, or duck_audio/denoise_audio to modify audio. Returns LUFS, loudness range, RMS, true peak, clipping, silence spans, and optional compareTrackIndex RMS difference over a half-open frame range.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -3241,6 +3947,7 @@
   },
   {
     "type": "function",
+    "group": "audio",
     "function": {
       "name": "denoise_audio",
       "description": "Enable, adjust, or disable non-destructive Windows audio noise reduction on one or more audio clips in one undoable step (applied at decode time; never modifies source files). Use duck_audio to lower background music under dialogue, inspect_audio to measure loudness, or remove_silence to cut dead air. Refuses non-audio clips (such as video clips), missing clipIds, or locked tracks. Returns {enabled, strength, clips} plus updated timeline summary.",
@@ -3271,6 +3978,7 @@
   },
   {
     "type": "function",
+    "group": "audio",
     "function": {
       "name": "duck_audio",
       "description": "Write non-destructive attack/release volume-ducking keyframes on clips in a background audio track wherever clips on voiceTrack are audible, in one undoable step. Use denoise_audio for noise cleanup or set_keyframes for custom volume curves. Replaces existing volume keyframes on the ducked background clips; fails if track indices are out of range or tracks are locked. Returns {voiceTrack, bgTrack, reductionDb, attack, release, source, voiceIntervals, clipsDucked}.",
@@ -3315,6 +4023,7 @@
   },
   {
     "type": "function",
+    "group": "generation",
     "function": {
       "name": "list_models",
       "description": "List configured AI generation models and their supported operations, option schemas (\u0060settings\u0060), input roles (\u0060inputs\u0060), and whether quote-first pricing is required. Read-only and free of credits; call before quote_image, quote_media, or BYOK generate_* tools to discover valid model IDs and setting values. Omit \u0060type\u0060 to list all categories. Returns {loaded, configured, models, note?, demo?}.",
@@ -3337,6 +4046,7 @@
   },
   {
     "type": "function",
+    "group": "core",
     "function": {
       "name": "get_credit_balance",
       "description": "Return whether the user is signed in to a Temno hosted account and their cached hosted credit balance without triggering a network refresh or spending credits. Call before proposing hosted generations alongside quote_image or quote_media. Returns {signedIn, availableCredits, totalCredits, reservedCredits, nextExpiry?, note?}.",
@@ -3347,6 +4057,7 @@
   },
   {
     "type": "function",
+    "group": "generation",
     "function": {
       "name": "generate_video",
       "description": "Start an async AI video generation and add a placeholder asset to the project library. It costs the user real money with a real provider (Temno credits when hosted, their own provider\u0027s bill on their key), so call it only after the user says yes to your proposal. Hosted generation is quote-only: call quote_media first, show its credits in the proposal, and pass its quoteId; the quote binds prompt, settings and inputs. BYOK and demo take direct arguments (use generate_image for stills or generate_audio for audio). Returns {mediaRef, status}; poll get_media until generationStatus clears.",
@@ -3457,6 +4168,7 @@
   },
   {
     "type": "function",
+    "group": "generation",
     "function": {
       "name": "quote_media",
       "description": "Price a hosted video, audio, or upscale generation without spending credits (uploads referenced inputs to the hosted gateway to compute exact pricing). Call list_models first to pick valid model/operation/settings; use quote_image for image generation or edits. Pass the returned quoteId to generate_video, generate_audio, or upscale_media after the user agrees; any model, operation, prompt, settings, or input change needs a fresh quote. Free to cancel until rendering starts. Returns {quoteId, credits, expiresAt}.",
@@ -3528,6 +4240,7 @@
   },
   {
     "type": "function",
+    "group": "generation",
     "function": {
       "name": "generate_image",
       "description": "Start an async AI image generation and add a placeholder asset to the project library. It costs the user real money with a real provider (Temno credits when hosted, their own provider\u0027s bill on their key), so call it only after the user says yes to your proposal. Hosted generation is quote-only: call quote_image first, show its credits in the proposal, and pass its quoteId. BYOK and demo take direct arguments (use edit_image for hosted image edits or generate_video for video). Returns {mediaRef, status}; poll get_media until generationStatus clears.",
@@ -3591,6 +4304,7 @@
   },
   {
     "type": "function",
+    "group": "generation",
     "function": {
       "name": "quote_image",
       "description": "Price a hosted image generation or image edit without spending credits (uploads any source images to compute exact pricing). Call list_models first for valid image models; use quote_media for video, audio, or upscaling. Pass the returned quoteId to generate_image or edit_image after the user agrees; any prompt, model, operation, settings, or source change needs a fresh quote. Free to cancel until rendering starts. Returns {quoteId, credits, expiresAt}.",
@@ -3650,6 +4364,7 @@
   },
   {
     "type": "function",
+    "group": "generation",
     "function": {
       "name": "edit_image",
       "description": "Start an async hosted AI image edit from an accepted quote_image quote (use generate_image for text-to-image from scratch). It spends the user\u0027s Temno credits, so call it only after the user says yes to a proposal that showed the quote\u0027s credits. Edit needs at least one source image bound in the quote. Returns {mediaRef, status}; poll get_media until generationStatus clears.",
@@ -3704,6 +4419,7 @@
   },
   {
     "type": "function",
+    "group": "generation",
     "function": {
       "name": "resume_generation",
       "description": "Resume a hosted generation that is still pending, rendering, or recovering without starting a new job or spending credits again. Use cancel_generation to abort an in-flight job instead. Pass mediaRef to resume one placeholder, or omit it to resume every unfinished generation for this account, including ones whose project is not open. Returns resumed job status.",
@@ -3720,6 +4436,7 @@
   },
   {
     "type": "function",
+    "group": "generation",
     "function": {
       "name": "cancel_generation",
       "description": "Cancel an in-flight AI generation job by its placeholder mediaRef (use resume_generation to continue a paused/recovering job instead). Hosted jobs are free to cancel while pending; jobs already rendering, recovering, or landed are reported honestly without pretending cancellation was free. Returns cancellation status.",
@@ -3739,6 +4456,7 @@
   },
   {
     "type": "function",
+    "group": "generation",
     "function": {
       "name": "generate_audio",
       "description": "Start an async AI audio generation: text-to-speech, text-to-music, SFX, or video-to-music. It costs the user real money with a real provider (Temno credits when hosted, their own provider\u0027s bill on their key), so call it only after the user says yes to your proposal. Hosted generation is quote-only: call quote_media first, show its credits in the proposal, and pass its quoteId; the quote binds prompt, settings and inputs. BYOK and demo take direct arguments. Returns {mediaRef, status}; poll get_media until generationStatus clears.",
@@ -3828,6 +4546,7 @@
   },
   {
     "type": "function",
+    "group": "generation",
     "function": {
       "name": "upscale_media",
       "description": "Upscale an existing video or image asset to higher resolution. It costs the user real money with a real provider (Temno credits when hosted, their own provider\u0027s bill on their key), so call it only after the user says yes to your proposal. Hosted generation is quote-only: call quote_media first, show its credits in the proposal, and pass its quoteId; mediaRef must then be the quoted source. BYOK and demo take direct arguments. Returns {mediaRef, status}; poll get_media until generationStatus clears.",
@@ -3885,6 +4604,7 @@
   },
   {
     "type": "function",
+    "group": "generation",
     "function": {
       "name": "generate_google",
       "description": "Compatibility Windows alias routing to generate_image or generate_video ONLY for BYOK (Convex/HTTP) or demo generation \u2014 do NOT use for hosted Temno credits (prefer generate_image/generate_video with quote_image/quote_media instead). Not a Google cloud generation API. On BYOK it bills the user\u0027s own provider, so call it only after the user says yes to your proposal. Returns {mediaRef, status}.",
@@ -3939,6 +4659,7 @@
   },
   {
     "type": "function",
+    "group": "text",
     "function": {
       "name": "apply_style",
       "description": "Apply a saved text style preset from list_text_styles onto existing text clips (by clipIds) or a caption group (by captionGroupId) in one undoable step. Use update_text for custom ad-hoc text edits, save_text_style to store a preset, or apply_color/apply_effect for video styling. Overwrites style properties (font, size, weight, color, alignment, outline, fill) on targeted text clips while keeping their text content and timing; fails if styleId or target clips are not found. Returns {styleId, styleName} and updated timeline summary.",
@@ -3969,6 +4690,7 @@
   },
   {
     "type": "function",
+    "group": "text",
     "function": {
       "name": "save_text_style",
       "description": "Save a named text style preset in persistent user storage (shared across all projects; not on the project undo stack). Use apply_style to apply a saved preset, update_text for one-off clip edits, or list_text_styles/remove_text_style to inspect or delete presets. Optionally pass clipIds or captionGroupId to copy an existing clip\u0027s style as the base before applying top-level overrides; overwrites any existing preset with the same name (case-insensitive). Returns {status, id, name}.",
@@ -4023,9 +4745,66 @@
             "type": "string",
             "description": "Text outline hex; enables outline."
           },
+          "borderEnabled": {
+            "type": "boolean",
+            "description": "Enable or disable text outline."
+          },
+          "outlineWidth": {
+            "type": "number",
+            "description": "Visible outline thickness outside glyphs as a fraction of font size (0-0.25, default 0.04)."
+          },
           "backgroundColor": {
             "type": "string",
             "description": "Text box fill hex; enables fill."
+          },
+          "backgroundEnabled": {
+            "type": "boolean",
+            "description": "Enable or disable the text background box."
+          },
+          "backgroundLook": {
+            "type": "object",
+            "description": "Caption background box style, roundness, and padding (Windows-only; pass {} to reset to default).",
+            "properties": {
+              "material": {
+                "type": "string",
+                "description": "Box style (default \u0027solid\u0027).",
+                "enum": [
+                  "solid",
+                  "gradient",
+                  "glass",
+                  "glow",
+                  "underline"
+                ]
+              },
+              "roundness": {
+                "type": "number",
+                "description": "Corner roundness from 0 (square) to 1 (full pill)."
+              },
+              "padding": {
+                "type": "number",
+                "description": "Vertical padding around text ink as a fraction of font size (0-0.8)."
+              }
+            }
+          },
+          "shadowEnabled": {
+            "type": "boolean",
+            "description": "Enable or disable drop shadow."
+          },
+          "shadowColor": {
+            "type": "string",
+            "description": "Drop shadow color hex; enables shadow."
+          },
+          "shadowBlur": {
+            "type": "number",
+            "description": "Gaussian shadow blur in 1080p points (\u003E= 0; 0 = hard shadow, default 6)."
+          },
+          "shadowOffsetX": {
+            "type": "number",
+            "description": "Horizontal shadow offset in 1080p points (default 0)."
+          },
+          "shadowOffsetY": {
+            "type": "number",
+            "description": "Vertical shadow offset in 1080p points, positive up (default -2)."
           }
         },
         "required": [
@@ -4036,6 +4815,7 @@
   },
   {
     "type": "function",
+    "group": "text",
     "function": {
       "name": "list_text_styles",
       "description": "List all saved reusable text style presets stored in user settings across projects. Read-only; call before apply_style or remove_text_style, or use save_text_style to create/update a preset. Returns {styles: [{id, name, fontName, fontSize}]}.",
@@ -4046,6 +4826,7 @@
   },
   {
     "type": "function",
+    "group": "text",
     "function": {
       "name": "remove_text_style",
       "description": "Permanently delete a saved text style preset from user storage by ID or name (not undoable via Ctrl\u002BZ). Use list_text_styles to find IDs or save_text_style to update a preset. Does not alter existing text clips already styled with the preset; fails if not found. Returns {status, removed}.",
@@ -4065,6 +4846,7 @@
   },
   {
     "type": "function",
+    "group": "export",
     "function": {
       "name": "save_export_preset",
       "description": "Save a named export configuration in persistent user storage (shared across all projects; not on the project undo stack) for reuse with export_project or validate_timeline. Use export_project to render immediately or list_export_presets/remove_export_preset to inspect or delete presets. Overwrites any existing preset with the same name (case-insensitive). Returns {status, id, name, quality, proresProfile, bitrateMbps, customWidth, customHeight, warnings?}.",
@@ -4179,6 +4961,7 @@
   },
   {
     "type": "function",
+    "group": "export",
     "function": {
       "name": "list_export_presets",
       "description": "List saved reusable export presets from user settings. Read-only; inspect saved settings before calling export_project or remove_export_preset, or use save_export_preset to store one. Returns {presets: [{id, name, codec, resolution, quality, proresProfile, customWidth, customHeight, audio, bitrateMbps}]}.",
@@ -4189,6 +4972,7 @@
   },
   {
     "type": "function",
+    "group": "export",
     "function": {
       "name": "remove_export_preset",
       "description": "Permanently delete a saved export preset from user storage by ID or name (not undoable via Ctrl\u002BZ). Use list_export_presets to find IDs or save_export_preset to overwrite a preset. Does not affect prior exports; fails if not found. Returns {status, removed}.",
@@ -4208,6 +4992,7 @@
   },
   {
     "type": "function",
+    "group": "timeline",
     "function": {
       "name": "save_project_template",
       "description": "Save a frozen snapshot of the currently open project (timelines, settings, and manifest) as a reusable template in persistent user storage (not on the project undo stack). Use new_project with \u0060template\u0060 to create a project from it, or list_project_templates/remove_project_template to inspect or delete templates. Overwrites any existing template with the same name. Returns {status, name, path}.",
@@ -4227,6 +5012,7 @@
   },
   {
     "type": "function",
+    "group": "timeline",
     "function": {
       "name": "list_project_templates",
       "description": "List user-saved project templates stored on disk (does not include built-in presets). Read-only; call before new_project (with \u0060template\u0060) or remove_project_template, or use save_project_template to save one. Returns {templates: [{name, path, modifiedUtc}]}.",
@@ -4237,6 +5023,7 @@
   },
   {
     "type": "function",
+    "group": "timeline",
     "function": {
       "name": "remove_project_template",
       "description": "Permanently delete a user-saved project template from disk by name (not undoable via Ctrl\u002BZ). Use list_project_templates to inspect saved names or save_project_template to update one. Does not affect existing projects already created from the template; fails if not found. Returns {status, removed}.",
@@ -4256,6 +5043,7 @@
   },
   {
     "type": "function",
+    "group": "core",
     "function": {
       "name": "send_feedback",
       "description": "Record an agent limitation, bug report, or UX suggestion as a local JSON file under ~/.temno/feedback (no remote upload on Windows; never modifies the open project). Do not include secrets or user media. Returns {status, stored, note}.",
@@ -4300,6 +5088,7 @@
   },
   {
     "type": "function",
+    "group": "core",
     "function": {
       "name": "read_skill",
       "description": "Load the full markdown instructions for one editing skill listed under # Skills in the system prompt. Read-only; call when a user request matches a listed skill before executing complex multi-step edits. Fails if the skill id is unknown. Returns the skill text.",
@@ -4313,6 +5102,41 @@
         },
         "required": [
           "id"
+        ]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "group": "loader",
+    "function": {
+      "name": "load_tools",
+      "description": "Attach the full schemas of one or more tool groups. Only the core group\u0027s tools are attached at first; before you call any tool below, load its group, and call the tool from your next step. A loaded group stays attached for the rest of the chat. Loading changes nothing in the project. Groups:\n- text (titles, captions, transcripts and text styles): add_texts, update_text, apply_style, list_fonts, list_text_styles, save_text_style, remove_text_style, add_captions, get_transcript, remove_words\n- audio (audio analysis, cleanup, ducking, beats, sync and linked audio): inspect_audio, denoise_audio, duck_audio, detect_beats, detect_audio_moments, remove_silence, sync_clips, split_av_trim, restore_linked_audio, link_clips, unlink_clips\n- look (color, effects, keyframes and copying clip attributes): apply_color, inspect_color, apply_effect, list_effects, copy_clip_attributes, set_keyframes\n- transitions (transitions between clips): add_transition, update_transition, remove_transition, list_transitions\n- framing (multi-video layouts, reframing and multicam): apply_layout, suggest_crop, get_multicam, manage_multicam, change_cam\n- markers (markers, moment detection and the timeline\u0027s In and Out marks): add_marker, list_markers, update_marker, remove_marker, set_timeline_marks, detect_shot_cuts, find_similar_frames\n- timeline (timelines, tracks, project settings and project templates): create_timeline, set_active_timeline, manage_tracks, set_project_settings, list_project_templates, save_project_template, remove_project_template\n- media (importing, organizing and relinking library media): import_media, organize_media, relink_media\n- generation (AI image, video and audio generation, quotes and upscaling): list_models, quote_image, quote_media, generate_image, edit_image, generate_video, generate_audio, generate_google, upscale_media, cancel_generation, resume_generation\n- export (exports, export presets and export jobs): export_project, export_frame, list_export_presets, save_export_preset, remove_export_preset, manage_exports",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "groups": {
+            "type": "array",
+            "description": "The groups to attach.",
+            "items": {
+              "type": "string",
+              "enum": [
+                "text",
+                "audio",
+                "look",
+                "transitions",
+                "framing",
+                "markers",
+                "timeline",
+                "media",
+                "generation",
+                "export"
+              ]
+            }
+          }
+        },
+        "required": [
+          "groups"
         ]
       }
     }

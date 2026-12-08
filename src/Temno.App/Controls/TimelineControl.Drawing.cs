@@ -630,28 +630,73 @@ public sealed partial class TimelineControl : UserControl
 
     private void DrawRulerMarkers(Timeline timeline, int fps)
     {
-        // (Premiere pass): a marker head (diamond) with a stem down through the ruler,
-        // in the marker's colour. Click seeks to the marker; double-click opens Edit Marker.
+        // (Premiere pass) + + marker diamond head + stem, and a duration bar for a
+        // range marker, filtered by MarkerPalette.ActiveFilter. every duration bar goes under
+        // every head; heads go down in kind order (shot cuts first, manual last) with a ruler-coloured
+        // outline, so neighbours read as overlapping marks rather than one blot. A head almost on top of
+        // a later-drawn one (closer than half a head) is left out: only a sliver of it would show. Its
+        // stem stays, so a cluster shows as one head over several stems. A hovered head grows and
+        // comes to the top.
         if (timeline.Markers.Count == 0) return;
         var rulerH = Theme.Layout.RulerHeight;
         // The head sits between the timecode labels (top 2) and the 8 px major ticks, as in
         // Premiere. Drawn at the top, it painted over the label digit at its frame.
         var headTop = rulerH - 8 - 1 - MarkerPalette.HeadHalfPx * 2;
-        foreach (var marker in timeline.Markers.OrderBy(m => m.Frame))
+        var headMid = headTop + MarkerPalette.HeadHalfPx;
+        var visible = timeline.Markers
+            .Where(MarkerPalette.MatchesActiveFilter)
+            .OrderBy(MarkerPalette.DrawOrder)
+            .ThenBy(m => m.Frame)
+            .ToList();
+        if (visible.Count == 0) return;
+
+        foreach (var marker in visible)
         {
+            if (marker.EndFrame is not int endFrame || endFrame <= marker.Frame) continue;
+            var startPx = marker.Frame * _pixelsPerFrame;
+            var widthPx = (endFrame - marker.Frame) * _pixelsPerFrame;
+            var vis = TimelineGeometry.IntersectHorizontal(startPx, widthPx, _viewLeft - 8, _viewLeft + _viewWidth + 8);
+            if (vis is not { } span) continue;
+            var rangeBar = new Rectangle
+            {
+                Width = Math.Max(MarkerPalette.RangeBarHeightPx, span.Width),
+                Height = MarkerPalette.RangeBarHeightPx,
+                RadiusX = MarkerPalette.RangeBarHeightPx / 2,
+                RadiusY = MarkerPalette.RangeBarHeightPx / 2,
+                Fill = MarkerPalette.BrushFor(marker),
+                Opacity = AppTheme.Opacity.Strong,
+                IsHitTestVisible = false,
+            };
+            Canvas.SetLeft(rangeBar, LocalX(span.X));
+            Canvas.SetTop(rangeBar, headMid - MarkerPalette.RangeBarHeightPx / 2);
+            RulerCanvas.Children.Add(rangeBar);
+        }
+
+        var hidden = CoveredHeads(visible);
+        for (var index = 0; index < visible.Count; index++)
+        {
+            var marker = visible[index];
+            // A local, not the loop index: the hover handlers run after the loop has moved on.
+            var restVisibility = hidden[index] ? Visibility.Collapsed : Visibility.Visible;
             var x = LocalX(marker.Frame * _pixelsPerFrame);
             if (x < -8 || x > _viewWidth + 8) continue;
-            var fill = MarkerPalette.BrushFor(marker.Color);
+            var fill = MarkerPalette.BrushFor(marker);
+            var scale = new ScaleTransform { CenterX = x, CenterY = headMid };
             var head = new Polygon
             {
                 Points = new PointCollection
                 {
                     new(x, headTop),
-                    new(x + MarkerPalette.HeadHalfPx, headTop + MarkerPalette.HeadHalfPx),
+                    new(x + MarkerPalette.HeadHalfPx, headMid),
                     new(x, headTop + MarkerPalette.HeadHalfPx * 2),
-                    new(x - MarkerPalette.HeadHalfPx, headTop + MarkerPalette.HeadHalfPx),
+                    new(x - MarkerPalette.HeadHalfPx, headMid),
                 },
                 Fill = fill,
+                Stroke = AppTheme.Background.RaisedBrush,
+                StrokeThickness = AppTheme.BorderWidth.Thin,
+                StrokeLineJoin = PenLineJoin.Round,
+                RenderTransform = scale,
+                Visibility = restVisibility,
                 IsHitTestVisible = false,
             };
             var stemTop = headTop + MarkerPalette.HeadHalfPx * 2;
@@ -660,14 +705,14 @@ public sealed partial class TimelineControl : UserControl
                 Width = MarkerPalette.StemPx,
                 Height = Math.Max(0, rulerH - stemTop - 1),
                 Fill = fill,
-                Opacity = 0.85,
+                Opacity = AppTheme.Opacity.High,
                 IsHitTestVisible = false,
             };
             Canvas.SetLeft(stem, x - MarkerPalette.StemPx / 2);
             Canvas.SetTop(stem, stemTop);
             var name = string.IsNullOrWhiteSpace(marker.Name) ? "Marker" : marker.Name;
-            var timecode = TimelineGeometry.FormatTimecode(marker.Frame, fps, timeline.UsesDropFrame);
-            // A generous transparent hit target: the head is 11 px wide and hard to click.
+            var timecode = MarkerPalette.FormatTimeRange(marker, fps, timeline.UsesDropFrame, full: false);
+            // A generous transparent hit target: the head is 10 px wide and hard to click.
             var hit = new Rectangle
             {
                 Width = MarkerPalette.HitPx,
@@ -677,18 +722,63 @@ public sealed partial class TimelineControl : UserControl
             };
             hit.PointerPressed += RulerMarker_PointerPressed;
             hit.DoubleTapped += RulerMarker_DoubleTapped;
+            hit.PointerEntered += (_, _) =>
+            {
+                scale.ScaleX = scale.ScaleY = MarkerPalette.HoverScale;
+                head.Stroke = AppTheme.Text.PrimaryBrush;
+                head.Visibility = Visibility.Visible;
+                stem.Opacity = AppTheme.Opacity.Opaque;
+                Canvas.SetZIndex(stem, RulerMarkerHoverZIndex);
+                Canvas.SetZIndex(head, RulerMarkerHoverZIndex);
+            };
+            hit.PointerExited += (_, _) =>
+            {
+                scale.ScaleX = scale.ScaleY = 1;
+                head.Stroke = AppTheme.Background.RaisedBrush;
+                head.Visibility = restVisibility;
+                stem.Opacity = AppTheme.Opacity.High;
+                Canvas.SetZIndex(stem, 0);
+                Canvas.SetZIndex(head, 0);
+            };
             Canvas.SetLeft(hit, x - MarkerPalette.HitPx / 2);
             Canvas.SetTop(hit, 0);
-            var tip = string.IsNullOrWhiteSpace(marker.Note)
-                ? $"{name} · {timecode}"
-                : $"{name} · {timecode}\n{marker.Note}";
-            ToolTipService.SetToolTip(hit, tip);
-            AutomationProperties.SetName(hit, $"{name} at {timecode}");
+            ToolTipService.SetToolTip(hit, MarkerPalette.FormatTooltip(marker, fps, timeline.UsesDropFrame));
+            var a11yName = MarkerPalette.IsDetectedKind(marker.Kind)
+                ? $"{name}, {MarkerPalette.KindDisplayName(marker.Kind)}{(MarkerPalette.FormatScore(marker.Score) is { } sc ? $", {sc}" : "")} at {timecode}"
+                : $"{name} at {timecode}";
+            AutomationProperties.SetName(hit, a11yName);
             RulerCanvas.Children.Add(stem);
             RulerCanvas.Children.Add(head);
             RulerCanvas.Children.Add(hit);
         }
     }
+
+    /// <summary>
+    /// Which heads, in draw order, sit within half a head of a head drawn after them. Sorted by
+    /// position and compared with neighbours only, so a few thousand markers stay cheap on every redraw.
+    /// </summary>
+    private bool[] CoveredHeads(IReadOnlyList<Marker> drawOrder)
+    {
+        var covered = new bool[drawOrder.Count];
+        var byX = Enumerable.Range(0, drawOrder.Count)
+            .Select(i => (Index: i, X: drawOrder[i].Frame * _pixelsPerFrame))
+            .OrderBy(p => p.X)
+            .ToArray();
+        var reach = MarkerPalette.HeadHalfPx;
+        for (var i = 0; i < byX.Length; i++)
+        {
+            for (var j = i + 1; j < byX.Length && byX[j].X - byX[i].X < reach; j++)
+            {
+                // The later-drawn head of the two covers the earlier one.
+                if (byX[j].Index > byX[i].Index) covered[byX[i].Index] = true;
+                else covered[byX[j].Index] = true;
+            }
+        }
+        return covered;
+    }
+
+    /// <summary>A hovered ruler marker draws over its neighbours (and below its hit targets' order).</summary>
+    private const int RulerMarkerHoverZIndex = 1;
 
     private void RulerMarker_PointerPressed(object sender, PointerRoutedEventArgs e)
     {
@@ -706,7 +796,17 @@ public sealed partial class TimelineControl : UserControl
         var timeline = _session?.ActiveTimeline;
         var marker = timeline?.Markers.FirstOrDefault(m => m.Id == id);
         if (marker is null || timeline is null) return;
-        _ = EditRulerMarkerAsync(marker.Id, marker.Name, marker.Color, marker.Note, marker.Frame, timeline.Fps, timeline.UsesDropFrame);
+        _ = EditRulerMarkerAsync(
+            marker.Id,
+            marker.Name,
+            marker.Color,
+            marker.Note,
+            marker.Frame,
+            timeline.Fps,
+            timeline.UsesDropFrame,
+            marker.Kind,
+            marker.Score,
+            marker.EndFrame);
         e.Handled = true;
     }
 
@@ -714,10 +814,20 @@ public sealed partial class TimelineControl : UserControl
     /// (Premiere pass): the ruler's Edit Marker path. One <see cref="EditCommands.UpdateMarker"/>
     /// commit, then <see cref="NotifyEdited"/> redraws the ruler and refreshes the Index list.
     /// </summary>
-    private async Task EditRulerMarkerAsync(string id, string? name, string? color, string? note, int frame, int fps, bool dropFrame)
+    private async Task EditRulerMarkerAsync(
+        string id,
+        string? name,
+        string? color,
+        string? note,
+        int frame,
+        int fps,
+        bool dropFrame,
+        string? kind = null,
+        double? score = null,
+        int? endFrame = null)
     {
         if (_session is null) return;
-        var edit = await MarkerPalette.ShowEditDialogAsync(XamlRoot, name, color, note, frame, fps, dropFrame);
+        var edit = await MarkerPalette.ShowEditDialogAsync(XamlRoot, name, color, note, frame, fps, dropFrame, kind, score, endFrame);
         if (edit is null) return;
         var result = EditCommands.UpdateMarker(_session, id, frame: null, edit.Name, edit.ColorHex, edit.Note);
         if (!result.Ok) return;

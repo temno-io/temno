@@ -22,7 +22,7 @@ public enum EditorCommand
 {
     Home, NewProject, NewFolder, OpenProject, Save, SaveAs, ImportMedia, Export, ExportFrame, Share,
     RevealProject, CloseProject, Settings, Quit, Account, InstallUpdate,
-    Undo, Redo, SelectForwardTrack, SelectForwardAll, SplitAtPlayhead, AddMarker,
+    Undo, Redo, SelectForwardTrack, SelectForwardAll, SplitAtPlayhead, AddMarker, DetectShotCuts, DetectAudioMoments, FindSimilarFrames, ClearDetectedMarkers,
     MarkIn, MarkOut, MarkClip, ClearInMark, ClearOutMark, ClearMarks, GoToInMark, GoToOutMark,
     TrimStartToPlayhead, TrimEndToPlayhead, DeleteSelection, RippleDeleteSelection,
     ToggleClipEnabled, LinkSelection, UnlinkSelection, RestoreLinkedAudio,

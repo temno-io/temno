@@ -73,12 +73,24 @@ public static class SearchIndexConfig
                 $"SigLIP ONNX failed to load from '{path}': {ex.Message}");
         }
 
+        if (onnx is OnnxSiglipEmbedder { Status: SemanticEmbedderStatus.Ready, EncodesPixels: true, SupportsTextEncoding: false } imageOnly)
+        {
+            // D-3 ships the SigLIP 2 vision-only image tower for query-by-example visual
+            // similarity (VisualSimilarityDetector). Free-text Moments search stays on
+            // concept-space-v1 until a tokenizer + text tower ship.
+            imageOnly.Dispose();
+            return new SemanticConceptEmbedder(
+                $"SigLIP2 ONNX at '{path}' is image-tower-only (used for visual similarity). "
+                + "Free-text Moments search is using concept-space-v1.");
+        }
+
         if (onnx.Status == SemanticEmbedderStatus.Ready && onnx.EncodesPixels)
             return onnx;
 
         var reason = string.IsNullOrWhiteSpace(onnx.Message)
             ? $"SigLIP ONNX at '{path}' cannot encode pixels yet. Using concept-space-v1."
             : onnx.Message;
+        (onnx as IDisposable)?.Dispose();
         return new SemanticConceptEmbedder(reason);
     }
 }

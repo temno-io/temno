@@ -1,6 +1,7 @@
 ﻿using System;
 using System.IO;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Temno.Core.IO;
 
 namespace Temno.Core.Ui;
@@ -115,11 +116,24 @@ public sealed record MediaLibraryViewState(
     public static MediaLibraryViewState Default { get; } = new();
 
     /// <summary>Maps legacy 4-mode enum to the Sort &amp; Group axis.</summary>
+    [JsonIgnore]
     public MediaLibraryGroupBy GroupBy => Mode switch
     {
         MediaLibraryViewMode.Grouped => MediaLibraryGroupBy.Type,
         MediaLibraryViewMode.Flat => MediaLibraryGroupBy.None,
         _ => MediaLibraryGroupBy.Folders,
+    };
+
+    /// <summary>
+    /// Scope mode aligned with <see cref="GroupBy"/> so folder rows and root-item queries never
+    /// disagree when an in-memory state still carries legacy <see cref="MediaLibraryViewMode.List"/>.
+    /// </summary>
+    [JsonIgnore]
+    public MediaLibraryViewMode EffectiveScopeMode => GroupBy switch
+    {
+        MediaLibraryGroupBy.Type => MediaLibraryViewMode.Grouped,
+        MediaLibraryGroupBy.None => MediaLibraryViewMode.Flat,
+        _ => MediaLibraryViewMode.Folders,
     };
 
     public MediaLibraryViewState WithGroupBy(MediaLibraryGroupBy groupBy) => this with
@@ -138,9 +152,17 @@ public sealed record MediaLibraryViewState(
     {
         try
         {
-            return JsonSerializer.Deserialize<MediaLibraryViewState>(json) is { } parsed
-                ? Clamp(parsed)
-                : Default;
+            if (JsonSerializer.Deserialize<MediaLibraryViewState>(json) is not { } parsed)
+                return Default;
+            if (parsed.Mode == MediaLibraryViewMode.List)
+            {
+                // Pre- files stored List layout as Mode=1 with no Layout field; post-
+                // files already carry Layout and only kept Mode=1 stuck from before the migration.
+                parsed = HasExplicitLayoutProperty(json)
+                    ? parsed with { Mode = MediaLibraryViewMode.Folders }
+                    : parsed with { Mode = MediaLibraryViewMode.Folders, Layout = MediaLibraryLayout.List };
+            }
+            return Clamp(parsed);
         }
         catch
         {
@@ -148,9 +170,24 @@ public sealed record MediaLibraryViewState(
         }
     }
 
-    /// <summary>An out-of-range enum from a hand-edited or future file falls back, never throws.</summary>
+    private static bool HasExplicitLayoutProperty(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            return false;
+        foreach (var prop in doc.RootElement.EnumerateObject())
+        {
+            if (string.Equals(prop.Name, nameof(Layout), StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
+
+    /// <summary>An out-of-range or retired legacy List mode falls back to Folders, never throws.</summary>
     public static MediaLibraryViewState Clamp(MediaLibraryViewState state) => new(
-        Enum.IsDefined(state.Mode) ? state.Mode : MediaLibraryViewMode.Folders,
+        Enum.IsDefined(state.Mode) && state.Mode != MediaLibraryViewMode.List
+            ? state.Mode
+            : MediaLibraryViewMode.Folders,
         Enum.IsDefined(state.ThumbnailSize) ? state.ThumbnailSize : MediaThumbnailSize.Medium,
         Enum.IsDefined(state.Layout) ? state.Layout : MediaLibraryLayout.Grid,
         Enum.IsDefined(state.SortField) ? state.SortField : MediaLibrarySortField.Name,

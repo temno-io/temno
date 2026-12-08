@@ -28,6 +28,7 @@ using Temno.Media;
 using Temno.Media.Cache;
 using Temno.Media.Audio;
 using Temno.Media.Playback;
+using Temno.Media.Text;
 using Windows.Foundation;
 using Windows.Graphics.Imaging;
 using Windows.Media.Playback;
@@ -72,7 +73,8 @@ public sealed partial class PreviewHostControl : UserControl
             overlay.PointerReleased += CaptionOverlay_PointerReleased;
             overlay.PointerCanceled += CaptionOverlay_PointerCanceled;
             overlay.PointerCaptureLost += CaptionOverlay_PointerCaptureLost;
-            overlay.Loaded += (_, _) => UpdateCaptionOverlayAutomation();
+            overlay.Loaded += (_, _) => SyncCaptionOverlayLayout(forceRenderSize: true);
+            overlay.RasterizationScaleChanged += (_, _) => SyncCaptionOverlayLayout(forceRenderSize: true);
             ToolTipService.SetToolTip(overlay, "Drag to position the sample caption");
             AutomationProperties.SetName(overlay, "Caption sample overlay");
             Canvas.SetZIndex(overlay, 1);
@@ -84,14 +86,19 @@ public sealed partial class PreviewHostControl : UserControl
         _captionCanvasWidth = Math.Max(1, canvasWidth);
         _captionCanvasHeight = Math.Max(1, canvasHeight);
 
-        // CSS / canvas pixels. CaptionPreviewImage multiplies by RasterizationScale so a 150 %
-        // display does not upscale a 1× bitmap.
-        overlay.RenderPixelWidth = Math.Clamp(canvasWidth, 16, 4096);
-        overlay.RenderPixelHeight = Math.Clamp(canvasHeight, 16, 4096);
-        overlay.Configure(content, style, transform, animation);
-        overlay.Animate = animation is { } a && a.Preset is not (null or "" or "none" or "off");
+        var (contentW, contentH, _, _) = CaptionOverlayContentRect();
+        var scale = XamlRoot?.RasterizationScale ?? overlay.CurrentRasterizationScale;
+        var (logicalW, logicalH) = CaptionPreview.ComputeOverlayLogicalSize(
+            _captionCanvasWidth,
+            _captionCanvasHeight,
+            contentW,
+            contentH,
+            scale);
         overlay.Visibility = Visibility.Visible;
         overlay.IsHitTestVisible = true;
+        overlay.SetRenderPixelSize(logicalW, logicalH, invalidate: false);
+        overlay.Configure(content, style, transform, animation);
+        overlay.Animate = animation is { } a && a.Preset is not (null or "" or "none" or "off");
         UpdateCaptionOverlayAutomation();
 
         ShowCaptionGuides(transform);
@@ -102,9 +109,9 @@ public sealed partial class PreviewHostControl : UserControl
         EndCaptionOverlayDrag(commit: false);
         if (_captionOverlay is { } overlay)
         {
-            overlay.Animate = false;
-            overlay.IsHitTestVisible = false;
             overlay.Visibility = Visibility.Collapsed;
+            overlay.IsHitTestVisible = false;
+            overlay.Animate = false;
         }
         if (_captionGuides is { } guides)
             guides.Visibility = Visibility.Collapsed;
@@ -159,7 +166,55 @@ public sealed partial class PreviewHostControl : UserControl
             });
         }
         _captionGuides.Child = host;
+        AlignCaptionGuides();
         _captionGuides.Visibility = Visibility.Visible;
+    }
+
+    private void AlignCaptionGuides()
+    {
+        if (_captionGuides is null) return;
+        var (w, h, ox, oy) = CaptionOverlayContentRect();
+        if (w > 0 && h > 0)
+        {
+            _captionGuides.HorizontalAlignment = HorizontalAlignment.Left;
+            _captionGuides.VerticalAlignment = VerticalAlignment.Top;
+            _captionGuides.Width = w;
+            _captionGuides.Height = h;
+            _captionGuides.Margin = new Thickness(ox, oy, 0, 0);
+        }
+        else
+        {
+            _captionGuides.HorizontalAlignment = HorizontalAlignment.Stretch;
+            _captionGuides.VerticalAlignment = VerticalAlignment.Stretch;
+            _captionGuides.Width = double.NaN;
+            _captionGuides.Height = double.NaN;
+            _captionGuides.Margin = default;
+        }
+    }
+
+    private void SyncCaptionOverlayLayout(bool forceRenderSize = false)
+    {
+        if (!IsCaptionOverlayActive || _captionOverlay is not { } overlay)
+            return;
+
+        var (contentW, contentH, _, _) = CaptionOverlayContentRect();
+        var scale = XamlRoot?.RasterizationScale ?? overlay.CurrentRasterizationScale;
+        var (logicalW, logicalH) = CaptionPreview.ComputeOverlayLogicalSize(
+            _captionCanvasWidth,
+            _captionCanvasHeight,
+            contentW,
+            contentH,
+            scale);
+        if (forceRenderSize
+            || Math.Abs(logicalW - overlay.RenderPixelWidth) > 2
+            || Math.Abs(logicalH - overlay.RenderPixelHeight) > 2)
+        {
+            overlay.SetRenderPixelSize(logicalW, logicalH);
+        }
+
+        UpdateCaptionOverlayAutomation();
+        if (_captionGuides is { Visibility: Visibility.Visible })
+            AlignCaptionGuides();
     }
 
     private void CaptionOverlay_PointerPressed(object sender, PointerRoutedEventArgs e)
@@ -337,6 +392,7 @@ public sealed partial class PreviewHostControl : UserControl
     {
         GuideOverlay_SizeChanged(sender, e);
         SyncTransformOverlay();
+        SyncCaptionOverlayLayout();
     }
 
     private void OnTransformMonitorChanged()

@@ -98,6 +98,32 @@ public static class AppTheme
         public static SolidColorBrush SuccessFillBrush { get; } = Brush(SuccessFill);
     }
 
+    /// <summary>
+    /// Detected marker kinds on the ruler, the Index cards and the kind filter. Lightness is
+    /// pinned (relative luminance 0.36 to 0.45, at least 5.9:1 on <see cref="Background.Prominent"/>)
+    /// so no kind shouts over the others, and every hue stays clear of the indigo playhead and the
+    /// lavender In/Out marks. Manual markers keep their own colour (Premiere's palette or custom).
+    /// </summary>
+    public static class Marker
+    {
+        public static Color ShotCut { get; } = Color.FromArgb(255, 0x56, 0xB6, 0xE0);
+        public static Color AudioMoment { get; } = Color.FromArgb(255, 0xE9, 0xA5, 0x5A);
+        public static Color VisualMatch { get; } = Color.FromArgb(255, 0xDB, 0x84, 0xC9);
+
+        public static SolidColorBrush ShotCutBrush { get; } = Brush(ShotCut);
+        public static SolidColorBrush AudioMomentBrush { get; } = Brush(AudioMoment);
+        public static SolidColorBrush VisualMatchBrush { get; } = Brush(VisualMatch);
+
+        /// <summary>The diamond beside a marker's name in Index and in dialogs.</summary>
+        public const double GlyphSize = 10;
+        /// <summary>A colour swatch in the Edit Marker dialog (the 28 x 20 DIP).</summary>
+        public const double SwatchWidth = 28;
+        public const double SwatchHeight = 20;
+        /// <summary>The reference frame preview in Find similar frames (16:9).</summary>
+        public const double ReferencePreviewWidth = 192;
+        public const double ReferencePreviewHeight = 108;
+    }
+
     /// <summary>Mac AppTheme.aiGradient / aiGradientDark monochrome tokens.</summary>
     public static class Ai
     {
@@ -343,6 +369,8 @@ public static class AppTheme
         public static Microsoft.UI.Xaml.Thickness LeftMd => new(10, 0, 0, 0);
         public static Microsoft.UI.Xaml.Thickness RightMd => new(0, 0, 10, 0);
         public static Microsoft.UI.Xaml.Thickness LeftXlXxl => new(24, 0, 0, 0);
+        public static Microsoft.UI.Xaml.Thickness ModelMarkPlaceholder => new(18, 0, 0, 0);
+        public static Microsoft.UI.Xaml.Thickness DialogButton => new(16, 8, 16, 8);
     }
 
     public static class CornerRadius
@@ -413,6 +441,15 @@ public static class AppTheme
         public const double HomeCompactBreakpoint = 1100;
         public const double ProjectCardWidth = 372;
         public const double ProjectCardHeight = 320;
+        public const double ProjectSearchWidth = 400;
+        public const double ProjectListThumbWidth = 64;
+        public const double ProjectListThumbHeight = 36;
+        public const double ProjectListRowMinHeight = 56;
+        public const double ProjectCheckboxSlotSize = 24;
+        public const double ProjectSortWidth = 150;
+        public const double ProjectListMetaWidth = 196;
+        public const double ProjectListSizeWidth = 84;
+        public const double ProjectListDateWidth = 96;
         public const double TimelineClipBorderMinWidth = 8;
         public const double TimelineClipDetailMinWidth = 32;
         public const double TimelineClipLabelMinWidth = 56;

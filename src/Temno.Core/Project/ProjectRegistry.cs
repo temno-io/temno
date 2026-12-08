@@ -133,27 +133,151 @@ public static class ProjectRegistry
         }
     }
 
-    public static void Remove(string path)
+    public static string ResolveEntryPath(ProjectEntry entry)
     {
-        var entries = Load();
-        var normalizedPath = Path.GetFullPath(path);
-        var fileUrl = new Uri(normalizedPath).AbsoluteUri;
-
-        entries.RemoveAll(e => PathEquals(e.Url, fileUrl) || PathEquals(e.Url, normalizedPath));
-        Save(entries);
+        ArgumentNullException.ThrowIfNull(entry);
+        return ResolvePathString(entry.Url);
     }
 
-    private static bool PathEquals(string url1, string url2)
+    public static void Remove(string path)
+    {
+        RemoveMany([path]);
+    }
+
+    public static int RemoveMany(IEnumerable<string> paths)
+    {
+        ArgumentNullException.ThrowIfNull(paths);
+        var targets = paths
+            .Where(p => !string.IsNullOrWhiteSpace(p))
+            .Select(NormalizeComparisonPath)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (targets.Count == 0)
+            return 0;
+
+        var entries = Load();
+        var removed = entries.RemoveAll(e => targets.Contains(NormalizeComparisonPath(e.Url)));
+        if (removed > 0)
+            Save(entries);
+        return removed;
+    }
+
+    public static int RemoveMissing()
+    {
+        var entries = Load();
+        var removed = entries.RemoveAll(e => !e.IsAccessible);
+        if (removed > 0)
+            Save(entries);
+        return removed;
+    }
+
+    public static ProjectEntry? UpdatePath(string oldPath, string newPath)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(oldPath);
+        ArgumentException.ThrowIfNullOrWhiteSpace(newPath);
+
+        var entries = Load();
+        var normalizedOld = NormalizeComparisonPath(oldPath);
+        var normalizedNew = NormalizeComparisonPath(newPath);
+        var fileUrl = new Uri(normalizedNew).AbsoluteUri;
+
+        var existing = entries.Find(e => string.Equals(NormalizeComparisonPath(e.Url), normalizedOld, StringComparison.OrdinalIgnoreCase));
+        if (existing is null)
+            return null;
+
+        // Avoid duplicate rows if the target path already had a stale entry.
+        entries.RemoveAll(e =>
+            !ReferenceEquals(e, existing)
+            && string.Equals(NormalizeComparisonPath(e.Url), normalizedNew, StringComparison.OrdinalIgnoreCase));
+
+        existing.Url = fileUrl;
+        Save(entries);
+        return existing;
+    }
+
+    public static int RegisterMany(IEnumerable<string> paths)
+    {
+        ArgumentNullException.ThrowIfNull(paths);
+        var entries = Load();
+        var existing = entries
+            .Select(e => NormalizeComparisonPath(e.Url))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var added = 0;
+        var now = DateTimeOffset.UtcNow;
+        foreach (var rawPath in paths)
+        {
+            if (string.IsNullOrWhiteSpace(rawPath))
+                continue;
+            var normalized = NormalizeComparisonPath(rawPath);
+            if (!existing.Add(normalized))
+                continue;
+
+            var created = now;
+            var lastOpened = now;
+            try
+            {
+                if (Directory.Exists(normalized))
+                {
+                    var dirCreated = new DateTimeOffset(Directory.GetCreationTimeUtc(normalized), TimeSpan.Zero);
+                    var dirWrite = new DateTimeOffset(Directory.GetLastWriteTimeUtc(normalized), TimeSpan.Zero);
+                    var timelinePath = Path.Combine(normalized, ProjectConstants.TimelineFilename);
+                    var projectWrite = File.Exists(timelinePath)
+                        ? new DateTimeOffset(File.GetLastWriteTimeUtc(timelinePath), TimeSpan.Zero)
+                        : dirWrite;
+                    var latest = projectWrite > dirWrite ? projectWrite : dirWrite;
+                    if (dirCreated.Year >= 2000 && dirCreated <= now)
+                        created = dirCreated;
+                    if (latest.Year >= 2000 && latest <= now)
+                        lastOpened = latest;
+                }
+            }
+            catch
+            {
+                // Fall back to now if filesystem timestamps are unavailable.
+            }
+
+            entries.Add(new ProjectEntry
+            {
+                Id = Guid.NewGuid(),
+                Url = new Uri(normalized).AbsoluteUri,
+                CreatedDate = created,
+                LastOpenedDate = lastOpened,
+            });
+            added++;
+        }
+
+        if (added > 0)
+            Save(entries);
+        return added;
+    }
+
+    private static string ResolvePathString(string urlOrPath)
     {
         try
         {
-            var path1 = url1.StartsWith("file:") ? new Uri(url1).LocalPath : url1;
-            var path2 = url2.StartsWith("file:") ? new Uri(url2).LocalPath : url2;
-            return string.Equals(Path.GetFullPath(path1), Path.GetFullPath(path2), StringComparison.OrdinalIgnoreCase);
+            return urlOrPath.StartsWith("file:", StringComparison.OrdinalIgnoreCase)
+                ? new Uri(urlOrPath).LocalPath
+                : urlOrPath;
         }
         catch
         {
-            return string.Equals(url1, url2, StringComparison.OrdinalIgnoreCase);
+            return urlOrPath;
         }
     }
+
+    private static string NormalizeComparisonPath(string urlOrPath)
+    {
+        var raw = ResolvePathString(urlOrPath);
+        try
+        {
+            return Path.TrimEndingDirectorySeparator(Path.GetFullPath(raw));
+        }
+        catch
+        {
+            return raw.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        }
+    }
+
+    private static bool PathEquals(string url1, string url2)
+        => string.Equals(NormalizeComparisonPath(url1), NormalizeComparisonPath(url2), StringComparison.OrdinalIgnoreCase);
 }

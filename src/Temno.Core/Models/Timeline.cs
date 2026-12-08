@@ -464,6 +464,56 @@ public sealed class WordTiming
     };
 }
 
+/// <summary>
+/// Canonical detector marker kinds. Manual user markers leave <see cref="Marker.Kind"/> null.
+/// </summary>
+public static class MarkerKinds
+{
+    public const string ShotCut = "shot_cut";
+    public const string AudioMoment = "audio_moment";
+    public const string VisualMatch = "visual_match";
+    public const string ManualFilter = "manual";
+
+    public static readonly IReadOnlyList<string> All = [ShotCut, AudioMoment, VisualMatch];
+
+    public static bool IsValid(string? kind)
+        => kind is ShotCut or AudioMoment or VisualMatch;
+
+    public static bool TryNormalize(string? kind, out string? normalized)
+    {
+        if (string.IsNullOrWhiteSpace(kind))
+        {
+            normalized = null;
+            return false;
+        }
+
+        normalized = kind.Trim().ToLowerInvariant() switch
+        {
+            ShotCut => ShotCut,
+            AudioMoment => AudioMoment,
+            VisualMatch => VisualMatch,
+            _ => null,
+        };
+        return normalized is not null;
+    }
+
+    public static string DefaultColorFor(string? kind) => kind switch
+    {
+        ShotCut => "blue",
+        AudioMoment => "orange",
+        VisualMatch => "purple",
+        _ => "blue",
+    };
+
+    public static string DefaultNameFor(string? kind) => kind switch
+    {
+        ShotCut => "Shot cut",
+        AudioMoment => "Audio moment",
+        VisualMatch => "Visual match",
+        _ => "Marker",
+    };
+}
+
 public sealed class Marker
 {
     [JsonPropertyName("id")]
@@ -480,6 +530,26 @@ public sealed class Marker
 
     [JsonPropertyName("note")]
     public string? Note { get; set; }
+
+    /// <summary>
+    /// Optional detector kind (<c>"shot_cut"</c>, <c>"audio_moment"</c>, <c>"visual_match"</c>).
+    /// Null (and omitted from JSON) for manual user markers so Mac <c>decodeIfPresent</c> stays untouched.
+    /// </summary>
+    [JsonPropertyName("kind"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Kind { get; set; }
+
+    /// <summary>
+    /// Optional normalized confidence/intensity score in <c>0.0.1.0</c>. Omitted from JSON when null.
+    /// </summary>
+    [JsonPropertyName("score"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double? Score { get; set; }
+
+    /// <summary>
+    /// Optional range end frame for span markers (e.g. audio moments or visual match spans).
+    /// Null (and omitted from JSON) for point markers.
+    /// </summary>
+    [JsonPropertyName("endFrame"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? EndFrame { get; set; }
 }
 
 public sealed class Transition

@@ -56,7 +56,9 @@ public static class TranscriptDiskCache
     }
 
     public static string PathForKey(string key)
-        => Path.Combine(RootDirectory, key + ".json");
+        // KeyForPath also identifies media for resumable hosted requests. Version the cached
+        // transcription separately so an alignment upgrade cannot change that source identity.
+        => Path.Combine(RootDirectory, key + ".v2.json");
 
     public static bool TryLoad(string mediaPath, out TranscriptionResult? result)
     {
@@ -103,6 +105,28 @@ public static class TranscriptDiskCache
         catch
         {
             return false;
+        }
+    }
+
+    public static bool Remove(string mediaPath)
+    {
+        if (string.IsNullOrWhiteSpace(mediaPath) || !File.Exists(mediaPath))
+            return false;
+
+        lock (Gate)
+        {
+            try
+            {
+                var path = PathForKey(KeyForPath(mediaPath));
+                if (!File.Exists(path))
+                    return false;
+                File.Delete(path);
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
         }
     }
 }

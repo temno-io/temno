@@ -22,3 +22,8 @@ read path (this app reads `.palmier`, writes `.temno`) and the
 
 This repository is licensed under the GNU General Public License, version 3.
 See LICENSE for the complete license text.
+
+Bundled third-party components keep their own licenses; see THIRD-PARTY-NOTICES.md
+for full attributions and license texts, including:
+- SigLIP 2 vision-only ONNX weights derived from google/siglip2-base-patch16-256,
+  Copyright Google LLC, licensed under the Apache License, Version 2.0.

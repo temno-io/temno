@@ -76,11 +76,16 @@ public sealed partial class AgentPanelControl : UserControl
         InitializeComponent();
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
+        // The one image drop target, heard even where the message box or a picker handled the drag first.
+        PanelRoot.AddHandler(UIElement.DragOverEvent, new DragEventHandler(Panel_DragOver), handledEventsToo: true);
+        PanelRoot.AddHandler(UIElement.DropEvent, new DragEventHandler(Panel_Drop), handledEventsToo: true);
         HostedModelBox.DropDownClosed += (_, _) => OnHostedDropDownClosed();
         HostedEffortBox.DropDownClosed += (_, _) => OnHostedDropDownClosed();
+        ByokModelBox.DropDownClosed += (_, _) => OnHostedDropDownClosed();
+        ByokEffortBox.DropDownClosed += (_, _) => OnHostedDropDownClosed();
         // The model list has grown to six creators and eleven models. It renders inside the window, is no taller than
         // this panel (it scrolls when the panel is shorter), and slides back inside the panel if it pokes out above or below.
-        foreach (var box in new[] { HostedModelBox, HostedEffortBox })
+        foreach (var box in new[] { HostedModelBox, HostedEffortBox, ByokModelBox, ByokEffortBox })
             WindowPopout.KeepDropDownWithin(box, this, AppTheme.AgentPanel.DropDownMinHeight);
         // A disabled header button dims (SetActionEnabled); WinUI's grey disabled chip would
         // make it read as pressed.
@@ -207,6 +212,9 @@ public sealed partial class AgentPanelControl : UserControl
                     if (!_loaded) return;
                     if (_chatBusy != _chat.IsBusy) SetBusy(_chat.IsBusy);
                     if (_chat.TakeWithdrawnDraft() is { } withdrawn) RestoreDraft(withdrawn);
+                    RestoreAttachments(_chat.TakeWithdrawnImages());
+                    // Once the reply shows text, lift the waiting scrim so it can be read as it streams.
+                    if (_chatTab && _chatBusy && _chat.ReplyStreaming) HideBusyOverlay();
                     ApplyChatCapability();
                     RenderChat();
                 };
@@ -259,6 +267,7 @@ public sealed partial class AgentPanelControl : UserControl
         ApplyComposerEnabled();
         UpdateEmptyChat();
         ApplyChatActions();
+        RenderAttachments();
     }
 
     private void ApplyChatCapability()
@@ -271,8 +280,11 @@ public sealed partial class AgentPanelControl : UserControl
         ApplyComposerEnabled();
         UpdateEmptyChat();
         RenderHostedBar();
+        RenderByokBar();
         RenderPendingTurn();
         ApplyChatActions();
+        // Signing in, out, or saving a key changes whether images can be attached.
+        RenderAttachments();
     }
 
     /// <summary>
@@ -555,12 +567,17 @@ public sealed partial class AgentPanelControl : UserControl
     private async void SendChat()
     {
         var text = Draft.Trim();
-        if (string.IsNullOrEmpty(text) || _chatBusy)
+        if ((string.IsNullOrEmpty(text) && _attachments.Count == 0) || _chatBusy)
             return;
 
         ChatErrorBar.IsOpen = false;
         if (!_chat.IsConfigured)
             return;
+        if (_pendingIntakes > 0)
+        {
+            ShowChatError("An image is still being attached. Send again once it appears above the message.");
+            return;
+        }
         if (_chat.HasForeignPendingTurn)
         {
             ShowChatError("Run or discard the message above before you send another.");
@@ -570,7 +587,13 @@ public sealed partial class AgentPanelControl : UserControl
         // Sending while a turn is pending reconnects it. Keep a new draft for its own later turn.
         var beforeSend = _chat.Session;
         var resuming = _chat.HasPendingHostedTurn;
-        if (!resuming) ChatDraft = "";
+        // The images leave the strip with the text, and come back with it if the message is not sent.
+        List<AgentImageAttachment> images = [];
+        if (!resuming)
+        {
+            ChatDraft = "";
+            images = TakeAttachments();
+        }
         var generation = ++_sendGeneration;
         SetBusy(true);
         try
@@ -580,7 +603,7 @@ public sealed partial class AgentPanelControl : UserControl
             {
                 try
                 {
-                    await _chat.SendAsync(text, hold).ConfigureAwait(true);
+                    await _chat.SendAsync(text, images, hold).ConfigureAwait(true);
                     break;
                 }
                 catch (HostedApiException ex) when (!resuming && hold == HostedAgentConversation.AutomaticHold
@@ -615,10 +638,11 @@ public sealed partial class AgentPanelControl : UserControl
             if (generation != _sendGeneration)
                 return;
             RenderChat();
-            if (resuming && ex.WithdrawnText is { Length: > 0 } withdrawn)
+            if (resuming && ex.WithdrawnText is { } withdrawn && (withdrawn.Length > 0 || ex.WithdrawnImages is { Count: > 0 }))
             {
                 // The resumed message was never admitted and left the chat; do not lose it.
-                RestoreDraft(withdrawn);
+                if (withdrawn.Length > 0) RestoreDraft(withdrawn);
+                RestoreAttachments(ex.WithdrawnImages);
                 ShowChatError("Your earlier message was not sent and is back in the composer. " + ex.Message);
             }
             else
@@ -642,9 +666,11 @@ public sealed partial class AgentPanelControl : UserControl
             {
                 // The text goes back to the Chat draft, even if Tools is on screen now.
                 var afterSend = _chat.Session;
-                if (string.IsNullOrEmpty(ChatDraft) && (afterSend.Id != beforeSend.Id
-                    || afterSend.Messages.Count == beforeSend.Messages.Count))
+                var unsent = afterSend.Id != beforeSend.Id || afterSend.Messages.Count == beforeSend.Messages.Count;
+                if (string.IsNullOrEmpty(ChatDraft) && unsent)
                     ChatDraft = text;
+                if (unsent)
+                    RestoreAttachments(images);
                 SetBusy(_chat.IsBusy);
             }
             if (_chat.UsesHosted)
@@ -685,7 +711,8 @@ public sealed partial class AgentPanelControl : UserControl
                 await _chat.RunPendingAsync().ConfigureAwait(true);
             }
             catch (HostedApiException ex) when (ex.Code == "hold_confirmation_required"
-                && ex.SuggestedHoldCredits is { } suggested && ex.WithdrawnText is { Length: > 0 } withdrawn)
+                && ex.SuggestedHoldCredits is { } suggested && ex.WithdrawnText is { } withdrawn
+                && (withdrawn.Length > 0 || ex.WithdrawnImages is { Count: > 0 }))
             {
                 // Run quotes as a new message does: nothing was held. Ask once; Continue sends that text with
                 // the hold named, and Don't send leaves it in the composer.
@@ -696,11 +723,14 @@ public sealed partial class AgentPanelControl : UserControl
                     || !_loaded || _chat.Session.Id != beforeRun.Id)
                 {
                     if (generation == _sendGeneration && _loaded)
-                        RestoreDraft(withdrawn);
+                    {
+                        if (withdrawn.Length > 0) RestoreDraft(withdrawn);
+                        RestoreAttachments(ex.WithdrawnImages);
+                    }
                     return;
                 }
                 SetBusy(true);
-                await _chat.SendAsync(withdrawn, suggested).ConfigureAwait(true);
+                await _chat.SendAsync(withdrawn, ex.WithdrawnImages, suggested).ConfigureAwait(true);
             }
             if (generation != _sendGeneration)
                 return;
@@ -712,9 +742,10 @@ public sealed partial class AgentPanelControl : UserControl
             if (generation != _sendGeneration)
                 return;
             RenderChat();
-            if (ex.WithdrawnText is { Length: > 0 } withdrawn)
+            if (ex.WithdrawnText is { } withdrawn && (withdrawn.Length > 0 || ex.WithdrawnImages is { Count: > 0 }))
             {
-                RestoreDraft(withdrawn);
+                if (withdrawn.Length > 0) RestoreDraft(withdrawn);
+                RestoreAttachments(ex.WithdrawnImages);
                 ShowChatError("The message was not sent and is back in the composer. " + ex.Message);
             }
             else
@@ -938,7 +969,7 @@ public sealed partial class AgentPanelControl : UserControl
 
     private void OnBusyDelayTick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
     {
-        if (!Busy)
+        if (!Busy || (_chatTab && _chat.ReplyStreaming))
             return;
         ChatBusyLabel.Text = _chatTab ? "Waiting…" : "Running tool…";
         ChatBusyOverlay.Visibility = Visibility.Visible;
@@ -1002,10 +1033,14 @@ public sealed partial class AgentPanelControl : UserControl
         ChatHost.Children.Clear();
         var snapshot = _chat.Session;
         var skillReads = new HashSet<string>(StringComparer.Ordinal);
+        var loaderCalls = new HashSet<string>(StringComparer.Ordinal);
         foreach (var message in snapshot.Messages)
         {
             if (message.Role == AgentMessageRole.system)
                 continue;
+            // The user's attachments, as thumbnails in their own bubble above the message's text.
+            if (message.Role == AgentMessageRole.user && message.Images is { Count: > 0 } pictures)
+                AppendBubble(ChatHost, SentImages(pictures), user: true, error: false);
             foreach (var block in message.Blocks)
             {
                 if (block.Kind == AgentContentBlock.KindText && !string.IsNullOrEmpty(block.Text))
@@ -1016,6 +1051,19 @@ public sealed partial class AgentPanelControl : UserControl
                         user: message.Role == AgentMessageRole.user,
                         error: false,
                         receipt: false);
+                }
+                else if (block.Kind == AgentContentBlock.KindToolUse && block.Name == HostedToolGroups.Loader)
+                {
+                    // Loading tool schemas changes nothing; one quiet receipt names what was loaded.
+                    if (block.Id is { } loaderId) loaderCalls.Add(loaderId);
+                    var groups = HostedToolGroups.RequestedGroups(block.Input);
+                    AppendChatBubble(ChatHost, "Loading tools: " + (groups.Count > 0 ? string.Join(", ", groups) : "none named"),
+                        user: false, error: false, receipt: true);
+                }
+                else if (block.Kind == AgentContentBlock.KindToolResult && block.IsError != true
+                    && block.ToolUseId is { } loadedId && loaderCalls.Contains(loadedId))
+                {
+                    continue;
                 }
                 else if (block.Kind == AgentContentBlock.KindToolUse)
                 {
@@ -1058,7 +1106,7 @@ public sealed partial class AgentPanelControl : UserControl
             return JsonNode.Parse(string.IsNullOrWhiteSpace(input) ? "{}" : input)?["id"] is JsonValue value
                 && value.TryGetValue<string>(out var id) && SkillDocument.IsValidName(id) ? id : null;
         }
-        catch (System.Text.Json.JsonException)
+        catch (Exception ex) when (ex is System.Text.Json.JsonException or ArgumentException or InvalidOperationException)
         {
             return null;
         }
@@ -1076,7 +1124,7 @@ public sealed partial class AgentPanelControl : UserControl
         var cause = text.Length > 280 ? text[..280] + "…" : text;
         // A hosted cause is already the user's message (HostedApiErrors); the old suffix was a developer note.
         ChatErrorBar.Message = _chatTab
-            ? cause + (_chat.UsesHosted ? "" : " Open Settings → AI Chat to verify the key and endpoint.")
+            ? cause + (_chat.UsesHosted || cause.Contains("image", StringComparison.OrdinalIgnoreCase) ? "" : " Open Settings → AI Chat to verify the key and endpoint.")
             : cause + " Try help, or check the tool name and JSON arguments.";
         ChatErrorBar.IsOpen = true;
     }
@@ -1088,6 +1136,72 @@ public sealed partial class AgentPanelControl : UserControl
         AppendChatBubble(ToolsHost, text, user: false, error: false, receipt: false);
 
     private const double BubbleMaxWidth = 320;
+
+    // Decoded sent-image thumbnails, reused across renders: a streamed reply re-renders the chat every 100 ms.
+    private readonly Dictionary<(string, int), BitmapImage> _sentThumbnails = [];
+
+    private async Task LoadSentThumbnailAsync(Image target, string? base64, int decodeWidth)
+    {
+        if (string.IsNullOrEmpty(base64)) return;
+        if (_sentThumbnails.TryGetValue((base64, decodeWidth), out var cached))
+        {
+            target.Source = cached;
+            return;
+        }
+        await LoadThumbnailAsync(target, base64, decodeWidth);
+        if (target.Source is BitmapImage decoded)
+        {
+            if (_sentThumbnails.Count >= 48) _sentThumbnails.Clear();
+            _sentThumbnails[(base64, decodeWidth)] = decoded;
+        }
+    }
+
+    private static (double Width, double Height) FitSentImageBox(int imageWidth, int imageHeight, double maxWidth)
+    {
+        if (imageWidth <= 0 || imageHeight <= 0)
+            return (maxWidth, maxWidth);
+        var scale = Math.Min(1.0, Math.Min(maxWidth / imageWidth, (2 * maxWidth) / imageHeight));
+        return (Math.Max(1, Math.Round(imageWidth * scale)), Math.Max(1, Math.Round(imageHeight * scale)));
+    }
+
+    /// <summary>A sent message's images, two to a row, each no wider than half the bubble.</summary>
+    private UIElement SentImages(IReadOnlyList<AgentImageAttachment> images)
+    {
+        var grid = new Grid { ColumnSpacing = AppTheme.Spacing.Sm, RowSpacing = AppTheme.Spacing.Sm };
+        var columns = Math.Min(2, images.Count);
+        for (var c = 0; c < columns; c++) grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var width = Math.Floor((ToolImageMaxWidth - (columns - 1) * AppTheme.Spacing.Sm) / columns);
+        for (var i = 0; i < images.Count; i++)
+        {
+            if (i % columns == 0) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            var image = images[i];
+            // The box is sized from the stored dimensions before the pixels decode, so the transcript never shifts under the
+            // reader; a chat file is untrusted, so a size that makes no sense gets a square box instead.
+            var (boxWidth, boxHeight) = FitSentImageBox(image.Width, image.Height, width);
+            var picture = new Image
+            {
+                Stretch = Stretch.Uniform,
+                Width = boxWidth,
+                Height = boxHeight,
+                HorizontalAlignment = HorizontalAlignment.Left,
+            };
+            var name = string.IsNullOrWhiteSpace(image.Name) ? $"Image {i + 1}" : image.Name;
+            AutomationProperties.SetName(picture, $"Attached {name}, {image.Width} by {image.Height}");
+            ToolTipService.SetToolTip(picture, $"{name} · {image.Width}×{image.Height}");
+            _ = LoadSentThumbnailAsync(picture, image.Base64, (int)Math.Round(boxWidth));
+            Grid.SetRow(picture, i / columns);
+            Grid.SetColumn(picture, i % columns);
+            grid.Children.Add(picture);
+        }
+        // Downscale uniformly when the docked Agent panel is narrower than BubbleMaxWidth so images never clip on the right.
+        return new Viewbox
+        {
+            Stretch = Stretch.Uniform,
+            StretchDirection = StretchDirection.DownOnly,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Child = grid,
+        };
+    }
 
     private void AppendChatBubble(Panel host, string text, bool user, bool error, bool receipt)
         => AppendBubble(host, BubbleText(text, user, error, receipt), user, error);
@@ -1216,7 +1330,7 @@ public sealed partial class AgentPanelControl : UserControl
                 await bitmap.SetSourceAsync(stream);
             }
             image.ImageFailed += (_, _) => ShowToolImageError(slot, number, error);
-            image.Width = width;
+            image.MaxWidth = width;
             image.Source = bitmap;
             ScrollToolsToEnd();
         }
@@ -1259,7 +1373,7 @@ public sealed partial class AgentPanelControl : UserControl
         // An open list is mid-interaction. Clearing its items or moving its selection then —
         // a session update landing while the user holds it open — fails WinUI fast with 0x8000FFFF.
         // Skip the render and run it once the list closes.
-        if (HostedModelBox.IsDropDownOpen || HostedEffortBox.IsDropDownOpen)
+        if (HostedModelBox.IsDropDownOpen || HostedEffortBox.IsDropDownOpen || ByokModelBox.IsDropDownOpen || ByokEffortBox.IsDropDownOpen)
         {
             _hostedRenderDeferred = true;
             return;
@@ -1283,9 +1397,13 @@ public sealed partial class AgentPanelControl : UserControl
             foreach (var (creator, group) in HostedModelNames.Grouped(_chat.Catalog?.Models ?? []))
             {
                 models.Add(new(null, creator, Header: true));
-                models.AddRange(group.Select(model => new HostedPickerEntry(model.Id, HostedModelNames.Label(model))));
+                models.AddRange(group.Select(model => new HostedPickerEntry(
+                    model.Id,
+                    HostedModelNames.Label(model),
+                    MarkKey: HostedModelNames.AuthorFor(model))));
             }
-            SyncHostedItems(HostedModelBox, models, profile?.Id, StringComparison.Ordinal);
+            var rowTemplate = (DataTemplate)Resources["HostedModelRowTemplate"];
+            SyncHostedItems(HostedModelBox, models, profile?.Id, StringComparison.Ordinal, rowTemplate, dense: true);
 
             if (profile is not null)
             {
@@ -1337,7 +1455,8 @@ public sealed partial class AgentPanelControl : UserControl
             ? $"{HostedApiErrors.Credits(credits.Available)} credits available."
             : AccountSessionService.Current.BalanceError ?? "Balance not loaded yet.";
         var draft = ChatDraft.ReplaceLineEndings("\n");
-        HostedEstimateText.Text = !string.IsNullOrWhiteSpace(draft) && _chat.DraftEstimate(draft) is { } estimate
+        HostedEstimateText.Text = (!string.IsNullOrWhiteSpace(draft) || _attachments.Count > 0)
+            && _chat.DraftEstimate(draft, _attachments) is { } estimate
             ? $"Est. {HostedEstimate.Range(estimate.Low, estimate.High)} credits. {available}"
             : available;
     }
@@ -1392,6 +1511,80 @@ public sealed partial class AgentPanelControl : UserControl
             return;
         _hostedRenderDeferred = false;
         DispatcherQueue.TryEnqueue(RenderHostedBar);
+        DispatcherQueue.TryEnqueue(RenderByokBar);
+    }
+
+    /// <summary>
+    /// The own-key bar, shown when chat runs on the user's key: the model (pick or type an ID) and the effort, saved
+    /// to Settings as they change. The empty effort is the old rule, shown as the level it sends.
+    /// </summary>
+    private void RenderByokBar()
+    {
+        if (ByokChatBar is null)
+            return;
+        if (ByokModelBox.IsDropDownOpen || ByokEffortBox.IsDropDownOpen)
+        {
+            _hostedRenderDeferred = true;
+            return;
+        }
+        var show = _chatTab && !_chat.UsesHosted && _chat.IsConfigured;
+        ByokChatBar.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        if (!show)
+            return;
+        var choices = AgentChatController.ReadOwnKeyChoices();
+        var editable = !_chat.IsBusy;
+        ByokModelBox.IsEnabled = editable;
+        ByokEffortBox.IsEnabled = editable;
+        _syncingHosted = true;
+        try
+        {
+            SyncHostedItems(ByokModelBox, choices.Models.Select(m => new HostedPickerEntry(m, m)).ToList(), choices.Model, StringComparison.Ordinal);
+            if (!string.Equals(ByokModelBox.Text, choices.Model, StringComparison.Ordinal))
+                ByokModelBox.Text = choices.Model;
+            var sent = choices.OpenAiCompatible ? (choices.Effort.Length == 0 ? null : choices.Effort)
+                : AgentEffort.Resolve(choices.Effort, choices.Model);
+            var efforts = new List<HostedPickerEntry> { new(AgentEffort.ModelDefault, "Model default") };
+            efforts.AddRange(choices.Efforts.Select(e => new HostedPickerEntry(e, AgentChatController.EffortLabel(e))));
+            var selected = sent is null || sent == AgentEffort.ModelDefault ? AgentEffort.ModelDefault : sent;
+            if (!efforts.Exists(e => e.Tag == selected))
+                efforts.Add(new(selected, AgentChatController.EffortLabel(selected)));
+            SyncHostedItems(ByokEffortBox, efforts, selected, StringComparison.OrdinalIgnoreCase);
+            ByokStatusText.Text = choices.OpenAiCompatible
+                ? $"Your OpenAI-compatible endpoint at {choices.Endpoint}. Replies stream; your provider bills your key."
+                : "Your Anthropic key. Replies stream; Anthropic bills your key, and repeated context is cached.";
+        }
+        finally
+        {
+            _syncingHosted = false;
+        }
+    }
+
+    private void ByokModel_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_syncingHosted || ByokModelBox.SelectedItem is not ComboBoxItem { Tag: string model })
+            return;
+        _chat.ApplyOwnKeyChoices(model, null);
+        DispatcherQueue.TryEnqueue(RenderByokBar);
+    }
+
+    private void ByokModel_TextSubmitted(ComboBox sender, ComboBoxTextSubmittedEventArgs args)
+    {
+        if (_syncingHosted)
+            return;
+        var model = args.Text?.Trim() ?? "";
+        if (model.Length == 0)
+            return;
+        args.Handled = true;
+        _chat.ApplyOwnKeyChoices(model, null);
+        DispatcherQueue.TryEnqueue(RenderByokBar);
+    }
+
+    private void ByokEffort_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_syncingHosted || ByokEffortBox.SelectedItem is not ComboBoxItem { Tag: string effort })
+            return;
+        _chat.ApplyOwnKeyChoices(null, effort);
+        DispatcherQueue.TryEnqueue(RenderByokBar);
     }
 
     /// <summary>
@@ -1401,22 +1594,55 @@ public sealed partial class AgentPanelControl : UserControl
     /// inside its own SelectionChanged — replacing the very item being selected.
     /// </summary>
     private static void SyncHostedItems(
-        ComboBox box, IReadOnlyList<HostedPickerEntry> entries, string? selectedTag, StringComparison comparison)
+        ComboBox box,
+        IReadOnlyList<HostedPickerEntry> entries,
+        string? selectedTag,
+        StringComparison comparison,
+        DataTemplate? markRowTemplate = null,
+        bool dense = false)
     {
         var same = box.Items.Count == entries.Count;
         for (var i = 0; same && i < entries.Count; i++)
         {
+            var expectedMark = entries[i].MarkKey is null ? null : ProviderMarks.NormalizeKey(entries[i].MarkKey);
             same = box.Items[i] is ComboBoxItem item
                    && string.Equals(item.Tag as string, entries[i].Tag, StringComparison.Ordinal)
-                   && string.Equals(item.Tag is null ? AutomationProperties.GetName(item) : item.Content as string, entries[i].Label, StringComparison.Ordinal)
-                   && (item.Tag is null) == entries[i].Header;
+                   && (item.Tag is null) == entries[i].Header
+                   && (entries[i].Header
+                       ? string.Equals(AutomationProperties.GetName(item), entries[i].Label, StringComparison.Ordinal)
+                       : markRowTemplate is not null && entries[i].MarkKey is not null
+                           ? item.Content is ProviderMarkOption option
+                             && string.Equals(option.Label, entries[i].Label, StringComparison.Ordinal)
+                             && string.Equals(option.MarkKey, expectedMark, StringComparison.Ordinal)
+                           : string.Equals(item.Content as string, entries[i].Label, StringComparison.Ordinal));
         }
 
         if (!same)
         {
             box.Items.Clear();
+            var itemStyle = dense ? TemnoMenu.ComboItemStyle(dense: true) : null;
             foreach (var entry in entries)
-                box.Items.Add(entry.Header ? TemnoMenu.ComboHeading(entry.Label, box.Items.Count == 0) : new ComboBoxItem { Content = entry.Label, Tag = entry.Tag });
+            {
+                if (entry.Header)
+                {
+                    box.Items.Add(TemnoMenu.ComboHeading(entry.Label, box.Items.Count == 0));
+                    continue;
+                }
+                var item = new ComboBoxItem { Tag = entry.Tag };
+                if (itemStyle is not null)
+                    item.Style = itemStyle;
+                if (markRowTemplate is not null && entry.MarkKey is not null)
+                {
+                    item.Content = new ProviderMarkOption(entry.Label, entry.MarkKey);
+                    item.ContentTemplate = markRowTemplate;
+                    AutomationProperties.SetName(item, entry.Label);
+                }
+                else
+                {
+                    item.Content = entry.Label;
+                }
+                box.Items.Add(item);
+            }
         }
 
         ComboBoxItem? selected = null;
@@ -1433,5 +1659,5 @@ public sealed partial class AgentPanelControl : UserControl
             box.SelectedItem = selected;
     }
 
-    private sealed record HostedPickerEntry(string? Tag, string Label, bool Header = false);
+    private sealed record HostedPickerEntry(string? Tag, string Label, bool Header = false, string? MarkKey = null);
 }

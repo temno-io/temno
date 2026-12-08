@@ -90,7 +90,7 @@ public sealed class WhisperNetTranscriptionProvider : ITranscriptionProvider
                     ex);
             }
 
-            var mapped = new List<WhisperMappedSegment>();
+            var result = new TranscriptionResult { Language = language ?? whisperLang };
             for (double start = 0; start < duration; start += WindowSeconds - OverlapSeconds)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -125,56 +125,47 @@ public sealed class WhisperNetTranscriptionProvider : ITranscriptionProvider
                     .WithTokenTimestamps()
                     .Build();
 
-                var keepAfter = start <= 0 ? -1.0 : OverlapSeconds / 2.0;
+                var mapped = new List<WhisperMappedSegment>();
                 await foreach (var segment in processor.ProcessAsync(buffer.Samples, cancellationToken)
                     .ConfigureAwait(false))
                 {
-                    var relStart = segment.Start.TotalSeconds;
-                    var relEnd = segment.End.TotalSeconds;
-                    if (relEnd <= keepAfter)
-                        continue;
-
                     var tokens = new List<WhisperMappedToken>();
                     foreach (var token in segment.Tokens)
                     {
                         var t0 = WhisperTranscriptMapper.CentisecondsToSeconds(token.Start);
                         var t1 = WhisperTranscriptMapper.CentisecondsToSeconds(token.End);
-                        if (t1 <= keepAfter && t0 <= keepAfter)
-                            continue;
-                        tokens.Add(new WhisperMappedToken(token.Text ?? "", t0, t1));
+                        tokens.Add(new WhisperMappedToken(token.Text ?? "", t0, t1)
+                        {
+                            DtwTime = token.DtwTimestamp >= 0
+                                ? WhisperTranscriptMapper.CentisecondsToSeconds(token.DtwTimestamp) : null,
+                        });
                     }
 
                     mapped.Add(new WhisperMappedSegment
                     {
                         Text = segment.Text ?? "",
-                        Start = relStart + start,
-                        End = relEnd + start,
-                        Tokens = OffsetTokens(tokens, start),
+                        Start = segment.Start.TotalSeconds,
+                        End = segment.End.TotalSeconds,
+                        Tokens = tokens,
                     });
                 }
+                var pauses = SilenceDetector.AnalyzeSamples(buffer.Samples, buffer.SampleRate,
+                    new SilenceDetectionOptions { SpeechPaddingSeconds = 0 });
+                var last = duration - start <= WindowSeconds;
+                var keepEnd = Math.Min((double)buffer.SampleFrameCount / buffer.SampleRate,
+                    last ? length : length - OverlapSeconds / 2);
+                WhisperTranscriptMapper.AppendWindow(result, mapped, pauses, start,
+                    start == 0 ? 0 : OverlapSeconds / 2, keepEnd);
+                if (last) break;
             }
 
-            var result = WhisperTranscriptMapper.FromSegments(mapped, language ?? whisperLang);
-            return TrimToMedia(result, duration);
+            result.Text = string.Join(" ", result.Words.Select(w => w.Text));
+            return result;
         }
         finally
         {
             RunGate.Release();
         }
-    }
-
-    private static List<WhisperMappedToken> OffsetTokens(List<WhisperMappedToken> tokens, double offset)
-    {
-        if (offset == 0)
-            return tokens;
-        return tokens.Select(t => new WhisperMappedToken(t.Text, t.Start + offset, t.End + offset)).ToList();
-    }
-
-    private static TranscriptionResult TrimToMedia(TranscriptionResult result, double duration)
-    {
-        result.Words.RemoveAll(w => (w.Start ?? 0) >= duration);
-        result.Segments.RemoveAll(s => s.Start >= duration);
-        return result;
     }
 
     public static string ResolveLanguage(string? hint)
@@ -201,7 +192,12 @@ public sealed class WhisperNetTranscriptionProvider : ITranscriptionProvider
             // The packaged model sits under WindowsApps, which the user cannot write; the user-data
             // fallback and TEMNO_WHISPER_MODEL are writable only by the user who launched Temno.
             WhisperModelStore.VerifyPinned(modelPath);
-            _factory = WhisperFactory.FromPath(modelPath);
+            _factory = WhisperFactory.FromPath(modelPath, new WhisperFactoryOptions
+            {
+                UseDtwTimeStamps = true,
+                // VerifyPinned also applies to renamed files provided through TEMNO_WHISPER_MODEL.
+                HeadsPreset = WhisperAlignmentHeadsPreset.BaseEn,
+            });
             _factoryPath = modelPath;
             return _factory;
         }

@@ -31,8 +31,9 @@ public sealed partial class GenerationComposer
             _operation = model.Operations.First(o => _imageCatalog.IsAvailable(model, o.Operation)).Operation;
         _operationButton.Visibility = model is null ? Visibility.Collapsed : Visibility.Visible;
         SetTrigger(_operationButton, _operation == HostedImageOperations.Edit ? "Edit" : "Generate");
-        var label = ModelsForKind().FirstOrDefault(m => m.Id == _modelId)?.Name ?? "No available models";
-        SetButtonText(_models, label);
+        var selectedChoice = ModelsForKind().FirstOrDefault(m => m.Id == _modelId);
+        var label = selectedChoice?.Name ?? "No available models";
+        SetButtonText(_models, label, selectedChoice?.MarkKey);
         ToolTipService.SetToolTip(_models, label);
         _settingsContent.Children.Add(TemnoMenu.Title(label, inset: false));
         if (model is not null)

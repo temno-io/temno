@@ -27,6 +27,7 @@ public sealed class UserPreferences
     public TelemetryPrefs Telemetry { get => _telemetry; set => _telemetry = value ?? new(); }
     public ExportPrefs Export { get => _export; set => _export = value ?? new(); }
     public PreviewPrefs Preview { get => _preview; set => _preview = value ?? new(); }
+    public HomePrefs Home { get => _home; set => _home = value ?? new(); }
 
     private AgentPrefs _agent = new();
     private GenerationPrefs _generation = new();
@@ -35,6 +36,7 @@ public sealed class UserPreferences
     private TelemetryPrefs _telemetry = new();
     private ExportPrefs _export = new();
     private PreviewPrefs _preview = new();
+    private HomePrefs _home = new();
 
     /// <summary>
     /// Remembered expand/collapse for editor <c>SectionHeader</c>s, keyed by section id
@@ -166,6 +168,19 @@ public sealed class UserPreferences
             ? m
             : AgentPrefs.DefaultModel;
 
+    /// <summary>True when chat on the user's own key speaks OpenAI-compatible Chat Completions.</summary>
+    public bool UsesOpenAiCompatibleChat
+        => string.Equals(Agent.Provider, AgentPrefs.OpenAiProvider, StringComparison.OrdinalIgnoreCase);
+
+    public string ResolveOpenAiApiKey()
+        => FirstNonEmpty(EnvCompat.Get("TEMNO_OPENAI_API_KEY"), Agent.OpenAiApiKey);
+
+    public string ResolveOpenAiBaseUrl()
+        => FirstNonEmpty(EnvCompat.Get("TEMNO_OPENAI_BASE_URL"), Agent.OpenAiBaseUrl).TrimEnd('/');
+
+    public string ResolveOpenAiModel()
+        => FirstNonEmpty(EnvCompat.Get("TEMNO_OPENAI_MODEL"), Agent.OpenAiModel);
+
     public string ResolveGenerationApiKey()
         => FirstNonEmpty(EnvCompat.Get("TEMNO_API_KEY"), Generation.ApiKey);
 
@@ -264,6 +279,23 @@ public sealed class AgentPrefs
     /// Hosted chat is the default once a gateway URL and session exist.
     /// </summary>
     public bool PreferByok { get; set; }
+
+    /// <summary><see cref="AnthropicProvider"/> (Messages API) or <see cref="OpenAiProvider"/> (Chat Completions).</summary>
+    public string Provider { get; set; } = AnthropicProvider;
+
+    public const string AnthropicProvider = "anthropic";
+    public const string OpenAiProvider = "openai";
+
+    /// <summary>An OpenAI-compatible endpoint's API root, such as https://api.openai.com/v1 or a local server's.</summary>
+    public string OpenAiBaseUrl { get; set; } = "";
+    public string OpenAiApiKey { get; set; } = "";
+    public string OpenAiModel { get; set; } = "";
+
+    /// <summary>
+    /// The effort chat on the user's own key asks for (low, medium, high, xhigh, max; minimal on OpenAI-compatible
+    /// models), "default" for the model's own, or empty for the old rule: low on <see cref="DefaultModel"/>, else the model's own.
+    /// </summary>
+    public string Effort { get; set; } = "";
 }
 
 public sealed class GenerationPrefs
@@ -333,4 +365,17 @@ public sealed class PreviewPrefs
     /// "720p" (default), "540p", "360p", or a custom even max-edge pixel count.
     /// </summary>
     public string Resolution { get; set; } = PreviewResolution.DefaultTag;
+}
+
+public sealed class HomePrefs
+{
+    /// <summary>Fields this build does not know, kept so a Save by another build does not erase them.</summary>
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? ExtensionData { get; set; }
+
+    /// <summary>Home browser layout: "grid" (default) or "list".</summary>
+    public string ViewMode { get; set; } = "grid";
+
+    /// <summary>Home browser sort: "opened" (default), "name", "duration", or "size".</summary>
+    public string SortBy { get; set; } = "opened";
 }

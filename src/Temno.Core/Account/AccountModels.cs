@@ -85,6 +85,8 @@ public sealed class HostedApiException : InvalidOperationException
     // The user text of a submission that was definitely never admitted and has been taken back out
     // of the chat, so the caller can return it to the composer.
     public string? WithdrawnText { get; init; }
+    // The images that submission carried, returned to the composer with its text.
+    public IReadOnlyList<Temno.Core.Agent.AgentImageAttachment>? WithdrawnImages { get; init; }
 
     public bool IsInsufficientCredits =>
         string.Equals(Code, "insufficient_credits", StringComparison.OrdinalIgnoreCase)

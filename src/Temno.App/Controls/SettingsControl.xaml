@@ -134,7 +134,7 @@
             <TextBlock
                 FontSize="{StaticResource AppTheme.FontSize.SmMd}"
                 Foreground="{StaticResource AppTheme.Text.Tertiary}"
-                Text="Configure BYOK Anthropic chat. Signed-in hosted chat is the default when a gateway URL is set."
+                Text="Chat on your own key: Anthropic, or any OpenAI-compatible endpoint (OpenAI, OpenRouter, a local server). Signed-in hosted chat is the default when a gateway URL is set."
                 TextWrapping="WrapWholeWords" />
             <StackPanel Spacing="{StaticResource AppTheme.Spacing.Xs}">
                 <TextBlock
@@ -163,17 +163,34 @@
                     VerticalAlignment="Center"
                     FontSize="{StaticResource AppTheme.FontSize.SmMd}"
                     Foreground="{StaticResource AppTheme.Text.Secondary}"
-                    Text="Prefer my Anthropic key"
+                    Text="Prefer my own key"
                     TextWrapping="WrapWholeWords" />
                 <ToggleSwitch
                     x:Name="PreferByokSwitch"
                     Grid.Column="1"
                     VerticalAlignment="Center"
-                    AutomationProperties.Name="Prefer Anthropic BYOK over hosted chat"
+                    AutomationProperties.Name="Prefer my own key over hosted chat"
                     OffContent="Off"
                     OnContent="On"
                     ToolTipService.ToolTip="When off, signed-in hosted chat is used if a gateway URL is set" />
             </Grid>
+            <!-- Which API your own key speaks. Each provider keeps its own endpoint, model and key. -->
+            <StackPanel Spacing="{StaticResource AppTheme.Spacing.Xs}">
+                <TextBlock
+                    FontSize="{StaticResource AppTheme.FontSize.Sm}"
+                    Foreground="{StaticResource AppTheme.Text.Tertiary}"
+                    Text="Provider (your own key)" />
+                <ComboBox
+                    x:Name="AgentProviderBox"
+                    HorizontalAlignment="Stretch"
+                    AutomationProperties.Name="AI Chat provider for your own key"
+                    FontSize="{StaticResource AppTheme.FontSize.SmMd}"
+                    SelectionChanged="AgentProvider_SelectionChanged"
+                    ToolTipService.ToolTip="Anthropic's Messages API, or OpenAI-compatible Chat Completions (OpenAI, OpenRouter, LM Studio, Ollama and others)">
+                    <ComboBoxItem Content="Anthropic (Messages API)" Tag="anthropic" />
+                    <ComboBoxItem Content="OpenAI-compatible (Chat Completions)" Tag="openai" />
+                </ComboBox>
+            </StackPanel>
             <StackPanel Spacing="{StaticResource AppTheme.Spacing.Xs}">
                 <TextBlock
                     FontSize="{StaticResource AppTheme.FontSize.Sm}"
@@ -190,6 +207,7 @@
                 <TextBlock
                     FontSize="{StaticResource AppTheme.FontSize.Sm}"
                     Foreground="{StaticResource AppTheme.Text.Tertiary}"
+                    x:Name="AgentModelLabel"
                     Text="Model (your Anthropic key)" />
                 <TextBox
                     x:Name="AgentModelBox"
@@ -209,6 +227,18 @@
                     FontSize="{StaticResource AppTheme.FontSize.SmMd}"
                     PlaceholderText="Paste API key"
                     ToolTipService.ToolTip="ANTHROPIC_API_KEY and TEMNO_ANTHROPIC_API_KEY overlay this when set." />
+            </StackPanel>
+            <StackPanel Spacing="{StaticResource AppTheme.Spacing.Xs}">
+                <TextBlock
+                    FontSize="{StaticResource AppTheme.FontSize.Sm}"
+                    Foreground="{StaticResource AppTheme.Text.Tertiary}"
+                    Text="Effort (your own key)" />
+                <ComboBox
+                    x:Name="AgentEffortBox"
+                    HorizontalAlignment="Stretch"
+                    AutomationProperties.Name="AI Chat effort for your own key"
+                    FontSize="{StaticResource AppTheme.FontSize.SmMd}"
+                    ToolTipService.ToolTip="How hard the model works on your own key. Higher effort spends more of your provider's tokens." />
             </StackPanel>
             <TextBlock
                 x:Name="AgentStatusText"

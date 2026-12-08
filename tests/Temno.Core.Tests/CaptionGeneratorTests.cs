@@ -146,6 +146,63 @@ public sealed class CaptionGeneratorTests : IDisposable
     }
 
     [Fact]
+    public async Task ManualTrimAndWordCut_ExcludeDeletedSpeechFromCaptionsAndIndex()
+    {
+        var transcript = FakeTranscriptionProvider.MakeTranscript(
+            ["head", "keep", "remove", "tail", "end"], wordDurationSeconds: 0.4, gapSeconds: 0.6);
+        var provider = new FakeTranscriptionProvider(transcript);
+        var clip = new Clip
+        {
+            Id = "speech", MediaRef = "M1", MediaType = ClipType.video,
+            TrimStartFrame = 30, StartFrame = 0, DurationFrames = 90,
+        };
+        var session = SessionWith(clip);
+
+        async Task AssertBothViews(params string[] expected)
+        {
+            var index = await TranscriptIndexViewModel.LoadAsync(session, provider);
+            Assert.Equal(expected, index.Words.Select(w => w.Text));
+            var result = await CaptionGenerator.GenerateAsync(session, provider, new CaptionRequest { MaxWords = 4 });
+            Assert.NotEmpty(result.CreatedClipIds);
+            Assert.Equal(expected, session.ActiveTimeline.Tracks[0].Clips.SelectMany(c => c.WordTimings!).Select(w => w.Text));
+            session.Undo();
+        }
+
+        await AssertBothViews("keep", "remove", "tail");
+        var deletion = WordCutPlanner.PlanRemoval(clip, 0, 30, transcript.Words, [(2.0, 2.4)]);
+        Assert.False(deletion.IsEmpty);
+        Assert.True(deletion.ApplyTo(session).Ok);
+        await AssertBothViews("keep", "tail");
+    }
+
+    [Fact]
+    public async Task Generate_RegeneratesLegacyTranscript_AndIndexReusesAlignedCache()
+    {
+        var info = new FileInfo(_mediaA);
+        var identity = string.Join('\u001f', info.FullName.ToLowerInvariant(), info.Length, info.LastWriteTimeUtc.Ticks);
+        var oldKey = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes(identity)));
+        Assert.Equal(oldKey, TranscriptDiskCache.KeyForPath(_mediaA));
+        Directory.CreateDirectory(TranscriptDiskCache.RootDirectory);
+        var legacy = Path.Combine(TranscriptDiskCache.RootDirectory, oldKey + ".json");
+        File.WriteAllText(legacy, """{"text":"stale","words":[{"text":"stale","start":0,"end":1}]}""");
+        Assert.False(TranscriptDiskCache.HasCached(_mediaA));
+        Assert.False(TranscriptDiskCache.TryLoad(_mediaA, out _));
+
+        var session = SessionWith(new Clip
+        {
+            Id = "speech", MediaRef = "M1", MediaType = ClipType.video, DurationFrames = 60,
+        });
+        var provider = new CountingProvider(FakeTranscriptionProvider.MakeTranscript(["aligned"]));
+        await CaptionGenerator.GenerateAsync(session, provider, new CaptionRequest());
+        Assert.Equal(1, provider.Calls);
+        Assert.Equal("aligned", Assert.Single(session.ActiveTimeline.Tracks[0].Clips).TextContent);
+        Assert.True(TranscriptDiskCache.HasCached(_mediaA));
+        var index = await TranscriptIndexViewModel.LoadCachedAsync(session);
+        Assert.Equal("aligned", Assert.Single(index.Words).Text);
+    }
+
+    [Fact]
     public async Task Generate_ReusesDiskCache_WithoutCallingProvider()
     {
         var first = new CountingProvider(FakeTranscriptionProvider.MakeTranscript(["cached", "words"]));

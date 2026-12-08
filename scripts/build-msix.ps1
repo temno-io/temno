@@ -57,6 +57,7 @@ $repoRoot = Get-TemnoRepoRoot -StartPath $PSScriptRoot
 $projectPath = Join-Path $repoRoot 'src\Temno.App\Temno.App.csproj'
 $manifestPath = Join-Path $repoRoot 'src\Temno.App\Package.appxmanifest'
 $whisperModelPath = Join-Path $repoRoot 'tools\whisper\ggml-base.en.bin'
+$siglipModelPath = Join-Path $repoRoot 'tools\siglip\siglip2-base-patch16-256.onnx'
 
 if ([string]::IsNullOrWhiteSpace($OutputDirectory)) {
     $OutputDirectory = Join-Path $repoRoot "artifacts\msix\$Configuration\$Architecture"
@@ -181,6 +182,10 @@ if ($ValidateOnly) {
 $whisperModelInfo = Assert-TemnoWhisperModelFile -Path $whisperModelPath
 Write-Host "Whisper model verified: $($whisperModelInfo.Bytes) bytes, SHA-256 $($whisperModelInfo.Sha256)" -ForegroundColor DarkGray
 
+& (Join-Path $PSScriptRoot 'ensure-siglip-model.ps1')
+$siglipModelInfo = Assert-TemnoSiglipModelFile -Path $siglipModelPath
+Write-Host "SigLIP 2 model verified: $($siglipModelInfo.Bytes) bytes, SHA-256 $($siglipModelInfo.Sha256)" -ForegroundColor DarkGray
+
 # The MSIX's ffmpeg/ comes from the NuGet package Temno.FFmpeg.Runtime.win-x64, which the app's build checks file by
 # file. ensure-ffmpeg.ps1 runs the same files and returns the manifest the finished package must match:
 # every file pinned in scripts/ffmpeg/Temno.FFmpeg.targets, and nothing else in ffmpeg/.
@@ -280,6 +285,7 @@ $verifyPackageScript = Join-Path $PSScriptRoot 'verify-msix-package.ps1'
 & $verifyPackageScript -PackagePath $package.FullName -RequireUnsigned | Out-Null
 
 $packagedWhisperInfo = Assert-TemnoWhisperPackageEntry -PackagePath $package.FullName
+$packagedSiglipInfo = Assert-TemnoSiglipPackageEntry -PackagePath $package.FullName
 Assert-TemnoFfmpegPackage -PackagePath $package.FullName -Pin $ffmpegPin
 Assert-TemnoPackageRootNotices -PackagePath $package.FullName -RepoRoot $repoRoot -FfmpegNoticesPath $ffmpegNotices
 $packagedVcRuntime = Assert-TemnoVcRuntimePackaged -PackagePath $package.FullName -ExpectedHashes $vcRuntime.Files
@@ -337,6 +343,8 @@ $result = [pscustomobject]@{
     Version = $builtManifest.Version
     WhisperModelBytes = $packagedWhisperInfo.Bytes
     WhisperModelSha256 = $packagedWhisperInfo.Sha256
+    SiglipModelBytes = $packagedSiglipInfo.Bytes
+    SiglipModelSha256 = $packagedSiglipInfo.Sha256
     FfmpegVersion = $ffmpegPin.Version
     FfmpegSourceCommit = $ffmpegPin.SourceCommit
     FfmpegSourceSha256 = $ffmpegPin.SourceSha256

@@ -404,12 +404,12 @@ public sealed partial class GenerationComposer : UserControl
     private List<GenerationModelChoice> ModelsForKind()
         => _kind == GenerationKind.Image && _imageCatalog is not null
             ? _imageCatalog.Models.Where(m => m.Operations.Any(o => _imageCatalog.IsAvailable(m, o.Operation)))
-                .Select(m => new GenerationModelChoice(m.Id, m.DisplayName, GenerationModelGrouping.RequiresReferences(_imageCatalog, m))).ToList()
+                .Select(m => new GenerationModelChoice(m.Id, m.DisplayName, GenerationModelGrouping.RequiresReferences(_imageCatalog, m), GenerationModelGrouping.MarkKeyFor(m))).ToList()
             : _kind != GenerationKind.Image && _mediaCatalog is not null
                 ? _mediaCatalog.Models.Where(m => m.Category == _kind.ToString().ToLowerInvariant())
-                    .Select(m => new GenerationModelChoice(m.Id, m.DisplayName, GenerationModelGrouping.RequiresReferences(_mediaCatalog, m))).ToList()
+                    .Select(m => new GenerationModelChoice(m.Id, m.DisplayName, GenerationModelGrouping.RequiresReferences(_mediaCatalog, m), GenerationModelGrouping.MarkKeyFor(m))).ToList()
             : _catalog.Where(m => m.Kind == _kind && m.ImageProfile is null)
-                .Select(m => new GenerationModelChoice(m.Id, m.DisplayName, GenerationModelGrouping.RequiresReferences(m))).ToList();
+                .Select(m => new GenerationModelChoice(m.Id, m.DisplayName, GenerationModelGrouping.RequiresReferences(m), GenerationModelGrouping.MarkKeyFor(m))).ToList();
 
     private void SelectKind(GenerationKind kind, bool clearReferences = true)
     {
@@ -456,7 +456,11 @@ public sealed partial class GenerationComposer : UserControl
                     rows.Children.Add(TemnoMenu.Heading(section.Title));
                 foreach (var model in section.Models)
                 {
-                    var row = TemnoMenu.SelectRow(model.Name, _modelId == model.Id, "Select " + model.Name, dense: true);
+                    var row = TemnoMenu.SelectRow(
+                        ProviderMarks.CreateLabelContent(model.Name, model.MarkKey),
+                        _modelId == model.Id,
+                        "Select " + model.Name,
+                        dense: true);
                     ToolTipService.SetToolTip(row, "Select " + model.Name + (model.RequiresReferences ? " (requires references)" : ""));
                     row.Click += (_, _) => { _modelId = model.Id; RebuildModelState(preserveOperation: false); flyout?.Hide(); };
                     rows.Children.Add(row);
@@ -518,10 +522,11 @@ public sealed partial class GenerationComposer : UserControl
     private static void SetTrigger(Button button, string text, bool chevron = true)
         => TemnoMenu.SetTrigger(button, text, AppTheme.FontSize.SmMd, AppTheme.GenerationPanel.CompactLabelWidth, chevron);
 
-    private static void SetButtonText(Button button, string text)
+    private static void SetButtonText(Button button, string text, string? markKey = null)
     {
-        // A popover trigger keeps its chevron when only its label changes.
-        if (button.Content is Grid { Tag: TextBlock face }) { if (face.Text != text) face.Text = text; return; }
+        // A popover trigger keeps its chevron when only its label or leading brand mark changes.
+        var icon = markKey is null ? null : ProviderMarks.CreateInlineMark(markKey);
+        if (TemnoMenu.TryUpdateTrigger(button, text, icon)) return;
         if (button.Content is TextBlock label) { if (label.Text != text) label.Text = text; return; }
         button.Content = new TextBlock { Text = text, FontSize = AppTheme.FontSize.SmMd,
             TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = AppTheme.GenerationPanel.CompactLabelWidth };

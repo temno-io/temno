@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Temno.Core.Captions;
 using Temno.Core.Models;
 
 namespace Temno.Media.Text;
@@ -36,7 +37,8 @@ public static class TextAnimator
         double Scale,
         double OffsetY,
         string? VisibleText,
-        IReadOnlyList<WordRender>? Words = null);
+        IReadOnlyList<WordRender>? Words = null,
+        TextHighlightPill? Pill = null);
 
     public static TextAnimation? ReadAnimation(Clip clip)
     {
@@ -107,6 +109,9 @@ public static class TextAnimator
         var basis = baseColor ?? new TextStyle.RGBA { R = 1, G = 1, B = 1, A = 1 };
         var timings = TokenTimings(fullText, tokens, wordTimings, clipDurationFrames);
 
+        if (anim.SlidesHighlight)
+            return SlideState(anim, fullText, tokens, timings, rel, basis);
+
         var words = new List<WordRender>(tokens.Count);
         for (var i = 0; i < tokens.Count; i++)
         {
@@ -164,7 +169,7 @@ public static class TextAnimator
                 {
                     R = highlight.R, G = highlight.G, B = highlight.B, A = highlight.A * on,
                 };
-                return new WordDraw(1, 1, 0, basis, bg);
+                return new WordDraw(1, 1, 0, Lerp(basis, ActiveTextColor(anim, highlight, basis), on), bg);
             }
             default:
                 return new WordDraw(1, 1, 0, basis, null);
@@ -178,6 +183,106 @@ public static class TextAnimator
         if (anim.Highlight is not { } hl) return basis;
         return Lerp(basis, hl, ActiveRamp(rel, word, Math.Max(1, anim.PerWordFrames)));
     }
+
+    /// <summary>
+    /// Colour of the spoken word inside a Highlight Block. Base keeps the caption colour (Mac);
+    /// auto picks the more legible of near-black and white against the highlight, except for the
+    /// underline material where the word still sits on the video; custom uses the chosen colour.
+    /// </summary>
+    public static TextStyle.RGBA ActiveTextColor(TextAnimation anim, TextStyle.RGBA highlight, TextStyle.RGBA basis)
+    {
+        switch (TextAnimation.NormalizeActiveText(anim.ActiveText))
+        {
+            case TextAnimation.ActiveTextAuto:
+                var material = anim.HighlightLook?.EffectiveMaterial ?? BoxLook.Solid;
+                if (material == BoxLook.Underline) return basis;
+                // Glass draws the highlight at partial opacity over the video, so judge contrast
+                // against the highlight darkened the way it actually reads on typical footage.
+                var against = material == BoxLook.Glass
+                    ? new TextStyle.RGBA { R = highlight.R * 0.55, G = highlight.G * 0.55, B = highlight.B * 0.55, A = 1 }
+                    : highlight;
+                var picked = TextAnimation.ContrastingText(against);
+                return new TextStyle.RGBA { R = picked.R, G = picked.G, B = picked.B, A = basis.A };
+            case TextAnimation.ActiveTextCustom:
+                return anim.ActiveTextColor is { } c
+                    ? new TextStyle.RGBA { R = c.R, G = c.G, B = c.B, A = c.A }
+                    : basis;
+            default:
+                return basis;
+        }
+    }
+
+    /// <summary>
+    /// Slide motion: one pill rests on the most recently started word and glides there from the
+    /// previous word over <see cref="TextAnimation.PerWordFrames"/> (shortened for quick words).
+    /// Gaps between words keep it parked, so it never blinks off mid-line.
+    /// </summary>
+    private static ClipState SlideState(
+        TextAnimation anim,
+        string fullText,
+        IReadOnlyList<(int Start, int Length)> tokens,
+        WordTiming[] timings,
+        int rel,
+        TextStyle.RGBA basis)
+    {
+        var highlight = anim.Highlight ?? TextAnimation.DefaultHighlight;
+        var hand = Math.Max(1, anim.PerWordFrames);
+
+        var current = -1;
+        var bestStart = int.MinValue;
+        for (var i = 0; i < timings.Length; i++)
+        {
+            if (timings[i].StartFrame <= rel && timings[i].StartFrame >= bestStart)
+            {
+                current = i;
+                bestStart = timings[i].StartFrame;
+            }
+        }
+
+        var words = new List<WordRender>(tokens.Count);
+        if (current < 0)
+        {
+            for (var i = 0; i < tokens.Count; i++)
+                words.Add(new WordRender(i, tokens[i].Start, tokens[i].Length, 1, 1, 0, basis, null));
+            return new ClipState(1, 1, 0, fullText, words);
+        }
+
+        var from = current > 0 ? current - 1 : current;
+        var span = Math.Max(1, timings[current].EndFrame - timings[current].StartFrame);
+        var travel = Math.Min(hand, span);
+        var progress = from == current ? 1.0 : Progress(rel, timings[current].StartFrame, travel);
+        var alpha = current == 0 ? Progress(rel, timings[0].StartFrame, Math.Min(hand, 4)) : 1.0;
+
+        var active = ActiveTextColor(anim, highlight, basis);
+        // The pill wipes the active colour across the letters it covers; fading whole words would
+        // turn both of them grey for the length of the slide. An underline sits below the letters,
+        // so it has nothing to wipe and keeps the per-word fade.
+        var wipe = alpha > 0.001
+            && (anim.HighlightLook?.EffectiveMaterial ?? BoxLook.Solid) != BoxLook.Underline
+            && !SameColor(active, basis);
+        for (var i = 0; i < tokens.Count; i++)
+        {
+            var on = i == current ? progress : i == from && from != current ? 1 - progress : 0;
+            var color = wipe ? basis : Lerp(basis, active, on * alpha);
+            words.Add(new WordRender(i, tokens[i].Start, tokens[i].Length, 1, 1, 0, color, null));
+        }
+
+        TextHighlightPill? pill = null;
+        if (alpha > 0.001)
+        {
+            pill = new TextHighlightPill(
+                tokens[from].Start, tokens[from].Length,
+                tokens[current].Start, tokens[current].Length,
+                progress,
+                new TextStyle.RGBA { R = highlight.R, G = highlight.G, B = highlight.B, A = highlight.A * alpha },
+                wipe ? Lerp(basis, active, alpha) : null);
+        }
+        return new ClipState(1, 1, 0, fullText, words, pill);
+    }
+
+    private static bool SameColor(TextStyle.RGBA a, TextStyle.RGBA b)
+        => Math.Abs(a.R - b.R) < 0.002 && Math.Abs(a.G - b.G) < 0.002
+            && Math.Abs(a.B - b.B) < 0.002 && Math.Abs(a.A - b.A) < 0.002;
 
     // ------------------------------------------------------------------ token timings
 

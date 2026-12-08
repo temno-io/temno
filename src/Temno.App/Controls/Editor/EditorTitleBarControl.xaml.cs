@@ -25,7 +25,12 @@ namespace Temno.App.Controls.Editor;
 /// </summary>
 public sealed partial class EditorTitleBarControl : UserControl, IEditorPanelSurface
 {
+    private const int MomentBusyDelayMs = 200;
+
     private Storyboard? _menuRevealStoryboard;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _momentDelayTimer;
+    private Action? _momentCancel;
+    private bool _momentActive;
     private bool _menusExpanded;
     private bool _servicesSubscribed;
 
@@ -70,6 +75,96 @@ public sealed partial class EditorTitleBarControl : UserControl, IEditorPanelSur
         }
         _menuRevealStoryboard?.Stop();
         _menuRevealStoryboard = null;
+        ResetMomentDetectionChrome();
+    }
+
+    public void SetMomentDetectionProgress(bool active, string? label = null, Action? cancel = null)
+    {
+        if (TitleBarMomentButton is null || TitleBarMomentLabel is null || TitleBarMomentRing is null)
+            return;
+
+        if (!active)
+        {
+            ResetMomentDetectionChrome();
+            return;
+        }
+
+        _momentActive = true;
+        _momentCancel = cancel;
+        TitleBarMomentButton.IsEnabled = true;
+        var text = string.IsNullOrWhiteSpace(label) ? "Detecting\u2026" : label.Trim();
+        ApplyMomentLabel(text);
+        ToolTipService.SetToolTip(
+            TitleBarMomentButton,
+            cancel is null ? text : $"{text} \u2014 click to cancel");
+
+        if (TitleBarMomentButton.Visibility == Visibility.Visible)
+            return;
+
+        _momentDelayTimer ??= DispatcherQueue.CreateTimer();
+        _momentDelayTimer.Interval = TimeSpan.FromMilliseconds(MomentBusyDelayMs);
+        _momentDelayTimer.IsRepeating = false;
+        _momentDelayTimer.Tick -= OnMomentDelayTick;
+        _momentDelayTimer.Tick += OnMomentDelayTick;
+        _momentDelayTimer.Start();
+    }
+
+    /// <summary>
+    /// "Shot cuts 42%" shows as the verb and "42%" in its fixed cell, so the pill does not change
+    /// width as it counts; a label without a percentage hides the cell. The ring keeps spinning: a
+    /// determinate ring with no track read as a broken spinner at low percentages (measured in the app).
+    /// </summary>
+    private void ApplyMomentLabel(string text)
+    {
+        var match = System.Text.RegularExpressions.Regex.Match(text, @"^(?<verb>.*\S)\s+(?<pct>\d{1,3})%$");
+        if (match.Success && int.TryParse(match.Groups["pct"].Value, out var pct))
+        {
+            pct = Math.Clamp(pct, 0, 100);
+            TitleBarMomentLabel.Text = match.Groups["verb"].Value;
+            TitleBarMomentPercent.Text = $"{pct}%";
+            TitleBarMomentPercentCell.Visibility = Visibility.Visible;
+            return;
+        }
+        TitleBarMomentLabel.Text = text;
+        TitleBarMomentPercentCell.Visibility = Visibility.Collapsed;
+    }
+
+    private void OnMomentDelayTick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
+    {
+        if (!_momentActive || TitleBarMomentButton is null || TitleBarMomentRing is null)
+            return;
+        TitleBarMomentButton.Visibility = Visibility.Visible;
+        TitleBarMomentRing.IsActive = true;
+    }
+
+    private void ResetMomentDetectionChrome()
+    {
+        _momentActive = false;
+        _momentCancel = null;
+        if (_momentDelayTimer is not null)
+        {
+            _momentDelayTimer.Stop();
+            _momentDelayTimer.Tick -= OnMomentDelayTick;
+            _momentDelayTimer = null;
+        }
+        if (TitleBarMomentButton is not null)
+        {
+            TitleBarMomentButton.Visibility = Visibility.Collapsed;
+            TitleBarMomentButton.IsEnabled = true;
+        }
+        if (TitleBarMomentRing is not null)
+            TitleBarMomentRing.IsActive = false;
+    }
+
+    private void TitleBarMoment_Click(object sender, RoutedEventArgs e)
+    {
+        if (TitleBarMomentLabel is not null)
+        {
+            ApplyMomentLabel("Cancelling\u2026");
+            // One cancel is enough; the pill stays until the run stops, greyed so it is not pressed twice.
+            TitleBarMomentButton.IsEnabled = false;
+        }
+        _momentCancel?.Invoke();
     }
 
     public void BindSession(ProjectSession? session)
@@ -326,6 +421,10 @@ public sealed partial class EditorTitleBarControl : UserControl, IEditorPanelSur
     private void MenuSelectForwardAll_Click(object sender, RoutedEventArgs e) => Raise(EditorCommand.SelectForwardAll);
     private void MenuSplit_Click(object sender, RoutedEventArgs e) => Raise(EditorCommand.SplitAtPlayhead);
     private void MenuAddMarker_Click(object sender, RoutedEventArgs e) => Raise(EditorCommand.AddMarker);
+    private void MenuDetectShotCuts_Click(object sender, RoutedEventArgs e) => Raise(EditorCommand.DetectShotCuts);
+    private void MenuDetectAudioMoments_Click(object sender, RoutedEventArgs e) => Raise(EditorCommand.DetectAudioMoments);
+    private void MenuFindSimilarFrames_Click(object sender, RoutedEventArgs e) => Raise(EditorCommand.FindSimilarFrames);
+    private void MenuClearDetectedMarkers_Click(object sender, RoutedEventArgs e) => Raise(EditorCommand.ClearDetectedMarkers);
     private void MenuMarkIn_Click(object sender, RoutedEventArgs e) => Raise(EditorCommand.MarkIn);
     private void MenuMarkOut_Click(object sender, RoutedEventArgs e) => Raise(EditorCommand.MarkOut);
     private void MenuMarkClip_Click(object sender, RoutedEventArgs e) => Raise(EditorCommand.MarkClip);

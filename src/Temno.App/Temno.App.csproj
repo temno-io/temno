@@ -12,13 +12,14 @@
     <AssemblyTitle>Temno</AssemblyTitle>
     <Company>Temno</Company>
     <Authors>Temno</Authors>
-    <Version>0.1.0.3</Version>
-    <FileVersion>0.1.0.3</FileVersion>
-    <InformationalVersion>0.1.0.3-windows</InformationalVersion>
+    <Version>0.1.0.4</Version>
+    <FileVersion>0.1.0.4</FileVersion>
+    <InformationalVersion>0.1.0.4-windows</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <!-- Restore refuses a package whose bytes differ from packages.lock.json. -->
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <WhisperModelPath>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\..\tools\whisper\ggml-base.en.bin'))</WhisperModelPath>
+    <SiglipModelPath>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\..\tools\siglip\siglip2-base-patch16-256.onnx'))</SiglipModelPath>
     <VcRuntimeDir>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\..\tools\vcruntime'))</VcRuntimeDir>
     <Platforms>x86;x64;ARM64</Platforms>
     <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-$([System.Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString().ToLowerInvariant())</RuntimeIdentifier>
@@ -51,6 +52,7 @@
     <Content Include="Assets\GoogleSignInLightPill.png" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="Assets\Wide310x150Logo.scale-200.png" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="Assets\icons\*.svg" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="Assets\providers\*.png" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="Assets\Fonts\*.ttf" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="Assets\Fonts\*-OFL.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
@@ -147,12 +149,21 @@
            Text="MSIX packaging requires the app-local VC++ runtime. Run scripts\build-msix.ps1, which copies it first." />
   </Target>
 
-  <ItemGroup Condition="Exists('$(MSBuildThisFileDirectory)..\..\tools\siglip\siglip2-base-patch16-256.onnx')">
-    <Content Include="$(MSBuildThisFileDirectory)..\..\tools\siglip\siglip2-base-patch16-256.onnx"
+  <ItemGroup Condition="Exists('$(SiglipModelPath)')">
+    <!-- Keep this Link aligned with SiglipModelStore.BundledFolderName/DefaultFileName and
+         app-payload.ps1's siglipPackageEntry; the finished-package hash gate enforces the payload. -->
+    <Content Include="$(SiglipModelPath)"
              Link="siglip\siglip2-base-patch16-256.onnx"
              CopyToOutputDirectory="PreserveNewest"
              CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
+
+  <Target Name="RequireSiglipModelForMsix"
+          BeforeTargets="PrepareForBuild"
+          Condition="'$(WindowsPackageType)' == 'MSIX'">
+    <Error Condition="!Exists('$(SiglipModelPath)')"
+           Text="MSIX packaging requires siglip2-base-patch16-256.onnx. Run scripts\ensure-siglip-model.ps1 first." />
+  </Target>
 
   <PropertyGroup Condition="'$(DisableHasPackageAndPublishMenuAddedByProject)'!='true' and '$(EnableMsixTooling)'=='true'">
     <HasPackageAndPublishMenu>true</HasPackageAndPublishMenu>

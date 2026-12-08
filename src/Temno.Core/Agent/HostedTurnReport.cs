@@ -21,7 +21,7 @@ public static class HostedTurnReport
     public static bool IsReadOnly(string name) =>
         name.StartsWith("get_", StringComparison.Ordinal) || name.StartsWith("list_", StringComparison.Ordinal)
         || name.StartsWith("inspect_", StringComparison.Ordinal)
-        || name is "search_media" or "validate_timeline" or "read_skill";
+        || name is "search_media" or "validate_timeline" or "read_skill" or HostedToolGroups.Loader;
 
     public static IReadOnlyList<Step> Steps(ChatSession session)
     {

@@ -1,4 +1,5 @@
 using Temno.Core.Models;
+using Temno.Media.Compositing;
 using Temno.Media.Playback;
 
 namespace Temno.Media.Text;
@@ -81,9 +82,140 @@ public static class CaptionPreview
         return clip;
     }
 
+    /// <summary>Default maximum pixel dimension for caption preview rasterization.</summary>
+    public const int MaxRenderDimension = 4096;
+
     /// <summary>
-    /// Renders one preview frame through <see cref="TimelineFrameRenderer"/> — the same renderer the
-    /// preview transport and the exporter use, so a preview cannot drift from the final pixels.
+    /// Minimum effective long edge for the full-canvas caption overlay so small preview panes do
+    /// not push DirectWrite into its 8 px font floor and change line wrapping relative to export.
+    /// </summary>
+    public const int MinOverlayEffectiveLongEdge = 1280;
+
+    /// <summary>
+    /// Fallback effective long edge when the preview host has not completed layout yet.
+    /// </summary>
+    public const int FallbackOverlayEffectiveLongEdge = 1920;
+
+    /// <summary>
+    /// Scales a requested logical pixel size by <paramref name="rasterizationScale"/> and fits
+    /// the result uniformly inside <paramref name="maxDimension"/> so clamping a large canvas
+    /// (e.g. 3840×2160 at 150 %/200 % DPI) never distorts its aspect ratio into a square.
+    /// </summary>
+    public static (int Width, int Height) ComputeRenderPixels(
+        int logicalWidth,
+        int logicalHeight,
+        double rasterizationScale,
+        int maxDimension = MaxRenderDimension)
+    {
+        var w = Math.Max(1, logicalWidth);
+        var h = Math.Max(1, logicalHeight);
+        var scale = rasterizationScale > 0 && double.IsFinite(rasterizationScale) ? rasterizationScale : 1.0;
+        var cap = Math.Max(1, maxDimension);
+
+        var scaledW = w * scale;
+        var scaledH = h * scale;
+        var longest = Math.Max(scaledW, scaledH);
+        if (longest > cap)
+        {
+            var fit = cap / longest;
+            scaledW *= fit;
+            scaledH *= fit;
+        }
+
+        return (
+            Math.Clamp((int)Math.Round(scaledW), 1, cap),
+            Math.Clamp((int)Math.Round(scaledH), 1, cap));
+    }
+
+    /// <summary>
+    /// Computes the logical (DIP) pixel size for the preview canvas caption overlay so that
+    /// multiplying by <paramref name="rasterizationScale"/> preserves the exact
+    /// <paramref name="canvasWidth"/>:<paramref name="canvasHeight"/> aspect ratio and targets
+    /// native display pixels without allocating oversized 4K×DPI buffers.
+    /// </summary>
+    public static (int Width, int Height) ComputeOverlayLogicalSize(
+        int canvasWidth,
+        int canvasHeight,
+        double contentWidth,
+        double contentHeight,
+        double rasterizationScale,
+        int maxDimension = MaxRenderDimension)
+    {
+        var cw = Math.Max(16, canvasWidth);
+        var ch = Math.Max(16, canvasHeight);
+        var scale = rasterizationScale > 0 && double.IsFinite(rasterizationScale) ? rasterizationScale : 1.0;
+        var cap = Math.Max(16, maxDimension);
+        var canvasLong = Math.Max(cw, ch);
+
+        double targetEffectiveLong;
+        if (contentWidth >= 16 && contentHeight >= 16
+            && double.IsFinite(contentWidth) && double.IsFinite(contentHeight))
+        {
+            var displayPhysicalLong = Math.Max(contentWidth, contentHeight) * scale;
+            var floorLong = Math.Min(canvasLong, MinOverlayEffectiveLongEdge);
+            var ceilLong = Math.Min(cap, Math.Max(canvasLong, displayPhysicalLong));
+            targetEffectiveLong = Math.Clamp(displayPhysicalLong, floorLong, ceilLong);
+        }
+        else
+        {
+            targetEffectiveLong = Math.Min(cap, Math.Min(canvasLong, FallbackOverlayEffectiveLongEdge));
+        }
+
+        var logicalLong = targetEffectiveLong / scale;
+        var ratio = logicalLong / canvasLong;
+        return (
+            Math.Clamp((int)Math.Round(cw * ratio), 1, cap),
+            Math.Clamp((int)Math.Round(ch * ratio), 1, cap));
+    }
+
+    /// <summary>
+    /// Converts a straight-alpha RGBA or BGRA <see cref="VideoFrame"/> into premultiplied BGRA8
+    /// bytes for WinUI <c>WriteableBitmap</c> presentation so transparent areas stay clear and
+    /// anti-aliased edges / shadows / fade animations composite without halos.
+    /// </summary>
+    public static int ToPremultipliedBgra(VideoFrame frame, byte[] destination)
+    {
+        ArgumentNullException.ThrowIfNull(frame);
+        ArgumentNullException.ThrowIfNull(destination);
+
+        var length = Math.Min(checked(frame.Width * frame.Height * 4), Math.Min(frame.Data.Length, destination.Length));
+        Array.Clear(destination, 0, length);
+
+        var isBgra = string.Equals(frame.PixelFormat, "bgra", StringComparison.OrdinalIgnoreCase);
+        var src = frame.Data;
+        for (var i = 0; i + 3 < length; i += 4)
+        {
+            var a = src[i + 3];
+            if (a == 0)
+                continue;
+
+            var b = isBgra ? src[i] : src[i + 2];
+            var g = src[i + 1];
+            var r = isBgra ? src[i + 2] : src[i];
+            if (a == 255)
+            {
+                destination[i] = b;
+                destination[i + 1] = g;
+                destination[i + 2] = r;
+                destination[i + 3] = 255;
+            }
+            else
+            {
+                destination[i] = (byte)((b * a + 127) / 255);
+                destination[i + 1] = (byte)((g * a + 127) / 255);
+                destination[i + 2] = (byte)((r * a + 127) / 255);
+                destination[i + 3] = a;
+            }
+        }
+
+        return length;
+    }
+
+    /// <summary>
+    /// Renders one preview frame through <see cref="TimelineFrameRenderer"/> onto a transparent
+    /// canvas (matching Mac <c>CaptionPreviewRender</c>), so the preview shares the exact text
+    /// rasterizer, animation evaluator and placement math as export while letting underlying
+    /// preview media show through untouched.
     /// </summary>
     /// <param name="frame">Frame within the loop; callers should pass <c>n % LoopFrames(preset)</c>.</param>
     public static Task<VideoFrame?> RenderAsync(
@@ -109,14 +241,16 @@ public static class CaptionPreview
     }
 
     /// <summary>
-    /// One renderer per preview frame, released before the task completes. The renderer owns a
-    /// compositor, and currently that compositor can own a D3D11 device; a caption gallery draws
-    /// one of these per item.
+    /// Renders through <see cref="TimelineFrameRenderer"/> using a transparent-canvas CPU
+    /// compositor so caption overlays and gallery tiles never paint an opaque black box over
+    /// preview media and never spin up short-lived D3D11 devices per preview frame.
     /// </summary>
     private static async Task<VideoFrame?> RenderOnceAsync(
         Timeline timeline, int frame, int pixelWidth, int pixelHeight, CancellationToken cancellationToken)
     {
-        using var renderer = new TimelineFrameRenderer(TextOnlyFrameSource.Instance);
+        using var renderer = new TimelineFrameRenderer(
+            TextOnlyFrameSource.Instance,
+            compositor: CompositorFactory.CreateTransparent());
         return await renderer
             .RenderAsync(timeline, frame, pixelWidth, pixelHeight, cancellationToken)
             .ConfigureAwait(false);

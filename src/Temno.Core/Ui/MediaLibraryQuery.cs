@@ -265,11 +265,12 @@ public static class MediaLibraryQuery
             aiCount, inTimelineCount, unusedCount, offlineCount);
 
         var filterAcrossProject = filter.HasAnyFilter;
+        var scopeMode = viewState.EffectiveScopeMode;
         IReadOnlyCollection<string?>? visibleFolders = null;
         if (!filterAcrossProject)
         {
             visibleFolders = MediaLibraryScope.VisibleFolderIds(
-                session.Manifest.Folders, currentFolderId, viewState.Mode);
+                session.Manifest.Folders, currentFolderId, scopeMode);
         }
 
         var search = (filter.SearchText ?? "").Trim();
@@ -278,7 +279,7 @@ public static class MediaLibraryQuery
         foreach (var item in snapshots)
         {
             if (!filterAcrossProject && visibleFolders is not null
-                && !MediaLibraryScope.ItemIsVisible(item.Entry.FolderId, visibleFolders, viewState.Mode))
+                && !MediaLibraryScope.ItemIsVisible(item.Entry.FolderId, visibleFolders, scopeMode))
             {
                 continue;
             }

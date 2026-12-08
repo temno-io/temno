@@ -110,6 +110,55 @@ public sealed class TranscriptIndexViewModel
             : TranscriptIndexAvailability.UncachedSpeech;
     }
 
+    /// <summary>
+    /// Removes disk-cached transcripts for the active timeline's speech media without altering
+    /// any timeline clips. Returns the number of cache files removed.
+    /// </summary>
+    public static int ClearCachedForTimeline(ProjectSession session)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        var removed = 0;
+        foreach (var path in SpeechMediaPaths(session).Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            if (TranscriptDiskCache.Remove(path))
+                removed++;
+        }
+        return removed;
+    }
+
+    /// <summary>
+    /// Inclusive word-index span covering the contiguous single-track run around
+    /// <paramref name="preferredWordIndex"/> (or from the start when none is selected), so
+    /// <see cref="CreateCutPlan"/> stays valid even if multiple unlinked speech tracks interleave.
+    /// </summary>
+    public (int FirstWordIndex, int LastWordIndex)? SelectableRangeForTrack(int? preferredWordIndex = null)
+    {
+        if (Words.Count == 0)
+            return null;
+
+        var pivot = 0;
+        if (preferredWordIndex is int idx)
+        {
+            for (var i = 0; i < Words.Count; i++)
+            {
+                if (Words[i].Index == idx)
+                {
+                    pivot = i;
+                    break;
+                }
+            }
+        }
+
+        var trackIndex = Words[pivot].TrackIndex;
+        var first = pivot;
+        while (first > 0 && Words[first - 1].TrackIndex == trackIndex)
+            first--;
+        var last = pivot;
+        while (last + 1 < Words.Count && Words[last + 1].TrackIndex == trackIndex)
+            last++;
+        return (Words[first].Index, Words[last].Index);
+    }
+
     /// <summary>Returns the exact project frame used when the surface seeks to a word.</summary>
     public int? SeekFrameForWord(int wordIndex)
         => Words.FirstOrDefault(w => w.Index == wordIndex)?.StartFrame;
@@ -255,6 +304,7 @@ public sealed class TranscriptIndexViewModel
     private static IEnumerable<string> SpeechMediaPaths(ProjectSession session)
     {
         var timeline = session.ActiveTimeline;
+        var linkGroupsWithAudio = TimelineTranscriptBuilder.LinkGroupsWithAudio(timeline);
         var entriesById = session.Manifest.Entries
             .GroupBy(e => e.Id, StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
@@ -263,6 +313,10 @@ public sealed class TranscriptIndexViewModel
             foreach (var clip in track.Clips)
             {
                 if (clip.MediaType is not (ClipType.video or ClipType.audio))
+                    continue;
+                if (clip.MediaType == ClipType.video
+                    && !string.IsNullOrEmpty(clip.LinkGroupId)
+                    && linkGroupsWithAudio.Contains(clip.LinkGroupId!))
                     continue;
                 if (!entriesById.TryGetValue(clip.MediaRef, out var entry))
                     continue;

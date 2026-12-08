@@ -11,18 +11,24 @@
     Background="{StaticResource AppTheme.Background.Base}"
     mc:Ignorable="d">
 
-    <Grid AllowDrop="True" DragOver="HomeRoot_DragOver" Drop="HomeRoot_DropAsync" SizeChanged="HomeRoot_SizeChanged">
+    <Grid
+        AllowDrop="True"
+        DragOver="HomeRoot_DragOver"
+        Drop="HomeRoot_DropAsync"
+        PreviewKeyDown="HomeRoot_PreviewKeyDown"
+        SizeChanged="HomeRoot_SizeChanged">
         <Grid x:Name="HomeContent" Padding="{StaticResource AppTheme.Padding.R3Page}">
             <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
-            <!-- One row owns creation and opening. The empty state below shows the same
-                 New Project button and hides this one, so there is one primary action on screen.
-                 Search + sort sit under that row; the GridView is row 3, the empty states row 3 too. -->
+
+            <!-- Row 0: Header — project count + total size on left; Open, New, More on right.
+                 NewProjectButton hides while EmptyState shows so one primary CTA stays on screen. -->
             <Grid
                 Grid.Row="0"
                 Margin="{StaticResource AppTheme.Padding.TopSmMdBottomLgXl}"
@@ -31,32 +37,61 @@
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <TextBlock
-                    x:Name="ProjectsHeading"
+                <StackPanel
+                    Orientation="Horizontal"
                     VerticalAlignment="Center"
-                    FontSize="{StaticResource AppTheme.FontSize.Xl}"
-                    FontWeight="SemiBold"
-                    Foreground="{StaticResource AppTheme.Text.Secondary}"
-                    Text="Projects" />
+                    Spacing="{StaticResource AppTheme.Spacing.SmMd}">
+                    <TextBlock
+                        x:Name="ProjectsHeading"
+                        VerticalAlignment="Center"
+                        FontSize="{StaticResource AppTheme.FontSize.Xl}"
+                        FontWeight="SemiBold"
+                        Foreground="{StaticResource AppTheme.Text.Secondary}"
+                        Text="Projects" />
+                    <TextBlock
+                        x:Name="TotalSizeText"
+                        VerticalAlignment="Center"
+                        FontSize="{StaticResource AppTheme.FontSize.SmMd}"
+                        Foreground="{StaticResource AppTheme.Text.Tertiary}"
+                        Visibility="Collapsed" />
+                </StackPanel>
                 <Button
                     x:Name="OpenProjectButton"
                     Grid.Column="1"
+                    AutomationProperties.AutomationId="HomeOpenProjectButton"
                     AutomationProperties.Name="Open Project"
                     Click="OpenProject_Click"
                     Content="Open Project…"
-                    ToolTipService.ToolTip="Open a .temno or .palmier package from disk" />
+                    ToolTipService.ToolTip="Open a .temno or .palmier package from disk (Ctrl+O)" />
                 <Button
                     x:Name="NewProjectButton"
                     Grid.Column="2"
                     Style="{StaticResource AccentButtonStyle}"
+                    AutomationProperties.AutomationId="HomeNewProjectButton"
                     AutomationProperties.Name="New Project"
                     Click="NewProject_Click"
                     Content="New Project"
-                    ToolTipService.ToolTip="Create a project — name, optional canvas preset and frame rate" />
+                    ToolTipService.ToolTip="Create a project — name, optional canvas preset and frame rate (Ctrl+N)" />
+                <Button
+                    x:Name="MoreActionsButton"
+                    Grid.Column="3"
+                    MinWidth="{StaticResource AppTheme.ComponentSize.ControlHeight}"
+                    Padding="{StaticResource AppTheme.Padding.SmXs}"
+                    AutomationProperties.AutomationId="HomeMoreButton"
+                    AutomationProperties.Name="More project options"
+                    Click="MoreActions_Click"
+                    ToolTipService.ToolTip="Find unlisted projects, open Projects folder, or clean up missing entries">
+                    <shared:FluentIcon
+                        Width="{StaticResource AppTheme.IconSize.Xs}"
+                        Height="{StaticResource AppTheme.IconSize.Xs}"
+                        Fill="{StaticResource AppTheme.Text.Secondary}"
+                        Icon="{x:Bind shared:Icons.MoreHorizontal}" />
+                </Button>
             </Grid>
 
-            <!-- Search + sort. Hidden while the empty state shows (nothing to search). -->
+            <!-- Row 1: Search, Select mode, Grid/List view toggle, and Sort. Hidden when registry is empty. -->
             <Grid
                 x:Name="SearchSortRow"
                 Grid.Row="1"
@@ -66,33 +101,310 @@
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <TextBox
                     x:Name="SearchBox"
                     Width="{StaticResource AppTheme.ComponentSize.ProjectSearchWidth}"
                     HorizontalAlignment="Left"
+                    AutomationProperties.AutomationId="HomeSearchBox"
                     AutomationProperties.Name="Search projects"
                     PlaceholderText="Search projects"
                     TextChanged="SearchBox_TextChanged"
                     ToolTipService.ToolTip="Filter by project name or folder" />
+                <ToggleButton
+                    x:Name="SelectModeButton"
+                    Grid.Column="1"
+                    AutomationProperties.AutomationId="HomeSelectModeButton"
+                    AutomationProperties.Name="Select multiple projects"
+                    Click="SelectModeButton_Click"
+                    ToolTipService.ToolTip="Select multiple projects to remove or move to the Recycle Bin (Ctrl+A to select all)">
+                    <StackPanel Orientation="Horizontal" Spacing="{StaticResource AppTheme.Spacing.Xs}">
+                        <shared:FluentIcon
+                            Width="{StaticResource AppTheme.IconSize.Xs}"
+                            Height="{StaticResource AppTheme.IconSize.Xs}"
+                            Fill="{StaticResource AppTheme.Text.Secondary}"
+                            Icon="{x:Bind shared:Icons.CheckmarkCircle}" />
+                        <TextBlock x:Name="SelectModeButtonText" Text="Select" />
+                    </StackPanel>
+                </ToggleButton>
+                <Border
+                    Grid.Column="2"
+                    Padding="{StaticResource AppTheme.Padding.Xxs}"
+                    Background="{StaticResource AppTheme.Background.Raised}"
+                    BorderBrush="{StaticResource AppTheme.Border.Subtle}"
+                    BorderThickness="1"
+                    CornerRadius="{StaticResource AppTheme.CornerRadius.XsSm}">
+                    <StackPanel Orientation="Horizontal" Spacing="{StaticResource AppTheme.Spacing.Xxs}">
+                        <ToggleButton
+                            x:Name="GridViewButton"
+                            MinWidth="{StaticResource AppTheme.ComponentSize.CompactButtonHeight}"
+                            MinHeight="{StaticResource AppTheme.ComponentSize.CompactButtonHeight}"
+                            Padding="{StaticResource AppTheme.Padding.Xs}"
+                            BorderThickness="0"
+                            IsChecked="True"
+                            AutomationProperties.AutomationId="HomeGridViewButton"
+                            AutomationProperties.Name="Grid view"
+                            Click="GridViewButton_Click"
+                            ToolTipService.ToolTip="Show projects as cards">
+                            <shared:FluentIcon
+                                x:Name="GridViewIcon"
+                                Width="{StaticResource AppTheme.IconSize.Xs}"
+                                Height="{StaticResource AppTheme.IconSize.Xs}"
+                                Fill="{StaticResource AppTheme.Accent.Readable}"
+                                Icon="{x:Bind shared:Icons.Grid}" />
+                        </ToggleButton>
+                        <ToggleButton
+                            x:Name="ListViewButton"
+                            MinWidth="{StaticResource AppTheme.ComponentSize.CompactButtonHeight}"
+                            MinHeight="{StaticResource AppTheme.ComponentSize.CompactButtonHeight}"
+                            Padding="{StaticResource AppTheme.Padding.Xs}"
+                            BorderThickness="0"
+                            IsChecked="False"
+                            AutomationProperties.AutomationId="HomeListViewButton"
+                            AutomationProperties.Name="List view"
+                            Click="ListViewButton_Click"
+                            ToolTipService.ToolTip="Show projects as a compact list">
+                            <shared:FluentIcon
+                                x:Name="ListViewIcon"
+                                Width="{StaticResource AppTheme.IconSize.Xs}"
+                                Height="{StaticResource AppTheme.IconSize.Xs}"
+                                Fill="{StaticResource AppTheme.Text.Secondary}"
+                                Icon="{x:Bind shared:Icons.List}" />
+                        </ToggleButton>
+                    </StackPanel>
+                </Border>
                 <ComboBox
                     x:Name="SortBox"
-                    Grid.Column="1"
-                    MinWidth="150"
+                    Grid.Column="3"
+                    MinWidth="{StaticResource AppTheme.ComponentSize.ProjectSortWidth}"
+                    AutomationProperties.AutomationId="HomeSortBox"
                     AutomationProperties.Name="Sort projects"
                     SelectionChanged="SortBox_SelectionChanged"
                     ToolTipService.ToolTip="Sort the project list">
                     <ComboBoxItem Content="Last opened" IsSelected="True" Tag="opened" />
                     <ComboBoxItem Content="Name" Tag="name" />
                     <ComboBoxItem Content="Duration" Tag="duration" />
+                    <ComboBoxItem Content="Size" Tag="size" />
                 </ComboBox>
             </Grid>
 
-            <Grid Grid.Row="2">
+            <!-- Row 2: Contextual management bars (bulk selection bar, missing cleanup banner, unlisted discovery banner). -->
+            <StackPanel
+                x:Name="ContextBarsPanel"
+                Grid.Row="2"
+                Spacing="{StaticResource AppTheme.Spacing.Sm}">
+                <!-- Multi-select bulk action bar -->
+                <Border
+                    x:Name="SelectionActionBar"
+                    Margin="{StaticResource AppTheme.Padding.BottomSmMd}"
+                    Padding="{StaticResource AppTheme.Padding.SmMdSm}"
+                    Background="{StaticResource AppTheme.Background.Prominent}"
+                    BorderBrush="{StaticResource AppTheme.Accent.Brand}"
+                    BorderThickness="1"
+                    CornerRadius="{StaticResource AppTheme.CornerRadius.Sm}"
+                    Visibility="Collapsed"
+                    AutomationProperties.AutomationId="HomeSelectionBar">
+                    <Grid ColumnSpacing="{StaticResource AppTheme.Spacing.Sm}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock
+                            x:Name="SelectionSummaryText"
+                            VerticalAlignment="Center"
+                            FontSize="{StaticResource AppTheme.FontSize.Md}"
+                            FontWeight="SemiBold"
+                            Foreground="{StaticResource AppTheme.Text.Primary}"
+                            TextTrimming="CharacterEllipsis"
+                            AutomationProperties.AutomationId="HomeSelectionSummaryText" />
+                        <Button
+                            x:Name="SelectAllButton"
+                            Grid.Column="1"
+                            MinHeight="{StaticResource AppTheme.ComponentSize.CompactButtonHeight}"
+                            Padding="{StaticResource AppTheme.Padding.SmMdXs}"
+                            AutomationProperties.AutomationId="HomeSelectAllButton"
+                            AutomationProperties.Name="Select all visible projects"
+                            Click="SelectAll_Click"
+                            Content="Select all"
+                            ToolTipService.ToolTip="Select or deselect every visible project (Ctrl+A)" />
+                        <Button
+                            x:Name="BulkRemoveButton"
+                            Grid.Column="2"
+                            MinHeight="{StaticResource AppTheme.ComponentSize.CompactButtonHeight}"
+                            Padding="{StaticResource AppTheme.Padding.SmMdXs}"
+                            IsEnabled="False"
+                            AutomationProperties.AutomationId="HomeBulkRemoveButton"
+                            AutomationProperties.Name="Remove selected from list"
+                            Click="BulkRemove_Click"
+                            Content="Remove from list"
+                            ToolTipService.ToolTip="Hide selected projects from Home while keeping their files on disk" />
+                        <Button
+                            x:Name="BulkDeleteButton"
+                            Grid.Column="3"
+                            MinHeight="{StaticResource AppTheme.ComponentSize.CompactButtonHeight}"
+                            Padding="{StaticResource AppTheme.Padding.SmMdXs}"
+                            Background="{StaticResource AppTheme.Status.ErrorFill}"
+                            BorderBrush="{StaticResource AppTheme.Status.Error}"
+                            BorderThickness="1"
+                            IsEnabled="False"
+                            AutomationProperties.AutomationId="HomeBulkDeleteButton"
+                            AutomationProperties.Name="Move selected projects to Recycle Bin"
+                            Click="BulkDelete_Click"
+                            ToolTipService.ToolTip="Move selected project packages to the Windows Recycle Bin (Delete)">
+                            <StackPanel Orientation="Horizontal" Spacing="{StaticResource AppTheme.Spacing.Xs}">
+                                <shared:FluentIcon
+                                    Width="{StaticResource AppTheme.IconSize.Xs}"
+                                    Height="{StaticResource AppTheme.IconSize.Xs}"
+                                    Fill="{StaticResource AppTheme.Status.Error}"
+                                    Icon="{x:Bind shared:Icons.Delete}" />
+                                <TextBlock Foreground="{StaticResource AppTheme.Text.Primary}" Text="Delete…" />
+                            </StackPanel>
+                        </Button>
+                        <Button
+                            x:Name="DoneSelectButton"
+                            Grid.Column="4"
+                            MinWidth="{StaticResource AppTheme.ComponentSize.CompactButtonHeight}"
+                            MinHeight="{StaticResource AppTheme.ComponentSize.CompactButtonHeight}"
+                            Padding="{StaticResource AppTheme.Padding.Xs}"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            AutomationProperties.AutomationId="HomeDoneSelectButton"
+                            AutomationProperties.Name="Exit selection mode"
+                            Click="DoneSelect_Click"
+                            ToolTipService.ToolTip="Exit selection mode (Esc)">
+                            <shared:FluentIcon
+                                Width="{StaticResource AppTheme.IconSize.Xs}"
+                                Height="{StaticResource AppTheme.IconSize.Xs}"
+                                Fill="{StaticResource AppTheme.Text.Secondary}"
+                                Icon="{x:Bind shared:Icons.Dismiss}" />
+                        </Button>
+                    </Grid>
+                </Border>
+
+                <!-- Missing projects one-click cleanup banner -->
+                <Border
+                    x:Name="MissingProjectsBanner"
+                    Margin="{StaticResource AppTheme.Padding.BottomSmMd}"
+                    Padding="{StaticResource AppTheme.Padding.SmMdSm}"
+                    Background="{StaticResource AppTheme.Background.Raised}"
+                    BorderBrush="{StaticResource AppTheme.Border.Subtle}"
+                    BorderThickness="1"
+                    CornerRadius="{StaticResource AppTheme.CornerRadius.Sm}"
+                    Visibility="Collapsed"
+                    AutomationProperties.AutomationId="HomeMissingBanner">
+                    <Grid ColumnSpacing="{StaticResource AppTheme.Spacing.SmMd}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <shared:FluentIcon
+                            Width="{StaticResource AppTheme.IconSize.Xs}"
+                            Height="{StaticResource AppTheme.IconSize.Xs}"
+                            VerticalAlignment="Center"
+                            Fill="{StaticResource AppTheme.Status.Warning}"
+                            Icon="{x:Bind shared:Icons.Warning}" />
+                        <TextBlock
+                            x:Name="MissingProjectsText"
+                            Grid.Column="1"
+                            VerticalAlignment="Center"
+                            FontSize="{StaticResource AppTheme.FontSize.SmMd}"
+                            Foreground="{StaticResource AppTheme.Text.Secondary}"
+                            TextWrapping="WrapWholeWords" />
+                        <Button
+                            x:Name="CleanupMissingButton"
+                            Grid.Column="2"
+                            MinHeight="{StaticResource AppTheme.ComponentSize.CompactButtonHeight}"
+                            Padding="{StaticResource AppTheme.Padding.SmMdXs}"
+                            Background="{StaticResource AppTheme.Background.Prominent}"
+                            BorderBrush="{StaticResource AppTheme.Border.Primary}"
+                            BorderThickness="1"
+                            AutomationProperties.AutomationId="HomeCleanupMissingButton"
+                            AutomationProperties.Name="Clean up missing projects"
+                            Click="CleanupMissing_Click"
+                            Content="Clean up missing"
+                            ToolTipService.ToolTip="Remove all missing project entries from the list" />
+                    </Grid>
+                </Border>
+
+                <!-- Unlisted projects discovery banner -->
+                <Border
+                    x:Name="UnlistedProjectsBanner"
+                    Margin="{StaticResource AppTheme.Padding.BottomSmMd}"
+                    Padding="{StaticResource AppTheme.Padding.SmMdSm}"
+                    Background="{StaticResource AppTheme.Background.Raised}"
+                    BorderBrush="{StaticResource AppTheme.Border.Subtle}"
+                    BorderThickness="1"
+                    CornerRadius="{StaticResource AppTheme.CornerRadius.Sm}"
+                    Visibility="Collapsed"
+                    AutomationProperties.AutomationId="HomeUnlistedBanner">
+                    <Grid ColumnSpacing="{StaticResource AppTheme.Spacing.SmMd}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <shared:FluentIcon
+                            Width="{StaticResource AppTheme.IconSize.Xs}"
+                            Height="{StaticResource AppTheme.IconSize.Xs}"
+                            VerticalAlignment="Center"
+                            Fill="{StaticResource AppTheme.Accent.Readable}"
+                            Icon="{x:Bind shared:Icons.Folder}" />
+                        <TextBlock
+                            x:Name="UnlistedProjectsText"
+                            Grid.Column="1"
+                            VerticalAlignment="Center"
+                            FontSize="{StaticResource AppTheme.FontSize.SmMd}"
+                            Foreground="{StaticResource AppTheme.Text.Secondary}"
+                            TextWrapping="WrapWholeWords" />
+                        <Button
+                            x:Name="ManageUnlistedButton"
+                            Grid.Column="2"
+                            MinHeight="{StaticResource AppTheme.ComponentSize.CompactButtonHeight}"
+                            Padding="{StaticResource AppTheme.Padding.SmMdXs}"
+                            Background="{StaticResource AppTheme.Background.Prominent}"
+                            BorderBrush="{StaticResource AppTheme.Border.Primary}"
+                            BorderThickness="1"
+                            AutomationProperties.AutomationId="HomeManageUnlistedButton"
+                            AutomationProperties.Name="Manage unlisted projects"
+                            Click="ManageUnlisted_Click"
+                            Content="Manage…"
+                            ToolTipService.ToolTip="Review unlisted packages in your Projects folder to restore or move them to the Recycle Bin" />
+                        <Button
+                            x:Name="DismissUnlistedButton"
+                            Grid.Column="3"
+                            MinWidth="{StaticResource AppTheme.ComponentSize.CompactButtonHeight}"
+                            MinHeight="{StaticResource AppTheme.ComponentSize.CompactButtonHeight}"
+                            Padding="{StaticResource AppTheme.Padding.Xs}"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            AutomationProperties.AutomationId="HomeDismissUnlistedButton"
+                            AutomationProperties.Name="Dismiss unlisted projects notice"
+                            Click="DismissUnlisted_Click"
+                            ToolTipService.ToolTip="Dismiss this notice">
+                            <shared:FluentIcon
+                                Width="{StaticResource AppTheme.IconSize.Xs}"
+                                Height="{StaticResource AppTheme.IconSize.Xs}"
+                                Fill="{StaticResource AppTheme.Text.Secondary}"
+                                Icon="{x:Bind shared:Icons.Dismiss}" />
+                        </Button>
+                    </Grid>
+                </Border>
+            </StackPanel>
+
+            <!-- Row 3: Projects Grid / Projects List / Empty / NoResults -->
+            <Grid Grid.Row="3">
                 <GridView
                     x:Name="ProjectsGrid"
+                    AutomationProperties.AutomationId="ProjectsGrid"
                     IsItemClickEnabled="True"
-                    ItemClick="ProjectsGrid_ItemClick"
+                    ItemClick="ProjectsView_ItemClick"
                     SelectionMode="None">
                     <GridView.ItemTemplate>
                         <DataTemplate x:DataType="vm:ProjectItemViewModel">
@@ -101,20 +413,17 @@
                                 Height="{StaticResource AppTheme.ComponentSize.ProjectCardHeight}"
                                 Margin="{StaticResource AppTheme.Padding.SmMd}"
                                 Background="{StaticResource AppTheme.Background.Raised}"
-                                BorderBrush="{StaticResource AppTheme.Border.Subtle}"
+                                BorderBrush="{x:Bind CardBorderBrush, Mode=OneWay}"
                                 BorderThickness="1"
                                 CornerRadius="{StaticResource AppTheme.CornerRadius.Sm}"
-                                AutomationProperties.Name="{x:Bind AutomationName}"
+                                AutomationProperties.Name="{x:Bind AutomationName, Mode=OneWay}"
+                                ContextRequested="ProjectItem_ContextRequested"
+                                DoubleTapped="ProjectItem_DoubleTapped"
                                 Opacity="{x:Bind CardOpacity}"
+                                PointerEntered="ProjectItem_PointerEntered"
+                                PointerExited="ProjectItem_PointerExited"
+                                Tag="{x:Bind}"
                                 ToolTipService.ToolTip="{x:Bind Path}">
-                                <Border.ContextFlyout>
-                                    <MenuFlyout ShouldConstrainToRootBounds="True" shared:WindowPopout.ConstrainContextMenu="True">
-                                        <MenuFlyoutItem Click="OpenMenu_Click" Text="Open" Tag="{x:Bind}" />
-                                        <MenuFlyoutItem Click="RevealMenu_Click" Text="Reveal in Explorer" Tag="{x:Bind}" />
-                                        <MenuFlyoutSeparator />
-                                        <MenuFlyoutItem Click="RemoveMenu_Click" Text="Remove from list" Tag="{x:Bind}" />
-                                    </MenuFlyout>
-                                </Border.ContextFlyout>
                                 <Grid>
                                     <Grid.RowDefinitions>
                                         <RowDefinition Height="*" />
@@ -128,8 +437,13 @@
                                                 HorizontalAlignment="Center"
                                                 VerticalAlignment="Center"
                                                 Spacing="{StaticResource AppTheme.Spacing.Xs}"
-                                                Visibility="{x:Bind FallbackVisibility}">
-                                                <shared:FluentIcon Width="{StaticResource AppTheme.IconSize.LgXl}" Height="{StaticResource AppTheme.IconSize.LgXl}" HorizontalAlignment="Center" Fill="{StaticResource AppTheme.Text.Tertiary}" Icon="{x:Bind shared:Icons.Document}" />
+                                                Visibility="{x:Bind FallbackVisibility, Mode=OneWay}">
+                                                <shared:FluentIcon
+                                                    Width="{StaticResource AppTheme.IconSize.LgXl}"
+                                                    Height="{StaticResource AppTheme.IconSize.LgXl}"
+                                                    HorizontalAlignment="Center"
+                                                    Fill="{StaticResource AppTheme.Text.Tertiary}"
+                                                    Icon="{x:Bind shared:Icons.Document}" />
                                                 <TextBlock
                                                     HorizontalAlignment="Center"
                                                     FontSize="{StaticResource AppTheme.FontSize.SmMd}"
@@ -137,15 +451,69 @@
                                                     Text="{x:Bind FallbackLabel}" />
                                             </StackPanel>
                                             <Image
-                                                Source="{x:Bind Thumbnail}"
+                                                Source="{x:Bind Thumbnail, Mode=OneWay}"
                                                 Stretch="UniformToFill" />
+
+                                            <!-- Hover/select checkbox and More menu overlay controls -->
+                                            <Button
+                                                Width="{StaticResource AppTheme.ComponentSize.ProjectCheckboxSlotSize}"
+                                                Height="{StaticResource AppTheme.ComponentSize.ProjectCheckboxSlotSize}"
+                                                MinWidth="0"
+                                                MinHeight="0"
+                                                Margin="{StaticResource AppTheme.Padding.SmMd}"
+                                                Padding="{StaticResource AppTheme.Padding.None}"
+                                                HorizontalAlignment="Left"
+                                                VerticalAlignment="Top"
+                                                Background="{x:Bind SelectionBadgeBackground, Mode=OneWay}"
+                                                BorderBrush="{x:Bind SelectionBadgeBorderBrush, Mode=OneWay}"
+                                                BorderThickness="1"
+                                                CornerRadius="{StaticResource AppTheme.CornerRadius.XsSm}"
+                                                Visibility="{x:Bind CardOverlayActionsVisibility, Mode=OneWay}"
+                                                AutomationProperties.Name="{x:Bind SelectCheckboxAutomationName, Mode=OneWay}"
+                                                Click="ItemSelectToggle_Click"
+                                                DoubleTapped="SuppressDoubleTap"
+                                                Tag="{x:Bind}"
+                                                ToolTipService.ToolTip="Select project">
+                                                <shared:FluentIcon
+                                                    Width="{StaticResource AppTheme.IconSize.Xs}"
+                                                    Height="{StaticResource AppTheme.IconSize.Xs}"
+                                                    Fill="{StaticResource AppTheme.Text.Primary}"
+                                                    Icon="{x:Bind shared:Icons.Checkmark}"
+                                                    Visibility="{x:Bind SelectionCheckVisibility, Mode=OneWay}" />
+                                            </Button>
+
+                                            <Button
+                                                Width="{StaticResource AppTheme.ComponentSize.CompactButtonHeight}"
+                                                Height="{StaticResource AppTheme.ComponentSize.CompactButtonHeight}"
+                                                MinWidth="0"
+                                                MinHeight="0"
+                                                Margin="{StaticResource AppTheme.Padding.SmMd}"
+                                                Padding="{StaticResource AppTheme.Padding.None}"
+                                                HorizontalAlignment="Right"
+                                                VerticalAlignment="Top"
+                                                Background="{StaticResource AppTheme.Background.OverlayPill}"
+                                                BorderBrush="{StaticResource AppTheme.Border.Primary}"
+                                                BorderThickness="1"
+                                                CornerRadius="{StaticResource AppTheme.CornerRadius.XsSm}"
+                                                Visibility="{x:Bind CardOverlayActionsVisibility, Mode=OneWay}"
+                                                AutomationProperties.Name="Project options"
+                                                Click="ItemMoreButton_Click"
+                                                DoubleTapped="SuppressDoubleTap"
+                                                Tag="{x:Bind}"
+                                                ToolTipService.ToolTip="Open, rename, duplicate, remove, or delete">
+                                                <shared:FluentIcon
+                                                    Width="{StaticResource AppTheme.IconSize.Xs}"
+                                                    Height="{StaticResource AppTheme.IconSize.Xs}"
+                                                    Fill="{StaticResource AppTheme.Text.Primary}"
+                                                    Icon="{x:Bind shared:Icons.MoreHorizontal}" />
+                                            </Button>
                                         </Grid>
                                     </Border>
 
                                     <StackPanel
                                         Grid.Row="1"
                                         Padding="{StaticResource AppTheme.Padding.R3Panel}"
-                                        Background="{StaticResource AppTheme.Background.Surface}"
+                                        Background="{x:Bind CardFooterBrush, Mode=OneWay}"
                                         Spacing="{StaticResource AppTheme.Spacing.Xxs}">
                                         <TextBlock
                                             FontSize="{StaticResource AppTheme.FontSize.SmMd}"
@@ -160,13 +528,184 @@
                                         <TextBlock
                                             FontSize="{StaticResource AppTheme.FontSize.SmMd}"
                                             Foreground="{StaticResource AppTheme.Text.Tertiary}"
-                                            Text="{x:Bind LastOpenedLabel}" />
+                                            Text="{x:Bind LastOpenedAndSizeLabel, Mode=OneWay}" />
                                     </StackPanel>
                                 </Grid>
                             </Border>
                         </DataTemplate>
                     </GridView.ItemTemplate>
                 </GridView>
+
+                <!-- Compact List View for rapid scanning and bulk cleanup -->
+                <ListView
+                    x:Name="ProjectsList"
+                    AutomationProperties.AutomationId="ProjectsList"
+                    IsItemClickEnabled="True"
+                    ItemClick="ProjectsView_ItemClick"
+                    SelectionMode="None"
+                    Visibility="Collapsed">
+                    <ListView.ItemContainerStyle>
+                        <Style TargetType="ListViewItem">
+                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                            <Setter Property="Margin" Value="{StaticResource AppTheme.Padding.BottomXs}" />
+                            <Setter Property="Padding" Value="{StaticResource AppTheme.Padding.None}" />
+                            <Setter Property="MinHeight" Value="0" />
+                        </Style>
+                    </ListView.ItemContainerStyle>
+                    <ListView.ItemTemplate>
+                        <DataTemplate x:DataType="vm:ProjectItemViewModel">
+                            <Border
+                                MinHeight="{StaticResource AppTheme.ComponentSize.ProjectListRowMinHeight}"
+                                Padding="{StaticResource AppTheme.Padding.SmMdSm}"
+                                Background="{x:Bind ListRowBackgroundBrush, Mode=OneWay}"
+                                BorderBrush="{x:Bind CardBorderBrush, Mode=OneWay}"
+                                BorderThickness="1"
+                                CornerRadius="{StaticResource AppTheme.CornerRadius.Sm}"
+                                AutomationProperties.Name="{x:Bind AutomationName, Mode=OneWay}"
+                                ContextRequested="ProjectItem_ContextRequested"
+                                DoubleTapped="ProjectItem_DoubleTapped"
+                                Opacity="{x:Bind CardOpacity}"
+                                PointerEntered="ProjectItem_PointerEntered"
+                                PointerExited="ProjectItem_PointerExited"
+                                Tag="{x:Bind}"
+                                ToolTipService.ToolTip="{x:Bind Path}">
+                                <Grid ColumnSpacing="{StaticResource AppTheme.Spacing.Md}">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <!-- Selection checkbox (shown in Select mode) + 16:9 mini thumbnail -->
+                                    <StackPanel
+                                        Orientation="Horizontal"
+                                        VerticalAlignment="Center"
+                                        Spacing="{StaticResource AppTheme.Spacing.Md}">
+                                        <Button
+                                            Width="{StaticResource AppTheme.ComponentSize.ProjectCheckboxSlotSize}"
+                                            Height="{StaticResource AppTheme.ComponentSize.ProjectCheckboxSlotSize}"
+                                            MinWidth="0"
+                                            MinHeight="0"
+                                            Padding="{StaticResource AppTheme.Padding.None}"
+                                            VerticalAlignment="Center"
+                                            Background="{x:Bind SelectionBadgeBackground, Mode=OneWay}"
+                                            BorderBrush="{x:Bind SelectionBadgeBorderBrush, Mode=OneWay}"
+                                            BorderThickness="1"
+                                            CornerRadius="{StaticResource AppTheme.CornerRadius.XsSm}"
+                                            Visibility="{x:Bind ListCheckboxVisibility, Mode=OneWay}"
+                                            AutomationProperties.Name="{x:Bind SelectCheckboxAutomationName, Mode=OneWay}"
+                                            Click="ItemSelectToggle_Click"
+                                            DoubleTapped="SuppressDoubleTap"
+                                            Tag="{x:Bind}"
+                                            ToolTipService.ToolTip="Select project">
+                                            <shared:FluentIcon
+                                                Width="{StaticResource AppTheme.IconSize.Xs}"
+                                                Height="{StaticResource AppTheme.IconSize.Xs}"
+                                                Fill="{StaticResource AppTheme.Text.Primary}"
+                                                Icon="{x:Bind shared:Icons.Checkmark}"
+                                                Visibility="{x:Bind SelectionCheckVisibility, Mode=OneWay}" />
+                                        </Button>
+
+                                        <Border
+                                            Width="{StaticResource AppTheme.ComponentSize.ProjectListThumbWidth}"
+                                            Height="{StaticResource AppTheme.ComponentSize.ProjectListThumbHeight}"
+                                            VerticalAlignment="Center"
+                                            Background="{StaticResource AppTheme.Background.Prominent}"
+                                            CornerRadius="{StaticResource AppTheme.CornerRadius.XsSm}">
+                                            <Grid>
+                                                <shared:FluentIcon
+                                                    Width="{StaticResource AppTheme.IconSize.Sm}"
+                                                    Height="{StaticResource AppTheme.IconSize.Sm}"
+                                                    HorizontalAlignment="Center"
+                                                    VerticalAlignment="Center"
+                                                    Fill="{StaticResource AppTheme.Text.Tertiary}"
+                                                    Icon="{x:Bind shared:Icons.Document}"
+                                                    Visibility="{x:Bind FallbackVisibility, Mode=OneWay}" />
+                                                <Image
+                                                    Source="{x:Bind Thumbnail, Mode=OneWay}"
+                                                    Stretch="UniformToFill" />
+                                            </Grid>
+                                        </Border>
+                                    </StackPanel>
+
+                                    <!-- Name + quiet folder/status subtitle -->
+                                    <StackPanel
+                                        Grid.Column="1"
+                                        VerticalAlignment="Center"
+                                        Spacing="{StaticResource AppTheme.Spacing.Xxs}">
+                                        <TextBlock
+                                            FontSize="{StaticResource AppTheme.FontSize.Md}"
+                                            FontWeight="SemiBold"
+                                            Foreground="{StaticResource AppTheme.Text.Primary}"
+                                            Text="{x:Bind Name}"
+                                            TextTrimming="CharacterEllipsis" />
+                                        <TextBlock
+                                            FontSize="{StaticResource AppTheme.FontSize.Sm}"
+                                            Foreground="{StaticResource AppTheme.Text.Tertiary}"
+                                            Text="{x:Bind FolderLabel}"
+                                            TextTrimming="CharacterEllipsis" />
+                                    </StackPanel>
+
+                                    <!-- Specs -->
+                                    <TextBlock
+                                        Grid.Column="2"
+                                        Width="{StaticResource AppTheme.ComponentSize.ProjectListMetaWidth}"
+                                        VerticalAlignment="Center"
+                                        FontSize="{StaticResource AppTheme.FontSize.SmMd}"
+                                        Foreground="{StaticResource AppTheme.Text.Tertiary}"
+                                        Text="{x:Bind MetadataLabel}"
+                                        TextTrimming="CharacterEllipsis" />
+
+                                    <!-- Disk size -->
+                                    <TextBlock
+                                        Grid.Column="3"
+                                        Width="{StaticResource AppTheme.ComponentSize.ProjectListSizeWidth}"
+                                        VerticalAlignment="Center"
+                                        HorizontalTextAlignment="Right"
+                                        FontSize="{StaticResource AppTheme.FontSize.SmMd}"
+                                        Foreground="{StaticResource AppTheme.Text.Secondary}"
+                                        Text="{x:Bind SizeLabel, Mode=OneWay}" />
+
+                                    <!-- Last opened -->
+                                    <TextBlock
+                                        Grid.Column="4"
+                                        Width="{StaticResource AppTheme.ComponentSize.ProjectListDateWidth}"
+                                        VerticalAlignment="Center"
+                                        HorizontalTextAlignment="Right"
+                                        FontSize="{StaticResource AppTheme.FontSize.SmMd}"
+                                        Foreground="{StaticResource AppTheme.Text.Tertiary}"
+                                        Text="{x:Bind LastOpenedLabel}" />
+
+                                    <!-- Row options button -->
+                                    <Button
+                                        Grid.Column="5"
+                                        Width="{StaticResource AppTheme.ComponentSize.CompactButtonHeight}"
+                                        Height="{StaticResource AppTheme.ComponentSize.CompactButtonHeight}"
+                                        MinWidth="0"
+                                        MinHeight="0"
+                                        Padding="{StaticResource AppTheme.Padding.None}"
+                                        VerticalAlignment="Center"
+                                        Background="Transparent"
+                                        BorderThickness="0"
+                                        AutomationProperties.Name="Project options"
+                                        Click="ItemMoreButton_Click"
+                                        DoubleTapped="SuppressDoubleTap"
+                                        Tag="{x:Bind}"
+                                        ToolTipService.ToolTip="Open, rename, duplicate, remove, or delete">
+                                        <shared:FluentIcon
+                                            Width="{StaticResource AppTheme.IconSize.Xs}"
+                                            Height="{StaticResource AppTheme.IconSize.Xs}"
+                                            Fill="{StaticResource AppTheme.Text.Secondary}"
+                                            Icon="{x:Bind shared:Icons.MoreHorizontal}" />
+                                    </Button>
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </ListView.ItemTemplate>
+                </ListView>
 
                 <!-- Empty state: one centred group. The header's New Project hides while this shows. -->
                 <StackPanel
@@ -176,7 +715,12 @@
                     VerticalAlignment="Center"
                     Spacing="{StaticResource AppTheme.Spacing.MdLg}"
                     Visibility="Collapsed">
-                    <shared:FluentIcon Width="{StaticResource AppTheme.IconSize.Hero}" Height="{StaticResource AppTheme.IconSize.Hero}" HorizontalAlignment="Center" Fill="{StaticResource AppTheme.Text.Tertiary}" Icon="{x:Bind shared:Icons.Document}" />
+                    <shared:FluentIcon
+                        Width="{StaticResource AppTheme.IconSize.Hero}"
+                        Height="{StaticResource AppTheme.IconSize.Hero}"
+                        HorizontalAlignment="Center"
+                        Fill="{StaticResource AppTheme.Text.Tertiary}"
+                        Icon="{x:Bind shared:Icons.Document}" />
                     <TextBlock
                         HorizontalAlignment="Center"
                         FontSize="{StaticResource AppTheme.FontSize.Lg}"
@@ -232,18 +776,64 @@
                         ToolTipService.ToolTip="Show every project again" />
                 </StackPanel>
             </Grid>
-            <Button x:Name="UpdateSidebarCard" Grid.Row="3" HorizontalAlignment="Left"
-                    Visibility="Collapsed" Click="UpdateSidebar_Click"
-                    PointerEntered="UpdateSidebar_PointerEntered" PointerExited="UpdateSidebar_PointerExited"
-                    AutomationProperties.Name="Click to install update" Margin="{StaticResource AppTheme.Padding.TopSmMd}">
+
+            <Button
+                x:Name="UpdateSidebarCard"
+                Grid.Row="4"
+                HorizontalAlignment="Left"
+                Visibility="Collapsed"
+                Click="UpdateSidebar_Click"
+                PointerEntered="UpdateSidebar_PointerEntered"
+                PointerExited="UpdateSidebar_PointerExited"
+                AutomationProperties.Name="Click to install update"
+                Margin="{StaticResource AppTheme.Padding.TopSmMd}">
                 <StackPanel Orientation="Horizontal" Spacing="{StaticResource AppTheme.Spacing.SmMd}">
-                    <shared:FluentIcon Width="{StaticResource AppTheme.IconSize.Sm}" Height="{StaticResource AppTheme.IconSize.Sm}" Icon="{x:Bind shared:Icons.ArrowDownload}" />
+                    <shared:FluentIcon
+                        Width="{StaticResource AppTheme.IconSize.Sm}"
+                        Height="{StaticResource AppTheme.IconSize.Sm}"
+                        Icon="{x:Bind shared:Icons.ArrowDownload}" />
                     <TextBlock x:Name="UpdateSidebarVersion" Text="Update available" />
                 </StackPanel>
             </Button>
-            <TextBlock Grid.Row="4" Text="Projects stay on this PC" Margin="{StaticResource AppTheme.Padding.TopSmMd}"
-                       FontSize="{StaticResource AppTheme.FontSize.Sm}" Foreground="{StaticResource AppTheme.Text.Tertiary}" />
+
+            <TextBlock
+                Grid.Row="5"
+                Text="Projects stay on this PC"
+                Margin="{StaticResource AppTheme.Padding.TopSmMd}"
+                FontSize="{StaticResource AppTheme.FontSize.Sm}"
+                Foreground="{StaticResource AppTheme.Text.Tertiary}" />
         </Grid>
-        <InfoBar x:Name="StatusBar" VerticalAlignment="Bottom" IsClosable="True" IsOpen="False" Severity="Error" />
+
+        <!-- / DESIGN §4: Busy scrim for >200 ms filesystem actions (duplicate, Recycle Bin bulk delete). -->
+        <Grid
+            x:Name="HomeBusyOverlay"
+            Background="{StaticResource AppTheme.Background.OverlayScrim}"
+            Visibility="Collapsed"
+            AutomationProperties.Name="Project operation in progress"
+            shared:Motion.Fade="{StaticResource AppTheme.Anim.Transition}">
+            <StackPanel
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                Spacing="{StaticResource AppTheme.Spacing.Md}">
+                <ProgressRing
+                    x:Name="HomeBusyRing"
+                    Width="{StaticResource AppTheme.ComponentSize.ChromeButtonWidth}"
+                    Height="{StaticResource AppTheme.ComponentSize.ChromeButtonWidth}"
+                    IsActive="False" />
+                <TextBlock
+                    x:Name="HomeBusyLabel"
+                    HorizontalAlignment="Center"
+                    FontSize="{StaticResource AppTheme.FontSize.Md}"
+                    Foreground="{StaticResource AppTheme.Text.Primary}"
+                    Text="Working…" />
+            </StackPanel>
+        </Grid>
+
+        <InfoBar
+            x:Name="StatusBar"
+            VerticalAlignment="Bottom"
+            IsClosable="True"
+            IsOpen="False"
+            Severity="Error" />
     </Grid>
 </Page>

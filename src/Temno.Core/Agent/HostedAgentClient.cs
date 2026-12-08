@@ -46,8 +46,13 @@ public sealed class HostedAgentClient
         var catalog = JsonSerializer.Deserialize<HostedAgentCatalog>(body, Json)
                ?? throw new HostedApiException("The hosted chat catalog was empty.");
         // A model that takes images carries the Gateway's image rules, which a turn freezes.
+        // And the rules for the user's own attachments, and the catalog's tool groups.
         foreach (var model in catalog.Models)
+        {
             model.ImagePolicy = model.ImageInput ? catalog.ToolResultImages : null;
+            model.UserImagePolicy = model.ImageInput ? catalog.UserImages : null;
+            model.ToolGroups = catalog.ToolGroups;
+        }
         return catalog;
     }
 
@@ -350,11 +355,21 @@ public sealed class HostedAgentCatalog
     public Dictionary<string, int>? ToolSchemaBytes { get; set; }
     // What a tool result's images may be. Absent from gateways that predate it.
     public HostedImagePolicy? ToolResultImages { get; set; }
+    // What the user's own attachments may be, and the tool groups calls attach on demand. Absent in legacy builds.
+    public HostedImagePolicy? UserImages { get; set; }
+    public HostedToolGroupSet? ToolGroups { get; set; }
 
+    /// <summary>
+    /// The approved local tools, and the loader when the Gateway groups its tools: a turn that offers it gets the
+    /// core group first and loads the rest on demand. A Gateway without groups gets every tool, as before.
+    /// </summary>
     public string[] SelectTools(IEnumerable<string> localToolNames)
     {
         var approved = new HashSet<string>(Tools ?? [], StringComparer.Ordinal);
-        return localToolNames.Where(approved.Contains).Distinct(StringComparer.Ordinal).ToArray();
+        var selected = localToolNames.Where(approved.Contains).Distinct(StringComparer.Ordinal).ToList();
+        if (selected.Count > 0 && ToolGroups is { Loader: { Length: > 0 } loader } && approved.Contains(loader) && !selected.Contains(loader))
+            selected.Add(loader);
+        return [.. selected];
     }
 }
 
@@ -399,6 +414,11 @@ public sealed class HostedAgentProfile
     public bool ImageInput { get; set; }
     [JsonIgnore]
     public HostedImagePolicy? ImagePolicy { get; set; }
+    // The catalog's userImages rules when the model takes images, and its tool groups (both set at catalog read).
+    [JsonIgnore]
+    public HostedImagePolicy? UserImagePolicy { get; set; }
+    [JsonIgnore]
+    public HostedToolGroupSet? ToolGroups { get; set; }
 
     /// <summary>The rates a request with <paramref name="promptTokens"/> prompt tokens bills at.</summary>
     public HostedPriceTier RatesAt(decimal promptTokens)

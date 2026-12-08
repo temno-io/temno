@@ -23,6 +23,12 @@ public sealed class SettingsDraft
     public string UpdateFeedUrl { get; set; } = "";
     public bool PreferHardwareEncode { get; set; } = true;
     public bool AgentPreferByok { get; set; }
+    /// <summary>The own-key provider (anthropic or openai), the OpenAI-compatible endpoint, and the effort.</summary>
+    public string AgentProvider { get; set; } = AgentPrefs.AnthropicProvider;
+    public string AgentOpenAiBaseUrl { get; set; } = "";
+    public string AgentOpenAiApiKey { get; set; } = "";
+    public string AgentOpenAiModel { get; set; } = "";
+    public string AgentEffort { get; set; } = "";
 }
 
 public static class SettingsPrefsMapper
@@ -45,6 +51,11 @@ public static class SettingsPrefsMapper
             UpdateFeedUrl = prefs.Updates.FeedUrl,
             PreferHardwareEncode = prefs.Export.PreferHardwareEncode,
             AgentPreferByok = prefs.Agent.PreferByok,
+            AgentProvider = prefs.Agent.Provider ?? AgentPrefs.AnthropicProvider,
+            AgentOpenAiBaseUrl = prefs.Agent.OpenAiBaseUrl ?? "",
+            AgentOpenAiApiKey = prefs.Agent.OpenAiApiKey ?? "",
+            AgentOpenAiModel = prefs.Agent.OpenAiModel ?? "",
+            AgentEffort = prefs.Agent.Effort ?? "",
         };
     }
 
@@ -67,6 +78,12 @@ public static class SettingsPrefsMapper
         prefs.Updates.FeedUrl = draft.UpdateFeedUrl.Trim();
         prefs.Export.PreferHardwareEncode = draft.PreferHardwareEncode;
         prefs.Agent.PreferByok = draft.AgentPreferByok;
+        prefs.Agent.Provider = string.Equals(draft.AgentProvider?.Trim(), AgentPrefs.OpenAiProvider, StringComparison.OrdinalIgnoreCase)
+            ? AgentPrefs.OpenAiProvider : AgentPrefs.AnthropicProvider;
+        prefs.Agent.OpenAiBaseUrl = draft.AgentOpenAiBaseUrl?.Trim().TrimEnd('/') ?? "";
+        prefs.Agent.OpenAiApiKey = draft.AgentOpenAiApiKey?.Trim() ?? "";
+        prefs.Agent.OpenAiModel = draft.AgentOpenAiModel?.Trim() ?? "";
+        prefs.Agent.Effort = draft.AgentEffort?.Trim().ToLowerInvariant() ?? "";
     }
 
     public static void Save(SettingsDraft draft, string? path = null)

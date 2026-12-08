@@ -503,6 +503,10 @@ public sealed partial class InspectorControl : UserControl
             TextAnimationBox.SelectedIndex = -1;
         else
             SelectAnimationPreset(AnimPreset(clip));
+        var animation = ReadTextAnimation(clip);
+        TextHighlightWell.ColorValue = CloneHighlight(animation?.Highlight ?? TextAnimation.DefaultHighlight);
+        TextHighlightOptions.Load(animation);
+        SyncTextHighlightRows();
         BindNumeric(
             TextAnimPerWordBox,
             ReadTextAnimation(clip)?.PerWordFrames > 0 ? ReadTextAnimation(clip)!.PerWordFrames : 6,
@@ -539,10 +543,34 @@ public sealed partial class InspectorControl : UserControl
 
     private void TextAnimation_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
+        SyncTextHighlightRows();
         if (_suppress) return;
         if (TextAnimationBox.SelectedIndex < 0) return;
         CommitTextPatch(includeContent: false, includeAnimation: true);
     }
+
+    /// <summary>Highlight colour shows for per-word presets; block options only for Highlight Block.</summary>
+    private void SyncTextHighlightRows()
+    {
+        if (TextHighlightRow is null || TextHighlightOptions is null) return;
+        var preset = TextAnimationBox.SelectedItem is ComboBoxItem { Tag: string t } ? t : "off";
+        TextHighlightRow.Visibility = TextAnimation.UsesHighlight(preset) ? Visibility.Visible : Visibility.Collapsed;
+        TextHighlightOptions.Visibility = preset == "highlightBlock" ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private static TextStyle.RGBA CloneHighlight(TextStyle.RGBA c) => new() { R = c.R, G = c.G, B = c.B, A = c.A };
+
+    /// <summary>The pinned clip header takes the panel inset on three sides; the scroll below it owns the fourth.</summary>
+    public Thickness ClipHeaderPadding => new(
+        AppTheme.Padding.R3Panel.Left, AppTheme.Padding.R3Panel.Top, AppTheme.Padding.R3Panel.Right, AppTheme.Spacing.None);
+
+    /// <summary>
+    /// Under the pinned clip header the scroll starts where the header's tab bar ends, the same
+    /// <c>Spacing.Xxs</c> the tab panes always sat below it; with no clip it keeps the full inset.
+    /// </summary>
+    public Thickness InspectorScrollPadding(Visibility clipFields) => clipFields == Visibility.Visible
+        ? new Thickness(AppTheme.Padding.R3Panel.Left, AppTheme.Spacing.Xxs, AppTheme.Padding.R3Panel.Right, AppTheme.Padding.R3Panel.Bottom)
+        : AppTheme.Padding.R3Panel;
 
     private IReadOnlyList<string> EnabledTargetClipIds()
         => _pairAudioId is { } pairId && !string.IsNullOrEmpty(_clipId)

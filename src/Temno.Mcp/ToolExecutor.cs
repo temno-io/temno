@@ -133,6 +133,8 @@ public static partial class ToolExecutor
         "apply_layout", "inspect_color",
         // Audio analysis
         "detect_beats", "remove_silence", "sync_clips",
+        // Moment detection
+        "detect_shot_cuts", "detect_audio_moments", "find_similar_frames",
         // Generation
         "list_models", "get_credit_balance", "generate_video", "generate_image", "generate_audio", "upscale_media",
         "generate_google", "quote_image", "edit_image", "quote_media", "resume_generation", "cancel_generation",
@@ -474,6 +476,10 @@ public static partial class ToolExecutor
         "remove_silence",
         "inspect_media",
         "detect_beats",
+        // Moment detectors decode video/audio frames and run ONNX inference off the UI thread.
+        "detect_shot_cuts",
+        "detect_audio_moments",
+        "find_similar_frames",
         // A synchronous video export renders every frame through ffmpeg. Marshalling that onto the
         // WinUI dispatcher froze the entire app for the duration of the render.
         "export_project",
@@ -696,6 +702,16 @@ public static partial class ToolExecutor
 
                 case "sync_clips":
                     return Success(SyncClips(args));
+
+                // Moment detection ---
+                case "detect_shot_cuts":
+                    return Success(DetectShotCuts(args));
+
+                case "detect_audio_moments":
+                    return Success(DetectAudioMoments(args));
+
+                case "find_similar_frames":
+                    return Success(FindSimilarFrames(args));
 
                 // --- Generation ---
                 case "list_models":
@@ -3804,6 +3820,13 @@ public static partial class ToolExecutor
             var style = new TextStyle();
             ParseTextStylePatch(entry, $"entries[{i}]").ApplyTo(style);
 
+            var (_, animation, animationPatch) = ParseTextAnimationSpec(entry, $"entries[{i}]");
+            var createdAnimation = animation is not null
+                ? TextClipCommands.NormalizeNewAnimation(animation)
+                : animationPatch is not null
+                    ? TextClipCommands.NormalizeNewAnimation(animationPatch)
+                    : null;
+
             specs.Add(new TextClipSpec(
                 entry["trackIndex"]?.GetValue<int>(),
                 startFrame,
@@ -3811,7 +3834,7 @@ public static partial class ToolExecutor
                 content,
                 style,
                 ParseAddTextTransform(entry["transform"], content, style, timeline, $"entries[{i}]"),
-                ParseTextAnimationSpec(entry, $"entries[{i}]").Animation));
+                createdAnimation));
         }
 
         var snapshot = TakeTimelineSnapshot(timeline);
@@ -3844,10 +3867,10 @@ public static partial class ToolExecutor
                 throw new InvalidOperationException($"{path}.transform needs at least one of centerX, centerY, width, height");
         }
 
-        var (setAnimation, animation, highlightOnly) = ParseTextAnimationSpec(obj, path);
+        var (setAnimation, animation, animationPatch) = ParseTextAnimationSpec(obj, path);
         patch.SetAnimation = setAnimation;
         patch.Animation = animation;
-        patch.HighlightOnly = highlightOnly;
+        patch.AnimationPatch = animationPatch;
         return patch;
     }
 
@@ -3928,6 +3951,14 @@ public static partial class ToolExecutor
             };
         }
 
+        var outlineWidth = OptionalDouble(args, "outlineWidth", $"{path}.outlineWidth");
+        if (outlineWidth is { } ow && (ow < 0 || ow > TextStyle.MaxOutlineWidth))
+            throw new InvalidOperationException($"{path}.outlineWidth must be between 0 and {TextStyle.MaxOutlineWidth}");
+
+        var shadowBlur = OptionalDouble(args, "shadowBlur", $"{path}.shadowBlur");
+        if (shadowBlur is { } sb && sb < 0)
+            throw new InvalidOperationException($"{path}.shadowBlur must be >= 0");
+
         return new TextStylePatch
         {
             FontName = OptionalString(args, "fontName", $"{path}.fontName"),
@@ -3937,8 +3968,46 @@ public static partial class ToolExecutor
             Color = Hex("color"),
             Alignment = alignment,
             BorderColor = Hex("borderColor"),
+            BorderEnabled = OptionalBool(args, "borderEnabled", $"{path}.borderEnabled"),
+            OutlineWidth = outlineWidth,
             BackgroundColor = Hex("backgroundColor"),
+            BackgroundEnabled = OptionalBool(args, "backgroundEnabled", $"{path}.backgroundEnabled"),
+            BackgroundLook = ParseBoxLook(args, "backgroundLook", path),
+            ShadowEnabled = OptionalBool(args, "shadowEnabled", $"{path}.shadowEnabled"),
+            ShadowColor = Hex("shadowColor"),
+            ShadowBlur = shadowBlur,
+            ShadowOffsetX = OptionalDouble(args, "shadowOffsetX", $"{path}.shadowOffsetX"),
+            ShadowOffsetY = OptionalDouble(args, "shadowOffsetY", $"{path}.shadowOffsetY"),
         };
+    }
+
+    private static BoxLook? ParseBoxLook(JsonObject args, string key, string path)
+    {
+        if (!args.TryGetPropertyValue(key, out var node))
+            return null;
+        if (node is not JsonObject obj)
+            throw new InvalidOperationException($"{path}.{key} must be an object");
+        RejectUnknownKeys(obj, $"{path}.{key}", "material", "roundness", "padding");
+
+        string? material = null;
+        if (OptionalString(obj, "material", $"{path}.{key}.material") is { } rawMat)
+        {
+            var matched = BoxLook.Materials.FirstOrDefault(m => string.Equals(m, rawMat, StringComparison.OrdinalIgnoreCase));
+            if (matched is null)
+                throw new InvalidOperationException(
+                    $"{path}.{key}.material must be one of {string.Join(", ", BoxLook.Materials)}");
+            material = matched;
+        }
+
+        var roundness = OptionalDouble(obj, "roundness", $"{path}.{key}.roundness");
+        if (roundness is { } r && (r < 0 || r > 1))
+            throw new InvalidOperationException($"{path}.{key}.roundness must be between 0 and 1");
+
+        var padding = OptionalDouble(obj, "padding", $"{path}.{key}.padding");
+        if (padding is { } p && (p < 0 || p > 0.8))
+            throw new InvalidOperationException($"{path}.{key}.padding must be between 0 and 0.8");
+
+        return new BoxLook { Material = material, Roundness = roundness, Padding = padding };
     }
 
     /// <summary>
@@ -3964,10 +4033,15 @@ public static partial class ToolExecutor
             content, style, Math.Max(1, timeline.Width), Math.Max(1, timeline.Height), cx.Value, cy.Value);
     }
 
-    private static (bool SetAnimation, TextAnimation? Animation, TextStyle.RGBA? HighlightOnly) ParseTextAnimationSpec(
+    private static (bool SetAnimation, TextAnimation? Animation, TextAnimation? AnimationPatch) ParseTextAnimationSpec(
         JsonObject args, string path)
     {
         var raw = OptionalString(args, "animation", $"{path}.animation");
+
+        var perWordFrames = OptionalInt(args, "perWordFrames", $"{path}.perWordFrames");
+        if (perWordFrames is { } pwf && pwf < 1)
+            throw new InvalidOperationException($"{path}.perWordFrames must be >= 1");
+
         TextStyle.RGBA? highlight = null;
         if (OptionalString(args, "highlightColor", $"{path}.highlightColor") is { } hex)
         {
@@ -3975,14 +4049,73 @@ public static partial class ToolExecutor
             catch (FormatException ex) { throw new InvalidOperationException($"{path}.highlightColor: {ex.Message}"); }
         }
 
+        string? motion = null;
+        if (OptionalString(args, "highlightMotion", $"{path}.highlightMotion") is { } rawMotion)
+        {
+            motion = rawMotion.ToLowerInvariant() switch
+            {
+                TextAnimation.MotionFade => TextAnimation.MotionFade,
+                TextAnimation.MotionSlide => TextAnimation.MotionSlide,
+                _ => throw new InvalidOperationException(
+                    $"{path}.highlightMotion must be {TextAnimation.MotionFade} or {TextAnimation.MotionSlide}"),
+            };
+        }
+
+        var highlightLook = ParseBoxLook(args, "highlightLook", path);
+
+        string? activeText = null;
+        if (OptionalString(args, "activeText", $"{path}.activeText") is { } rawActive)
+        {
+            activeText = rawActive.ToLowerInvariant() switch
+            {
+                TextAnimation.ActiveTextBase => TextAnimation.ActiveTextBase,
+                TextAnimation.ActiveTextAuto => TextAnimation.ActiveTextAuto,
+                TextAnimation.ActiveTextCustom => TextAnimation.ActiveTextCustom,
+                _ => throw new InvalidOperationException(
+                    $"{path}.activeText must be {TextAnimation.ActiveTextBase}, {TextAnimation.ActiveTextAuto}, or {TextAnimation.ActiveTextCustom}"),
+            };
+        }
+
+        TextStyle.RGBA? activeTextColor = null;
+        if (OptionalString(args, "activeTextColor", $"{path}.activeTextColor") is { } activeHex)
+        {
+            try { activeTextColor = TextClipCommands.ParseHexColor(activeHex); }
+            catch (FormatException ex) { throw new InvalidOperationException($"{path}.activeTextColor: {ex.Message}"); }
+            activeText ??= TextAnimation.ActiveTextCustom;
+        }
+
+        var hasPartial = perWordFrames is not null || highlight is not null || motion is not null
+            || highlightLook is not null || activeText is not null || activeTextColor is not null;
+
         if (raw is null)
-            return (false, null, highlight);
+        {
+            if (!hasPartial) return (false, null, null);
+            return (false, null, new TextAnimation
+            {
+                Preset = "none",
+                PerWordFrames = perWordFrames ?? 0,
+                Highlight = highlight,
+                HighlightMotion = motion,
+                HighlightLook = highlightLook,
+                ActiveText = activeText,
+                ActiveTextColor = activeTextColor,
+            });
+        }
         if (raw == "off")
             return (true, null, null);
         if (!TextAnimation.Presets.Contains(raw))
             throw new InvalidOperationException($"{path}: animation must be one of {string.Join(", ", TextAnimation.AgentValues)}");
 
-        return (true, new TextAnimation { Preset = raw, Highlight = highlight }, null);
+        return (true, new TextAnimation
+        {
+            Preset = raw,
+            PerWordFrames = perWordFrames ?? 0,
+            Highlight = highlight,
+            HighlightMotion = motion,
+            HighlightLook = highlightLook,
+            ActiveText = activeText,
+            ActiveTextColor = activeTextColor,
+        }, null);
     }
 
     /// <summary>
@@ -4139,10 +4272,11 @@ public static partial class ToolExecutor
             request.TrackIndex = captionTrackIndex;
         }
 
-        var (_, animation, highlightOnly) = ParseTextAnimationSpec(args, "add_captions");
-        if (animation is not null) request.Animation = animation;
-        else if (highlightOnly is not null)
-            request.Animation = new TextAnimation { Preset = "none", Highlight = highlightOnly };
+        var (_, animation, animationPatch) = ParseTextAnimationSpec(args, "add_captions");
+        if (animation is not null)
+            request.Animation = TextClipCommands.NormalizeNewAnimation(animation);
+        else if (animationPatch is not null)
+            request.Animation = TextClipCommands.NormalizeNewAnimation(animationPatch);
 
         var snapshot = TakeTimelineSnapshot(session.ActiveTimeline);
         var result = CaptionGenerator
@@ -7010,6 +7144,15 @@ public static partial class ToolExecutor
         };
     }
 
+    private static int? OptionalInt(JsonObject obj, string key, string path)
+    {
+        if (!obj.TryGetPropertyValue(key, out var node))
+            return null;
+        if (node is JsonValue value && value.TryGetValue<int>(out var integer))
+            return integer;
+        throw new InvalidOperationException($"{path} must be an integer");
+    }
+
     private static double? OptionalDouble(JsonObject obj, string key, string path)
     {
         if (!obj.TryGetPropertyValue(key, out var node))
@@ -7106,47 +7249,64 @@ public static partial class ToolExecutor
     private static object AddMarker(JsonObject args)
     {
         var session = GetSession();
-        var frame = args["frame"]?.GetValue<int>() ?? throw new InvalidOperationException("frame is required");
+        var frame = ReadOptionalInt(args["frame"], "frame") ?? throw new InvalidOperationException("frame is required");
         var name = args["name"]?.GetValue<string>();
         var color = args["color"]?.GetValue<string>();
         var comment = args["comment"]?.GetValue<string>();
+        var kind = args["kind"]?.GetValue<string>();
+        var score = ReadOptionalDouble(args["score"], "score");
+        var endFrame = ReadOptionalInt(args["endFrame"], "endFrame");
 
-        var result = EditCommands.AddMarker(session, frame, name, color, comment);
+        var result = EditCommands.AddMarker(session, frame, name, color, comment, kind, score, endFrame);
         if (!result.Ok)
         {
             throw new InvalidOperationException(result.Error ?? "Failed to add marker");
         }
 
         var marker = session.ActiveTimeline.Markers.Last();
-        return new Dictionary<string, object>
-        {
-            ["status"] = "added",
-            ["markerId"] = marker.Id,
-            ["frame"] = marker.Frame,
-            ["name"] = marker.Name ?? "Marker",
-            ["color"] = marker.Color ?? "blue"
-        };
+        var response = FormatMarkerRow(marker);
+        response["status"] = "added";
+        return response;
     }
 
     private static object ListMarkers(JsonObject args)
     {
         var session = GetSession();
-        var markersList = session.ActiveTimeline.Markers
+        var kindFilter = args["kind"]?.GetValue<string>();
+        var minScore = ReadOptionalDouble(args["minScore"], "minScore");
+        if (minScore is double ms && (!double.IsFinite(ms) || ms < 0.0 || ms > 1.0))
+            throw new InvalidOperationException("list_markers: minScore must be between 0 and 1.");
+
+        bool filterManual = false;
+        string? normalizedKind = null;
+        if (kindFilter is not null)
+        {
+            var trimmed = kindFilter.Trim();
+            if (string.Equals(trimmed, MarkerKinds.ManualFilter, StringComparison.OrdinalIgnoreCase))
+            {
+                filterManual = true;
+            }
+            else if (!MarkerKinds.TryNormalize(trimmed, out normalizedKind))
+            {
+                throw new InvalidOperationException(
+                    $"list_markers: invalid kind '{kindFilter}'. Expected 'manual', 'shot_cut', 'audio_moment', or 'visual_match'.");
+            }
+        }
+
+        IEnumerable<Marker> query = session.ActiveTimeline.Markers;
+        if (filterManual)
+            query = query.Where(m => string.IsNullOrEmpty(m.Kind));
+        else if (normalizedKind is not null)
+            query = query.Where(m => string.Equals(m.Kind, normalizedKind, StringComparison.Ordinal));
+
+        if (minScore is double scoreFloor)
+            query = query.Where(m => m.Score is double s && s >= scoreFloor);
+
+        var markersList = query
             .OrderBy(m => m.Frame)
-            .Select(m => {
-                var dict = new Dictionary<string, object>
-                {
-                    ["markerId"] = m.Id,
-                    ["frame"] = m.Frame,
-                    ["name"] = m.Name ?? "Marker",
-                    ["color"] = m.Color ?? "blue"
-                };
-                if (!string.IsNullOrEmpty(m.Note))
-                {
-                    dict["comment"] = m.Note;
-                }
-                return dict;
-            }).ToList();
+            .ThenBy(m => m.EndFrame ?? m.Frame)
+            .Select(FormatMarkerRow)
+            .ToList();
 
         return new { markers = markersList };
     }
@@ -7155,45 +7315,93 @@ public static partial class ToolExecutor
     {
         var session = GetSession();
         var markerId = args["markerId"]?.GetValue<string>() ?? throw new InvalidOperationException("markerId is required");
-        var frame = args["frame"]?.GetValue<int>();
+        var frame = ReadOptionalInt(args["frame"], "frame");
         var name = args["name"]?.GetValue<string>();
         var color = args["color"]?.GetValue<string>();
         var comment = args["comment"]?.GetValue<string>();
+        var rawKind = args["kind"]?.GetValue<string>();
+        var score = ReadOptionalDouble(args["score"], "score");
+        var endFrame = ReadOptionalInt(args["endFrame"], "endFrame");
 
-        var result = EditCommands.UpdateMarker(session, markerId, frame, name, color, comment);
+        var clearKind = false;
+        string? nextKind = rawKind;
+        if (rawKind is not null && string.Equals(rawKind.Trim(), MarkerKinds.ManualFilter, StringComparison.OrdinalIgnoreCase))
+        {
+            clearKind = true;
+            nextKind = null;
+        }
+
+        var result = EditCommands.UpdateMarker(
+            session,
+            markerId,
+            frame,
+            name,
+            color,
+            comment,
+            nextKind,
+            score,
+            endFrame,
+            clearKind);
         if (!result.Ok)
         {
             throw new InvalidOperationException(result.Error ?? "Failed to update marker");
         }
 
         var marker = session.ActiveTimeline.Markers.First(m => m.Id == markerId);
-        var response = new Dictionary<string, object>
-        {
-            ["status"] = "updated",
-            ["markerId"] = marker.Id,
-            ["frame"] = marker.Frame,
-            ["name"] = marker.Name ?? "Marker",
-            ["color"] = marker.Color ?? "blue"
-        };
-        if (!string.IsNullOrEmpty(marker.Note))
-        {
-            response["comment"] = marker.Note;
-        }
+        var response = FormatMarkerRow(marker);
+        response["status"] = "updated";
         return response;
     }
 
     private static object RemoveMarker(JsonObject args)
     {
         var session = GetSession();
-        var markerId = args["markerId"]?.GetValue<string>() ?? throw new InvalidOperationException("markerId is required");
+        var markerId = args["markerId"]?.GetValue<string>();
+        var kind = args["kind"]?.GetValue<string>();
 
-        var result = EditCommands.RemoveMarker(session, markerId);
+        if (!string.IsNullOrWhiteSpace(markerId) && !string.IsNullOrWhiteSpace(kind))
+            throw new InvalidOperationException("remove_marker: supply either markerId or kind, not both.");
+        if (string.IsNullOrWhiteSpace(markerId) && string.IsNullOrWhiteSpace(kind))
+            throw new InvalidOperationException("remove_marker: markerId or kind is required.");
+
+        if (!string.IsNullOrWhiteSpace(kind))
+        {
+            var clearResult = EditCommands.ClearMarkersByKind(session, kind, out var removedCount);
+            if (!clearResult.Ok)
+                throw new InvalidOperationException(clearResult.Error ?? "Failed to remove markers by kind");
+            var canonical = string.Equals(kind.Trim(), MarkerKinds.ManualFilter, StringComparison.OrdinalIgnoreCase)
+                ? MarkerKinds.ManualFilter
+                : MarkerKinds.TryNormalize(kind, out var norm) ? norm! : kind.Trim();
+            return new { status = "removed", kind = canonical, removedCount };
+        }
+
+        var result = EditCommands.RemoveMarker(session, markerId!);
         if (!result.Ok)
         {
             throw new InvalidOperationException(result.Error ?? "Failed to remove marker");
         }
 
         return new { status = "removed", markerId = markerId };
+    }
+
+    private static Dictionary<string, object> FormatMarkerRow(Marker marker)
+    {
+        var dict = new Dictionary<string, object>
+        {
+            ["markerId"] = marker.Id,
+            ["frame"] = marker.Frame,
+            ["name"] = marker.Name ?? "Marker",
+            ["color"] = marker.Color ?? "blue",
+        };
+        if (!string.IsNullOrEmpty(marker.Note))
+            dict["comment"] = marker.Note;
+        if (!string.IsNullOrEmpty(marker.Kind))
+            dict["kind"] = marker.Kind;
+        if (marker.Score is double score)
+            dict["score"] = Math.Round(score, 4);
+        if (marker.EndFrame is int endFrame)
+            dict["endFrame"] = endFrame;
+        return dict;
     }
 
     // --- Generation implementations ---

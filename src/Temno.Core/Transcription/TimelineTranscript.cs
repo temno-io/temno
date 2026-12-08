@@ -95,6 +95,7 @@ public static class TimelineTranscriptBuilder
             .GroupBy(e => e.Id, StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
 
+        var linkGroupsWithAudio = LinkGroupsWithAudio(timeline);
         var skipped = new List<TranscriptSkip>();
         var fragments = new List<(Clip Clip, int TrackIndex, string Path)>();
         var transfer = session.Resolver.ForTransfer();
@@ -103,6 +104,13 @@ public static class TimelineTranscriptBuilder
             foreach (var clip in timeline.Tracks[trackIndex].Clips)
             {
                 if (clip.MediaType is not (ClipType.video or ClipType.audio)) continue;
+                // Mac captionTargets link-group rule: when a link group carries an audio clip,
+                // that audio clip carries the speech and its linked video partner is excluded so
+                // every linked A/V clip is not listed twice.
+                if (clip.MediaType == ClipType.video
+                    && !string.IsNullOrEmpty(clip.LinkGroupId)
+                    && linkGroupsWithAudio.Contains(clip.LinkGroupId!))
+                    continue;
                 if (!entriesById.TryGetValue(clip.MediaRef, out var entry))
                 {
                     skipped.Add(new TranscriptSkip(clip.Id, clip.MediaRef, "media entry not found"));
@@ -197,4 +205,11 @@ public static class TimelineTranscriptBuilder
 
         return new TimelineTranscript(words, skipped, provider.Provider.ToString());
     }
+
+    internal static HashSet<string> LinkGroupsWithAudio(Timeline timeline)
+        => timeline.Tracks
+            .SelectMany(t => t.Clips)
+            .Where(c => c.MediaType == ClipType.audio && !string.IsNullOrEmpty(c.LinkGroupId))
+            .Select(c => c.LinkGroupId!)
+            .ToHashSet(StringComparer.Ordinal);
 }

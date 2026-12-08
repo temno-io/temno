@@ -8,7 +8,74 @@
     IsTabStop="True" AutomationProperties.Name="Inspector">
 
     <Grid Background="{StaticResource AppTheme.Background.Surface}">
-        <ScrollViewer Padding="{StaticResource AppTheme.Padding.R3Panel}" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- A clip's title, Enabled switch and tab bar stay pinned while its tab scrolls, as Mac's
+             InspectorView pins its tab bar above the ScrollView. Inside the scroll they slid out of
+             view, cutting the title in half when a lower field took focus. -->
+        <StackPanel
+            x:Name="ClipHeaderPanel"
+            Grid.Row="0"
+            Padding="{x:Bind ClipHeaderPadding}"
+            Spacing="{StaticResource AppTheme.Spacing.Xxs}"
+            Visibility="{x:Bind FieldsPanel.Visibility, Mode=OneWay}"
+            XYFocusKeyboardNavigation="Disabled">
+            <TextBlock
+                x:Name="ClipTitle"
+                AutomationProperties.AutomationId="InspectorClipTitle"
+                FontSize="{StaticResource AppTheme.FontSize.Md}"
+                FontWeight="SemiBold"
+                Foreground="{StaticResource AppTheme.Text.Primary}"
+                TextTrimming="CharacterEllipsis" />
+            <TextBlock
+                x:Name="ClipTypeLabel"
+                AutomationProperties.AutomationId="InspectorClipType"
+                FontSize="{StaticResource AppTheme.FontSize.Xs}"
+                Foreground="{StaticResource AppTheme.Text.Tertiary}" />
+            <TextBlock
+                x:Name="MultiSelectBanner"
+                AutomationProperties.AutomationId="InspectorMultiSelectBanner"
+                FontSize="{StaticResource AppTheme.FontSize.Xs}"
+                Foreground="{StaticResource AppTheme.Status.Warning}"
+                Text=""
+                TextWrapping="WrapWholeWords"
+                Visibility="Collapsed" />
+
+            <shared:EditorRow
+                x:Name="ClipEnabledRow"
+                Label="Enabled"
+                LabelHelp="Turn off to mute this clip's picture and audio without deleting it (Shift+E)."
+                ResetRequested="ClipEnabledRow_ResetRequested">
+                <shared:EditorRow.RowContent>
+                    <ToggleSwitch
+                        x:Name="ClipEnabledSwitch"
+                        MinWidth="0"
+                        OffContent="Off"
+                        OnContent="On"
+                        Toggled="ClipEnabled_Toggled"
+                        AutomationProperties.AutomationId="Inspector.ClipEnabled"
+                        AutomationProperties.Name="Clip enabled"
+                        ToolTipService.ToolTip="Enable or disable clip (Shift+E)" />
+                </shared:EditorRow.RowContent>
+            </shared:EditorRow>
+
+            <Border
+                x:Name="TabBarHost"
+                AutomationProperties.AutomationId="InspectorTabBar"
+                Background="{StaticResource AppTheme.Background.Surface}"
+                BorderBrush="{StaticResource AppTheme.Border.Primary}"
+                BorderThickness="0,0,0,1"
+                CornerRadius="{StaticResource AppTheme.CornerRadius.Hairline}"
+                Padding="{StaticResource AppTheme.Padding.Xxs}"
+                Visibility="Collapsed">
+                <StackPanel x:Name="TabBar" Orientation="Horizontal" Spacing="{StaticResource AppTheme.Spacing.Xxs}" />
+            </Border>
+        </StackPanel>
+
+        <ScrollViewer Grid.Row="1" Padding="{x:Bind InspectorScrollPadding(FieldsPanel.Visibility), Mode=OneWay}" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
             <StackPanel x:Name="RootPanel" Spacing="{StaticResource AppTheme.Spacing.Md}">
                 <TextBlock
                     x:Name="EmptyLabel"
@@ -584,57 +651,6 @@
 
                 <StackPanel x:Name="FieldsPanel" Spacing="{StaticResource AppTheme.Spacing.Xxs}" Visibility="Collapsed"
                             XYFocusKeyboardNavigation="Disabled">
-                    <TextBlock
-                        x:Name="ClipTitle"
-                        AutomationProperties.AutomationId="InspectorClipTitle"
-                        FontSize="{StaticResource AppTheme.FontSize.Md}"
-                        FontWeight="SemiBold"
-                        Foreground="{StaticResource AppTheme.Text.Primary}"
-                        TextTrimming="CharacterEllipsis" />
-                    <TextBlock
-                        x:Name="ClipTypeLabel"
-                        AutomationProperties.AutomationId="InspectorClipType"
-                        FontSize="{StaticResource AppTheme.FontSize.Xs}"
-                        Foreground="{StaticResource AppTheme.Text.Tertiary}" />
-                    <TextBlock
-                        x:Name="MultiSelectBanner"
-                        AutomationProperties.AutomationId="InspectorMultiSelectBanner"
-                        FontSize="{StaticResource AppTheme.FontSize.Xs}"
-                        Foreground="{StaticResource AppTheme.Status.Warning}"
-                        Text=""
-                        TextWrapping="WrapWholeWords"
-                        Visibility="Collapsed" />
-
-                    <shared:EditorRow
-                        x:Name="ClipEnabledRow"
-                        Label="Enabled"
-                        LabelHelp="Turn off to mute this clip's picture and audio without deleting it (Shift+E)."
-                        ResetRequested="ClipEnabledRow_ResetRequested">
-                        <shared:EditorRow.RowContent>
-                            <ToggleSwitch
-                                x:Name="ClipEnabledSwitch"
-                                MinWidth="0"
-                                OffContent="Off"
-                                OnContent="On"
-                                Toggled="ClipEnabled_Toggled"
-                                AutomationProperties.AutomationId="Inspector.ClipEnabled"
-                                AutomationProperties.Name="Clip enabled"
-                                ToolTipService.ToolTip="Enable or disable clip (Shift+E)" />
-                        </shared:EditorRow.RowContent>
-                    </shared:EditorRow>
-
-                    <Border
-                        x:Name="TabBarHost"
-                        AutomationProperties.AutomationId="InspectorTabBar"
-                        Background="{StaticResource AppTheme.Background.Surface}"
-                        BorderBrush="{StaticResource AppTheme.Border.Primary}"
-                        BorderThickness="0,0,0,1"
-                        CornerRadius="{StaticResource AppTheme.CornerRadius.Hairline}"
-                        Padding="{StaticResource AppTheme.Padding.Xxs}"
-                        Visibility="Collapsed">
-                        <StackPanel x:Name="TabBar" Orientation="Horizontal" Spacing="{StaticResource AppTheme.Spacing.Xxs}" />
-                    </Border>
-
                     <!-- VIDEO tab -->
                     <StackPanel x:Name="VideoTabPane" Spacing="{StaticResource AppTheme.Spacing.Sm}" Visibility="Collapsed">
                         <!-- Lottie animation metadata, missing-font warning, and read-only D-4 slots -->
@@ -1195,6 +1211,7 @@
                                                 AcceptsReturn="True"
                                                 MinHeight="72"
                                                 TextWrapping="Wrap"
+                                                TextChanged="TextContentBox_TextChanged"
                                                 LostFocus="TextFields_LostFocus" />
                                         </shared:EditorRow.RowContent>
                                     </shared:EditorRow>
@@ -1232,6 +1249,12 @@
                                             <shared:UnitNumberField x:Name="TextAnimPerWordBox" />
                                         </shared:EditorRow.RowContent>
                                     </shared:EditorRow>
+                                    <shared:EditorRow x:Name="TextHighlightRow" Label="Highlight" LabelHelp="Highlight color for per-word presets." Visibility="Collapsed">
+                                        <shared:EditorRow.RowContent>
+                                            <shared:ColorWell x:Name="TextHighlightWell" Purpose="Highlight color" HorizontalAlignment="Left" />
+                                        </shared:EditorRow.RowContent>
+                                    </shared:EditorRow>
+                                    <shared:HighlightOptionsRows x:Name="TextHighlightOptions" Visibility="Collapsed" />
                                     <TextBlock
                                         FontSize="{StaticResource AppTheme.FontSize.Xs}"
                                         Foreground="{StaticResource AppTheme.Text.Tertiary}"

@@ -211,6 +211,9 @@ public sealed class AgentToolGateTests
     [InlineData("quote_image", "{\"model\":\"m\"}")]
     [InlineData("quote_media", "{\"model\":\"m\"}")]
     [InlineData("resume_generation", "{}")]
+    [InlineData("detect_shot_cuts", "{\"timeline\":true}")]
+    [InlineData("detect_audio_moments", "{\"timeline\":true}")]
+    [InlineData("find_similar_frames", "{\"exampleMediaRef\":\"asset-1\",\"exampleTimeSeconds\":1.5}")]
     public void CallsThatStayInsideTheProjectAndSpendNothing_NeedNoConsent(string name, string input) =>
         Assert.Null(AgentToolGate.ConsentFor(name, input));
 
@@ -224,6 +227,7 @@ public sealed class AgentToolGateTests
     [InlineData("import_media", "{\"source\":{\"url\":\"https://example.test/a.png?x=secret\"}}", AgentToolConsentKind.Download, "https://example.test/a.png?x=secret")]
     [InlineData("apply_color", "{\"clipIds\":[\"a\"],\"lut\":{\"path\":\"\\\\\\\\host\\\\share\\\\look.cube\"}}", AgentToolConsentKind.OutsideFile, "look.cube")]
     [InlineData("apply_effect", "{\"clipIds\":[\"a\"],\"effects\":[{\"type\":\"color.lut\",\"params\":{\"path\":\"C:/l.cube\"}}]}", AgentToolConsentKind.OutsideFile, "l.cube")]
+    [InlineData("find_similar_frames", "{\"exampleImagePath\":\"C:/refs/ko-frame.png\"}", AgentToolConsentKind.OutsideFile, "ko-frame.png")]
     [InlineData("generate_video", "{\"model\":\"veo\",\"prompt\":\"a cat\",\"quoteId\":\"q\"}", AgentToolConsentKind.Spend, "veo")]
     [InlineData("generate_image", "{\"model\":\"flux\",\"maxCredits\":40}", AgentToolConsentKind.Spend, "40 credits")]
     [InlineData("edit_image", "{}", AgentToolConsentKind.Spend, "image edit")]

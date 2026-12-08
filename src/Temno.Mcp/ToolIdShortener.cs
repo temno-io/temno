@@ -29,6 +29,8 @@ public static class ToolIdShortener
         "clipIdA", "clipIdB", "maskMediaRef", "subtitleMediaRef", "master",
         // Copy_clip_attributes source clip.
         "fromClipId",
+        // Find_similar_frames example media asset.
+        "exampleMediaRef",
     };
 
     private static readonly HashSet<string> ArrayIdKeys = new(StringComparer.Ordinal)

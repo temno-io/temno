@@ -717,4 +717,56 @@ public sealed class MediaLibraryAndRelinkTests : IDisposable
         Assert.Equal(1, summary.PendingGenerationCount);
         Assert.Null(summary.AttentionTitle);
     }
+
+    [Fact]
+    public void LegacyListViewState_MigratesToFolders_AndMovedMediaLeavesRoot()
+    {
+        // Pre- JSON had Mode=1 (List) and no Layout field -> migrate to Folders + List layout
+        var legacyViewState = MediaLibraryViewState.FromJson("""{"Mode":1,"ThumbnailSize":2}""");
+        Assert.Equal(MediaLibraryViewMode.Folders, legacyViewState.Mode);
+        Assert.Equal(MediaLibraryGroupBy.Folders, legacyViewState.GroupBy);
+        Assert.Equal(MediaLibraryLayout.List, legacyViewState.Layout);
+        Assert.Equal(MediaThumbnailSize.Large, legacyViewState.ThumbnailSize);
+
+        // Post- stuck JSON had Mode=1 alongside explicit Layout=0 (Grid) -> preserve Grid, fix Mode
+        var migratedFolderState = MediaLibraryViewState.FromJson(
+            """{"Mode":1,"ThumbnailSize":0,"Layout":0,"SortField":0,"SortAscending":true,"GroupBy":0}""");
+        Assert.Equal(MediaLibraryViewMode.Folders, migratedFolderState.Mode);
+        Assert.Equal(MediaLibraryGroupBy.Folders, migratedFolderState.GroupBy);
+        Assert.Equal(MediaLibraryLayout.Grid, migratedFolderState.Layout);
+        Assert.Equal(MediaThumbnailSize.Small, migratedFolderState.ThumbnailSize);
+
+        // Persisting a legacy Mode=1 state clamps it to Mode=0 on disk
+        var storePath = Path.Combine(_tempRoot, "media-library-view.json");
+        MediaLibraryViewStore.Save(new MediaLibraryViewState(Mode: MediaLibraryViewMode.List, Layout: MediaLibraryLayout.Grid), storePath);
+        using (var saved = JsonDocument.Parse(File.ReadAllText(storePath)))
+        {
+            Assert.Equal((int)MediaLibraryViewMode.Folders, saved.RootElement.GetProperty("Mode").GetInt32());
+            Assert.Equal((int)MediaLibraryLayout.Grid, saved.RootElement.GetProperty("Layout").GetInt32());
+            Assert.False(saved.RootElement.TryGetProperty("GroupBy", out _));
+        }
+
+        // Moving media into a folder removes it from root even if an in-memory state still carries Mode=List
+        var session = CreateSession();
+        Assert.True(MediaLibraryCommands.CreateFolder(session, "Footage", null, out var folderId).Ok);
+        AddEntry(session, "M1", "Loose Clip", folderId: null);
+        AddEntry(session, "M2", "Moved Clip", folderId: null);
+        Assert.True(MediaLibraryCommands.MoveAssets(session, ["M2"], folderId).Ok);
+
+        var legacyInMemory = new MediaLibraryViewState(Mode: MediaLibraryViewMode.List, Layout: MediaLibraryLayout.Grid);
+        var rootResult = MediaLibraryQuery.Execute(session, currentFolderId: null, legacyInMemory, MediaLibraryFilter.Empty);
+        Assert.Equal(["M1"], rootResult.Items.Select(x => x.Entry.Id).ToArray());
+
+        var folderResult = MediaLibraryQuery.Execute(session, currentFolderId: folderId, legacyInMemory, MediaLibraryFilter.Empty);
+        Assert.Equal(["M2"], folderResult.Items.Select(x => x.Entry.Id).ToArray());
+
+        // Flat and Type groupings still show every item across folders
+        var flatResult = MediaLibraryQuery.Execute(
+            session, currentFolderId: null, migratedFolderState.WithGroupBy(MediaLibraryGroupBy.None), MediaLibraryFilter.Empty);
+        Assert.Equal(["M1", "M2"], flatResult.Items.Select(x => x.Entry.Id).OrderBy(x => x).ToArray());
+
+        var typeResult = MediaLibraryQuery.Execute(
+            session, currentFolderId: null, migratedFolderState.WithGroupBy(MediaLibraryGroupBy.Type), MediaLibraryFilter.Empty);
+        Assert.Equal(["M1", "M2"], typeResult.Items.Select(x => x.Entry.Id).OrderBy(x => x).ToArray());
+    }
 }

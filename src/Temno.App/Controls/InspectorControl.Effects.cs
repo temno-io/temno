@@ -266,6 +266,9 @@ public sealed partial class InspectorControl : UserControl
                 slider.AddHandler(UIElement.PointerCaptureLostEvent, new PointerEventHandler(EffectSlider_CommitGesture), handledEventsToo: true);
                 parameterField.ValueChanged += EffectParameterField_ValueChanged;
                 parameterField.LostFocus += EffectParameterField_LostFocus;
+                parameterField.CommitRequested += (_, _) => { if (!_suppress) EndLiveEdit(commit: true); };
+                parameterField.ScrubCompleted += (_, _) => { if (!_suppress) EndLiveEdit(commit: true); };
+                parameterField.EditCanceled += (_, _) => CancelLiveEdit();
                 parameterField.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler(EffectParameterField_CommitGesture), handledEventsToo: true);
                 parameterField.AddHandler(UIElement.PointerCaptureLostEvent, new PointerEventHandler(EffectParameterField_CommitGesture), handledEventsToo: true);
 

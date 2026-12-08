@@ -5,7 +5,45 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:shared="using:Temno.App.Controls.Shared">
 
-    <Grid>
+    <UserControl.Resources>
+        <DataTemplate x:Key="HostedModelRowTemplate" x:DataType="shared:ProviderMarkOption">
+            <Grid ColumnSpacing="{StaticResource AppTheme.Spacing.Xs}" VerticalAlignment="Center">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Image
+                    Width="{StaticResource AppTheme.IconSize.Xs}"
+                    Height="{StaticResource AppTheme.IconSize.Xs}"
+                    VerticalAlignment="Center"
+                    AutomationProperties.AccessibilityView="Raw"
+                    IsHitTestVisible="False"
+                    Source="{x:Bind IconSource}"
+                    Stretch="Uniform"
+                    Visibility="{x:Bind ImageVisibility}" />
+                <shared:FluentIcon
+                    Width="{StaticResource AppTheme.IconSize.Xs}"
+                    Height="{StaticResource AppTheme.IconSize.Xs}"
+                    VerticalAlignment="Center"
+                    AutomationProperties.AccessibilityView="Raw"
+                    Fill="{StaticResource AppTheme.Text.Secondary}"
+                    Icon="{x:Bind shared:Icons.Sparkle}"
+                    IsHitTestVisible="False"
+                    Visibility="{x:Bind FallbackVisibility}" />
+                <TextBlock
+                    Grid.Column="1"
+                    VerticalAlignment="Center"
+                    MaxLines="1"
+                    Text="{x:Bind Label}"
+                    TextTrimming="CharacterEllipsis" />
+            </Grid>
+        </DataTemplate>
+    </UserControl.Resources>
+
+    <!-- The whole panel is the one image drop target. Transparent, so the gaps between controls are hit-tested
+          its DragOver and Drop are added in code with handledEventsToo, so a drag over the message box or a picker still
+          reaches them. No inner element handles a drop, or one drop would attach twice.  -->
+    <Grid x:Name="PanelRoot" AllowDrop="True" Background="Transparent">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -162,6 +200,7 @@
         </Border>
 
         <Grid Grid.Row="2">
+            <!-- An image dropped on the chat joins the next message (through PanelRoot). -->
             <Grid x:Name="ChatPane">
                 <ScrollViewer
                     x:Name="ChatScroll"
@@ -373,6 +412,7 @@
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
                 <StackPanel
                     x:Name="HostedChatBar"
@@ -427,6 +467,33 @@
                         Foreground="{StaticResource AppTheme.Text.Secondary}"
                         TextWrapping="WrapWholeWords" />
                 </StackPanel>
+                <!-- Chat on the user's own key picks its model and effort here, as hosted chat does above. -->
+                <StackPanel
+                    x:Name="ByokChatBar"
+                    Spacing="{StaticResource AppTheme.Spacing.Xs}"
+                    Visibility="Collapsed">
+                    <ComboBox
+                        x:Name="ByokModelBox"
+                        HorizontalAlignment="Stretch"
+                        AutomationProperties.Name="Model on your own key"
+                        FontSize="{StaticResource AppTheme.FontSize.SmMd}"
+                        IsEditable="True"
+                        SelectionChanged="ByokModel_SelectionChanged"
+                        TextSubmitted="ByokModel_TextSubmitted"
+                        ToolTipService.ToolTip="The model your own key calls. Pick one or type any model ID, then press Enter." />
+                    <ComboBox
+                        x:Name="ByokEffortBox"
+                        HorizontalAlignment="Stretch"
+                        AutomationProperties.Name="Effort on your own key"
+                        FontSize="{StaticResource AppTheme.FontSize.SmMd}"
+                        SelectionChanged="ByokEffort_SelectionChanged"
+                        ToolTipService.ToolTip="How hard the model works. Model default sends none; higher effort spends more of your key's tokens." />
+                    <TextBlock
+                        x:Name="ByokStatusText"
+                        FontSize="{StaticResource AppTheme.FontSize.Sm}"
+                        Foreground="{StaticResource AppTheme.Text.Tertiary}"
+                        TextWrapping="WrapWholeWords" />
+                </StackPanel>
                 <!-- A pending hosted turn this PC did not send. It runs only on Run; Discard drops it. -->
                 <InfoBar
                     x:Name="PendingTurnBar"
@@ -477,17 +544,41 @@
                     IsOpen="False"
                     Severity="Error"
                     Title="Agent" />
-                <Grid Grid.Row="3" ColumnSpacing="{StaticResource AppTheme.Spacing.Sm}">
+                <!-- The next message's images, each removable. Paste, drop or the image button adds them. -->
+                <StackPanel
+                    x:Name="AttachmentStrip"
+                    Grid.Row="3"
+                    AutomationProperties.Name="Images attached to the next message"
+                    Orientation="Horizontal"
+                    Spacing="{StaticResource AppTheme.Spacing.Sm}"
+                    Visibility="Collapsed" />
+                <Grid Grid.Row="4" ColumnSpacing="{StaticResource AppTheme.Spacing.Sm}">
                     <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
+                    <Button
+                        x:Name="AttachButton"
+                        VerticalAlignment="Bottom"
+                        MinHeight="{StaticResource AppTheme.ComponentSize.ControlHeight}"
+                        Padding="{StaticResource AppTheme.Padding.Xs}"
+                        AutomationProperties.Name="Attach images"
+                        Background="Transparent"
+                        BorderThickness="0"
+                        Click="Attach_Click"
+                        ToolTipService.ToolTip="Attach up to 4 reference images. You can also paste (Ctrl+V) or drop them here.">
+                        <shared:FluentIcon Width="{StaticResource AppTheme.IconSize.Sm}" Height="{StaticResource AppTheme.IconSize.Sm}"
+                                           Fill="{StaticResource AppTheme.Text.Secondary}" Icon="{x:Bind shared:Icons.Image}" />
+                    </Button>
                     <!-- Mac AgentInputBox parity. Wraps, grows to the cap, then scrolls; Enter sends, Shift+Enter adds a line. -->
                     <TextBox
                         x:Name="InputBox"
+                        Grid.Column="1"
                         MaxHeight="{StaticResource AppTheme.ComponentSize.ChatComposerMaxHeight}"
                         AcceptsReturn="True"
                         AutomationProperties.Name="Chat message"
+                        Paste="InputBox_Paste"
                         PreviewKeyDown="InputBox_PreviewKeyDown"
                         ScrollViewer.VerticalScrollBarVisibility="Auto"
                         TextChanged="InputBox_TextChanged"
@@ -496,7 +587,7 @@
                         ToolTipService.ToolTip="Message the editor agent" />
                     <Button
                         x:Name="SendButton"
-                        Grid.Column="1"
+                        Grid.Column="2"
                         VerticalAlignment="Bottom"
                         AutomationProperties.Name="Send chat message"
                         Click="Send_Click"

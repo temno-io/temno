@@ -21,6 +21,78 @@ public sealed class TextAnimation
     [JsonPropertyName("highlight")]
     public TextStyle.RGBA? Highlight { get; set; }
 
+    // ---- Windows-only Highlight Block options (Mac ignores these keys) ----
+
+    public const string MotionFade = "fade";
+    public const string MotionSlide = "slide";
+    public const string ActiveTextBase = "base";
+    public const string ActiveTextAuto = "auto";
+    public const string ActiveTextCustom = "custom";
+
+    /// <summary>
+    /// How the Highlight Block moves between words: null or <see cref="MotionFade"/> fades a block
+    /// per word (Mac); <see cref="MotionSlide"/> glides one pill from word to word.
+    /// </summary>
+    [JsonPropertyName("highlightMotion")]
+    public string? HighlightMotion { get; set; }
+
+    /// <summary>Shape and material of the Highlight Block. Null is the default solid rounded block.</summary>
+    [JsonPropertyName("highlightLook")]
+    public BoxLook? HighlightLook { get; set; }
+
+    /// <summary>
+    /// Text colour of the spoken word inside the Highlight Block: null or <see cref="ActiveTextBase"/>
+    /// keeps the caption colour (Mac), <see cref="ActiveTextAuto"/> picks dark or white for contrast
+    /// with the highlight, <see cref="ActiveTextCustom"/> uses <see cref="ActiveTextColor"/>.
+    /// </summary>
+    [JsonPropertyName("activeText")]
+    public string? ActiveText { get; set; }
+
+    [JsonPropertyName("activeTextColor")]
+    public TextStyle.RGBA? ActiveTextColor { get; set; }
+
+    [JsonIgnore]
+    public bool SlidesHighlight
+        => Preset == "highlightBlock" && string.Equals(HighlightMotion, MotionSlide, StringComparison.OrdinalIgnoreCase);
+
+    public static string NormalizeMotion(string? motion)
+        => string.Equals(motion, MotionSlide, StringComparison.OrdinalIgnoreCase) ? MotionSlide : MotionFade;
+
+    public static string NormalizeActiveText(string? mode) => mode?.ToLowerInvariant() switch
+    {
+        ActiveTextAuto => ActiveTextAuto,
+        ActiveTextCustom => ActiveTextCustom,
+        _ => ActiveTextBase,
+    };
+
+    /// <summary>Near-black used for dark active text on light highlights.</summary>
+    public static TextStyle.RGBA DarkActiveText => new() { R = 0.07, G = 0.07, B = 0.09, A = 1 };
+
+    /// <summary>WCAG relative luminance of an sRGB colour (alpha ignored).</summary>
+    public static double RelativeLuminance(TextStyle.RGBA c)
+    {
+        static double Lin(double v)
+        {
+            v = Math.Clamp(v, 0, 1);
+            return v <= 0.04045 ? v / 12.92 : Math.Pow((v + 0.055) / 1.055, 2.4);
+        }
+        return 0.2126 * Lin(c.R) + 0.7152 * Lin(c.G) + 0.0722 * Lin(c.B);
+    }
+
+    /// <summary>
+    /// Whichever of near-black or white has the higher WCAG contrast ratio against
+    /// <paramref name="background"/>.
+    /// </summary>
+    public static TextStyle.RGBA ContrastingText(TextStyle.RGBA background)
+    {
+        var l = RelativeLuminance(background);
+        var dark = DarkActiveText;
+        var ld = RelativeLuminance(dark);
+        var contrastWhite = 1.05 / (l + 0.05);
+        var contrastDark = (l + 0.05) / (ld + 0.05);
+        return contrastDark > contrastWhite ? dark : new TextStyle.RGBA { R = 1, G = 1, B = 1, A = 1 };
+    }
+
     /// <summary>Mac TextAnimation.Preset cases other than none.</summary>
     public static readonly string[] Presets =
     [
@@ -131,13 +203,28 @@ public sealed class TextAnimation
         => live && !IsOff(preset) && (selected || pointerOver || focused);
 
     /// <summary>Animation handed to the preview control for one gallery cell.</summary>
-    public static TextAnimation? GalleryPreviewAnimation(string? preset, TextStyle.RGBA? highlight)
+    public static TextAnimation? GalleryPreviewAnimation(
+        string? preset, TextStyle.RGBA? highlight, TextAnimation? highlightOptions = null)
     {
         var key = CanonicalPreset(preset);
         if (IsOff(key)) return null;
         var animation = new TextAnimation { Preset = key };
         if (UsesHighlight(key))
             animation.Highlight = highlight ?? DefaultHighlight;
+        if (key == "highlightBlock" && highlightOptions is not null)
+            animation.CopyHighlightOptionsFrom(highlightOptions);
         return animation;
+    }
+
+    /// <summary>Copies the Windows-only Highlight Block options (motion, look, active text).</summary>
+    public void CopyHighlightOptionsFrom(TextAnimation source)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        HighlightMotion = source.HighlightMotion;
+        HighlightLook = source.HighlightLook?.Clone();
+        ActiveText = source.ActiveText;
+        ActiveTextColor = source.ActiveTextColor is { } c
+            ? new TextStyle.RGBA { R = c.R, G = c.G, B = c.B, A = c.A }
+            : null;
     }
 }

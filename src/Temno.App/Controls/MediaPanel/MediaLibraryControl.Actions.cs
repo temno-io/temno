@@ -39,6 +39,9 @@ public sealed partial class MediaLibraryControl
             addTl.Click += (_, _) => InsertAtPlayheadRequested?.Invoke(this, item);
             menu.Items.Add(addTl);
 
+            if (CanDetectMoments(item))
+                menu.Items.Add(BuildDetectMomentsSubMenu(item));
+
             var propsItem = new MenuFlyoutItem { Text = "Properties" };
             propsItem.Click += (_, _) => OpenPropertiesRequested?.Invoke(this, EventArgs.Empty);
             menu.Items.Add(propsItem);
@@ -720,9 +723,10 @@ public sealed partial class MediaLibraryControl
             ReportStatus(result.Error ?? "Could not create folder");
             return;
         }
-        if (_mediaViewState.GroupBy != MediaLibraryGroupBy.Folders)
+        var folderState = _mediaViewState.WithGroupBy(MediaLibraryGroupBy.Folders);
+        if (folderState != _mediaViewState)
         {
-            _mediaViewState = _mediaViewState.WithGroupBy(MediaLibraryGroupBy.Folders);
+            _mediaViewState = folderState;
             MediaLibraryViewStore.Save(_mediaViewState);
         }
         _selectedMediaIds.Clear();

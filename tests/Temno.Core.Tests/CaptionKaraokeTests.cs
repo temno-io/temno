@@ -387,13 +387,215 @@ public sealed class CaptionKaraokeTests
 
         Assert.NotEqual(pop.Bgra, block.Bgra);
 
-        // A filled block covers far more area than tinted glyph strokes do.
+        // A filled block surrounds the white word with more red background pixels than highlightPop's
+        // tinted strokes (even after subtracting the white glyphs painted on top of the block).
         Assert.True(
-            CountRed(block) > CountRed(pop) * 2,
+            CountRed(block) > CountRed(pop),
             $"block should fill behind the word: block={CountRed(block)} pop={CountRed(pop)}");
 
         // ...and the word itself stays readable in its base colour on top of the block.
         Assert.True(CountWhite(block) > 0, "highlightBlock must leave the word in base colour");
+    }
+
+    [Theory]
+    [InlineData("much in there.", 2, "Segoe UI")]
+    [InlineData("this most unbelievable,", 2, "Segoe UI")]
+    [InlineData("THIS IS AWESOME", 1, "Segoe UI")]
+    [InlineData("Aa Bb Cc", 1, "Segoe UI")]
+    [InlineData("this most unbelievable,", 2, "Arial")]
+    public void HighlightBlockCentersSymmetricallyAroundWordInk(string text, int highlightWordIndex, string fontName)
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        // 48 px at 1080p scale rendered into a compact 1200x220 buffer.
+        const int w = 1200;
+        const int h = 220;
+        var style = new TextStyle
+        {
+            FontName = fontName,
+            FontSize = 48.0 * 1080.0 / h,
+            FontScale = 1.0,
+            IsBold = true,
+            Color = White,
+            Shadow = new TextStyle.ShadowStyle { Enabled = false },
+        };
+
+        var spans = TextAnimator.WordSpans(text);
+        var red = new TextStyle.RGBA { R = 1, G = 0, B = 0, A = 1 };
+        var runs = spans
+            .Select((s, i) => new TextWordRun(s.Start, s.Length, 1, 1, 0, White, i == highlightWordIndex ? red : null))
+            .ToList();
+
+        var raster = new CpuTextRasterizer().Rasterize(text, style, w, h, 0.5, 0.5, 0.9, 1.0, runs);
+        var (boxMinX, boxMinY, boxMaxX, boxMaxY) = PixelBounds(raster, IsRedPixel);
+        Assert.True(boxMaxX > boxMinX && boxMaxY > boxMinY, $"expected highlight box for '{text}'");
+
+        var (inkMinX, inkMinY, inkMaxX, inkMaxY) = PixelBounds(
+            raster,
+            (b, g, r, a) => a > 200 && b > 210 && g > 210 && r > 210,
+            boxMinX, boxMinY, boxMaxX, boxMaxY);
+        Assert.True(inkMaxX > inkMinX && inkMaxY > inkMinY, $"expected white glyphs inside box for '{text}'");
+
+        var padTop = inkMinY - boxMinY;
+        var padBottom = boxMaxY - inkMaxY;
+        var padLeft = inkMinX - boxMinX;
+        var padRight = boxMaxX - inkMaxX;
+
+        Assert.True(padTop >= 4 && padBottom >= 4, $"vertical padding too tight for '{text}': top={padTop}, bot={padBottom}");
+        Assert.True(
+            Math.Abs(padTop - padBottom) <= 2,
+            $"vertical padding imbalanced for '{text}' ({fontName}): top={padTop}, bot={padBottom}");
+        Assert.True(
+            Math.Abs(padLeft - padRight) <= 2,
+            $"horizontal padding imbalanced for '{text}' ({fontName}): left={padLeft}, right={padRight}");
+        Assert.True(
+            (boxMaxY - boxMinY + 1) < 65,
+            $"highlight box should not include winAscent dead headroom for '{text}': height={boxMaxY - boxMinY + 1}");
+    }
+
+    [Fact]
+    public void HighlightBlockKeepsSteadyVerticalBandAcrossWordsOnSameLine()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        const string text = "and you realize that";
+        const int w = 1200;
+        const int h = 220;
+        var style = new TextStyle
+        {
+            FontName = "Segoe UI",
+            FontSize = 48.0 * 1080.0 / h,
+            IsBold = true,
+            Color = White,
+            Shadow = new TextStyle.ShadowStyle { Enabled = false },
+        };
+        var spans = TextAnimator.WordSpans(text);
+        var red = new TextStyle.RGBA { R = 1, G = 0, B = 0, A = 1 };
+
+        TextRasterization RenderWord(int idx)
+        {
+            var runs = spans
+                .Select((s, i) => new TextWordRun(s.Start, s.Length, 1, 1, 0, White, i == idx ? red : null))
+                .ToList();
+            return new CpuTextRasterizer().Rasterize(text, style, w, h, 0.5, 0.5, 0.9, 1.0, runs);
+        }
+
+        var (_, andTop, _, andBottom) = PixelBounds(RenderWord(0), IsRedPixel);
+        var (_, youTop, _, youBottom) = PixelBounds(RenderWord(1), IsRedPixel);
+        Assert.InRange(Math.Abs(andTop - youTop), 0, 1);
+        Assert.InRange(Math.Abs(andBottom - youBottom), 0, 1);
+    }
+
+    [Fact]
+    public void HighlightBlockOnWrappedSecondLineDoesNotOverlapFirstLineInk()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        const string text = "this most unbelievable,\nand you realize";
+        const int w = 1200;
+        const int h = 300;
+        var style = new TextStyle
+        {
+            FontName = "Segoe UI",
+            FontSize = 48.0 * 1080.0 / 220.0,
+            IsBold = true,
+            Color = White,
+            Shadow = new TextStyle.ShadowStyle { Enabled = false },
+        };
+        var spans = TextAnimator.WordSpans(text);
+        var red = new TextStyle.RGBA { R = 1, G = 0, B = 0, A = 1 };
+        var runs = spans
+            .Select((s, i) => new TextWordRun(s.Start, s.Length, 1, 1, 0, White, i == 3 ? red : null))
+            .ToList();
+
+        var raster = new CpuTextRasterizer().Rasterize(text, style, w, h, 0.5, 0.5, 0.9, 1.0, runs);
+        var (_, boxTop, _, boxBottom) = PixelBounds(raster, IsRedPixel);
+        Assert.True(boxBottom > boxTop);
+
+        // Every white pixel above the second-line highlight box belongs to line 1; verify a clean gap.
+        var line1MaxY = -1;
+        for (var y = 0; y < boxTop; y++)
+        for (var x = 0; x < w; x++)
+        {
+            var idx = (y * w + x) * 4;
+            if (raster.Bgra[idx + 3] > 200 && raster.Bgra[idx] > 210 && raster.Bgra[idx + 1] > 210 && raster.Bgra[idx + 2] > 210)
+                line1MaxY = Math.Max(line1MaxY, y);
+        }
+
+        Assert.True(line1MaxY >= 0 && boxTop > line1MaxY,
+            $"second-line highlight box (top={boxTop}) overlapped first-line ink (bottom={line1MaxY})");
+    }
+
+    [Theory]
+    [InlineData("this most unbelievable,")]
+    [InlineData("THIS IS AWESOME")]
+    public void WholeCaptionBackgroundWrapsAndCentersAroundTextInk(string text)
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        const int w = 1200;
+        const int h = 220;
+        var style = new TextStyle
+        {
+            FontName = "Segoe UI",
+            FontSize = 48.0 * 1080.0 / h,
+            IsBold = true,
+            Color = White,
+            Shadow = new TextStyle.ShadowStyle { Enabled = false },
+            Background = new TextStyle.FillStyle
+            {
+                Enabled = true,
+                Color = new TextStyle.RGBA { R = 1, G = 0, B = 0, A = 0.85 },
+            },
+        };
+
+        var raster = new CpuTextRasterizer().Rasterize(text, style, w, h, 0.5, 0.5, 0.9, 1.0);
+        var (boxMinX, boxMinY, boxMaxX, boxMaxY) = PixelBounds(raster, IsRedPixel);
+        var (inkMinX, inkMinY, inkMaxX, inkMaxY) = PixelBounds(
+            raster,
+            (b, g, r, a) => a > 200 && b > 210 && g > 210 && r > 210);
+
+        Assert.True(boxMaxX > boxMinX && inkMaxX > inkMinX);
+        var padTop = inkMinY - boxMinY;
+        var padBottom = boxMaxY - inkMaxY;
+        var padLeft = inkMinX - boxMinX;
+        var padRight = boxMaxX - inkMaxX;
+
+        Assert.True(Math.Abs(padTop - padBottom) <= 2, $"background vertical padding imbalanced: top={padTop}, bot={padBottom}");
+        Assert.True(Math.Abs(padLeft - padRight) <= 2, $"background horizontal padding imbalanced: left={padLeft}, right={padRight}");
+        Assert.True((boxMaxX - boxMinX + 1) < (int)(w * 0.75), "background should wrap caption ink, not stretch across full wrap box");
+    }
+
+    private static bool IsRedPixel(byte b, byte g, byte r, byte a)
+        => a > 120 && r > 120 && r - g > 90 && r - b > 90;
+
+    private static (int MinX, int MinY, int MaxX, int MaxY) PixelBounds(
+        TextRasterization raster,
+        Func<byte, byte, byte, byte, bool> predicate,
+        int xStart = 0,
+        int yStart = 0,
+        int xEnd = -1,
+        int yEnd = -1)
+    {
+        var maxXLimit = xEnd < 0 ? raster.Width - 1 : Math.Min(xEnd, raster.Width - 1);
+        var maxYLimit = yEnd < 0 ? raster.Height - 1 : Math.Min(yEnd, raster.Height - 1);
+        int minX = raster.Width, minY = raster.Height, maxX = -1, maxY = -1;
+        for (var y = Math.Max(0, yStart); y <= maxYLimit; y++)
+        for (var x = Math.Max(0, xStart); x <= maxXLimit; x++)
+        {
+            var i = (y * raster.Width + x) * 4;
+            if (!predicate(raster.Bgra[i], raster.Bgra[i + 1], raster.Bgra[i + 2], raster.Bgra[i + 3]))
+                continue;
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+        }
+        return (minX, minY, maxX, maxY);
     }
 
     [Fact]

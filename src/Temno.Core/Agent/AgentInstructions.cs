@@ -35,8 +35,14 @@ public static class AgentInstructions
         ArgumentNullException.ThrowIfNull(tools);
         var offered = new HashSet<string>(tools, StringComparer.Ordinal);
         var text = QuoteTools.All(offered.Contains) ? HostedWithQuotes : HostedWithoutQuotes;
+        // A turn that offers the loader starts with only the core group's schemas attached.
+        if (offered.Contains(HostedToolGroups.Loader)) text += "\n" + HostedToolLoading.ReplaceLineEndings("\n");
         return offered.Contains(SkillIndex.Tool) ? WithSkills(text, skills) : text;
     }
+
+    private const string HostedToolLoading = """
+        - Only the core tools' schemas are attached at first. Before you call any other tool, call load_tools with its group (load_tools lists every group's tools) and call it from your next step; a loaded group stays attached for the rest of this chat. Load only what the task needs: every attached schema counts toward this turn's credits.
+        """;
 
     /// <summary>
     /// The MCP initialize instructions with skills. MCP clients may keep only the start of these (Claude

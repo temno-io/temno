@@ -120,6 +120,16 @@ public static class McpToolRegistry
         );
     }
 
+    private static JsonObject BoxLookProperty(string description) => Obj(
+        ("type", (JsonNode)"object"),
+        ("description", (JsonNode)description),
+        ("properties", Obj(
+            ("material", Prop("string", "Box style (default 'solid').", ["solid", "gradient", "glass", "glow", "underline"])),
+            ("roundness", Prop("number", "Corner roundness from 0 (square) to 1 (full pill).")),
+            ("padding", Prop("number", "Vertical padding around text ink as a fraction of font size (0-0.8)."))
+        ))
+    );
+
     private static JsonObject TextStyleProperties()
     {
         return Obj(
@@ -130,9 +140,28 @@ public static class McpToolRegistry
             ("color", Prop("string", "Text color hex.")),
             ("alignment", Prop("string", "Text alignment.", ["left", "center", "right"])),
             ("borderColor", Prop("string", "Text outline hex; enables outline.")),
-            ("backgroundColor", Prop("string", "Text box fill hex; enables fill."))
+            ("borderEnabled", Prop("boolean", "Enable or disable text outline.")),
+            ("outlineWidth", Prop("number", "Visible outline thickness outside glyphs as a fraction of font size (0-0.25, default 0.04).")),
+            ("backgroundColor", Prop("string", "Text box fill hex; enables fill.")),
+            ("backgroundEnabled", Prop("boolean", "Enable or disable the text background box.")),
+            ("backgroundLook", BoxLookProperty("Caption background box style, roundness, and padding (Windows-only; pass {} to reset to default).")),
+            ("shadowEnabled", Prop("boolean", "Enable or disable drop shadow.")),
+            ("shadowColor", Prop("string", "Drop shadow color hex; enables shadow.")),
+            ("shadowBlur", Prop("number", "Gaussian shadow blur in 1080p points (>= 0; 0 = hard shadow, default 6).")),
+            ("shadowOffsetX", Prop("number", "Horizontal shadow offset in 1080p points (default 0).")),
+            ("shadowOffsetY", Prop("number", "Vertical shadow offset in 1080p points, positive up (default -2)."))
         );
     }
+
+    private static JsonObject TextAnimationProperties() => Obj(
+        ("animation", Prop("string", "Optional entrance/word animation preset; 'off' clears.", ["off", "fadeIn", "popIn", "slideUp", "typewriter", "wordReveal", "wordSlide", "wordPop", "wordCycle", "highlightPop", "highlightBlock"])),
+        ("perWordFrames", Prop("integer", "Animation duration per word (or entrance duration) in project frames (>= 1, default 6).")),
+        ("highlightColor", Prop("string", "Highlight color hex for word highlight animations (e.g. '#5160FE').")),
+        ("highlightMotion", Prop("string", "Highlight Block motion between words (Windows-only; default 'fade'; 'slide' glides one pill with a per-letter colour wipe).", ["fade", "slide"])),
+        ("highlightLook", BoxLookProperty("Highlight Block style, roundness, and padding (Windows-only; pass {} to reset to default).")),
+        ("activeText", Prop("string", "Spoken-word text color mode inside Highlight Block (Windows-only; 'auto' picks contrasting dark/white, 'custom' uses activeTextColor, 'base' keeps caption color).", ["base", "auto", "custom"])),
+        ("activeTextColor", Prop("string", "Custom spoken-word text color hex inside Highlight Block; implies activeText='custom' unless activeText is set."))
+    );
 
     private static JsonObject Merge(params JsonObject[] objects)
     {
@@ -365,18 +394,24 @@ public static class McpToolRegistry
         // --- Markers ---
         Register("add_marker",
             Annotate("Add Marker"),
-            "Add a timeline marker at a given frame on the active timeline in one undoable step (name is optional). Use update_marker to edit an existing marker, remove_marker to delete a marker, or set_timeline_marks for export In/Out ranges. Multiple markers may share a frame. Returns {status, markerId, frame, name, color}.",
+            "Add a timeline marker at a given frame on the active timeline in one undoable step (name is optional). Use update_marker to edit an existing marker, remove_marker to delete markers, or set_timeline_marks for export In/Out ranges. Optional kind, score (0-1), and endFrame support detector moment markers; multiple markers may share a frame. Returns {status, markerId, frame, name, color}.",
             ObjectSchema(Obj(
                 ("frame", Prop("integer", "Project frame to place the marker at (>= 0).")),
                 ("name", Prop("string", "Optional display label.")),
                 ("color", Prop("string", "Optional marker color (default blue).", ["red", "orange", "yellow", "green", "blue", "purple"])),
-                ("comment", Prop("string", "Optional longer note."))
+                ("comment", Prop("string", "Optional longer note.")),
+                ("kind", Prop("string", "Optional detector marker kind. Omit for a manual user marker.", ["shot_cut", "audio_moment", "visual_match"])),
+                ("score", Prop("number", "Optional normalized confidence or intensity score (0-1).")),
+                ("endFrame", Prop("integer", "Optional range end frame (> frame) for span markers."))
             ), ["frame"]));
 
         Register("list_markers",
             Annotate("List Markers", readOnly: true, idempotent: true),
-            "List every marker on the active timeline, sorted by frame. Read-only; use add_marker, update_marker, or remove_marker to modify markers, or get_timeline for clips. Returns {markers: [{id, frame, name, color, comment}]}.",
-            ObjectSchema());
+            "List markers on the active timeline, sorted by frame. Read-only; use add_marker, update_marker, or remove_marker to modify markers, or get_timeline for clips. Optional kind and minScore filter manual or detected moment markers. Returns {markers: [{id, frame, endFrame, name, color, comment, kind, score}]}.",
+            ObjectSchema(Obj(
+                ("kind", Prop("string", "Optional marker kind filter: 'manual' (no kind), 'shot_cut', 'audio_moment', or 'visual_match'. Omit to return all markers.", ["manual", "shot_cut", "audio_moment", "visual_match"])),
+                ("minScore", Prop("number", "Optional minimum score filter (0-1). Excludes markers without a score or below minScore."))
+            )));
 
         Register("update_marker",
             Annotate("Update Marker", idempotent: true),
@@ -386,15 +421,19 @@ public static class McpToolRegistry
                 ("frame", Prop("integer", "Optional new project frame (>= 0).")),
                 ("name", Prop("string", "Optional new display label.")),
                 ("color", Prop("string", "Optional new marker color.", ["red", "orange", "yellow", "green", "blue", "purple"])),
-                ("comment", Prop("string", "Optional new comment note."))
+                ("comment", Prop("string", "Optional new comment note.")),
+                ("kind", Prop("string", "Optional new marker kind, or 'manual' to clear kind back to a manual marker.", ["manual", "shot_cut", "audio_moment", "visual_match"])),
+                ("score", Prop("number", "Optional new normalized confidence or intensity score (0-1).")),
+                ("endFrame", Prop("integer", "Optional new range end frame (> frame) for span markers."))
             ), ["markerId"]));
 
         Register("remove_marker",
             Annotate("Remove Marker", destructive: true),
-            "Delete a marker by markerId from the active timeline in one undoable step. Use list_markers to look up markerId or update_marker to edit instead. Fails if markerId is not found or no project is open. Returns {status, markerId}.",
+            "Delete a single marker by markerId, or clear every marker of one kind on the active timeline in one undoable step. Supply exactly one of markerId or kind; use update_marker to edit instead. Fails if markerId is not found or no project is open. Returns {status, markerId} or {status, kind, removedCount}.",
             ObjectSchema(Obj(
-                ("markerId", Prop("string", "Marker id from list_markers to delete."))
-            ), ["markerId"]));
+                ("markerId", Prop("string", "Marker id from list_markers to delete. Mutually exclusive with kind.")),
+                ("kind", Prop("string", "Remove every marker of this kind in one undo step ('manual', 'shot_cut', 'audio_moment', or 'visual_match'). Mutually exclusive with markerId.", ["manual", "shot_cut", "audio_moment", "visual_match"]))
+            )));
 
         // --- Transitions ---
         Register("add_transition",
@@ -1035,12 +1074,60 @@ public static class McpToolRegistry
 
         Register("detect_beats",
             Annotate("Detect Musical Beats", readOnly: true, idempotent: true),
-            "Detect musical tempo (BPM), beats, and downbeats in a media asset's audio on-device. Read-only and free of credits; use inspect_audio for loudness/peak metrics or remove_silence for quiet pauses. Requires an online audio or video asset (images and offline assets fail). Returns BPM, beat timestamps, and downbeat timestamps in source seconds (optionally windowed by startSeconds/endSeconds).",
+            "Detect musical tempo (BPM), beats, and downbeats in a media asset's audio on-device. Read-only and free of credits; use inspect_audio for loudness/peak metrics or detect_audio_moments for excitement spikes. Requires an online audio or video asset (images and offline assets fail). Returns BPM, beat timestamps, and downbeat timestamps in source seconds (optionally windowed by startSeconds/endSeconds).",
             ObjectSchema(Obj(
                 ("mediaRef", Prop("string", "Audio or video library asset ID from get_media.")),
                 ("startSeconds", Prop("number", "Optional source-time window start in seconds.")),
                 ("endSeconds", Prop("number", "Optional source-time window end in seconds."))
             ), ["mediaRef"]));
+
+        // Moment detection ---
+        Register("detect_shot_cuts",
+            Annotate("Detect Shot Cuts", destructive: true),
+            "Detect hard cuts and fades in a video asset or on the active timeline on-device (cached by media hash). Read-only unless writeMarkers=true, which writes or replaces 'shot_cut' markers in one undoable step without cutting any clips; use detect_audio_moments for loudness spikes or find_similar_frames for visual matches. Returns scored cut/fade timestamps and counts.",
+            ObjectSchema(Obj(
+                ("mediaRef", Prop("string", "Video asset ID to analyze. Omit (or pass timeline: true) to analyze the active timeline. Mutually exclusive with timeline: true.")),
+                ("timeline", Prop("boolean", "Analyze the active timeline when true (default when mediaRef is omitted). Mutually exclusive with mediaRef.")),
+                ("sensitivity", Prop("number", "Adaptive detection sensitivity from 0 to 1 (default 0.5; higher detects subtler cuts).")),
+                ("threshold", Prop("number", "Optional explicit cut-difference threshold from 0 to 1 overriding sensitivity.")),
+                ("includeFades", Prop("boolean", "Include fades and dissolves in addition to hard cuts (default true).")),
+                ("minScore", Prop("number", "Minimum normalized score (0-1) required to keep a detected moment (default 0).")),
+                ("maxResults", Prop("integer", "Optional maximum number of top-scored moments to return (1-2000).")),
+                ("writeMarkers", Prop("boolean", "When true, writes scored 'shot_cut' markers onto the active timeline without cutting clips (default false).")),
+                ("replaceExistingKind", Prop("boolean", "When writeMarkers is true, replaces prior 'shot_cut' markers in one undo step without touching manual markers or other kinds (default true)."))
+            )));
+
+        Register("detect_audio_moments",
+            Annotate("Detect Audio Moments", destructive: true),
+            "Detect loudness-jump excitement moments in an audio/video asset or per track on the active timeline on-device (cached by media hash). Read-only unless writeMarkers=true, which writes or replaces 'audio_moment' range markers in one undoable step without cutting clips; use inspect_audio for overall LUFS/peak measurement or detect_beats for musical tempo. Returns scored ranges per track.",
+            ObjectSchema(Obj(
+                ("mediaRef", Prop("string", "Audio or video asset ID to analyze. Omit (or pass timeline: true) to analyze the active timeline. Mutually exclusive with timeline: true and trackIndex.")),
+                ("timeline", Prop("boolean", "Analyze the active timeline when true (default when mediaRef is omitted). Mutually exclusive with mediaRef.")),
+                ("trackIndex", Prop("integer", "Optional audio track index on the active timeline to analyze alone. Mutually exclusive with mediaRef.")),
+                ("perTrack", Prop("boolean", "When analyzing the timeline without trackIndex, score each audio track separately (true, default) or as one combined mix (false).")),
+                ("minScore", Prop("number", "Minimum normalized score (0-1) required to keep a detected moment (default 0.25).")),
+                ("minDurationSeconds", Prop("number", "Minimum audio moment duration in seconds (>= 0, default 0.4).")),
+                ("mergeGapSeconds", Prop("number", "Merge adjacent peaks separated by at most this many seconds (>= 0, default 1.0).")),
+                ("maxResults", Prop("integer", "Optional maximum number of top-scored moments to return (1-2000).")),
+                ("writeMarkers", Prop("boolean", "When true, writes scored 'audio_moment' range markers onto the active timeline without cutting clips (default false).")),
+                ("replaceExistingKind", Prop("boolean", "When writeMarkers is true, replaces prior 'audio_moment' markers in one undo step without touching manual markers or other kinds (default true)."))
+            )));
+
+        Register("find_similar_frames",
+            Annotate("Find Similar Frames", destructive: true),
+            "Find frames visually similar to a reference image or library frame across one asset, the active timeline, or all visual library media on-device via SigLIP 2 (with perceptual-hash fallback, cached by media hash). Read-only unless writeMarkers=true, which writes or replaces 'visual_match' markers in one undoable step without cutting clips; use search_media for text queries. Returns scored match ranges.",
+            ObjectSchema(Obj(
+                ("mediaRef", Prop("string", "Optional target visual asset ID. Omit both mediaRef and timeline to search all locally available visual media. Mutually exclusive with timeline: true.")),
+                ("timeline", Prop("boolean", "When true, searches visual clips placed on the active timeline and reports timeline frames. Mutually exclusive with mediaRef.")),
+                ("exampleMediaRef", Prop("string", "Library video or image asset ID supplying the example frame. Supply exactly one of exampleMediaRef or exampleImagePath.")),
+                ("exampleTimeSeconds", Prop("number", "Source timestamp in seconds within exampleMediaRef (>= 0, default 0). Cannot be combined with exampleImagePath.")),
+                ("exampleImagePath", Prop("string", "Absolute local path to a reference image file. Mutually exclusive with exampleMediaRef/exampleTimeSeconds. Requires user consent in In-App Chat and external MCP Ask mode.")),
+                ("minScore", Prop("number", "Optional minimum normalized similarity score (0-1).")),
+                ("sampleFps", Prop("number", "Frame sampling rate in frames per second (0.1-10, default 2.0).")),
+                ("maxResults", Prop("integer", "Optional maximum number of top-scored match ranges to return (1-500).")),
+                ("writeMarkers", Prop("boolean", "When true, writes scored 'visual_match' markers onto the active timeline without cutting clips (default false).")),
+                ("replaceExistingKind", Prop("boolean", "When writeMarkers is true, replaces prior 'visual_match' markers in one undo step without touching manual markers or other kinds (default true)."))
+            )));
 
         // --- Text & captions ---
         Register("add_texts",
@@ -1064,10 +1151,7 @@ public static class McpToolRegistry
                                 ))
                             ),
                             TextStyleProperties(),
-                            Obj(
-                                ("animation", Prop("string", "Optional entrance/word animation preset; 'off' clears.", ["off", "fadeIn", "popIn", "slideUp", "typewriter", "wordReveal", "wordSlide", "wordPop", "wordCycle", "highlightPop", "highlightBlock"])),
-                                ("highlightColor", Prop("string", "Optional highlight color hex for word highlight animations (e.g. '#5160FE')."))
-                            )
+                            TextAnimationProperties()
                         ),
                         ["startFrame", "endFrame", "content"]
                     ))
@@ -1078,7 +1162,7 @@ public static class McpToolRegistry
             Annotate("Update Text Clips", idempotent: true),
             "Update existing text clips or a captionGroupId in one undoable step; use add_texts to create new titles or apply_style to apply a saved style preset. "
             + "BATCH MODE (for translating, rewriting, fixing spelling, or restyling multiple caption/text clips): "
-            + "call get_timeline with captionDetail:true, then pass entries: [{clipId, content?, transform?, ...style, animation?, highlightColor?}] in ONE update_text call so 60-200+ caption clips update atomically in a single undo step instead of per-clip calls. "
+            + "call get_timeline with captionDetail:true, then pass entries: [{clipId, content?, transform?, ...style, animation?, highlightColor?, ...}] in ONE update_text call so 60-200+ caption clips update atomically in a single undo step instead of per-clip calls. "
             + "Use either entries OR (clipIds / captionGroupId with top-level patch fields), not both. Returns updated timeline summary.",
             ObjectSchema(
                 Merge(
@@ -1098,10 +1182,7 @@ public static class McpToolRegistry
                                         ))
                                     ),
                                     TextStyleProperties(),
-                                    Obj(
-                                        ("animation", Prop("string", "Animation preset; off clears.", ["off", "fadeIn", "popIn", "slideUp", "typewriter", "wordReveal", "wordSlide", "wordPop", "wordCycle", "highlightPop", "highlightBlock"])),
-                                        ("highlightColor", Prop("string", "Highlight color hex."))
-                                    )
+                                    TextAnimationProperties()
                                 ),
                                 ["clipId"]
                             ))
@@ -1116,10 +1197,7 @@ public static class McpToolRegistry
                         ))
                     ),
                     TextStyleProperties(),
-                    Obj(
-                        ("animation", Prop("string", "Animation preset; off clears.", ["off", "fadeIn", "popIn", "slideUp", "typewriter", "wordReveal", "wordSlide", "wordPop", "wordCycle", "highlightPop", "highlightBlock"])),
-                        ("highlightColor", Prop("string", "Highlight color hex."))
-                    )
+                    TextAnimationProperties()
                 )
             ));
 
@@ -1148,10 +1226,7 @@ public static class McpToolRegistry
                         ("subtitleMediaRef", Prop("string", "SRT/VTT library asset ID to place as captions. Cannot be combined with any other argument."))
                     ),
                     TextStyleProperties(),
-                    Obj(
-                        ("animation", Prop("string", "Animation preset; off clears.", ["off", "fadeIn", "popIn", "slideUp", "typewriter", "wordReveal", "wordSlide", "wordPop", "wordCycle", "highlightPop", "highlightBlock"])),
-                        ("highlightColor", Prop("string", "Highlight color hex."))
-                    )
+                    TextAnimationProperties()
                 )
             ));
 
@@ -1254,7 +1329,7 @@ public static class McpToolRegistry
 
         Register("inspect_audio",
             Annotate("Inspect Audio Loudness", readOnly: true, idempotent: true),
-            "Measure loudness and peak metrics of the audible timeline mix (before master limiting), or one clip, audio track, or source asset. Read-only; use detect_beats for musical tempo or duck_audio/denoise_audio to modify audio. Returns LUFS, loudness range, RMS, true peak, clipping, silence spans, and optional compareTrackIndex RMS difference over a half-open frame range.",
+            "Measure loudness and peak metrics of the audible timeline mix (before master limiting), or one clip, audio track, or source asset. Read-only; use detect_beats for musical tempo, detect_audio_moments for excitement peaks, or duck_audio/denoise_audio to modify audio. Returns LUFS, loudness range, RMS, true peak, clipping, silence spans, and optional compareTrackIndex RMS difference over a half-open frame range.",
             ObjectSchema(Obj(
                 ("clipId", Prop("string", "Measure this placed clip using its mix settings. A video clip selects its linked audio.")),
                 ("mediaRef", Prop("string", "Measure the unedited source using the project frame rate and source-relative frames.")),

@@ -119,8 +119,17 @@ public static class TemnoMenu
     /// <summary>A command row. Dense rows (24 DIP) are for long lists such as a model catalog.</summary>
     public static Style ItemStyle(bool dense = false) => Find(dense ? "TemnoMenuFlyoutItemDenseStyle" : "TemnoMenuFlyoutItemStyle");
 
+    /// <summary>A dense command row carrying a 14-DIP brand mark and 4-DIP icon-to-text gap.</summary>
+    public static Style BrandItemStyle() => Find("TemnoMenuFlyoutBrandItemDenseStyle");
+
     /// <summary>A row that opens a submenu.</summary>
     public static Style SubItemStyle(bool dense = false) => Find(dense ? "TemnoMenuFlyoutSubItemDenseStyle" : "TemnoMenuFlyoutSubItemStyle");
+
+    /// <summary>A dense submenu row carrying a 14-DIP brand mark and 4-DIP icon-to-text gap.</summary>
+    public static Style BrandSubItemStyle() => Find("TemnoMenuFlyoutBrandSubItemDenseStyle");
+
+    /// <summary>A dense ComboBox row (24 DIP) for long grouped model lists.</summary>
+    public static Style ComboItemStyle(bool dense = false) => Find(dense ? "TemnoComboBoxItemDenseStyle" : "TemnoComboBoxItemStyle");
 
     /// <summary>One choice of a radio group, marked by a dot.</summary>
     public static Style RadioItemStyle(bool dense = false) => Find(dense ? "TemnoRadioMenuFlyoutItemDenseStyle" : "TemnoRadioMenuFlyoutItemStyle");
@@ -279,21 +288,38 @@ public static class TemnoMenu
             maxHeightCap: AppTheme.Menu.PopoverMaxHeight,
             preferredWidth: AppTheme.Menu.PopoverWidth);
 
+    private sealed record TriggerParts(TextBlock Label, ContentPresenter IconHost, UIElement Chevron);
+
     /// <summary>
-    /// The face of a button that opens a popover: its label and the chevron every dropdown trigger
-    /// carries. Call it again to change the label. <paramref name="chevron"/> false hides the chevron
-    /// for a label that is its own affordance, such as "+ References".
+    /// The face of a button that opens a popover: an optional leading icon, its label, and the chevron
+    /// every dropdown trigger carries. Call it again to change the label or leading icon.
+    /// <paramref name="chevron"/> false hides the chevron for a label that is its own affordance, such as "+ References".
     /// </summary>
-    public static void SetTrigger(ContentControl trigger, string text, double fontSize, double maxLabelWidth, bool chevron = true)
+    public static void SetTrigger(
+        ContentControl trigger,
+        string text,
+        double fontSize,
+        double maxLabelWidth,
+        bool chevron = true,
+        FrameworkElement? leadingIcon = null)
     {
-        if (trigger.Content is Grid { Tag: TextBlock current } existing)
+        if (trigger.Content is Grid { Tag: TriggerParts existing })
         {
-            if (current.Text != text)
-                current.Text = text;
-            existing.Children[1].Visibility = chevron ? Visibility.Visible : Visibility.Collapsed;
+            if (existing.Label.Text != text)
+                existing.Label.Text = text;
+            existing.IconHost.Content = leadingIcon;
+            existing.IconHost.Visibility = leadingIcon is not null ? Visibility.Visible : Visibility.Collapsed;
+            existing.Chevron.Visibility = chevron ? Visibility.Visible : Visibility.Collapsed;
             return;
         }
 
+        var iconHost = new ContentPresenter
+        {
+            Content = leadingIcon,
+            Margin = AppTheme.Padding.RightXs,
+            VerticalAlignment = VerticalAlignment.Center,
+            Visibility = leadingIcon is not null ? Visibility.Visible : Visibility.Collapsed,
+        };
         var label = new TextBlock
         {
             Text = text,
@@ -302,6 +328,13 @@ public static class TemnoMenu
             MaxWidth = maxLabelWidth,
             VerticalAlignment = VerticalAlignment.Center,
         };
+        var content = new Grid();
+        content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        content.Children.Add(iconHost);
+        Grid.SetColumn(label, 1);
+        content.Children.Add(label);
+
         var mark = new MenuGlyph
         {
             Kind = MenuGlyphKind.ChevronDown,
@@ -310,12 +343,24 @@ public static class TemnoMenu
             Height = AppTheme.IconSize.Xxs,
             Visibility = chevron ? Visibility.Visible : Visibility.Collapsed,
         };
-        var face = new Grid { ColumnSpacing = AppTheme.Spacing.Xs, Tag = label };
+        var face = new Grid { ColumnSpacing = AppTheme.Spacing.Xs, Tag = new TriggerParts(label, iconHost, mark) };
         face.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         face.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        face.Children.Add(label);
+        face.Children.Add(content);
         Grid.SetColumn(mark, 1);
         face.Children.Add(mark);
         trigger.Content = face;
+    }
+
+    /// <summary>Updates the label and optional leading icon of a trigger initialized by <see cref="SetTrigger"/>.</summary>
+    public static bool TryUpdateTrigger(ContentControl trigger, string text, FrameworkElement? leadingIcon = null)
+    {
+        if (trigger.Content is not Grid { Tag: TriggerParts existing })
+            return false;
+        if (existing.Label.Text != text)
+            existing.Label.Text = text;
+        existing.IconHost.Content = leadingIcon;
+        existing.IconHost.Visibility = leadingIcon is not null ? Visibility.Visible : Visibility.Collapsed;
+        return true;
     }
 }

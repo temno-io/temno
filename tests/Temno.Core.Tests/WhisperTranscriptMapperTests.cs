@@ -1,4 +1,5 @@
 using Temno.Core.Transcription;
+using Temno.Media.Audio;
 using Temno.Media.Transcription;
 using Xunit;
 
@@ -6,6 +7,119 @@ namespace Temno.Core.Tests;
 
 public sealed class WhisperTranscriptMapperTests
 {
+    [Fact]
+    public void Dtw_AlignsSubwordsAcrossPauses_WithoutTimingTrailingPunctuation()
+    {
+        var segment = new WhisperMappedSegment
+        {
+            Text = "playing. it's over",
+            Start = 1, End = 5,
+            Tokens =
+            [
+                new(" play", 1, 1.1) { DtwTime = 1.2 },
+                new("ing", 1.1, 1.2) { DtwTime = 1.4 },
+                new(".", 1.2, 3.1) { DtwTime = 3.1 },
+                new(" it", 2, 2.5) { DtwTime = 2.8 },
+                new("'s", 2.5, 2.8) { DtwTime = 3.6 },
+                new(" over", 2.8, 5) { DtwTime = 4.0 },
+            ],
+        };
+        var result = new TranscriptionResult();
+        WhisperTranscriptMapper.AppendWindow(result, [segment], [new SilenceRange(1.8, 3.5)], 0, 0, 5);
+
+        Assert.Equal(["playing.", "it's", "over"], result.Words.Select(w => w.Text));
+        Assert.Equal([(1.2, 1.8), (3.5, 4.0), (4.0, 5.0)], result.Words.Select(w => (w.Start!.Value, w.End!.Value)));
+    }
+
+    [Fact]
+    public void Dtw_UsesAvailableLexicalAnchors_AndFallsBackToDecoderIntervals()
+    {
+        var segment = new WhisperMappedSegment
+        {
+            Text = "first second. third",
+            Start = 1, End = 4,
+            Tokens =
+            [
+                new(" first", 1.1, 1.5) { DtwTime = -1 },
+                new(" sec", 1.6, 1.9),
+                new("ond", 1.9, 2.1) { DtwTime = 2 },
+                new(".", 2.1, 3.0) { DtwTime = 3.7 },
+                new(" third", 3.1, 3.5) { DtwTime = double.NaN },
+            ],
+        };
+        var words = WhisperTranscriptMapper.FromSegments([segment], "en").Words;
+        Assert.Equal([(1.1, 1.5), (2.0, 3.1), (3.1, 3.5)], words.Select(w => (w.Start!.Value, w.End!.Value)));
+    }
+
+    [Fact]
+    public void Dtw_SharedPeakDividesAvailableTimeBetweenConsecutiveWords()
+    {
+        var segment = new WhisperMappedSegment
+        {
+            Text = "not a computer", End = 1,
+            Tokens =
+            [
+                new(" not", 0.1, 0.2) { DtwTime = 0.2 },
+                new(" a", 0.2, 0.2) { DtwTime = 0.2 },
+                new(" computer", 0.2, 0.9) { DtwTime = 0.6 },
+            ],
+        };
+        var words = WhisperTranscriptMapper.FromSegments([segment], "en").Words;
+        Assert.Equal(0.4, words[0].End!.Value, 6);
+        Assert.Equal(0.4, words[1].Start!.Value, 6);
+        Assert.Equal(0.6, words[1].End);
+    }
+
+    [Fact]
+    public void Dtw_ClampsOutOfOrderAndTiedAnchorsToPositiveSegmentIntervals()
+    {
+        var segment = new WhisperMappedSegment
+        {
+            Text = "a b c d", Start = 2, End = 3,
+            Tokens =
+            [
+                new(" a", 0, 0) { DtwTime = 0 },
+                new(" b", 0, 0) { DtwTime = 4 },
+                new(" c", 0, 0) { DtwTime = 2 },
+                new(" d", 0, 0) { DtwTime = 2 },
+            ],
+        };
+        var words = WhisperTranscriptMapper.FromSegments([segment], null).Words;
+        Assert.Equal(4, words.Count);
+        var previous = segment.Start;
+        foreach (var word in words)
+        {
+            Assert.InRange(word.Start!.Value, previous, segment.End);
+            Assert.True(word.End > word.Start);
+            previous = word.End!.Value;
+        }
+        Assert.Equal(segment.End, previous);
+    }
+
+    [Fact]
+    public void Overlap_KeepsCompleteWordsAtTheirAlignedMidpoints_AndOffsetsOnce()
+    {
+        static WhisperMappedSegment Window(double origin) => new()
+        {
+            Text = "playing. more", Start = 479 - origin, End = 480 - origin,
+            Tokens =
+            [
+                new(" play", 479.0 - origin, 479.1 - origin) { DtwTime = 479.1 - origin },
+                new("ing", 479.1 - origin, 479.2 - origin) { DtwTime = 479.2 - origin },
+                new(".", 479.2 - origin, 479.6 - origin),
+                new(" more", 479.3 - origin, 479.4 - origin) { DtwTime = 479.7 - origin },
+            ],
+        };
+        var result = new TranscriptionResult();
+        WhisperTranscriptMapper.AppendWindow(result, [Window(0)], [], 0, 0, 479.5);
+        WhisperTranscriptMapper.AppendWindow(result, [Window(479)], [], 479, 0.5, 0.92);
+        Assert.Equal(["playing.", "more"], result.Words.Select(w => w.Text));
+        Assert.Equal(["playing.", "more"], result.Segments.Select(s => s.Text));
+        Assert.Equal(479.5, result.Words[0].End);
+        Assert.Equal(479.7, result.Words[1].Start);
+        Assert.Equal(479.92, result.Words[1].End);
+    }
+
     [Fact]
     public void FromSegments_MergesTokensIntoWords_AndSkipsSpecials()
     {

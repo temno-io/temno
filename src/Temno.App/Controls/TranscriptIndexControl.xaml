@@ -6,7 +6,7 @@
     xmlns:shared="using:Temno.App.Controls.Shared"
     AutomationProperties.Name="Transcript Index">
 
-    <Grid>
+    <Grid KeyDown="Root_KeyDown">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
@@ -44,16 +44,40 @@
                             Tag="Markers"
                             ToolTipService.ToolTip="Timeline markers — click to seek" />
                     </StackPanel>
-                    <Button
-                        x:Name="CutBtn"
+                    <StackPanel
+                        x:Name="TranscriptActions"
+                        Grid.Column="1"
+                        Orientation="Horizontal"
+                        Spacing="{StaticResource AppTheme.Spacing.Xs}">
+                        <Button
+                            x:Name="CutBtn"
+                            Padding="{StaticResource AppTheme.Padding.Control}"
+                            AutomationProperties.Name="Cut selected words"
+                            Click="Cut_Click"
+                            Content="Cut"
+                            FontSize="{StaticResource AppTheme.FontSize.Sm}"
+                            IsEnabled="False"
+                            ToolTipService.ToolTip="Cut selected words from the timeline (ripple, one undo). Click a timecode for a sentence, or drag / Shift-click for a range." />
+                        <Button
+                            x:Name="TranscriptClearBtn"
+                            Padding="{StaticResource AppTheme.Padding.Control}"
+                            AutomationProperties.Name="Clear cached transcript"
+                            Click="TranscriptClear_Click"
+                            Content="Clear"
+                            FontSize="{StaticResource AppTheme.FontSize.Sm}"
+                            IsEnabled="False"
+                            ToolTipService.ToolTip="Clear the cached transcript for this timeline without changing your clips" />
+                    </StackPanel>
+                    <DropDownButton
+                        x:Name="MarkerClearBtn"
                         Grid.Column="1"
                         Padding="{StaticResource AppTheme.Padding.Control}"
-                        AutomationProperties.Name="Cut selected words"
-                        Click="Cut_Click"
-                        Content="Cut"
+                        AutomationProperties.Name="Clear markers by kind"
+                        Content="Clear"
                         FontSize="{StaticResource AppTheme.FontSize.Sm}"
                         IsEnabled="False"
-                        ToolTipService.ToolTip="Remove the selected words (ripple, one undo step)" />
+                        ToolTipService.ToolTip="Clear detected or manual markers by kind"
+                        Visibility="Collapsed" />
                 </Grid>
                 <TextBox
                     x:Name="SearchBox"
@@ -63,6 +87,63 @@
                     PlaceholderText="Search transcript"
                     TextChanged="SearchBox_TextChanged"
                     ToolTipService.ToolTip="Filter sentences. Enter jumps to the next match." />
+                <Border
+                    x:Name="SelectionBar"
+                    Padding="{StaticResource AppTheme.Padding.SmXxs}"
+                    Background="{StaticResource AppTheme.Background.Surface}"
+                    BorderBrush="{StaticResource AppTheme.Border.Subtle}"
+                    BorderThickness="1"
+                    CornerRadius="{StaticResource AppTheme.CornerRadius.Sm}"
+                    Visibility="Collapsed">
+                    <Grid ColumnSpacing="{StaticResource AppTheme.Spacing.Sm}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock
+                            x:Name="SelectionCountText"
+                            VerticalAlignment="Center"
+                            FontSize="{StaticResource AppTheme.FontSize.Sm}"
+                            Foreground="{StaticResource AppTheme.Text.Secondary}"
+                            TextTrimming="CharacterEllipsis" />
+                        <StackPanel
+                            Grid.Column="1"
+                            Orientation="Horizontal"
+                            Spacing="{StaticResource AppTheme.Spacing.Xs}">
+                            <Button
+                                x:Name="SelectAllBtn"
+                                MinHeight="0"
+                                Padding="{StaticResource AppTheme.Padding.XsXxs}"
+                                AutomationProperties.Name="Select all transcript words"
+                                Background="Transparent"
+                                BorderThickness="0"
+                                Click="SelectAll_Click"
+                                Content="Select all"
+                                FontSize="{StaticResource AppTheme.FontSize.Sm}"
+                                ToolTipService.ToolTip="Select all words on this track (Ctrl+A)" />
+                            <Button
+                                x:Name="DeselectBtn"
+                                MinHeight="0"
+                                Padding="{StaticResource AppTheme.Padding.XsXxs}"
+                                AutomationProperties.Name="Clear word selection"
+                                Background="Transparent"
+                                BorderThickness="0"
+                                Click="Deselect_Click"
+                                Content="Deselect"
+                                FontSize="{StaticResource AppTheme.FontSize.Sm}"
+                                ToolTipService.ToolTip="Clear the current word selection (Esc)" />
+                        </StackPanel>
+                    </Grid>
+                </Border>
+                <Border
+                    x:Name="MarkerFilterChipsSlot"
+                    Padding="{StaticResource AppTheme.Padding.Xxs}"
+                    Background="{StaticResource AppTheme.Background.Surface}"
+                    BorderBrush="{StaticResource AppTheme.Border.Subtle}"
+                    BorderThickness="1"
+                    CornerRadius="{StaticResource AppTheme.CornerRadius.Sm}"
+                    AutomationProperties.Name="Filter markers by kind"
+                    Visibility="Collapsed" />
             </StackPanel>
         </Border>
 
@@ -70,6 +151,8 @@
             <ScrollViewer
                 x:Name="TranscriptScroll"
                 Padding="{StaticResource AppTheme.Padding.Md}"
+                Background="Transparent"
+                PointerPressed="TranscriptScroll_PointerPressed"
                 VerticalScrollBarVisibility="Auto">
                 <StackPanel
                     x:Name="TranscriptHost"
@@ -83,7 +166,7 @@
                 VerticalScrollBarVisibility="Auto">
                 <StackPanel
                     x:Name="MarkersHost"
-                    Spacing="{StaticResource AppTheme.Spacing.Sm}" />
+                    Spacing="{StaticResource AppTheme.Spacing.Xxs}" />
             </ScrollViewer>
 
             <Grid
@@ -95,7 +178,7 @@
                     HorizontalAlignment="Center"
                     VerticalAlignment="Center"
                     Spacing="{StaticResource AppTheme.Spacing.MdLg}">
-                    <shared:FluentIcon Width="{StaticResource AppTheme.IconSize.Display}" Height="{StaticResource AppTheme.IconSize.Display}" HorizontalAlignment="Center" Fill="{StaticResource AppTheme.Text.Muted}" Icon="{x:Bind shared:Icons.DocumentText}" />
+                    <shared:FluentIcon x:Name="EmptyIcon" Width="{StaticResource AppTheme.IconSize.Display}" Height="{StaticResource AppTheme.IconSize.Display}" HorizontalAlignment="Center" Fill="{StaticResource AppTheme.Text.Muted}" Icon="{x:Bind shared:Icons.DocumentText}" />
                     <TextBlock
                         x:Name="EmptyTitle"
                         FontSize="{StaticResource AppTheme.FontSize.SmMd}"

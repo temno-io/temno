@@ -187,11 +187,16 @@ public sealed class PreviewResolutionTests : IDisposable
         var resolver = new MediaResolver(() => manifest, () => _tempRoot);
 
         var gate = new TaskCompletionSource<VideoFrame>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var firstStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var calls = 0;
         var source = new DelegatingFrameSource((_, _) =>
         {
             var n = Interlocked.Increment(ref calls);
-            if (n == 1) return gate.Task;
+            if (n == 1)
+            {
+                firstStarted.TrySetResult();
+                return gate.Task;
+            }
             return Task.FromResult(new VideoFrame(16, 9, new byte[16 * 9 * 4], "rgba"));
         });
 
@@ -201,20 +206,28 @@ public sealed class PreviewResolutionTests : IDisposable
         // Start a 1280x720 render that pauses on gate, then raise MaxDimension to Full (null)
         // and ask for the same frame: it must NOT coalesce onto the 1280x720 flight.
         var firstTask = provider.GetCompositedFrameAsync(timeline, 0);
-        provider.MaxDimension = null;
-        Assert.Equal((1920, 1080), provider.PreviewSize(timeline));
+        try
+        {
+            await firstStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            provider.MaxDimension = null;
+            Assert.Equal((1920, 1080), provider.PreviewSize(timeline));
 
-        using var fullFrame = await provider.GetCompositedFrameAsync(timeline, 0);
-        Assert.NotNull(fullFrame);
-        Assert.Equal(1920, fullFrame.Width);
-        Assert.Equal(1080, fullFrame.Height);
-        Assert.Equal(2, calls);
+            using var fullFrame = await provider.GetCompositedFrameAsync(timeline, 0);
+            Assert.NotNull(fullFrame);
+            Assert.Equal(1920, fullFrame.Width);
+            Assert.Equal(1080, fullFrame.Height);
+            Assert.Equal(2, calls);
 
-        gate.SetResult(new VideoFrame(16, 9, new byte[16 * 9 * 4], "rgba"));
-        using var firstFrame = await firstTask;
-        Assert.NotNull(firstFrame);
-        Assert.Equal(1280, firstFrame.Width);
-        Assert.Equal(720, firstFrame.Height);
+            gate.SetResult(new VideoFrame(16, 9, new byte[16 * 9 * 4], "rgba"));
+            using var firstFrame = await firstTask;
+            Assert.NotNull(firstFrame);
+            Assert.Equal(1280, firstFrame.Width);
+            Assert.Equal(720, firstFrame.Height);
+        }
+        finally
+        {
+            gate.TrySetCanceled();
+        }
 
         provider.MaxDimension = 960;
         using var halfFrame = await provider.GetCompositedFrameAsync(timeline, 0);

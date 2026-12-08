@@ -31,22 +31,37 @@ public sealed partial class UnitNumberField : UserControl
     /// <summary>Drag must exceed this before it counts, so a click can still focus the field.</summary>
     private const double DragThresholdPixels = 3;
 
+    /// <summary>
+    /// Text inset. The top inset puts the 13 px value on the same baseline as the row's 12 px label,
+    /// which <c>EditorRow</c> centres in the 32 px row; the old 2 px inset left every value about
+    /// 4 px above its label.
+    /// </summary>
+    private static readonly Thickness TextPadding = new(
+        AppTheme.Spacing.Sm, AppTheme.Spacing.Sm, AppTheme.Spacing.Sm, AppTheme.Spacing.Sm);
+
     private readonly TextBox _text = new()
     {
         BorderThickness = new Thickness(AppTheme.BorderWidth.Thin),
         FontSize = AppTheme.FontSize.EditorValue,
         TextAlignment = TextAlignment.Left,
-        Padding = new Thickness(AppTheme.Spacing.Sm, AppTheme.Spacing.Xxs, AppTheme.Spacing.Sm, AppTheme.Spacing.Xxs),
+        Padding = TextPadding,
         MinWidth = 0,
         Background = AppTheme.Background.RaisedBrush,
     };
 
+    /// <summary>
+    /// The unit while editing, drawn inside the field's right edge. Unfocused, the unit is part of the
+    /// text (<c>48 pt</c>); it used to move outside the box on focus, narrowing the field and shifting
+    /// every row edge by the unit's width.
+    /// </summary>
     private readonly TextBlock _unit = new()
     {
         FontSize = AppTheme.FontSize.Sm,
         Foreground = AppTheme.Text.TertiaryBrush,
         VerticalAlignment = VerticalAlignment.Center,
-        Margin = new Thickness(AppTheme.Spacing.Xs, AppTheme.Spacing.None, AppTheme.Spacing.None, AppTheme.Spacing.None),
+        HorizontalAlignment = HorizontalAlignment.Right,
+        IsHitTestVisible = false,
+        Margin = new Thickness(AppTheme.Spacing.None, AppTheme.Spacing.None, AppTheme.Spacing.Sm, AppTheme.Spacing.None),
     };
 
     private readonly Grid _root;
@@ -67,25 +82,20 @@ public sealed partial class UnitNumberField : UserControl
     private double _dragStartX;
     private double _dragStartValue;
     private bool _syncingText;
+    private bool _liveTyping;
+    private bool _typedWhileFocused;
+    private double _focusStartValue;
+    private bool _focusStartMixed;
     private string _lastSyncedText = "";
     private readonly Action _flashCommit;
 
     public UnitNumberField()
     {
-        _root = new Grid
-        {
-            ColumnDefinitions =
-            {
-                new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
-                new ColumnDefinition { Width = GridLength.Auto },
-            },
-        };
-        Grid.SetColumn(_text, 0);
-        Grid.SetColumn(_scrubSurface, 0);
-        Grid.SetColumn(_unit, 1);
+        _root = new Grid();
         _root.Children.Add(_text);
         _root.Children.Add(_scrubSurface);   // above the text box while not editing
-        _root.Children.Add(_unit);
+        _root.Children.Add(_unit);           // above both, inside the field's right edge
+        _text.Loaded += (_, _) => HideClearButton();
 
         _text.LostFocus += (_, _) =>
         {
@@ -97,11 +107,20 @@ public sealed partial class UnitNumberField : UserControl
             finally
             {
                 IsCommittingFromLostFocus = false;
+                _typedWhileFocused = false;
             }
             _scrubSurface.Visibility = Visibility.Visible;   // scrubbing available again
         };
         _text.AddHandler(KeyDownEvent, new KeyEventHandler(OnTextKeyDown), handledEventsToo: true);
-        _text.GotFocus += (_, _) => ShowEditableText();
+        _text.TextChanged += OnTextChanged;
+        _text.GotFocus += (_, _) =>
+        {
+            _focusStartValue = Value;
+            _focusStartMixed = IsMixed;
+            _typedWhileFocused = false;
+            HideClearButton();
+            ShowEditableText();
+        };
 
         _scrubSurface.PointerPressed += OnPointerPressed;
         _scrubSurface.PointerMoved += OnPointerMoved;
@@ -129,6 +148,9 @@ public sealed partial class UnitNumberField : UserControl
     /// A press that never becomes a drag is a click-to-type and does not raise this.
     /// </summary>
     public event EventHandler? ScrubCompleted;
+
+    /// <summary>Raised when Escape cancels a live typed edit and restores the pre-focus value.</summary>
+    public event EventHandler? EditCanceled;
 
     public static readonly DependencyProperty SpecProperty = DependencyProperty.Register(
         nameof(Spec), typeof(UnitFieldSpec), typeof(UnitNumberField),
@@ -171,6 +193,9 @@ public sealed partial class UnitNumberField : UserControl
 
     /// <summary>True while <see cref="ValueChanged"/> is firing specifically due to focus loss.</summary>
     internal bool IsCommittingFromLostFocus { get; private set; }
+
+    /// <summary>True while <see cref="ValueChanged"/> is firing live during typing inside the text box.</summary>
+    internal bool IsLiveTyping => _liveTyping;
 
     /// <summary>
     /// The field holds typing that has not been committed. Only then are the undo keys the
@@ -222,33 +247,92 @@ public sealed partial class UnitNumberField : UserControl
         else Sync();              // repaint a rejected edit back to the good value
     }
 
-    private void CommitFromText()
+    private bool CommitFromText()
     {
         // Avoid spurious commits (and auto-keyframes) when a fractional interpolated value was
         // focused and blurred without the user editing the text.
         if (string.Equals(_text.Text, _lastSyncedText, StringComparison.Ordinal))
         {
             Sync();
-            return;
+            return true;
         }
-        if (Spec.TryParse(_text.Text, out var parsed)) Commit(parsed);
-        else Sync();              // unparseable: revert rather than guess
+        if (Spec.TryParse(_text.Text, out var parsed))
+        {
+            var beforeFocus = _focusStartValue;
+            Commit(parsed);
+            if (_typedWhileFocused && Math.Abs(Value - beforeFocus) > double.Epsilon)
+                _flashCommit();
+            return true;
+        }
+        RevertFocusEdit();        // unparseable: revert to pre-focus value rather than commit a valid prefix
+        return false;
+    }
+
+    private void OnTextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_syncingText || _text.FocusState == FocusState.Unfocused)
+            return;
+        _typedWhileFocused = true;
+        if (!Spec.TryParse(_text.Text, out var parsed))
+            return;
+        var clamped = Spec.Clamp(parsed);
+        var wasMixed = IsMixed;
+        var changed = wasMixed || Math.Abs(clamped - Value) > double.Epsilon;
+        if (!changed)
+            return;
+
+        _liveTyping = true;
+        try
+        {
+            if (wasMixed) IsMixed = false;
+            Value = clamped;
+            ValueChanged?.Invoke(this, clamped);
+        }
+        finally
+        {
+            _liveTyping = false;
+        }
+    }
+
+    private void RevertFocusEdit()
+    {
+        var reverted = _typedWhileFocused
+            || IsMixed != _focusStartMixed
+            || Math.Abs(Value - _focusStartValue) > double.Epsilon;
+        _typedWhileFocused = false;
+        if (reverted)
+        {
+            IsMixed = _focusStartMixed;
+            Value = _focusStartValue;
+            Sync();
+            if (!IsMixed)
+                ValueChanged?.Invoke(this, Value);
+            EditCanceled?.Invoke(this, EventArgs.Empty);
+        }
+        else
+        {
+            Sync();
+        }
     }
 
     private void Sync()
     {
         if (_syncingText) return;
-        _syncingText = true;
         var spec = Spec;
         var id = AutomationProperties.GetAutomationId(this);
         if (!string.IsNullOrEmpty(id))
             AutomationProperties.SetAutomationId(_text, id);
+        if (_liveTyping)
+        {
+            AutomationProperties.SetName(_text, spec.Format(Value));
+            return;
+        }
+        _syncingText = true;
         if (IsMixed && _text.FocusState == FocusState.Unfocused)
         {
             _text.Text = MixedValue.Marker;
             _lastSyncedText = _text.Text;
-            _unit.Text = "";
-            _unit.Visibility = Visibility.Collapsed;
+            ShowUnit("");
             _text.Foreground = AppTheme.Text.TertiaryBrush;
             AutomationProperties.SetName(_text, MixedValue.Marker);
             _syncingText = false;
@@ -262,10 +346,54 @@ public sealed partial class UnitNumberField : UserControl
         _lastSyncedText = _text.Text;
         // The suffix lives inside the field's own text when unfocused, so the separate unit label
         // only shows while editing — otherwise the unit would appear twice.
-        _unit.Text = _text.FocusState != FocusState.Unfocused ? spec.Unit : "";
-        _unit.Visibility = string.IsNullOrEmpty(_unit.Text) ? Visibility.Collapsed : Visibility.Visible;
+        ShowUnit(_text.FocusState != FocusState.Unfocused ? spec.Unit : "");
         AutomationProperties.SetName(_text, spec.Format(Value));
         _syncingText = false;
+    }
+
+    /// <summary>Shows <paramref name="unit"/> inside the field and keeps typed text clear of it.</summary>
+    private void ShowUnit(string unit)
+    {
+        _unit.Text = unit;
+        if (string.IsNullOrEmpty(unit))
+        {
+            _unit.Visibility = Visibility.Collapsed;
+            _text.Padding = TextPadding;
+            return;
+        }
+        _unit.Visibility = Visibility.Visible;
+        _unit.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+        _text.Padding = new Thickness(
+            TextPadding.Left, TextPadding.Top,
+            TextPadding.Right + _unit.DesiredSize.Width + AppTheme.Spacing.Xs, TextPadding.Bottom);
+    }
+
+    /// <summary>
+    /// A number field has no use for TextBox's clear button: focus already selects the whole value,
+    /// and the button sat between the number and its unit. WinUI exposes no switch, so the template
+    /// part is zero-width and invisible.
+    /// </summary>
+    private void HideClearButton()
+    {
+        if (FindNamed(_text, "DeleteButton") is not FrameworkElement clear) return;
+        // Zero width removes its column; zero opacity hides the glyph, which XAML does not clip.
+        clear.Width = 0;
+        clear.MinWidth = 0;
+        clear.Opacity = 0;
+        clear.IsHitTestVisible = false;
+    }
+
+    private static FrameworkElement? FindNamed(DependencyObject root, string name)
+    {
+        if (root is FrameworkElement element && element.Name == name)
+            return element;
+        var count = VisualTreeHelper.GetChildrenCount(root);
+        for (var i = 0; i < count; i++)
+        {
+            if (FindNamed(VisualTreeHelper.GetChild(root, i), name) is { } found)
+                return found;
+        }
+        return null;
     }
 
     private void ShowEditableText()
@@ -274,8 +402,7 @@ public sealed partial class UnitNumberField : UserControl
         _text.ClearValue(Control.ForegroundProperty);
         _text.Text = IsMixed ? "" : Spec.FormatEditable(Value);
         _lastSyncedText = _text.Text;
-        _unit.Text = Spec.Unit;
-        _unit.Visibility = string.IsNullOrEmpty(Spec.Unit) ? Visibility.Collapsed : Visibility.Visible;
+        ShowUnit(Spec.Unit);
         _text.SelectAll();
         _syncingText = false;
     }
@@ -289,12 +416,17 @@ public sealed partial class UnitNumberField : UserControl
         switch (e.Key)
         {
             case VirtualKey.Enter:
-                CommitFromText();
-                CommitRequested?.Invoke(this, new RoutedEventArgs());
+                if (CommitFromText())
+                {
+                    _focusStartValue = Value;
+                    _focusStartMixed = IsMixed;
+                    _typedWhileFocused = false;
+                    CommitRequested?.Invoke(this, new RoutedEventArgs());
+                }
                 e.Handled = true;
                 break;
             case VirtualKey.Escape:
-                Sync();
+                RevertFocusEdit();
                 e.Handled = true;
                 break;
             case VirtualKey.Up:

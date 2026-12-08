@@ -113,6 +113,58 @@ public sealed class TimelineTranscriptTests : IDisposable
         Assert.All(transcript.Skipped, s => Assert.Contains("backend unavailable", s.Reason));
     }
 
+    [Fact]
+    public async Task Build_LinkedAudioAndVideo_EmitsWordsOnceFromAudioClip()
+    {
+        var result = FakeTranscriptionProvider.MakeTranscript(
+            ["alpha", "bravo", "charlie"], wordDurationSeconds: 0.4, gapSeconds: 0.1);
+        var provider = new FakeTranscriptionProvider(result);
+
+        var session = ProjectSession.CreateNew(fps: 30);
+        session.Manifest.Entries.Add(new MediaManifestEntry
+        {
+            Id = "M1", Name = "speech", Type = ClipType.video, HasAudio = true,
+            Source = MediaSource.External(_mediaFile), Duration = 10,
+        });
+        session.ActiveTimeline.Tracks[0].Clips.Add(new Clip
+        {
+            Id = "v1", MediaRef = "M1", MediaType = ClipType.video,
+            StartFrame = 0, DurationFrames = 60, LinkGroupId = "L1",
+        });
+        session.ActiveTimeline.Tracks[2].Clips.Add(new Clip
+        {
+            Id = "a1", MediaRef = "M1", MediaType = ClipType.audio,
+            StartFrame = 0, DurationFrames = 60, LinkGroupId = "L1",
+        });
+
+        var transcript = await TimelineTranscriptBuilder.BuildAsync(session, provider);
+
+        Assert.Equal(1, provider.TranscribeCallCount);
+        Assert.Equal(["alpha", "bravo", "charlie"], transcript.Words.Select(w => w.Text));
+        Assert.All(transcript.Words, w =>
+        {
+            Assert.Equal("a1", w.ClipId);
+            Assert.Equal(2, w.TrackIndex);
+        });
+        Assert.Single(transcript.Groups());
+    }
+
+    [Fact]
+    public async Task Build_UnlinkedVideoWithAudio_StillEmitsWords()
+    {
+        var result = FakeTranscriptionProvider.MakeTranscript(
+            ["solo", "video"], wordDurationSeconds: 0.4, gapSeconds: 0.1);
+        var provider = new FakeTranscriptionProvider(result);
+
+        var session = SessionWithClips(
+            new Clip { Id = "v1", MediaRef = "M1", MediaType = ClipType.video, StartFrame = 0, DurationFrames = 60 });
+
+        var transcript = await TimelineTranscriptBuilder.BuildAsync(session, provider);
+
+        Assert.Equal(["solo", "video"], transcript.Words.Select(w => w.Text));
+        Assert.All(transcript.Words, w => Assert.Equal("v1", w.ClipId));
+    }
+
     private ProjectSession SessionWithClips(params Clip[] clips)
     {
         var session = ProjectSession.CreateNew(fps: 30);

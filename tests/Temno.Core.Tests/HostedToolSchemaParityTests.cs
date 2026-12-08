@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Temno.Core.Models;
+using Temno.Core.Agent;
 using Temno.Mcp;
 using Temno.Media.Export;
 using Xunit;
@@ -27,11 +28,16 @@ public sealed class HostedToolSchemaParityTests
     public static string ExportHostedTools()
     {
         var tools = new JsonArray();
+        var names = new List<string>();
         foreach (var tool in McpToolRegistry.Tools.Where(t => ToolExecutor.ImplementedTools.Contains(t.Name)))
         {
+            // Each tool carries its group; the Gateway strips it, so a tool's schema bytes are unchanged.
+            var group = HostedToolGroups.GroupOf(tool.Name) ?? throw new InvalidOperationException(
+                $"{tool.Name} has no hosted tool group. Place it in HostedToolGroups.Map (src/Temno.Core/Agent/HostedToolGroups.cs).");
             tools.Add(new JsonObject
             {
                 ["type"] = "function",
+                ["group"] = group,
                 ["function"] = new JsonObject
                 {
                     ["name"] = tool.Name,
@@ -39,8 +45,50 @@ public sealed class HostedToolSchemaParityTests
                     ["parameters"] = tool.InputSchema.DeepClone(),
                 },
             });
+            names.Add(tool.Name);
         }
+        tools.Add(new JsonObject
+        {
+            ["type"] = "function",
+            ["group"] = HostedToolGroups.LoaderGroup,
+            ["function"] = HostedToolGroups.LoaderFunction(names),
+        });
         return tools.ToJsonString(new JsonSerializerOptions { WriteIndented = true }).ReplaceLineEndings("\n");
+    }
+
+    // What a hosted call carries before the model loads anything.
+    [Fact]
+    public void CoreGroupAndLoader_StaySmall()
+    {
+        var exported = JsonNode.Parse(ExportHostedTools())!.AsArray().Select(t => t!.AsObject()).ToList();
+        long Bytes(JsonObject t)
+        {
+            var copy = (JsonObject)t.DeepClone();
+            copy.Remove("group");
+            return System.Text.Encoding.UTF8.GetByteCount(copy.ToJsonString());
+        }
+        var all = exported.Sum(Bytes);
+        var attached = exported.Where(t => t["group"]!.GetValue<string>() is HostedToolGroups.CoreGroup or HostedToolGroups.LoaderGroup).Sum(Bytes);
+        Assert.True(attached * 3 < all, $"core + loader {attached} bytes of {all}: the first call should carry under a third.");
+        Assert.True(attached < 24_000, $"core + loader is {attached} bytes.");
+    }
+
+    [Fact]
+    public void EveryInAppTool_IsGroupedOnce_AndTheLoaderNamesEveryInAppGroup()
+    {
+        var mapped = HostedToolGroups.Map.SelectMany(g => g.Tools).ToList();
+        Assert.Equal(mapped.Count, mapped.Distinct(StringComparer.Ordinal).Count());
+        var implemented = McpToolRegistry.Tools.Where(t => ToolExecutor.ImplementedTools.Contains(t.Name)).Select(t => t.Name).ToList();
+        Assert.All(implemented, name => Assert.NotNull(HostedToolGroups.GroupOf(name)));
+        var loader = HostedToolGroups.LoaderFunction(implemented);
+        var enumerated = loader["parameters"]!["properties"]!["groups"]!["items"]!["enum"]!.AsArray()
+            .Select(v => v!.GetValue<string>()).ToHashSet(StringComparer.Ordinal);
+        var inApp = implemented.Where(n => !AgentToolGate.ProjectTools.Contains(n)).Select(n => HostedToolGroups.GroupOf(n)!)
+            .Where(g => g != HostedToolGroups.CoreGroup).ToHashSet(StringComparer.Ordinal);
+        Assert.Equal(inApp.Order(StringComparer.Ordinal), enumerated.Order(StringComparer.Ordinal));
+        Assert.DoesNotContain("projects", enumerated);
+        foreach (var name in implemented.Where(n => HostedToolGroups.GroupOf(n) is not (HostedToolGroups.CoreGroup or "projects")))
+            Assert.Contains(name, loader["description"]!.GetValue<string>(), StringComparison.Ordinal);
     }
 
     [Fact]

@@ -50,6 +50,13 @@ public static class CompositorFactory
     }
 
     /// <summary>
+    /// Transparent-canvas compositor for caption preview overlays and preset gallery tiles
+    /// (zero-alpha backdrop instead of opaque black). Lives on the factory so every production
+    /// render path still resolves through <see cref="CompositorFactory"/>.
+    /// </summary>
+    public static ICompositor CreateTransparent() => new CpuCompositor(transparentCanvas: true);
+
+    /// <summary>
     /// What <see cref="Create"/> would pick and why, for the Settings row — answerable before a
     /// frame has been rendered, which <see cref="CompositorDiagnostics.Summary"/> is not.
     /// </summary>

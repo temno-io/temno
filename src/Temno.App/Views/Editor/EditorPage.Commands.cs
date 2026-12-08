@@ -48,9 +48,7 @@ public sealed partial class EditorPage
             case EditorCommand.Export: FlushAllPendingEdits(); _ = ShowExportDialogAsync(initialStillFrame: false); break;
             case EditorCommand.ExportFrame: FlushAllPendingEdits(); _ = ShowExportDialogAsync(initialStillFrame: true); break;
             case EditorCommand.Share: _ = EditorDialogs.ShowShareUnavailableAsync(XamlRoot); break;
-            case EditorCommand.RevealProject:
-                if (AppSession.Current.Session?.PackagePath is { Length: > 0 } p) AppSession.RevealInExplorer(p);
-                break;
+            case EditorCommand.RevealProject: if (AppSession.Current.Session?.PackagePath is { Length: > 0 } p) AppSession.RevealInExplorer(p); break;
             case EditorCommand.Settings: _ = OpenSettingsAsync(); break;
             case EditorCommand.Quit: App.MainAppWindow?.Close(); break;
             case EditorCommand.Account: _ = AccountDialog.ShowAsync(XamlRoot); break;
@@ -129,6 +127,7 @@ public sealed partial class EditorPage
             case EditorCommand.CheckUpdates: _ = CheckForUpdatesAsync(); break;
             case EditorCommand.About: _ = EditorDialogs.ShowAboutAsync(XamlRoot); break;
             case EditorCommand.Feedback: _ = EditorDialogs.ShowFeedbackAsync(XamlRoot); break;
+            default: _ = Controls.MediaPanel.MomentDetectionUi.TryExecuteTimelineCommandAsync(command, XamlRoot, DispatcherQueue, AppSession.Current.Session, Timeline.PlayheadFrame, FlushAllPendingEdits, TitleBar.SetMomentDetectionProgress, msg => StatusText.Text = msg, RefreshAfterEdit, (t, m) => EditorDialogs.ShowSimpleAsync(XamlRoot, t, m)); break;
         }
     }
 
@@ -232,7 +231,7 @@ public sealed partial class EditorPage
     private async Task CloseProjectAsync()
     {
         if (!await ConfirmLeaveProjectAsync()) return;
-        await Preview.EnsureProjectThumbnailAsync();
+        Controls.MediaPanel.MomentDetectionUi.CancelTimelineRun(); await Preview.EnsureProjectThumbnailAsync();
         AppSession.Current.Close(save: false);
         Frame?.Navigate(typeof(HomePage));
     }

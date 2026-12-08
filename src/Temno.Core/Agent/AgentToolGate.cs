@@ -166,7 +166,7 @@ public sealed class AgentToolGate
     public static AgentToolConsentRequest? ConsentFor(string name, string? inputJson)
     {
         ArgumentNullException.ThrowIfNull(name);
-        var needs = name is "export_project" or "export_frame" or "import_media" or "relink_media" or "apply_color" or "apply_effect"
+        var needs = name is "export_project" or "export_frame" or "import_media" or "relink_media" or "apply_color" or "apply_effect" or "find_similar_frames"
             || SpendTools.Contains(name);
         if (!needs)
             return null;
@@ -180,6 +180,7 @@ public sealed class AgentToolGate
             "import_media" => Import(name, normalized, args),
             "relink_media" => Relink(name, normalized, args),
             "apply_color" or "apply_effect" => OutsideFile(name, normalized, args),
+            "find_similar_frames" => SimilarFramesOutsideFile(name, normalized, args),
             _ => Spend(name, normalized, args),
         };
     }
@@ -351,6 +352,19 @@ public sealed class AgentToolGate
             "Use a file outside the project?", "Use file",
             $"using the file {string.Join(", ", paths.Distinct(StringComparer.Ordinal))} for a color look", details,
             "Preview and export will read this file, a color look-up table, from where it is.");
+    }
+
+    private static AgentToolConsentRequest? SimilarFramesOutsideFile(string name, string normalized, JsonObject args)
+    {
+        var path = Text(args, "exampleImagePath");
+        if (path is null)
+            return null;
+        var details = new List<KeyValuePair<string, string>>();
+        AddLocation(details, path);
+        return new AgentToolConsentRequest(name, normalized, AgentToolConsentKind.OutsideFile,
+            "Use an image outside the project?", "Use image",
+            $"using the image {path} as a visual search example", details,
+            "Visual similarity search will read this image locally to find matching frames.");
     }
 
     private static AgentToolConsentRequest Spend(string name, string normalized, JsonObject args)

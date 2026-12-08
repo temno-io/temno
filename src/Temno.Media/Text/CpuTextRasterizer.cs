@@ -35,6 +35,10 @@ public sealed class CpuTextRasterizer : ITextRasterizer
     /// <param name="layoutCenterY">Normalized 0–1 canvas Y for the text block center.</param>
     /// <param name="boxWidthNorm">Normalized wrap width (Mac clip transform.width).</param>
     /// <param name="boxHeightNorm">Normalized clip box height.</param>
+    /// <param name="highlight">
+    /// Highlight Block look and, for slide motion, the single pill to draw. DirectWrite only; the
+    /// fallbacks ignore it.
+    /// </param>
     public TextRasterization Rasterize(
         string text,
         TextStyle style,
@@ -44,7 +48,8 @@ public sealed class CpuTextRasterizer : ITextRasterizer
         double layoutCenterY,
         double boxWidthNorm,
         double boxHeightNorm,
-        IReadOnlyList<TextWordRun>? wordRuns = null)
+        IReadOnlyList<TextWordRun>? wordRuns = null,
+        TextHighlightOptions? highlight = null)
     {
         ArgumentNullException.ThrowIfNull(style);
         if (canvasWidth <= 0) throw new ArgumentOutOfRangeException(nameof(canvasWidth));
@@ -53,7 +58,7 @@ public sealed class CpuTextRasterizer : ITextRasterizer
         text ??= "";
         wordRuns = NormalizeRuns(wordRuns, text.Length);
         if (DirectWriteTextRasterizer.TryRasterize(
-                text, style, canvasWidth, canvasHeight, layoutCenterX, layoutCenterY, boxWidthNorm, boxHeightNorm, wordRuns, out var dwrite))
+                text, style, canvasWidth, canvasHeight, layoutCenterX, layoutCenterY, boxWidthNorm, boxHeightNorm, wordRuns, highlight, out var dwrite))
             return dwrite;
         if (GdiTextRasterizer.TryRasterize(
                 text, style, canvasWidth, canvasHeight, layoutCenterX, layoutCenterY, boxWidthNorm, boxHeightNorm, out var gdi))

@@ -10,6 +10,81 @@ $whisperModelBytes = 147964211
 $whisperModelSha256 = 'A03779C86DF3323075F5E796CB2CE5029F00EC8869EEE3FDFB897AFE36C6D002'
 $whisperPackageEntry = 'whisper/ggml-base.en.bin'
 
+# SigLIP 2 vision-only ONNX image tower (onnx-community/siglip2-base-patch16-256-ONNX onnx/vision_model_q4.onnx,
+# derived from Apache-2.0 google/siglip2-base-patch16-256). Same pin in scripts/ensure-siglip-model.ps1 and SiglipModelStore.
+$siglipModelBytes = 63451786
+$siglipModelSha256 = '712064DAE0CCE3FB4C94497C7DFD65D11F4AD34EADAFE09442208474068CF777'
+$siglipPackageEntry = 'siglip/siglip2-base-patch16-256.onnx'
+
+function Assert-TemnoSiglipModelFile {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [string]$Path
+    )
+
+    $model = Get-Item -LiteralPath $Path -ErrorAction Stop
+    if ($model.Length -ne $siglipModelBytes) {
+        throw "SigLIP 2 model '$Path' is $($model.Length) bytes; expected $siglipModelBytes bytes."
+    }
+
+    $actualSha256 = (Get-FileHash -LiteralPath $model.FullName -Algorithm SHA256).Hash
+    if ($actualSha256 -ne $siglipModelSha256) {
+        throw "SigLIP 2 model '$Path' has SHA-256 $actualSha256; expected $siglipModelSha256. Delete the cached file and rerun the build to fetch the pinned payload."
+    }
+
+    return [pscustomobject]@{
+        Path = $model.FullName
+        Bytes = $model.Length
+        Sha256 = $actualSha256
+    }
+}
+
+function Assert-TemnoSiglipPackageEntry {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [string]$PackagePath
+    )
+
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $archive = [System.IO.Compression.ZipFile]::OpenRead($PackagePath)
+    try {
+        $entry = $archive.Entries |
+            Where-Object { $_.FullName.Replace('\', '/') -ieq $siglipPackageEntry } |
+            Select-Object -First 1
+        if ($null -eq $entry) {
+            throw "Package '$PackagePath' does not contain $siglipPackageEntry."
+        }
+        if ($entry.Length -ne $siglipModelBytes) {
+            throw "Packaged SigLIP 2 model is $($entry.Length) bytes; expected $siglipModelBytes bytes."
+        }
+
+        $stream = $entry.Open()
+        $sha256 = [System.Security.Cryptography.SHA256]::Create()
+        try {
+            $actualSha256 = [BitConverter]::ToString($sha256.ComputeHash($stream)).Replace('-', '')
+        }
+        finally {
+            $sha256.Dispose()
+            $stream.Dispose()
+        }
+    }
+    finally {
+        $archive.Dispose()
+    }
+
+    if ($actualSha256 -ne $siglipModelSha256) {
+        throw "Packaged SigLIP 2 model has SHA-256 $actualSha256; expected $siglipModelSha256."
+    }
+
+    return [pscustomobject]@{
+        Entry = $siglipPackageEntry
+        Bytes = $entry.Length
+        Sha256 = $actualSha256
+    }
+}
+
 function Assert-TemnoWhisperModelFile {
     [CmdletBinding()]
     param(

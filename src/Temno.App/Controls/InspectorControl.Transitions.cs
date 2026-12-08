@@ -62,6 +62,8 @@ public sealed partial class InspectorControl : UserControl
     /// <summary>Leaves the transition panel: every other Show path calls this first.</summary>
     private void HideTransition()
     {
+        if (_transitionRef is not null)
+            TransitionDurationBox?.CommitPendingEdit();
         EndTransitionEdit(commit: true);
         _transitionRef = null;
         _transitionExpandLinks = true;
@@ -131,6 +133,12 @@ public sealed partial class InspectorControl : UserControl
         TransitionDurationBox.ValueChanged += TransitionDuration_ValueChanged;
         TransitionDurationBox.LostFocus += (_, _) => EndTransitionEdit(commit: true);
         TransitionDurationBox.CommitRequested += (_, _) => EndTransitionEdit(commit: true);
+        TransitionDurationBox.ScrubCompleted += (_, _) => EndTransitionEdit(commit: true);
+        TransitionDurationBox.EditCanceled += (_, _) =>
+        {
+            EndTransitionEdit(commit: false);
+            ClipPreviewing?.Invoke(this, EventArgs.Empty);
+        };
         // A scrub on the field's label never takes focus, so its release ends the edit.
         TransitionDurationBox.AddHandler(PointerReleasedEvent, new PointerEventHandler((_, _) => EndTransitionScrub()), handledEventsToo: true);
         TransitionDurationBox.AddHandler(PointerCaptureLostEvent, new PointerEventHandler((_, _) => EndTransitionScrub()), handledEventsToo: true);

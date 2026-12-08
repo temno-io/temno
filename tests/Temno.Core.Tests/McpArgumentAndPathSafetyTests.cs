@@ -72,7 +72,7 @@ public sealed class McpArgumentAndPathSafetyTests : IDisposable
     [Fact]
     public void UnknownKeys_AreRejectedOnEveryTool_AndLoggedWithoutValues()
     {
-        Assert.Equal(91, McpToolRegistry.Tools.Count);
+        Assert.Equal(94, McpToolRegistry.Tools.Count);
         var lines = new List<string>();
         void OnLine(string line) => lines.Add(line);
         McpCategoryLog.LineWritten += OnLine;

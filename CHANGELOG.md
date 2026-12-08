@@ -3,6 +3,51 @@
 What changes for people who use Temno, one section per release. Each version matches the installer
 on [temno.io](https://temno.io) and the tag of the same name in this repository.
 
+## 0.1.0.4
+
+- **Caption box styles, sliding Highlight Block, and live Inspector preview.** Captions and text
+  overlays now center backgrounds and Highlight Blocks on real glyph ink, render Gaussian-blurred
+  drop shadows and round-join vector outlines with configurable width, and add `Solid`, `Gradient`,
+  `Glass`, `Glow`, and `Underline` box styles with `Roundness` and `Padding` controls. **Highlight
+  Block** adds smooth `Slide` motion with concentric rounding, neighbor-word gap clamping, and a
+  per-letter active-word color wipe (`Auto contrast`, `Base`, or `Custom`). The `ColorWell` picker
+  now uses a saturation-by-brightness box with a hue slider, Inspector clip headers and tabs stay
+  pinned while scrolling, numeric and color fields preview live while typing or scrubbing (`Escape`
+  reverts cleanly), and **Index → Transcript** fixes word spacing, linked A/V deduplication, range
+  selection, and one-click `Clear`.
+- **Local captions stay aligned after Remove Silence.** Local Whisper captions and the transcript
+  Index now time recognized words directly against the audio, so words beside a removed pause stay
+  anchored to the remaining speech. Temno refreshes older cached timings automatically when
+  transcription is requested.
+- **Moment detection and calmer timeline markers (94 MCP tools).** Detect visual shot cuts and
+  fades, per-track audio loudness and excitement peaks, and visually similar frames from a
+  reference frame or image (powered by a bundled Apache-2.0 SigLIP 2 vision model with
+  perceptual-hash prefiltering) from the Media Library, **Edit → Detect Moments**, or MCP
+  (`detect_shot_cuts`, `detect_audio_moments`, `find_similar_frames`). **Index → Markers** adds a
+  non-wrapping segmented kind filter, cleaner scored cards, and Clear-by-kind, while the timeline
+  ruler stacks calm sky, amber, and orchid marker heads and duration bars clear of the playhead.
+- **Home project manager with multi-select, Recycle Bin delete, and disk sizes.** Manage projects
+  directly from Home with **Select** mode (`Ctrl+Click`, `Shift+Click`, `Ctrl+A`, `Delete`, `F2`,
+  `Esc`), a **Grid / List** view toggle, background package disk-size calculation and **Sort by
+  Size**, lock-free **Rename** and **Duplicate**, safe **Delete project…** to the Windows Recycle
+  Bin (separate from **Remove from list**), one-click **Clean up missing**, and automatic discovery
+  of unlisted `.temno` and `.palmier` packages on disk.
+- **Reference images in chat, streaming own-key chat, and lighter hosted turns.** Attach up to four
+  PNG or JPEG reference images to a chat message via the image button, paste, or dragging anywhere
+  onto the Chat panel, on both hosted and own-key chat. Hosted turns now load tool groups on demand
+  for smaller prompt holds and faster first responses. Own-key chat adds live streaming replies,
+  model and effort pickers, Anthropic prompt caching, and OpenAI-compatible endpoints (such as
+  OpenRouter).
+- **Expanded hosted model roster and provider brand icons.** Hosted chat expands to **18 models**
+  with **Claude Fable 5.2**, **Claude Opus 4.6**, **GPT-6.2 Astra**, **GLM-5.4**, and **Muse
+  Ember**, and model pickers across Hosted Chat, **Settings → AI Chat**, and the **Generate** panel
+  (Image, Video, Audio, Upscale) now display crisp native brand marks beside each creator and model
+  family.
+- **Complete MCP tool annotations and parameter docs.** All **94 MCP tools** (22 read-only) now
+  publish full MCP titles and annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`,
+  `openWorldHint`), complete parameter documentation, and clearer tool guidance, alongside fixes
+  for transparent high-DPI caption preview overlays and Media Library List-view folder moves.
+
 ## 0.1.0.3
 
 - **Native Lottie animation playback and crisp export.** Import `.json` and `.lottie` animations and

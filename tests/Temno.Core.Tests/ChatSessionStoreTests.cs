@@ -314,7 +314,9 @@ public sealed class AnthropicClientTests
         var body = Assert.Single(handler.Bodies);
         using var doc = JsonDocument.Parse(body);
         Assert.Equal("claude-sonnet-5", doc.RootElement.GetProperty("model").GetString());
-        Assert.False(doc.RootElement.GetProperty("stream").GetBoolean());
+        // Streamed, with the system prompt as a cached text block.
+        Assert.True(doc.RootElement.GetProperty("stream").GetBoolean());
+        Assert.Equal("ephemeral", doc.RootElement.GetProperty("system")[0].GetProperty("cache_control").GetProperty("type").GetString());
         Assert.Equal("2023-06-01", handler.Versions.Single());
         Assert.Equal("sk-ant-test", handler.ApiKeys.Single());
         Assert.Contains("/v1/messages", handler.Urls.Single(), StringComparison.Ordinal);

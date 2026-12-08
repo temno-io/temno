@@ -2,18 +2,46 @@ using Temno.Core.Models;
 
 namespace Temno.Core.Session;
 
+/// <summary>One detected moment marker to write onto a timeline.</summary>
+public sealed record MomentMarkerInput(
+    int Frame,
+    string? Name = null,
+    string? Color = null,
+    string? Note = null,
+    double? Score = null,
+    int? EndFrame = null);
+
 public static partial class EditCommands
 {
-    public static EditResult AddMarker(ProjectSession session, int frame, string? name = null, string? color = null, string? comment = null)
+    public static EditResult AddMarker(
+        ProjectSession session,
+        int frame,
+        string? name = null,
+        string? color = null,
+        string? comment = null,
+        string? kind = null,
+        double? score = null,
+        int? endFrame = null)
     {
+        ArgumentNullException.ThrowIfNull(session);
+        if (!TryValidateOptionalKind(kind, out var normalizedKind, out var kindError))
+            return EditResult.Fail(kindError!);
+        if (score is double s && (!double.IsFinite(s) || s < 0.0 || s > 1.0))
+            return EditResult.Fail("Marker score must be a finite number between 0 and 1.");
+        if (endFrame is int ef && ef <= frame)
+            return EditResult.Fail($"Marker endFrame ({ef}) must be greater than frame ({frame}).");
+
         return ExecuteWithUndo(session, () =>
         {
             session.ActiveTimeline.Markers.Add(new Marker
             {
                 Frame = frame,
-                Name = name ?? "Marker",
-                Color = color ?? "blue",
-                Note = comment
+                Name = name ?? MarkerKinds.DefaultNameFor(normalizedKind),
+                Color = color ?? MarkerKinds.DefaultColorFor(normalizedKind),
+                Note = comment,
+                Kind = normalizedKind,
+                Score = score,
+                EndFrame = endFrame,
             });
             session.MarkDirty();
             return EditResult.Success();
@@ -55,14 +83,167 @@ public static partial class EditCommands
         });
     }
 
+    /// <summary>
+    /// Atomically writes detected moment markers of <paramref name="kind"/> onto the target timeline
+    /// in one undo step. When <paramref name="replaceExisting"/> is true (default), removes only prior
+    /// markers of that exact <paramref name="kind"/>, leaving manual markers (<c>Kind == null</c>) and
+    /// all other kinds untouched.
+    /// </summary>
+    public static EditResult ReplaceMomentMarkers(
+        ProjectSession session,
+        string kind,
+        IReadOnlyList<MomentMarkerInput> markers,
+        bool replaceExisting = true,
+        string? timelineId = null)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(markers);
+        if (!MarkerKinds.TryNormalize(kind, out var normalizedKind) || normalizedKind is null)
+            return EditResult.Fail(InvalidKindMessage(kind));
+
+        var existingTimeline = ResolveMarkTimeline(session, timelineId);
+        if (existingTimeline is null)
+            return EditResult.Fail($"Timeline not found: {timelineId}");
+
+        for (var i = 0; i < markers.Count; i++)
+        {
+            var item = markers[i];
+            if (item is null)
+                return EditResult.Fail($"Moment marker at index {i} cannot be null.");
+            if (item.Frame < 0)
+                return EditResult.Fail($"Moment marker at index {i} frame ({item.Frame}) cannot be negative.");
+            if (item.Score is double s && (!double.IsFinite(s) || s < 0.0 || s > 1.0))
+                return EditResult.Fail($"Moment marker at index {i} score ({s}) must be between 0 and 1.");
+            if (item.EndFrame is int ef && ef <= item.Frame)
+                return EditResult.Fail($"Moment marker at index {i} endFrame ({ef}) must be greater than frame ({item.Frame}).");
+        }
+
+        var hadExistingOfKind = replaceExisting && existingTimeline.Markers.Any(
+            m => string.Equals(m.Kind, normalizedKind, StringComparison.Ordinal));
+        if (!hadExistingOfKind && markers.Count == 0)
+            return EditResult.Success();
+
+        return ExecuteWithUndo(session, () =>
+        {
+            var timeline = ResolveMarkTimeline(session, timelineId);
+            if (timeline is null)
+                return EditResult.Fail($"Timeline not found: {timelineId}");
+
+            if (replaceExisting)
+                timeline.Markers.RemoveAll(m => string.Equals(m.Kind, normalizedKind, StringComparison.Ordinal));
+
+            foreach (var item in markers.OrderBy(m => m.Frame).ThenBy(m => m.EndFrame ?? m.Frame))
+            {
+                timeline.Markers.Add(new Marker
+                {
+                    Frame = item.Frame,
+                    Name = string.IsNullOrWhiteSpace(item.Name)
+                        ? MarkerKinds.DefaultNameFor(normalizedKind)
+                        : item.Name,
+                    Color = string.IsNullOrWhiteSpace(item.Color)
+                        ? MarkerKinds.DefaultColorFor(normalizedKind)
+                        : item.Color,
+                    Note = item.Note,
+                    Kind = normalizedKind,
+                    Score = item.Score,
+                    EndFrame = item.EndFrame,
+                });
+            }
+
+            session.MarkDirty();
+            return EditResult.Success();
+        });
+    }
+
+    /// <summary>
+    /// Removes every marker of <paramref name="kind"/> (or manual markers when <paramref name="kind"/> is
+    /// <c>null</c> or <c>"manual"</c>) on the target timeline in one undo step.
+    /// </summary>
+    public static EditResult ClearMarkersByKind(
+        ProjectSession session,
+        string? kind,
+        string? timelineId = null)
+        => ClearMarkersByKind(session, kind, out _, timelineId);
+
+    /// <inheritdoc cref="ClearMarkersByKind(ProjectSession, string?, string?)"/>
+    public static EditResult ClearMarkersByKind(
+        ProjectSession session,
+        string? kind,
+        out int removedCount,
+        string? timelineId = null)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        removedCount = 0;
+
+        bool matchManual;
+        string? normalizedKind = null;
+        if (kind is null || string.Equals(kind.Trim(), MarkerKinds.ManualFilter, StringComparison.OrdinalIgnoreCase))
+        {
+            matchManual = true;
+        }
+        else if (MarkerKinds.TryNormalize(kind, out normalizedKind))
+        {
+            matchManual = false;
+        }
+        else
+        {
+            return EditResult.Fail(InvalidKindOrManualMessage(kind));
+        }
+
+        var existingTimeline = ResolveMarkTimeline(session, timelineId);
+        if (existingTimeline is null)
+            return EditResult.Fail($"Timeline not found: {timelineId}");
+
+        bool Matches(Marker m) => matchManual
+            ? string.IsNullOrEmpty(m.Kind)
+            : string.Equals(m.Kind, normalizedKind, StringComparison.Ordinal);
+
+        var count = existingTimeline.Markers.Count(Matches);
+        if (count == 0)
+            return EditResult.Success();
+
+        var removed = 0;
+        var result = ExecuteWithUndo(session, () =>
+        {
+            var timeline = ResolveMarkTimeline(session, timelineId);
+            if (timeline is null)
+                return EditResult.Fail($"Timeline not found: {timelineId}");
+
+            removed = timeline.Markers.RemoveAll(Matches);
+            session.MarkDirty();
+            return EditResult.Success();
+        });
+        if (result.Ok)
+            removedCount = removed;
+        return result;
+    }
+
     public static EditResult UpdateMarker(
         ProjectSession session,
         string markerId,
         int? frame,
         string? name,
         string? color,
-        string? comment)
+        string? comment,
+        string? kind = null,
+        double? score = null,
+        int? endFrame = null,
+        bool clearKind = false,
+        bool clearScore = false,
+        bool clearEndFrame = false)
     {
+        ArgumentNullException.ThrowIfNull(session);
+        if (clearKind && kind is not null)
+            return EditResult.Fail("Cannot both set and clear marker kind.");
+        if (clearScore && score is not null)
+            return EditResult.Fail("Cannot both set and clear marker score.");
+        if (clearEndFrame && endFrame is not null)
+            return EditResult.Fail("Cannot both set and clear marker endFrame.");
+        if (!TryValidateOptionalKind(kind, out var normalizedKind, out var kindError))
+            return EditResult.Fail(kindError!);
+        if (score is double s && (!double.IsFinite(s) || s < 0.0 || s > 1.0))
+            return EditResult.Fail("Marker score must be a finite number between 0 and 1.");
+
         return ExecuteWithUndo(session, () =>
         {
             var timeline = session.ActiveTimeline;
@@ -70,15 +251,49 @@ public static partial class EditCommands
             if (marker == null)
                 return EditResult.Fail($"Marker not found: {markerId}");
 
+            var nextFrame = frame ?? marker.Frame;
+            var nextEndFrame = clearEndFrame ? null : (endFrame ?? marker.EndFrame);
+            if (nextEndFrame is int ef && ef <= nextFrame)
+                return EditResult.Fail($"Marker endFrame ({ef}) must be greater than frame ({nextFrame}).");
+
             if (frame != null) marker.Frame = frame.Value;
             if (name != null) marker.Name = name;
             if (color != null) marker.Color = color;
             if (comment != null) marker.Note = comment;
+            if (clearKind) marker.Kind = null;
+            else if (kind != null) marker.Kind = normalizedKind;
+            if (clearScore) marker.Score = null;
+            else if (score != null) marker.Score = score.Value;
+            if (clearEndFrame) marker.EndFrame = null;
+            else if (endFrame != null) marker.EndFrame = endFrame.Value;
 
             session.MarkDirty();
             return EditResult.Success();
         });
     }
+
+    private static bool TryValidateOptionalKind(string? kind, out string? normalizedKind, out string? error)
+    {
+        if (kind is null)
+        {
+            normalizedKind = null;
+            error = null;
+            return true;
+        }
+        if (MarkerKinds.TryNormalize(kind, out normalizedKind))
+        {
+            error = null;
+            return true;
+        }
+        error = InvalidKindMessage(kind);
+        return false;
+    }
+
+    private static string InvalidKindMessage(string? kind)
+        => $"Invalid marker kind '{kind}'. Expected '{MarkerKinds.ShotCut}', '{MarkerKinds.AudioMoment}', or '{MarkerKinds.VisualMatch}'.";
+
+    private static string InvalidKindOrManualMessage(string? kind)
+        => $"Invalid marker kind '{kind}'. Expected '{MarkerKinds.ManualFilter}', '{MarkerKinds.ShotCut}', '{MarkerKinds.AudioMoment}', or '{MarkerKinds.VisualMatch}'.";
 
     public static EditResult RemoveMarker(ProjectSession session, string markerId)
     {

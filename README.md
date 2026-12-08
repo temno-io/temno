@@ -22,9 +22,9 @@ Temno is built on WinUI 3, .NET 10, Direct3D 11 and FFmpeg 9.1. There is no Elec
 
 ### Hand it to an agent
 
-Connect Claude, Codex, Antigravity, Grok Build or another coding agent over MCP. Over MCP an agent has 91 tools. It can look at preview frames, measure audio loudness, read transcripts, cut on the beat, remove silences, grade, caption and export.
+Connect Claude, Codex, Antigravity, Grok Build or another coding agent over MCP. Over MCP an agent has 94 tools. It can look at preview frames, detect moments, measure audio loudness, read transcripts, cut on the beat, remove silences, grade, caption and export.
 
-The chat panel inside the app does the same work, on Temno's hosted models or your own Anthropic API key.
+The chat panel inside the app does the same work, on Temno's hosted models or your own Anthropic or OpenAI-compatible API key.
 
 ### Built-in generation
 
@@ -74,7 +74,7 @@ cd temno
 .\scripts\run-app.ps1 -Configuration Release
 ```
 
-The build restores FFmpeg 9.1 as the NuGet package [`Temno.FFmpeg.Runtime.win-x64`](https://www.nuget.org/packages/Temno.FFmpeg.Runtime.win-x64), and `run-app.ps1` fetches the English Whisper model from a pinned revision and checks its size and hash. `.\scripts\ci-build.ps1` does what CI does: a Release build, the Core tests and an unsigned MSIX. `.\scripts\build-zip.ps1` builds an unsigned portable `Temno-win-x64.zip` folder copy.
+The build restores FFmpeg 9.1 as the NuGet package [`Temno.FFmpeg.Runtime.win-x64`](https://www.nuget.org/packages/Temno.FFmpeg.Runtime.win-x64), and `run-app.ps1` fetches the English Whisper and SigLIP 2 models from pinned revisions and checks their sizes and hashes. `.\scripts\ci-build.ps1` does what CI does: a Release build, the Core tests and an unsigned MSIX. `.\scripts\build-zip.ps1` builds an unsigned portable `Temno-win-x64.zip` folder copy.
 
 A copy you build is the same app. It signs in with your Google account and uses the same credits and plans, and About says "Built from source" with its commit. It never installs Temno's package over itself: when a release is out it names the tag, and you merge that tag and rebuild so your own changes stay.
 
@@ -88,7 +88,7 @@ Temno's FFmpeg is built from FFmpeg's release tarball by the recipe in [`scripts
 
 **How do I install Temno?**
 
-Download the signed `.msix` installer from [temno.io](https://temno.io), open it and choose **Install**. Windows checks the package's signature first and shows **Temno** as the publisher, with no certificate setup. FFmpeg and the English transcription model come inside the package.
+Download the signed `.msix` installer from [temno.io](https://temno.io), open it and choose **Install**. Windows checks the package's signature first and shows **Temno** as the publisher, with no certificate setup. FFmpeg, the English transcription model and the SigLIP 2 visual-match model come inside the package.
 
 **Is Temno free?**
 

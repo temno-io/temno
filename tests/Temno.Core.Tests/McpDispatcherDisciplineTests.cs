@@ -69,6 +69,9 @@ public sealed partial class McpDispatcherDisciplineTests
         "ListHostedImageModels",                    // list_models
         "QuoteImage",                               // quote_image
         "QuoteMedia",                               // quote_media
+        "DetectShotCuts",                           // detect_shot_cuts
+        "DetectAudioMoments",                       // detect_audio_moments
+        "FindSimilarFrames",                        // find_similar_frames
     };
 
     /// <summary>
@@ -140,6 +143,9 @@ public sealed partial class McpDispatcherDisciplineTests
             "remove_silence",
             "detect_beats",
             "search_media",
+            "detect_shot_cuts",
+            "detect_audio_moments",
+            "find_similar_frames",
         ];
 
         var registered = ToolExecutor.ToolsThatRunOffDispatcher;

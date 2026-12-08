@@ -53,6 +53,7 @@ public sealed partial class ColorWell : UserControl
         get => _valueLabel.Visibility == Visibility.Visible;
         set => _valueLabel.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
     }
+
     private readonly ColorPicker _picker = new()
     {
         IsAlphaEnabled = true,
@@ -62,6 +63,11 @@ public sealed partial class ColorWell : UserControl
         IsHexInputVisible = false,
         IsColorChannelTextInputVisible = false,
         ColorSpectrumShape = ColorSpectrumShape.Box,
+        // Saturation across, brightness up the box, hue on the slider. WinUI's default
+        // (hue x saturation box, brightness slider) cannot leave black: with brightness at 0
+        // every spot in the box is black, so picking a colour for a black background or
+        // shadow appeared to do nothing until the slider was found and dragged first.
+        ColorSpectrumComponents = ColorSpectrumComponents.SaturationValue,
     };
 
     private readonly TextBox _hex = new()
@@ -73,6 +79,8 @@ public sealed partial class ColorWell : UserControl
     };
 
     private bool _syncing;
+    private bool _liveHexTyping;
+    private bool _dirtySinceOpen;
     private readonly Action _flashCommit;
 
     public ColorWell()
@@ -105,9 +113,20 @@ public sealed partial class ColorWell : UserControl
         };
         var flyout = new Flyout { Content = scroll };
         WindowPopout.AttachFlyout(flyout, _button, scroll, Temno.Core.Ui.PopoutSide.Bottom, Temno.Core.Ui.PopoutAlignment.Center);
+        flyout.Opened += (_, _) => _dirtySinceOpen = false;
+        flyout.Closed += (_, _) =>
+        {
+            CommitHex();
+            if (_dirtySinceOpen)
+            {
+                _dirtySinceOpen = false;
+                CommitRequested?.Invoke(this, EventArgs.Empty);
+            }
+        };
         _button.Flyout = flyout;
 
         _picker.ColorChanged += OnPickerChanged;
+        _hex.TextChanged += OnHexTextChanged;
         _hex.KeyDown += OnHexKeyDown;
         _hex.LostFocus += (_, _) => CommitHex();
 
@@ -118,8 +137,11 @@ public sealed partial class ColorWell : UserControl
         Sync();
     }
 
-    /// <summary>Raised after a committed colour change.</summary>
+    /// <summary>Raised on live picker drags, hex typing, and committed colour changes.</summary>
     public event EventHandler<TextStyle.RGBA>? ColorChanged;
+
+    /// <summary>Raised when a colour-picking gesture finishes (flyout closed or hex Enter).</summary>
+    public event EventHandler? CommitRequested;
 
     public static readonly DependencyProperty ColorValueProperty = DependencyProperty.Register(
         nameof(ColorValue), typeof(TextStyle.RGBA), typeof(ColorWell),
@@ -154,8 +176,10 @@ public sealed partial class ColorWell : UserControl
         ColorValue = value;
         if (!string.Equals(before, Hex, StringComparison.Ordinal))
         {
+            _dirtySinceOpen = true;
             ColorChanged?.Invoke(this, value);
-            _flashCommit();
+            if (!_liveHexTyping)
+                _flashCommit();
         }
     }
 
@@ -171,10 +195,35 @@ public sealed partial class ColorWell : UserControl
         });
     }
 
+    private void OnHexTextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_syncing || _hex.FocusState == FocusState.Unfocused) return;
+        var raw = _hex.Text?.Trim() ?? "";
+        var digits = raw.StartsWith('#') ? raw[1..] : raw;
+        if (digits.Length is not (6 or 8)) return;
+        try
+        {
+            var parsed = TextClipCommands.ParseHexColor(raw);
+            if (parsed is null) return;
+            _liveHexTyping = true;
+            try { Commit(parsed); }
+            finally { _liveHexTyping = false; }
+        }
+        catch (FormatException)
+        {
+            // Ignore incomplete or invalid hex while typing; LostFocus/Enter validates.
+        }
+    }
+
     private void OnHexKeyDown(object sender, KeyRoutedEventArgs e)
     {
         if (e.Key is not VirtualKey.Enter) return;
         CommitHex();
+        if (_dirtySinceOpen)
+        {
+            _dirtySinceOpen = false;
+            CommitRequested?.Invoke(this, EventArgs.Empty);
+        }
         e.Handled = true;
     }
 
@@ -202,10 +251,12 @@ public sealed partial class ColorWell : UserControl
 
         _swatch.Background = new SolidColorBrush(color);
         _picker.Color = color;
-        _hex.Text = TextClipCommands.ToHexColor(rgba);
-        _valueLabel.Text = _hex.Text;
+        var hex = TextClipCommands.ToHexColor(rgba);
+        if (!_liveHexTyping)
+            _hex.Text = hex;
+        _valueLabel.Text = hex;
 
-        var name = $"{Purpose}, {_hex.Text}";
+        var name = $"{Purpose}, {hex}";
         AutomationProperties.SetName(_button, name);
         ToolTipService.SetToolTip(_button, name);
         AutomationProperties.SetName(_hex, $"{Purpose} hex value");

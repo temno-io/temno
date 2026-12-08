@@ -37,6 +37,7 @@ public sealed class CaptionPresetGallery : UserControl
     private readonly SolidColorBrush _transparent = new(Microsoft.UI.Colors.Transparent);
 
     private TextStyle.RGBA? _highlight;
+    private TextAnimation? _highlightOptions;
     private bool _windowActive = true;
     private bool _inViewport;
     private bool _ancestorsVisible = true;
@@ -99,6 +100,20 @@ public sealed class CaptionPresetGallery : UserControl
         set
         {
             _highlight = value;
+            ReconfigureHighlightCells();
+        }
+    }
+
+    /// <summary>
+    /// Highlight Block motion, look and active-text options the Highlight Block cell previews.
+    /// Null previews the default block.
+    /// </summary>
+    public TextAnimation? HighlightOptions
+    {
+        get => _highlightOptions;
+        set
+        {
+            _highlightOptions = value;
             ReconfigureHighlightCells();
         }
     }
@@ -490,7 +505,7 @@ public sealed class CaptionPresetGallery : UserControl
                 CaptionPreview.GallerySample,
                 GalleryStyle(),
                 CaptionPreview.GalleryTransform(),
-                TextAnimation.GalleryPreviewAnimation(item.Preset, Highlight));
+                TextAnimation.GalleryPreviewAnimation(item.Preset, Highlight, HighlightOptions));
             ApplyAnimate(item);
             ApplyChrome(item);
         }
@@ -551,7 +566,11 @@ public sealed class CaptionPresetGallery : UserControl
     private string HighlightKey()
     {
         var h = Highlight ?? TextAnimation.DefaultHighlight;
-        return $"{h.R:0.###},{h.G:0.###},{h.B:0.###},{h.A:0.###}";
+        var o = HighlightOptions;
+        var options = o is null
+            ? "-"
+            : $"{o.HighlightMotion}|{BoxLook.Signature(o.HighlightLook)}|{o.ActiveText}|{(o.ActiveTextColor is { } c ? $"{c.R:0.###},{c.G:0.###},{c.B:0.###}" : "-")}";
+        return $"{h.R:0.###},{h.G:0.###},{h.B:0.###},{h.A:0.###}|{options}";
     }
 
     private static TextStyle GalleryStyle() => new()

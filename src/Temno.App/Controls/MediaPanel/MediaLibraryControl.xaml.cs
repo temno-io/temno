@@ -70,7 +70,9 @@ public sealed partial class MediaLibraryControl : UserControl, IEditorPanelSurfa
     private bool _deferMediaWorkspaceRebuild;
     private int _thumbnailGeneration;
     private int _mediaSearchGeneration;
+    private int _playheadFrame;
     private CancellationTokenSource? _importCts;
+    private CancellationTokenSource? _momentCts;
     private DispatcherQueueTimer? _mediaBusyDelay;
     private Action? _mediaBusyCancel;
     private bool _scrollSizeWired;
@@ -132,6 +134,7 @@ public sealed partial class MediaLibraryControl : UserControl, IEditorPanelSurfa
         _thumbnailGeneration++;
         _mediaSearchGeneration++;
         StopAllGeneratingOverlays();
+        CancelMediaMomentDetection();
         _importCts?.Cancel();
         _importCts?.Dispose();
         _importCts = null;
@@ -194,7 +197,7 @@ public sealed partial class MediaLibraryControl : UserControl, IEditorPanelSurfa
         _ = LoadMediaThumbnailsAsync(_visibleOrderedMedia);
     }
 
-    public void SetPlayheadFrame(int frame) { }
+    public void SetPlayheadFrame(int frame) => _playheadFrame = Math.Max(0, frame);
 
     public void FlushPendingEdits()
     {
@@ -577,8 +580,9 @@ public sealed partial class MediaLibraryControl : UserControl, IEditorPanelSurfa
 
     private void SetGroupBy(MediaLibraryGroupBy groupBy)
     {
-        if (_mediaViewState.GroupBy == groupBy) return;
-        _mediaViewState = _mediaViewState.WithGroupBy(groupBy);
+        var next = _mediaViewState.WithGroupBy(groupBy);
+        if (next == _mediaViewState) return;
+        _mediaViewState = next;
         MediaLibraryViewStore.Save(_mediaViewState);
         SyncMediaViewOptions();
         RefreshMediaWorkspace();
@@ -621,6 +625,17 @@ public sealed partial class MediaLibraryControl : UserControl, IEditorPanelSurfa
         menu.Items.Add(relink);
 
         menu.Items.Add(new MenuFlyoutSeparator());
+
+        if (_selectedMediaIds.Count == 1)
+        {
+            var selectedId = _selectedMediaIds.First();
+            var selectedItem = _allMediaItems.FirstOrDefault(m => string.Equals(m.Id, selectedId, StringComparison.Ordinal));
+            if (selectedItem is not null && CanDetectMoments(selectedItem))
+            {
+                menu.Items.Add(BuildDetectMomentsSubMenu(selectedItem));
+                menu.Items.Add(new MenuFlyoutSeparator());
+            }
+        }
 
         var organizeAgent = new MenuFlyoutItem { Text = "Organize with Agent\u2026" };
         organizeAgent.Click += (_, _) => StartOrganizeWithAgent(scopedToSelection: false);

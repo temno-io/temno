@@ -40,6 +40,43 @@ public readonly record struct TextWordRun(
     TextStyle.RGBA? Background);
 
 /// <summary>
+/// One sliding Highlight Block pill (<see cref="TextAnimation.MotionSlide"/>): the pill travels from
+/// the word at <paramref name="FromStart"/> to the word at <paramref name="ToStart"/> and is drawn
+/// <paramref name="Progress"/> of the way there. Equal ranges mean it rests on one word. When
+/// <paramref name="ActiveText"/> is set, text is that colour exactly where it lies inside the pill
+/// and keeps its own colour outside, so a moving pill wipes the colour across letters instead of
+/// fading whole words through grey.
+/// </summary>
+public readonly record struct TextHighlightPill(
+    int FromStart,
+    int FromLength,
+    int ToStart,
+    int ToLength,
+    double Progress,
+    TextStyle.RGBA Color,
+    TextStyle.RGBA? ActiveText = null);
+
+/// <summary>
+/// Highlight Block drawing options for one rasterization: the block's look (shape and material) and,
+/// for slide motion, the single pill to draw instead of per-word blocks.
+/// </summary>
+public sealed record TextHighlightOptions(BoxLook? Look, TextHighlightPill? Pill)
+{
+    /// <summary>Stable text form for raster cache keys.</summary>
+    public string Signature()
+    {
+        var pill = Pill is { } p
+            ? string.Create(System.Globalization.CultureInfo.InvariantCulture,
+                $"{p.FromStart}:{p.FromLength}>{p.ToStart}:{p.ToLength}@{Math.Round(p.Progress, 4)}#{Rgba(p.Color)}~{(p.ActiveText is { } t ? Rgba(t) : "-")}")
+            : "-";
+        return $"{BoxLook.Signature(Look)}/{pill}";
+    }
+
+    private static string Rgba(TextStyle.RGBA c) => string.Create(System.Globalization.CultureInfo.InvariantCulture,
+        $"{Math.Round(c.R, 3)},{Math.Round(c.G, 3)},{Math.Round(c.B, 3)},{Math.Round(c.A, 3)}");
+}
+
+/// <summary>
 /// Top-down 32-bit BGRA buffer with premultiplied alpha; stride = Width * 4.
 /// </summary>
 public sealed class TextRasterization

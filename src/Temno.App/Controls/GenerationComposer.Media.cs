@@ -76,7 +76,7 @@ public sealed partial class GenerationComposer
         _operation = operation?.Operation ?? "";
         _operationButton.Visibility = Visibility.Visible;
         SetTrigger(_operationButton, MediaOperationLabel(_operation));
-        SetButtonText(_models, model.DisplayName);
+        SetButtonText(_models, model.DisplayName, GenerationModelGrouping.MarkKeyFor(model));
         ToolTipService.SetToolTip(_models, model.DisplayName);
         _settingsContent.Children.Add(TemnoMenu.Title(model.DisplayName, inset: false));
         var settings = model.Settings.Where(s => s.Operations is null || s.Operations.Contains(_operation)).ToList();

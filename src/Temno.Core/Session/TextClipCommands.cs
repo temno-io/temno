@@ -27,15 +27,20 @@ public sealed class TextStylePatch
     public bool? BackgroundEnabled { get; set; }
     public bool? BorderEnabled { get; set; }
     public bool? ShadowEnabled { get; set; }
+    public TextStyle.RGBA? ShadowColor { get; set; }
     public double? ShadowBlur { get; set; }
     public double? ShadowOffsetX { get; set; }
     public double? ShadowOffsetY { get; set; }
+    /// <summary>Replaces the background look when non-null (an all-null look restores the default).</summary>
+    public BoxLook? BackgroundLook { get; set; }
+    public double? OutlineWidth { get; set; }
 
     public bool HasAnyField =>
         FontName != null || FontSize != null || IsBold != null || IsItalic != null
         || Color != null || Alignment != null || BorderColor != null || BackgroundColor != null
         || BackgroundEnabled != null || BorderEnabled != null || ShadowEnabled != null
-        || ShadowBlur != null || ShadowOffsetX != null || ShadowOffsetY != null;
+        || ShadowColor != null || ShadowBlur != null || ShadowOffsetX != null || ShadowOffsetY != null
+        || BackgroundLook != null || OutlineWidth != null;
 
     /// <summary>Changes that alter measured text size (Mac ParsedTextStylePatch.affectsLayout).</summary>
     public bool AffectsLayout => FontName != null || FontSize != null || IsBold != null || IsItalic != null;
@@ -60,10 +65,20 @@ public sealed class TextStylePatch
         }
         if (BackgroundEnabled != null) style.Background.Enabled = BackgroundEnabled.Value;
         if (BorderEnabled != null) style.Border.Enabled = BorderEnabled.Value;
+        if (ShadowColor != null)
+        {
+            style.Shadow.Color = ShadowColor;
+            style.Shadow.Enabled = true;
+        }
         if (ShadowEnabled != null) style.Shadow.Enabled = ShadowEnabled.Value;
         if (ShadowBlur != null) style.Shadow.Blur = ShadowBlur.Value;
         if (ShadowOffsetX != null) style.Shadow.OffsetX = ShadowOffsetX.Value;
         if (ShadowOffsetY != null) style.Shadow.OffsetY = ShadowOffsetY.Value;
+        if (BackgroundLook != null) style.BackgroundLook = BoxLook.MergeWith(style.BackgroundLook, BackgroundLook);
+        if (OutlineWidth != null)
+            style.OutlineWidth = Math.Abs(OutlineWidth.Value - TextStyle.DefaultOutlineWidth) < 1e-9
+                ? null
+                : Math.Clamp(OutlineWidth.Value, 0, TextStyle.MaxOutlineWidth);
     }
 }
 
@@ -80,13 +95,15 @@ public sealed class TextPatch
     /// <summary>True when the caller supplied 'animation' (even "off", which clears it).</summary>
     public bool SetAnimation { get; set; }
     public TextAnimation? Animation { get; set; }
+    /// <summary>Partial animation field edits supplied without changing the animation preset.</summary>
+    public TextAnimation? AnimationPatch { get; set; }
     /// <summary>highlightColor supplied without an animation preset.</summary>
     public TextStyle.RGBA? HighlightOnly { get; set; }
 
     public bool HasTransform => CenterX != null || CenterY != null || Width != null || Height != null;
 
     public bool HasAny =>
-        HasContent || Style.HasAnyField || HasTransform || SetAnimation || HighlightOnly != null;
+        HasContent || Style.HasAnyField || HasTransform || SetAnimation || AnimationPatch != null || HighlightOnly != null;
 }
 
 /// <summary>One clip's edit in an atomic batch <c>update_text</c> call.</summary>
@@ -187,7 +204,10 @@ public static class TextClipCommands
                         ?? FitTransform(spec.Content, spec.Style, canvasW, canvasH, centerX: 0.5, centerY: 0.5),
                 };
                 if (spec.Animation is not null)
-                    clip.TextAnimation = JsonSerializer.SerializeToElement(spec.Animation, JsonOptions.ForProject);
+                {
+                    var normalized = NormalizeNewAnimation(spec.Animation);
+                    clip.TextAnimation = JsonSerializer.SerializeToElement(normalized, JsonOptions.ForProject);
+                }
 
                 var track = timeline.Tracks[trackIndex];
                 track.Clips.Add(clip);
@@ -236,6 +256,8 @@ public static class TextClipCommands
             return EditResult.Fail("Provide a non-empty 'clipIds' array or a 'captionGroupId'");
         if (!patch.HasAny)
             return EditResult.Fail("update_text needs at least one text property to apply");
+        if (ValidatePatchNumbers(patch, "update_text") is { } numberError)
+            return EditResult.Fail(numberError);
 
         var clips = new List<Clip>(ids.Count);
         foreach (var id in ids)
@@ -286,6 +308,92 @@ public static class TextClipCommands
         {
             session.RollbackLastRecord();
             throw;
+        }
+    }
+
+    /// <summary>
+    /// Applies a text patch in place without recording an undo step or signalling a full refresh.
+    /// Used by the Inspector's <see cref="ClipLiveEdit"/> gesture so scrubbing, typing, and color
+    /// dragging update the preview live and commit as one undo step when the gesture ends.
+    /// </summary>
+    public static EditResult ApplyTextPatchInPlace(
+        ProjectSession session,
+        IReadOnlyList<string> clipIds,
+        TextPatch patch)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        if (clipIds is not { Count: > 0 })
+            return EditResult.Fail("Provide a non-empty 'clipIds' array");
+        if (patch is null || !patch.HasAny)
+            return EditResult.Fail("update_text needs at least one text property to apply");
+        if (ValidatePatchNumbers(patch, "update_text") is { } numberError)
+            return EditResult.Fail(numberError);
+
+        var timeline = session.ActiveTimeline;
+        var clips = new List<Clip>(clipIds.Count);
+        foreach (var id in clipIds)
+        {
+            Track? ownerTrack = null;
+            Clip? clip = null;
+            foreach (var t in timeline.Tracks)
+            {
+                clip = t.Clips.FirstOrDefault(c => c.Id == id);
+                if (clip is not null)
+                {
+                    ownerTrack = t;
+                    break;
+                }
+            }
+            if (clip is null)
+                return EditResult.Fail($"Clip not found: {id}");
+            if (ownerTrack!.Locked)
+                return EditResult.Fail(EditCommands.TrackLockedError);
+            if (clip.MediaType != ClipType.text)
+                return EditResult.Fail($"update_text only applies to text clips: {id} is {clip.MediaType}");
+            clips.Add(clip);
+        }
+
+        var canvasW = Math.Max(1, timeline.Width);
+        var canvasH = Math.Max(1, timeline.Height);
+        foreach (var clip in clips)
+            ApplyPatchInPlace(clip, patch, canvasW, canvasH);
+
+        return EditResult.Success();
+    }
+
+    /// <summary>
+    /// Snapshots each text clip's content and speech word timings before a live content edit so
+    /// restoring the original text before commit does not discard karaoke timings.
+    /// </summary>
+    public static Dictionary<string, (string? Content, List<WordTiming>? WordTimings)> CaptureContentTimings(
+        ProjectSession session,
+        IReadOnlyList<string> clipIds)
+    {
+        var result = new Dictionary<string, (string?, List<WordTiming>?)>(StringComparer.Ordinal);
+        foreach (var id in clipIds)
+        {
+            var clip = session.ActiveTimeline.Tracks.SelectMany(t => t.Clips).FirstOrDefault(c => c.Id == id);
+            if (clip is null || clip.MediaType != ClipType.text) continue;
+            result[clip.Id] = (clip.TextContent, clip.WordTimings?.Select(w => w.Clone()).ToList());
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// Restores captured speech word timings for any clip whose live text content matches its
+    /// pre-edit content.
+    /// </summary>
+    public static void RestoreUnchangedWordTimings(
+        ProjectSession session,
+        IReadOnlyDictionary<string, (string? Content, List<WordTiming>? WordTimings)> baselines)
+    {
+        if (baselines.Count == 0) return;
+        foreach (var clip in session.ActiveTimeline.Tracks.SelectMany(t => t.Clips))
+        {
+            if (!baselines.TryGetValue(clip.Id, out var baseline)) continue;
+            if (baseline.WordTimings is null) continue;
+            if (string.Equals(clip.TextContent, baseline.Content, StringComparison.Ordinal))
+                clip.WordTimings = baseline.WordTimings.Select(w => w.Clone()).ToList();
         }
     }
 
@@ -390,6 +498,24 @@ public static class TextClipCommands
             return $"{path}.shadowOffsetX must be a finite number";
         if (patch.Style.ShadowOffsetY is { } sy && !double.IsFinite(sy))
             return $"{path}.shadowOffsetY must be a finite number";
+        if (patch.Style.OutlineWidth is { } ow && (!double.IsFinite(ow) || ow < 0))
+            return $"{path}.outlineWidth must be >= 0";
+        if (ValidateBoxLook(patch.Style.BackgroundLook, $"{path}.backgroundLook") is { } bgLookErr)
+            return bgLookErr;
+        if (ValidateBoxLook(patch.Animation?.HighlightLook, $"{path}.highlightLook") is { } hlLookErr)
+            return hlLookErr;
+        if (ValidateBoxLook(patch.AnimationPatch?.HighlightLook, $"{path}.highlightLook") is { } hlPatchLookErr)
+            return hlPatchLookErr;
+        return null;
+    }
+
+    private static string? ValidateBoxLook(BoxLook? look, string path)
+    {
+        if (look is null) return null;
+        if (look.Roundness is { } r && (!double.IsFinite(r) || r < 0 || r > 1))
+            return $"{path}.roundness must be between 0 and 1";
+        if (look.Padding is { } p && (!double.IsFinite(p) || p < 0 || p > 2))
+            return $"{path}.padding must be between 0 and 2";
         return null;
     }
 
@@ -440,12 +566,24 @@ public static class TextClipCommands
                     current.PerWordFrames = animation.PerWordFrames;
                 if (animation.Highlight is not null)
                     current.Highlight = animation.Highlight;
+                MergeHighlightOptions(current, animation);
                 clip.TextAnimation = JsonSerializer.SerializeToElement(current, JsonOptions.ForProject);
             }
             else
             {
                 clip.TextAnimation = null;
             }
+        }
+
+        if (patch.AnimationPatch is { } animPatch)
+        {
+            var current = DeserializeAnimation(clip) ?? new TextAnimation();
+            if (animPatch.PerWordFrames > 0)
+                current.PerWordFrames = animPatch.PerWordFrames;
+            if (animPatch.Highlight is not null)
+                current.Highlight = animPatch.Highlight;
+            MergeHighlightOptions(current, animPatch);
+            clip.TextAnimation = JsonSerializer.SerializeToElement(current, JsonOptions.ForProject);
         }
 
         if (patch.HighlightOnly is not null)
@@ -601,5 +739,46 @@ public static class TextClipCommands
         if (clip.TextAnimation is not { } el || el.ValueKind != JsonValueKind.Object) return null;
         try { return el.Deserialize<TextAnimation>(JsonOptions.ForProject); }
         catch (JsonException) { return null; }
+    }
+
+    /// <summary>
+    /// Normalizes a newly constructed animation so explicit default values ("fade", "base", an
+    /// all-null look) are omitted from serialized JSON, keeping files identical to Mac's.
+    /// </summary>
+    public static TextAnimation NormalizeNewAnimation(TextAnimation source)
+    {
+        var normalized = new TextAnimation
+        {
+            Preset = string.IsNullOrWhiteSpace(source.Preset) ? "none" : source.Preset,
+            PerWordFrames = source.PerWordFrames > 0 ? source.PerWordFrames : 6,
+            Highlight = source.Highlight is { } h
+                ? new TextStyle.RGBA { R = h.R, G = h.G, B = h.B, A = h.A }
+                : null,
+            ExtensionData = source.ExtensionData is null
+                ? null
+                : new Dictionary<string, JsonElement>(source.ExtensionData),
+        };
+        MergeHighlightOptions(normalized, source);
+        return normalized;
+    }
+
+    /// <summary>
+    /// Merges the Windows-only Highlight Block options. Null leaves a field unchanged; the explicit
+    /// defaults ("fade", "base", an all-null look) clear it so files stay identical to Mac's.
+    /// </summary>
+    private static void MergeHighlightOptions(TextAnimation current, TextAnimation patch)
+    {
+        if (patch.HighlightMotion is { } motion)
+            current.HighlightMotion = TextAnimation.NormalizeMotion(motion) == TextAnimation.MotionSlide
+                ? TextAnimation.MotionSlide
+                : null;
+        if (patch.HighlightLook is { } look)
+            current.HighlightLook = BoxLook.MergeWith(current.HighlightLook, look);
+        if (patch.ActiveText is { } mode)
+            current.ActiveText = TextAnimation.NormalizeActiveText(mode) is var m && m == TextAnimation.ActiveTextBase
+                ? null
+                : m;
+        if (patch.ActiveTextColor is { } color)
+            current.ActiveTextColor = new TextStyle.RGBA { R = color.R, G = color.G, B = color.B, A = color.A };
     }
 }

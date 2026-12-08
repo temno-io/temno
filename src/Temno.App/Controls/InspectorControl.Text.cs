@@ -56,34 +56,28 @@ public sealed partial class InspectorControl : UserControl
     }
     // Text (style rows shared via) ---
 
-    private void TextNumeric_ValueChanged(object? sender, double newValue)
+    private void TextContentBox_TextChanged(object sender, TextChangedEventArgs e)
     {
-        // Commit on LostFocus to avoid spam while spinning.
+        if (_suppress) return;
+        ApplyLiveTextPatch(includeContent: true, includeAnimation: false);
     }
 
-    // Shared TextStyleRows owns every style edit; this LostFocus path stays for the
-    // Content box and the animate rows (they keep their own widgets).
+    // Commits any open live text edit (Content typing, Per-word typing/nudge) as one undo step.
     private void TextFields_LostFocus(object sender, RoutedEventArgs e)
     {
         if (_suppress) return;
-        CommitTextContentAndAnimation();
+        EndLiveEdit(commit: true);
     }
 
-    private void CommitTextContentAndAnimation()
-    {
-        CommitTextPatch(includeContent: true, includeAnimation: true);
-    }
-
-    private void CommitTextPatch(bool includeContent, bool includeAnimation)
-    {
-        if (_session is null || _clipIds.Count == 0) return;
-        var textIds = _clipIds
+    private List<string> SelectedTextClipIds()
+        => _clipIds
             .Select(FindClip)
             .Where(c => c is not null && (c.MediaType == ClipType.text || !string.IsNullOrEmpty(c.TextContent)))
             .Select(c => c!.Id)
             .ToList();
-        if (textIds.Count == 0) return;
 
+    private TextPatch BuildTextPatch(bool includeContent, bool includeAnimation)
+    {
         var animTag = TextAnimationBox.SelectedItem is ComboBoxItem { Tag: string t } ? t : "off";
         TextAnimation? animation = null;
         if (!string.Equals(animTag, "off", StringComparison.OrdinalIgnoreCase))
@@ -93,9 +87,13 @@ public sealed partial class InspectorControl : UserControl
                 Preset = animTag,
                 PerWordFrames = Math.Max(1, (int)Math.Round(TextAnimPerWordBox.Value)),
             };
+            if (TextAnimation.UsesHighlight(animTag) && TextHighlightWell.ColorValue is { } hl)
+                animation.Highlight = new TextStyle.RGBA { R = hl.R, G = hl.G, B = hl.B, A = hl.A };
+            if (animTag == "highlightBlock")
+                TextHighlightOptions.WriteTo(animation, forPatch: true);
         }
 
-        var patch = new TextPatch
+        return new TextPatch
         {
             HasContent = includeContent,
             Content = includeContent ? (TextContentBox.Text ?? "") : null,
@@ -103,6 +101,46 @@ public sealed partial class InspectorControl : UserControl
             SetAnimation = includeAnimation,
             Animation = includeAnimation ? animation : null,
         };
+    }
+
+    private Dictionary<string, (string? Content, List<WordTiming>? WordTimings)>? _liveContentBaselines;
+
+    /// <summary>
+    /// Live preview path for text/caption edits (typing, scrubbing, arrows, wheel, colour picker
+    /// drags): mutates the clip in place inside one <see cref="ClipLiveEdit"/> gesture so the
+    /// preview updates immediately without spamming undo or rebuilding the Inspector.
+    /// </summary>
+    private void ApplyLiveTextPatch(bool includeContent, bool includeAnimation)
+    {
+        if (_session is null || _clipIds.Count == 0) return;
+        var textIds = SelectedTextClipIds();
+        if (textIds.Count == 0) return;
+
+        var patch = BuildTextPatch(includeContent, includeAnimation);
+        if (!_live.IsActive)
+            _live.Begin(_session);
+        if (includeContent && _liveContentBaselines is null)
+            _liveContentBaselines = TextClipCommands.CaptureContentTimings(_session, textIds);
+
+        var ok = false;
+        _live.Mutate(() =>
+        {
+            ok = TextClipCommands.ApplyTextPatchInPlace(_session, textIds, patch).Ok;
+            if (ok && includeContent && _liveContentBaselines is not null)
+                TextClipCommands.RestoreUnchangedWordTimings(_session, _liveContentBaselines);
+        });
+        if (ok)
+            ClipPreviewing?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void CommitTextPatch(bool includeContent, bool includeAnimation)
+    {
+        if (_session is null || _clipIds.Count == 0) return;
+        EndLiveEdit(commit: true);
+        var textIds = SelectedTextClipIds();
+        if (textIds.Count == 0) return;
+
+        var patch = BuildTextPatch(includeContent, includeAnimation);
         var result = TextClipCommands.UpdateText(
             _session, textIds, captionGroupId: null, patch, out _, out _);
         if (result.Ok)
@@ -133,6 +171,8 @@ public sealed partial class InspectorControl : UserControl
             ShadowOffsetX = style.Shadow.OffsetX,
             ShadowOffsetY = style.Shadow.OffsetY,
             ShadowBlur = style.Shadow.Blur,
+            BackgroundLook = style.BackgroundLook?.Clone() ?? new BoxLook(),
+            OutlineWidth = style.OutlineWidth ?? TextStyle.DefaultOutlineWidth,
         };
     }
 }
