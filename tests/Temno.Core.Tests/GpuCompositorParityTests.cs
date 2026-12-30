@@ -41,12 +41,12 @@ public sealed partial class GpuCompositorParityTests
         var caps = HardwareCapabilities.Probe();
         using var gpu = new GpuCompositor(new CpuCompositor(), caps);
 
-        _output.WriteLine($"d3d11={caps.D3D11Available}; adapter={caps.D3D11AdapterDescription}; " +
+        _output.WriteLine($"d3d11={caps.D3D11Available}; canGpu={caps.CanGpuComposite}; sw={caps.D3D11IsSoftwareAdapter}; adapter={caps.D3D11AdapterDescription}; " +
                           $"ready={gpu.IsGpuReady}; error={gpu.LastGpuError}");
 
-        if (!caps.D3D11Available)
+        if (!caps.CanGpuComposite)
         {
-            // Nothing to prove about the GPU path here, and nothing is claimed about it.
+            // Nothing to prove about the GPU path here (no hardware compute-capable D3D11 adapter), and nothing is claimed about it.
             Assert.False(gpu.IsGpuReady);
             return;
         }

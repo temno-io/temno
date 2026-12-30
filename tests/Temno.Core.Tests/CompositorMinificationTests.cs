@@ -108,7 +108,7 @@ public sealed class CompositorMinificationTests(ITestOutputHelper output)
     public void ActualGpu_MatchesAreaReferenceWithinExistingBounds(double rotation,int alpha,double opacity,string blend,int tolerance)
     {
         var caps=HardwareCapabilities.Probe();
-        if(!caps.D3D11Available){output.WriteLine("No D3D11 device; no GPU parity claim.");return;}
+        if(!caps.CanGpuComposite){output.WriteLine($"No hardware D3D11 GPU ({caps.D3D11AdapterDescription??"none"}); no GPU parity claim.");return;}
         using var gpu=new GpuCompositor(caps:caps);
         Assert.True(gpu.IsGpuReady,gpu.LastGpuError);
         using var source=Noise(224,126,alpha,bgra:true);
@@ -136,7 +136,7 @@ public sealed class CompositorMinificationTests(ITestOutputHelper output)
     public void LargeRotatedMinification_RetainsOneLsbGpuBound()
     {
         var caps=HardwareCapabilities.Probe();
-        if(!caps.D3D11Available)return;
+        if(!caps.CanGpuComposite)return;
         using var gpu=new GpuCompositor(caps:caps);
         Assert.True(gpu.IsGpuReady,gpu.LastGpuError);
         using var source=Noise(3456,1944);

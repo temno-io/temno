@@ -129,10 +129,10 @@ public sealed class MaskExportTests(ITestOutputHelper output)
             };
             using (var probe = new GpuCompositor(new CpuCompositor(), caps))
             {
-                output.WriteLine($"gpu ready={probe.IsGpuReady} ({caps.D3D11AdapterDescription})");
-                if (caps.D3D11Available)
+                output.WriteLine($"gpu ready={probe.IsGpuReady} canGpu={caps.CanGpuComposite} ({caps.D3D11AdapterDescription})");
+                if (caps.CanGpuComposite)
                 {
-                    Assert.True(probe.IsGpuReady, $"a D3D11 device is present but the GPU compositor is not ready: {probe.LastGpuError}");
+                    Assert.True(probe.IsGpuReady, $"a hardware D3D11 GPU is present but the GPU compositor is not ready: {probe.LastGpuError}");
                     legs.Add(("gpu", () => new GpuCompositor(new CpuCompositor(), caps), HardwareAccelerationMode.PreferHardware));
                 }
             }

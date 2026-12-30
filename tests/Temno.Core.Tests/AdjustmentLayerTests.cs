@@ -215,7 +215,7 @@ public sealed class AdjustmentLayerTests(ITestOutputHelper output)
                 }
         }
         output.WriteLine($"adapter={gpu.AdapterDescription} compositor={gpu.IsGpuReady} effects={fx.IsGpuReady} maxDelta={maxDelta}");
-        if (caps.D3D11Available)
+        if (caps.CanGpuComposite)
         {
             Assert.True(gpu.IsGpuReady, gpu.LastGpuError);
             Assert.True(fx.IsGpuReady, fx.LastGpuError);
