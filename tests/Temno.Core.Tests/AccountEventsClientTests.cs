@@ -345,8 +345,8 @@ public sealed class AccountEventsClientTests
         await h.Until(() => h.Server.Connects.Count >= 2, "a retry");
         Assert.Contains(AccountEventsClient.TokenWait, h.Clock.Waits);
 
-        h.Server.RefuseConnect = null;
         h.Token = "token-2";
+        h.Server.RefuseConnect = null;
         h.Client.TokenChanged();
         await h.Until(() => h.Client.State == AccountEventsState.Live && h.Server.Tokens.Last() == "token-2", "reconnected");
     }

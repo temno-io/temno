@@ -259,4 +259,66 @@ public sealed class TimelineGeometryTests
             Assert.True(major * ppf / minors >= 12.0);
         }
     }
+
+    [Fact]
+    public void HitTestTrackResizeEdge_MatchesBothSidesOfEachTrackBottom()
+    {
+        var geo = new TimelineGeometry(4, [50, 40, 60], headerWidth: 0, rulerHeight: 0);
+        // Track 0 bottom = 50, track 1 bottom = 90, track 2 bottom = 150.
+        Assert.Equal(-1, geo.HitTestTrackResizeEdge(0));
+        Assert.Equal(-1, geo.HitTestTrackResizeEdge(43.5));
+        Assert.Equal(0, geo.HitTestTrackResizeEdge(44));
+        Assert.Equal(0, geo.HitTestTrackResizeEdge(50));
+        Assert.Equal(0, geo.HitTestTrackResizeEdge(56));
+        Assert.Equal(-1, geo.HitTestTrackResizeEdge(56.5));
+        Assert.Equal(1, geo.HitTestTrackResizeEdge(85));
+        Assert.Equal(1, geo.HitTestTrackResizeEdge(95));
+        Assert.Equal(2, geo.HitTestTrackResizeEdge(154));
+        Assert.Equal(-1, geo.HitTestTrackResizeEdge(157));
+        Assert.Equal(-1, geo.HitTestTrackResizeEdge(double.NaN));
+    }
+
+    [Fact]
+    public void HitTestClipTrimEdge_SelectAndTrimModesMatchBoundaries()
+    {
+        // Normal clip [100, 220], width 120, edgeHit 8.
+        Assert.Equal(ClipTrimEdge.Left, TimelineGeometry.HitTestClipTrimEdge(100, 100, 120, 8, trimToolActive: false));
+        Assert.Equal(ClipTrimEdge.Left, TimelineGeometry.HitTestClipTrimEdge(108, 100, 120, 8, trimToolActive: false));
+        Assert.Equal(ClipTrimEdge.None, TimelineGeometry.HitTestClipTrimEdge(109, 100, 120, 8, trimToolActive: false));
+        Assert.Equal(ClipTrimEdge.None, TimelineGeometry.HitTestClipTrimEdge(211, 100, 120, 8, trimToolActive: false));
+        Assert.Equal(ClipTrimEdge.Right, TimelineGeometry.HitTestClipTrimEdge(212, 100, 120, 8, trimToolActive: false));
+        Assert.Equal(ClipTrimEdge.Right, TimelineGeometry.HitTestClipTrimEdge(220, 100, 120, 8, trimToolActive: false));
+        Assert.Equal(ClipTrimEdge.None, TimelineGeometry.HitTestClipTrimEdge(99, 100, 120, 8, trimToolActive: false));
+        Assert.Equal(ClipTrimEdge.None, TimelineGeometry.HitTestClipTrimEdge(221, 100, 120, 8, trimToolActive: false));
+
+        // Disallowed edge (e.g. cut transition owns that edge) never hits.
+        Assert.Equal(ClipTrimEdge.None, TimelineGeometry.HitTestClipTrimEdge(102, 100, 120, 8, trimToolActive: false, allowLeft: false));
+        Assert.Equal(ClipTrimEdge.None, TimelineGeometry.HitTestClipTrimEdge(218, 100, 120, 8, trimToolActive: false, allowRight: false));
+
+        // Trim tool splits the clip into left/right halves and honours cut-edge exclusions.
+        Assert.Equal(ClipTrimEdge.Left, TimelineGeometry.HitTestClipTrimEdge(159, 100, 120, 8, trimToolActive: true));
+        Assert.Equal(ClipTrimEdge.Right, TimelineGeometry.HitTestClipTrimEdge(160, 100, 120, 8, trimToolActive: true));
+        Assert.Equal(ClipTrimEdge.Right, TimelineGeometry.HitTestClipTrimEdge(110, 100, 120, 8, trimToolActive: true, allowLeft: false));
+        Assert.Equal(ClipTrimEdge.Left, TimelineGeometry.HitTestClipTrimEdge(210, 100, 120, 8, trimToolActive: true, allowRight: false));
+
+        // Narrow clip [100, 112], width 12 in Select mode: keeps center third movable and symmetric 4px edges.
+        Assert.Equal(ClipTrimEdge.Left, TimelineGeometry.HitTestClipTrimEdge(103, 100, 12, 8, trimToolActive: false));
+        Assert.Equal(ClipTrimEdge.None, TimelineGeometry.HitTestClipTrimEdge(106, 100, 12, 8, trimToolActive: false));
+        Assert.Equal(ClipTrimEdge.Right, TimelineGeometry.HitTestClipTrimEdge(109, 100, 12, 8, trimToolActive: false));
+
+        // Sub-minimum sliver in Select mode stays movable; Trim mode still trims.
+        Assert.Equal(ClipTrimEdge.None, TimelineGeometry.HitTestClipTrimEdge(101, 100, 4, 8, trimToolActive: false));
+        Assert.Equal(ClipTrimEdge.Left, TimelineGeometry.HitTestClipTrimEdge(101, 100, 4, 8, trimToolActive: true));
+    }
+
+    [Fact]
+    public void TrimHandleVisualWidth_StaysInsideClipBounds()
+    {
+        Assert.Equal(6, TimelineGeometry.TrimHandleVisualWidth(120, 6, trimToolActive: false));
+        Assert.Equal(4, TimelineGeometry.TrimHandleVisualWidth(12, 6, trimToolActive: false));
+        Assert.Equal(6, TimelineGeometry.TrimHandleVisualWidth(12, 6, trimToolActive: true));
+        Assert.Equal(2, TimelineGeometry.TrimHandleVisualWidth(3, 6, trimToolActive: true));
+        Assert.Equal(1, TimelineGeometry.TrimHandleVisualWidth(1, 6, trimToolActive: true));
+        Assert.Equal(0, TimelineGeometry.TrimHandleVisualWidth(0, 6, trimToolActive: false));
+    }
 }

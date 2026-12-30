@@ -197,17 +197,22 @@ public sealed class SessionTimelineLookupTests
         Func<string, Timeline?> raw = id => session.ProjectFile.Timelines.FirstOrDefault(t => t.Id == id);
 
         var editing = AddTimelinesAsync(session);
-        InvalidOperationException? observed = null;
+        Exception? observed = null;
         while (!editing.IsCompleted)
         {
             try { raw("no-such-timeline"); }
-            catch (InvalidOperationException ex) { observed ??= ex; }
+            // Only this intentionally unsynchronized reader can observe a growing list's
+            // version change, an uninitialized slot, or a size beyond the old backing array.
+            catch (Exception ex) when (ex is InvalidOperationException or NullReferenceException or IndexOutOfRangeException)
+            {
+                observed ??= ex;
+            }
         }
 
         await editing;
         Console.WriteLine(observed is null
             ? "Timeline lookup control: the raw lookup did not lose the race on this machine."
-            : $"Timeline lookup control: the raw lookup threw - {observed.Message}");
+            : $"Timeline lookup control: the raw lookup threw {observed.GetType().Name} - {observed.Message}");
     }
 
     private static Task AddTimelinesAsync(ProjectSession session) => Task.Run(() =>

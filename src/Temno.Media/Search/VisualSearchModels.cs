@@ -73,7 +73,13 @@ public sealed record VisualSearchHit(
     string Name,
     double TimestampSeconds,
     double Score,
-    string MeanColorHex);
+    string MeanColorHex,
+    double? ShotStartSeconds = null,
+    double? ShotEndSeconds = null)
+{
+    public double StartSeconds => ShotStartSeconds ?? TimestampSeconds;
+    public double EndSeconds => ShotEndSeconds ?? TimestampSeconds;
+}
 
 /// <summary>
 /// A local fingerprint intentionally stores hashes rather than a raw source path.
@@ -134,7 +140,7 @@ public sealed class VisualSourceFingerprint
 
 public sealed class VisualSearchIndex
 {
-    public int Version { get; set; } = 2;
+    public int Version { get; set; } = 3;
 
     /// <summary>
     /// Active embedder id. Concept-space and SigLIP caches must not share JSON.
@@ -154,8 +160,55 @@ public sealed class VisualMediaIndexEntry
 public sealed class VisualIndexedFrame
 {
     public double TimestampSeconds { get; set; }
+    public double? ShotStartSeconds { get; set; }
+    public double? ShotEndSeconds { get; set; }
     public VisualSignature Signature { get; set; } = new();
 
     /// <summary>SigLIP pixel embedding only. Heuristic frames leave this null.</summary>
     public float[]? Embedding { get; set; }
+
+    /// <summary>
+    /// Optional int8-quantized unit embeddings (Base64: 4-byte LE float scale + sbyte[dim])
+    /// for overlapping sub-frame tiles (TL, TR, BL, BR) so small or off-center objects in
+    /// widescreen video retain full SigLIP 2 detail.
+    /// </summary>
+    public List<string>? TileEmbeddingsBase64 { get; set; }
+
+    public static string EncodeUnitInt8Base64(ReadOnlySpan<float> unit)
+    {
+        var maxAbs = 0f;
+        for (var i = 0; i < unit.Length; i++)
+        {
+            var a = Math.Abs(unit[i]);
+            if (a > maxAbs) maxAbs = a;
+        }
+
+        var scale = maxAbs > 1e-8f ? maxAbs / 127f : 1f / 127f;
+        var invScale = 1f / scale;
+        var raw = new byte[4 + unit.Length];
+        BitConverter.TryWriteBytes(raw.AsSpan(0, 4), scale);
+        for (var i = 0; i < unit.Length; i++)
+            raw[4 + i] = unchecked((byte)(sbyte)Math.Clamp((int)Math.Round(unit[i] * invScale), -127, 127));
+        return Convert.ToBase64String(raw);
+    }
+
+    public static double DotUnitInt8Base64(ReadOnlySpan<float> query, string? base64)
+    {
+        if (string.IsNullOrEmpty(base64) || query.Length == 0)
+            return double.NegativeInfinity;
+
+        var expectedBytes = 4 + query.Length;
+        Span<byte> stackBuf = expectedBytes <= 2048 ? stackalloc byte[expectedBytes] : new byte[expectedBytes];
+        if (!Convert.TryFromBase64String(base64, stackBuf, out var written) || written != expectedBytes)
+            return double.NegativeInfinity;
+
+        var scale = BitConverter.ToSingle(stackBuf[..4]);
+        if (!float.IsFinite(scale) || scale <= 0f)
+            return double.NegativeInfinity;
+
+        double dot = 0.0;
+        for (var i = 0; i < query.Length; i++)
+            dot += query[i] * (sbyte)stackBuf[4 + i];
+        return dot * scale;
+    }
 }

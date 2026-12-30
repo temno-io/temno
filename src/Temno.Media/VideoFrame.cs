@@ -40,6 +40,10 @@ public sealed class VideoFrame : IDisposable
     /// <summary>True when <see cref="Data"/> goes back to a pool once every handle is disposed.</summary>
     public bool IsPooled => _lease is not null;
 
+    // A recycled array is not a stable source identity. The lease is unique to one fill.
+    internal object StorageIdentity => (object?)_lease ?? Data;
+    internal bool BorrowedStill { get; set; }
+
     /// <summary>
     /// A second handle on the same pixels, for a second holder to dispose on its own schedule. The
     /// buffer is returned to its pool only when every handle has been disposed. Returns this frame
@@ -51,7 +55,7 @@ public sealed class VideoFrame : IDisposable
         if (_lease is null) return this;
         if (Volatile.Read(ref _disposed) != 0 || !_lease.TryAddHandle())
             throw new ObjectDisposedException(nameof(VideoFrame), "A disposed pooled frame cannot be shared.");
-        return new VideoFrame(Width, Height, _lease, PixelFormat);
+        return new VideoFrame(Width, Height, _lease, PixelFormat) { BorrowedStill = BorrowedStill };
     }
 
     public void Dispose()

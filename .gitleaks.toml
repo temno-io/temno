@@ -8,6 +8,18 @@ title = "Temno"
 useDefault = true
 
 [[allowlists]]
+description = "SHA-256 of the bundled SigLIP 2 SentencePiece tokenizer, verified against siglip2-tokenizer.model."
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = [
+  '''(?:^|[\\/])scripts[\\/]ensure-siglip-model\.ps1$''',
+  '''(?:^|[\\/])scripts[\\/]lib[\\/]app-payload\.ps1$''',
+  '''(?:^|[\\/])src[\\/]Temno\.Media[\\/]Search[\\/]SiglipModelStore\.cs$''',
+]
+regexTarget = "secret"
+regexes = ['''^61A7B147390C64585D6C3543DD6FC636906C9AF3865A5548F27F31AEE1D4C8E2$''']
+
+[[allowlists]]
 description = "Production's Supabase publishable key. It is public by design: Supabase publishable keys ship in clients, and the app compiles this one in (EnvironmentIdentity.Production)."
 condition = "AND"
 paths = ['''(?:^|[\\/])src[\\/]Temno\.Core[\\/]Environments[\\/]EnvironmentIdentity\.cs$''']

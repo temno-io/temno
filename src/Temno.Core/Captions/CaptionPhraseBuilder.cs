@@ -9,6 +9,8 @@ namespace Temno.Core.Captions;
 /// </summary>
 public static class CaptionPhraseBuilder
 {
+    private const double PhrasePauseSeconds = 0.6;
+
     public sealed record WordSpan(string Text, double Start, double End);
 
     public sealed record Phrase(string Text, double Start, double End, IReadOnlyList<WordSpan> Words)
@@ -68,15 +70,28 @@ public static class CaptionPhraseBuilder
         var timed = words
             .Where(w => w.Start is not null && w.End is not null && !TranscriptionSpecials.IsSpecialToken(w.Text))
             .ToList();
-        if (timed.Count == 0) return [];
-        var start = timed[0].Start!.Value;
-        var end = timed[^1].End!.Value;
-        if (end <= start) return [];
-        var text = string.Join(" ", timed.Select(w => w.Text)).Trim();
-        if (text.Length == 0) return [];
-        return Phrases(
-            new TranscriptionSegment { Text = text, Start = start, End = end, Speaker = timed[0].Speaker },
-            timed, fits, maxWords, minDuration, maxCharacters);
+        var phrases = new List<Phrase>();
+        for (var first = 0; first < timed.Count;)
+        {
+            // Split before applying line limits so midpoint splitting cannot join two utterances.
+            var after = first + 1;
+            while (after < timed.Count && timed[after].Start <= timed[after - 1].End + PhrasePauseSeconds + 1e-9)
+                after++;
+            var run = timed.GetRange(first, after - first);
+            var start = run[0].Start!.Value;
+            var end = run[^1].End!.Value;
+            if (end > start)
+            {
+                var segment = new TranscriptionSegment
+                {
+                    Text = string.Join(" ", run.Select(w => w.Text)),
+                    Start = start, End = end, Speaker = run[0].Speaker,
+                };
+                phrases.AddRange(Phrases(segment, run, fits, maxWords, 0, maxCharacters));
+            }
+            first = after;
+        }
+        return EnforceMinDuration(phrases, minDuration);
     }
 
     private static int WordCount(string text)

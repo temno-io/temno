@@ -67,10 +67,17 @@ public sealed class WaveformExtractor
     /// time throws rather than looping. Throws <see cref="OperationCanceledException"/> on
     /// cancellation and <see cref="InvalidOperationException"/> when the file has no audio stream.
     /// </summary>
-    public async Task<WaveformEnvelope> ExtractEnvelopeAsync(
+    public Task<WaveformEnvelope> ExtractEnvelopeAsync(
         string path,
         int peaksPerSecond = WaveformEnvelope.DefaultPeaksPerSecond,
         CancellationToken cancellationToken = default)
+        => ExtractRangeAsync(path, peaksPerSecond, null, cancellationToken);
+
+    internal Task<WaveformEnvelope> ExtractTileAsync(string path, long index, CancellationToken cancellationToken)
+        => ExtractRangeAsync(path, WaveformEnvelope.DefaultPeaksPerSecond, index, cancellationToken);
+
+    private async Task<WaveformEnvelope> ExtractRangeAsync(
+        string path, int peaksPerSecond, long? tile, CancellationToken cancellationToken)
     {
         if (string.IsNullOrEmpty(path)) throw new ArgumentException("Path is required.", nameof(path));
         if (!File.Exists(path)) throw new FileNotFoundException("Media file not found.", path);
@@ -81,7 +88,8 @@ public sealed class WaveformExtractor
         var bucketPeak = 0f;
         var bucketFill = 0.0; // samples accumulated in the open bucket, in sample units
         var totalSamples = 0L;
-        var offsetSeconds = 0.0;
+        // A tile starts on an exact bucket boundary at the default rate (6000 peaks per tile).
+        var offsetSeconds = tile.GetValueOrDefault() * EnvelopeChunkSeconds;
 
         while (true)
         {
@@ -119,7 +127,7 @@ public sealed class WaveformExtractor
                 throw new InvalidOperationException("Audio source returned samples without advancing; cannot complete the waveform envelope.");
             offsetSeconds += advancedSeconds;
             var requestedFrames = (long)(EnvelopeChunkSeconds * SampleRate);
-            if (frames < requestedFrames) break; // short read: end of stream
+            if (tile.HasValue || frames < requestedFrames) break;
         }
 
         if (bucketFill > 0) peaks.Add(Math.Min(1f, bucketPeak));

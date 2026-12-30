@@ -18,15 +18,19 @@ public static class FfmpegSourceTimecodeReader
         if (string.IsNullOrEmpty(path) || !File.Exists(path)) return null;
 
         var ffprobePath = FFmpegResolver.GetFFprobePath();
-        var arguments = $"-v error -show_format -show_streams -of json \"{path}\"";
-
-        using var process = new Process();
-        process.StartInfo.FileName = ffprobePath;
-        process.StartInfo.Arguments = arguments;
-        process.StartInfo.UseShellExecute = false;
-        process.StartInfo.RedirectStandardOutput = true;
-        process.StartInfo.RedirectStandardError = true;
-        process.StartInfo.CreateNoWindow = true;
+        using var process = new Process
+        {
+            StartInfo = new ProcessStartInfo(ffprobePath)
+            {
+                UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true,
+                ArgumentList =
+                {
+                    "-v", "error", "-protocol_whitelist", "file", "-show_entries",
+                    "stream=codec_type,avg_frame_rate,r_frame_rate:stream_tags=timecode:format_tags=timecode",
+                    "-of", "json", "-i", path,
+                },
+            },
+        };
 
         if (!process.Start()) return null;
         using var cancellationRegistration = ProcessCancellation.KillOnCancellation(process, cancellationToken);
@@ -46,44 +50,38 @@ public static class FfmpegSourceTimecodeReader
             });
             if (output is null) return null;
 
-            var quanta = 30;
             var video = output.Streams?.FirstOrDefault(s => s.CodecType == "video");
-            if (video is not null)
-            {
-                var fps = ParseFps(video.AvgFrameRate) ?? ParseFps(video.RFrameRate);
-                if (fps is > 0)
-                    quanta = Math.Max(1, (int)Math.Round(fps.Value));
-            }
+            var fps = ParseFps(video?.AvgFrameRate) ?? ParseFps(video?.RFrameRate) ?? 30;
 
             // Prefer data/timecode stream tags, then video stream, then format.
-            foreach (var stream in output.Streams ?? [])
+            foreach (var stream in (output.Streams ?? []).OrderBy(s => s.CodecType switch
+                     { "data" => 0, "video" => 1, _ => 2 }))
             {
-                if (TryFromTags(stream.Tags, quanta, out var tc)) return tc;
+                var rate = stream.CodecType == "data" ? ParseFps(stream.AvgFrameRate) ?? fps : fps;
+                if (TryFromTags(stream.Tags, rate, out var tc)) return tc;
             }
-            if (TryFromTags(output.Format?.Tags, quanta, out var formatTc)) return formatTc;
+            if (TryFromTags(output.Format?.Tags, fps, out var formatTc)) return formatTc;
             return null;
         }
-        catch
+        catch (JsonException)
         {
             return null;
         }
     }
 
-    private static bool TryFromTags(Dictionary<string, string>? tags, int quanta, out SourceTimecode tc)
+    private static bool TryFromTags(Dictionary<string, string>? tags, double fps, out SourceTimecode tc)
     {
         tc = default;
-        if (tags is null) return false;
-        foreach (var key in new[] { "timecode", "TIMECODE", "Timecode" })
-        {
-            if (tags.TryGetValue(key, out var raw) && SourceTimecode.TryParseSmpte(raw, quanta, out tc))
-                return true;
-        }
-        // Case-insensitive fallback.
+        if (tags is null || !double.IsFinite(fps) || fps < 1 || fps > int.MaxValue) return false;
+        var quanta = (int)Math.Round(fps);
         foreach (var (k, v) in tags)
         {
             if (k.Equals("timecode", StringComparison.OrdinalIgnoreCase)
-                && SourceTimecode.TryParseSmpte(v, quanta, out tc))
+                && SourceTimecode.TryParseSmpte(v, quanta, out var parsed))
+            {
+                tc = new SourceTimecode(parsed.Frame, quanta, parsed.DropFrame, parsed.FrameDuration ?? 1 / fps);
                 return true;
+            }
         }
         return false;
     }

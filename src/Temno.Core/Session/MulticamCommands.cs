@@ -277,6 +277,14 @@ public static class MulticamCommands
         if (layout == LayoutKind.Full)
             useLayout = false;
 
+        // No clip of this group in the range: report it and leave the project as it is, with no
+        // undo step and no unsaved-changes mark for an edit that did not happen.
+        if (FindProgramTrackIndex(session, groupId, rangeStart, rangeEnd) < 0)
+        {
+            outcome.Skipped.Add((rangeStart, rangeEnd, "no multicam clip in this range"));
+            return EditResult.Success();
+        }
+
         session.RecordBeforeEdit();
         try
         {
@@ -285,12 +293,6 @@ public static class MulticamCommands
             var canvasW = Math.Max(1, timeline.Width);
             var canvasH = Math.Max(1, timeline.Height);
             var programTrackIdx = FindProgramTrackIndex(session, groupId, rangeStart, rangeEnd);
-            if (programTrackIdx < 0)
-            {
-                outcome.Skipped.Add((rangeStart, rangeEnd, "no multicam clip in this range"));
-                session.MarkDirty();
-                return EditResult.Success();
-            }
 
             var programTrackId = timeline.Tracks[programTrackIdx].Id;
             var track = timeline.Tracks[programTrackIdx];

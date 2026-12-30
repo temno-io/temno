@@ -287,8 +287,11 @@ public class LinkedAudioOnAddClipsTests
         Assert.Equal(25, videos[1].StartFrame);
     }
 
-    [Fact]
-    public void InsertClips_SilentVideoDoesNotPushTheAudioTrack()
+    // Mac rippleInsertClips: the gap opens on every sync-locked track, linked or not, and on no other.
+    [Theory]
+    [InlineData(true, 25)]
+    [InlineData(false, 0)]
+    public void InsertClips_SilentVideoPushesTheAudioTrackOnlyWhenItIsSyncLocked(bool syncLocked, int expectedStart)
     {
         var session = SessionWithMedia(hasAudio: false);
         var audioTrackIndex = session.ActiveTimeline.Tracks.FindIndex(t => t.Type == ClipType.audio);
@@ -301,11 +304,11 @@ public class LinkedAudioOnAddClipsTests
             DurationFrames = 40,
         };
         Assert.True(EditCommands.AddClips(session, [(audioTrackIndex, music)]).Ok);
+        session.ActiveTimeline.Tracks[audioTrackIndex].SyncLocked = syncLocked;
 
         Assert.True(EditCommands.InsertClips(session, 0, 0, [VideoClip(start: 0, duration: 25)]).Ok);
 
-        // Nothing was linked, so nothing on the audio track may move.
-        Assert.Equal(0, session.ActiveTimeline.Tracks[audioTrackIndex].Clips.Single().StartFrame);
+        Assert.Equal(expectedStart, session.ActiveTimeline.Tracks[audioTrackIndex].Clips.Single().StartFrame);
     }
 
     [Fact]

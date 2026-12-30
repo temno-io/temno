@@ -79,8 +79,12 @@ public sealed partial class UnitNumberField : UserControl
 
     private bool _pointerDown;
     private bool _dragging;
+    private bool _keepScrubSurfaceOnFocus;
     private double _dragStartX;
     private double _dragStartValue;
+    private bool _doubleClickGuardActive;
+    private bool _absorbingSecondClick;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _doubleClickGuardTimer;
     private bool _syncingText;
     private bool _liveTyping;
     private bool _typedWhileFocused;
@@ -108,16 +112,23 @@ public sealed partial class UnitNumberField : UserControl
             {
                 IsCommittingFromLostFocus = false;
                 _typedWhileFocused = false;
+                _keepScrubSurfaceOnFocus = false;
+                CancelDoubleClickGuard(collapseScrubSurface: false);
             }
             _scrubSurface.Visibility = Visibility.Visible;   // scrubbing available again
         };
         _text.AddHandler(KeyDownEvent, new KeyEventHandler(OnTextKeyDown), handledEventsToo: true);
+        _text.AddHandler(DoubleTappedEvent, new DoubleTappedEventHandler(OnTextDoubleTapped), handledEventsToo: true);
         _text.TextChanged += OnTextChanged;
         _text.GotFocus += (_, _) =>
         {
             _focusStartValue = Value;
             _focusStartMixed = IsMixed;
             _typedWhileFocused = false;
+            var keepSurface = _keepScrubSurfaceOnFocus;
+            _keepScrubSurfaceOnFocus = false;
+            if (!_pointerDown && !keepSurface && !_doubleClickGuardActive)
+                _scrubSurface.Visibility = Visibility.Collapsed;
             HideClearButton();
             ShowEditableText();
         };
@@ -129,6 +140,12 @@ public sealed partial class UnitNumberField : UserControl
         _scrubSurface.PointerEntered += (_, _) => SetScrubCursor(true);
         _scrubSurface.PointerExited += (_, _) => SetScrubCursor(false);
         _root.PointerWheelChanged += OnPointerWheel;
+        Unloaded += (_, _) => CancelDoubleClickGuard(collapseScrubSurface: false);
+
+        RegisterPropertyChangedCallback(AutomationProperties.AutomationIdProperty, (_, _) => SyncAutomation());
+        RegisterPropertyChangedCallback(AutomationProperties.NameProperty, (_, _) => SyncAutomation());
+        RegisterPropertyChangedCallback(ToolTipService.ToolTipProperty, (_, _) => SyncAutomation());
+        Loaded += (_, _) => SyncAutomation();
 
         Content = _root;
         IsTabStop = false;
@@ -270,8 +287,22 @@ public sealed partial class UnitNumberField : UserControl
 
     private void OnTextChanged(object sender, TextChangedEventArgs e)
     {
-        if (_syncingText || _text.FocusState == FocusState.Unfocused)
+        if (_syncingText)
             return;
+        if (_text.FocusState == FocusState.Unfocused)
+        {
+            // UIA ValuePattern.SetValue updates Text without focusing the box first.
+            if (string.Equals(_text.Text, _lastSyncedText, StringComparison.Ordinal))
+                return;
+            if (CommitFromText())
+                CommitRequested?.Invoke(this, new RoutedEventArgs());
+            return;
+        }
+        // WinUI dispatches TextChanged asynchronously after Sync()/ShowEditableText() resets _syncingText.
+        // Ignore that synthetic event so it never drops the double-click guard or marks the field typed.
+        if (!_typedWhileFocused && string.Equals(_text.Text, _lastSyncedText, StringComparison.Ordinal))
+            return;
+        CancelDoubleClickGuard(collapseScrubSurface: true);
         _typedWhileFocused = true;
         if (!Spec.TryParse(_text.Text, out var parsed))
             return;
@@ -319,12 +350,9 @@ public sealed partial class UnitNumberField : UserControl
     {
         if (_syncingText) return;
         var spec = Spec;
-        var id = AutomationProperties.GetAutomationId(this);
-        if (!string.IsNullOrEmpty(id))
-            AutomationProperties.SetAutomationId(_text, id);
         if (_liveTyping)
         {
-            AutomationProperties.SetName(_text, spec.Format(Value));
+            SyncAutomation();
             return;
         }
         _syncingText = true;
@@ -334,7 +362,7 @@ public sealed partial class UnitNumberField : UserControl
             _lastSyncedText = _text.Text;
             ShowUnit("");
             _text.Foreground = AppTheme.Text.TertiaryBrush;
-            AutomationProperties.SetName(_text, MixedValue.Marker);
+            SyncAutomation();
             _syncingText = false;
             return;
         }
@@ -347,8 +375,23 @@ public sealed partial class UnitNumberField : UserControl
         // The suffix lives inside the field's own text when unfocused, so the separate unit label
         // only shows while editing — otherwise the unit would appear twice.
         ShowUnit(_text.FocusState != FocusState.Unfocused ? spec.Unit : "");
-        AutomationProperties.SetName(_text, spec.Format(Value));
+        SyncAutomation();
         _syncingText = false;
+    }
+
+    private void SyncAutomation()
+    {
+        var id = AutomationProperties.GetAutomationId(this);
+        if (!string.IsNullOrEmpty(id))
+            AutomationProperties.SetAutomationId(_text, id);
+        var explicitName = AutomationProperties.GetName(this);
+        var fallback = IsMixed && _text.FocusState == FocusState.Unfocused
+            ? MixedValue.Marker
+            : Spec.Format(Value);
+        AutomationProperties.SetName(_text, !string.IsNullOrEmpty(explicitName) ? explicitName : fallback);
+        var tip = ToolTipService.GetToolTip(this);
+        ToolTipService.SetToolTip(_text, tip);
+        ToolTipService.SetToolTip(_scrubSurface, tip);
     }
 
     /// <summary>Shows <paramref name="unit"/> inside the field and keeps typed text clear of it.</summary>
@@ -413,6 +456,7 @@ public sealed partial class UnitNumberField : UserControl
 
     private void OnTextKeyDown(object sender, KeyRoutedEventArgs e)
     {
+        CancelDoubleClickGuard(collapseScrubSurface: true);
         switch (e.Key)
         {
             case VirtualKey.Enter:
@@ -452,18 +496,125 @@ public sealed partial class UnitNumberField : UserControl
         e.Handled = true;
     }
 
+    private void EnterEditMode(FocusState focusState, bool fromClick = false)
+    {
+        if (fromClick)
+        {
+            // Keep _scrubSurface over _text across the double-click interval so Click 2 of a
+            // double-click on an unfocused field never collapses TextBox's SelectAll() to a caret.
+            // Keyboard typing goes straight to the focused _text and cancels this guard immediately.
+            _keepScrubSurfaceOnFocus = false;
+            _doubleClickGuardActive = true;
+            _absorbingSecondClick = false;
+            StartDoubleClickGuardTimer();
+            if (_text.FocusState == FocusState.Unfocused)
+                _text.Focus(focusState);
+            else
+            {
+                HideClearButton();
+                ShowEditableText();
+            }
+            SetScrubCursor(false);
+            return;
+        }
+
+        CancelDoubleClickGuard(collapseScrubSurface: true);
+        _keepScrubSurfaceOnFocus = false;
+        if (_text.FocusState == FocusState.Unfocused)
+        {
+            _text.Focus(focusState);
+        }
+        else
+        {
+            HideClearButton();
+            ShowEditableText();
+        }
+    }
+
+    private void StartDoubleClickGuardTimer()
+    {
+        if (_doubleClickGuardTimer is null)
+        {
+            _doubleClickGuardTimer = DispatcherQueue.CreateTimer();
+            _doubleClickGuardTimer.Interval = TimeSpan.FromMilliseconds(450);
+            _doubleClickGuardTimer.IsRepeating = false;
+            _doubleClickGuardTimer.Tick += (_, _) =>
+            {
+                if (_absorbingSecondClick)
+                    return;
+                _doubleClickGuardActive = false;
+                if (_text.FocusState != FocusState.Unfocused)
+                    _scrubSurface.Visibility = Visibility.Collapsed;
+            };
+        }
+        _doubleClickGuardTimer.Stop();
+        _doubleClickGuardTimer.Start();
+    }
+
+    private void CancelDoubleClickGuard(bool collapseScrubSurface)
+    {
+        _doubleClickGuardTimer?.Stop();
+        _doubleClickGuardActive = false;
+        _absorbingSecondClick = false;
+        if (collapseScrubSurface && _scrubSurface.Visibility == Visibility.Visible)
+            _scrubSurface.Visibility = Visibility.Collapsed;
+    }
+
+    private void FinishAbsorbedSecondClick()
+    {
+        _absorbingSecondClick = false;
+        _doubleClickGuardActive = false;
+        _doubleClickGuardTimer?.Stop();
+        _scrubSurface.Visibility = Visibility.Collapsed;
+        if (_text.FocusState != FocusState.Unfocused)
+            _text.SelectAll();
+    }
+
+    private void OnTextDoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
+    {
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_text.FocusState != FocusState.Unfocused)
+                _text.SelectAll();
+        });
+    }
+
+    private void FocusAfterScrub()
+    {
+        // A scrub owns keyboard Undo too; keep the scrub surface ready for another drag.
+        // WinUI delivers GotFocus asynchronously, so GotFocus clears _keepScrubSurfaceOnFocus.
+        if (_text.FocusState != FocusState.Unfocused)
+            return;
+        _keepScrubSurfaceOnFocus = true;
+        if (!_text.Focus(FocusState.Programmatic))
+            _keepScrubSurfaceOnFocus = false;
+    }
+
     private void OnPointerPressed(object sender, PointerRoutedEventArgs e)
     {
         var point = e.GetCurrentPoint(_root);
         if (!point.Properties.IsLeftButtonPressed) return;
-        // A scrub owns keyboard Undo too; a closed dialog or popup may still hold focus.
-        _text.Focus(FocusState.Pointer);
+        if (_doubleClickGuardActive)
+        {
+            _doubleClickGuardTimer?.Stop();
+            _doubleClickGuardActive = false;
+            e.Handled = true;
+            if (_scrubSurface.CapturePointer(e.Pointer))
+                _absorbingSecondClick = true;
+            else
+                FinishAbsorbedSecondClick();
+            return;
+        }
         _pointerDown = true;
         _dragging = false;
         _dragStartX = point.Position.X;
         _dragStartValue = Value;
-        _scrubSurface.CapturePointer(e.Pointer);
         e.Handled = true;
+        if (!_scrubSurface.CapturePointer(e.Pointer))
+        {
+            _pointerDown = false;
+            EnterEditMode(FocusState.Pointer, fromClick: true);
+        }
     }
 
     private void OnPointerMoved(object sender, PointerRoutedEventArgs e)
@@ -478,18 +629,45 @@ public sealed partial class UnitNumberField : UserControl
 
     private void OnPointerReleased(object sender, PointerRoutedEventArgs e)
     {
-        var wasDragging = _dragging;
-        _scrubSurface.ReleasePointerCapture(e.Pointer);
-        EndDrag();
-        // A press that never became a drag is a click: step aside and let the user type.
-        if (!wasDragging)
+        if (_absorbingSecondClick)
         {
-            _scrubSurface.Visibility = Visibility.Collapsed;
-            _text.Focus(FocusState.Programmatic);
+            _scrubSurface.ReleasePointerCapture(e.Pointer);
+            e.Handled = true;
+            FinishAbsorbedSecondClick();
+            return;
         }
+        if (!_pointerDown) return;
+        var wasDragging = _dragging;
+        EndDrag();
+        _scrubSurface.ReleasePointerCapture(e.Pointer);
+        e.Handled = true;
+        if (wasDragging)
+        {
+            FocusAfterScrub();
+            return;
+        }
+        // A press that never became a drag is a click: step aside and let the user type.
+        EnterEditMode(FocusState.Pointer, fromClick: true);
     }
 
-    private void OnPointerCaptureLost(object sender, PointerRoutedEventArgs e) => EndDrag();
+    private void OnPointerCaptureLost(object sender, PointerRoutedEventArgs e)
+    {
+        if (_absorbingSecondClick)
+        {
+            FinishAbsorbedSecondClick();
+            return;
+        }
+        if (!_pointerDown) return;
+        var wasDragging = _dragging;
+        EndDrag();
+        if (wasDragging)
+        {
+            FocusAfterScrub();
+            return;
+        }
+        // Synthetic or rapid clicks can drop capture before PointerReleased; still focus for typing.
+        EnterEditMode(FocusState.Programmatic, fromClick: true);
+    }
 
     private void EndDrag()
     {
@@ -502,5 +680,7 @@ public sealed partial class UnitNumberField : UserControl
 
     private void SetScrubCursor(bool scrub)
         => ProtectedCursor = InputSystemCursor.Create(
-            scrub ? InputSystemCursorShape.SizeWestEast : InputSystemCursorShape.Arrow);
+            scrub && !_doubleClickGuardActive && !_absorbingSecondClick
+                ? InputSystemCursorShape.SizeWestEast
+                : InputSystemCursorShape.Arrow);
 }

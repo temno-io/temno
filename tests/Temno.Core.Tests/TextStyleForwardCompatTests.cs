@@ -7,6 +7,59 @@ namespace Temno.Core.Tests;
 
 public sealed class TextStyleForwardCompatTests
 {
+    /// <summary>
+    /// The style a Mac built from the last GPL source writes (Models/TextStyle.swift CodingKeys):
+    /// nine keys at the top level, one on the outline and seven on the background that Windows does
+    /// not draw yet. Each must come back out with the value it went in with.
+    /// </summary>
+    [Fact]
+    public void TextStyle_KeepsEveryKeyTheLastGplMacWrites()
+    {
+        const string json = """
+            {
+              "fontName": "Helvetica", "fontSize": 96, "fontScale": 1,
+              "widthScale": 1.25, "heightScale": 0.8, "tracking": 3.5, "lineSpacing": 12, "fontCase": "uppercase",
+              "isBold": false, "isItalic": false,
+              "isUnderlined": true, "isStruckThrough": true, "isOverlined": true,
+              "color": { "r": 1, "g": 1, "b": 1, "a": 1 }, "alignment": "center", "blur": 4,
+              "shadow": { "enabled": false, "color": { "r": 0, "g": 0, "b": 0, "a": 0.6 }, "offsetX": 0, "offsetY": -2, "blur": 6 },
+              "background": {
+                "enabled": true, "color": { "r": 0, "g": 0, "b": 0, "a": 0.6 },
+                "paddingX": 80, "paddingY": 30, "cornerRadius": 16, "offsetX": 5, "offsetY": -7,
+                "outlineColor": { "r": 1, "g": 0, "b": 0, "a": 1 }, "outlineWidth": 3
+              },
+              "border": { "enabled": true, "color": { "r": 0, "g": 0, "b": 0, "a": 1 }, "width": 9 }
+            }
+            """;
+
+        var style = JsonSerializer.Deserialize<TextStyle>(json, JsonOptions.ForProject)!;
+        var encoded = JsonSerializer.SerializeToElement(style, JsonOptions.ForProject);
+
+        Assert.Equal(1.25, encoded.GetProperty("widthScale").GetDouble());
+        Assert.Equal(0.8, encoded.GetProperty("heightScale").GetDouble());
+        Assert.Equal(3.5, encoded.GetProperty("tracking").GetDouble());
+        Assert.Equal(12, encoded.GetProperty("lineSpacing").GetDouble());
+        Assert.Equal("uppercase", encoded.GetProperty("fontCase").GetString());
+        Assert.True(encoded.GetProperty("isUnderlined").GetBoolean());
+        Assert.True(encoded.GetProperty("isStruckThrough").GetBoolean());
+        Assert.True(encoded.GetProperty("isOverlined").GetBoolean());
+        Assert.Equal(4, encoded.GetProperty("blur").GetDouble());
+        Assert.Equal(9, encoded.GetProperty("border").GetProperty("width").GetDouble());
+        var background = encoded.GetProperty("background");
+        Assert.Equal(80, background.GetProperty("paddingX").GetDouble());
+        Assert.Equal(30, background.GetProperty("paddingY").GetDouble());
+        Assert.Equal(16, background.GetProperty("cornerRadius").GetDouble());
+        Assert.Equal(5, background.GetProperty("offsetX").GetDouble());
+        Assert.Equal(-7, background.GetProperty("offsetY").GetDouble());
+        Assert.Equal(1, background.GetProperty("outlineColor").GetProperty("r").GetDouble());
+        Assert.Equal(3, background.GetProperty("outlineWidth").GetDouble());
+        // The fields Windows does read are untouched by the passengers.
+        Assert.Equal("Helvetica", style.FontName);
+        Assert.False(style.IsBold);
+        Assert.False(style.Shadow.Enabled);
+        Assert.True(style.Background.Enabled);
+    }
+
     [Fact]
     public void TextStyle_UnknownKeysRoundTripAtTheirOriginalNesting()
     {

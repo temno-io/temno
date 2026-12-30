@@ -67,6 +67,80 @@ public static class EditorTimelineOperations
         return $"Marked clip · {inTc} – {outTc}";
     }
 
+    public static (bool Ok, string Status) SplitClipsAtShotCuts(ProjectSession session)
+    {
+        var result = EditCommands.SplitClipsAtShotCutMarkers(session, out var splitCount);
+        if (!result.Ok)
+            return (false, result.Error ?? "Could not split clips at shot cuts.");
+        return (true, splitCount == 1
+            ? "Split 1 clip at shot cuts (Ctrl+Z to undo)"
+            : $"Split {splitCount} clips at shot cuts (Ctrl+Z to undo)");
+    }
+
+    public static (bool Ok, string Status) SplitClipsAtMarkerFrame(ProjectSession session, int frame)
+    {
+        var result = EditCommands.SplitClipsAtFrames(session, [frame], out var splitCount);
+        if (!result.Ok)
+            return (false, result.Error ?? "No unlocked clips span that marker.");
+        return (true, splitCount == 1
+            ? "Split 1 clip at marker (Ctrl+Z to undo)"
+            : $"Split {splitCount} clips at marker (Ctrl+Z to undo)");
+    }
+
+    public static string FormatMarkerJumpStatus(Timeline timeline, Marker? marker, bool forward)
+    {
+        if (marker is null)
+            return forward ? "No next marker" : "No previous marker";
+        var tc = TimelineGeometry.FormatTimecodeFull(marker.Frame, timeline.Fps, timeline.UsesDropFrame);
+        var label = string.IsNullOrWhiteSpace(marker.Name) ? "Marker" : marker.Name.Trim();
+        return $"{label} \u00b7 {tc}";
+    }
+
+    public static bool TryExecuteMarkerOrMarkCommand(
+        EditorCommand command,
+        ProjectSession session,
+        int playheadFrame,
+        out bool mutated,
+        out int? seekFrame,
+        out string status)
+    {
+        mutated = false;
+        seekFrame = null;
+        status = "";
+        switch (command)
+        {
+            case EditorCommand.AddMarker:
+                (mutated, status) = AddMarkerAtPlayhead(session, playheadFrame);
+                return true;
+            case EditorCommand.SplitAtShotCuts:
+                (mutated, status) = SplitClipsAtShotCuts(session);
+                return true;
+            case EditorCommand.MarkIn:
+                (mutated, status) = SetMarkAtPlayhead(session, playheadFrame, isIn: true);
+                return true;
+            case EditorCommand.MarkOut:
+                (mutated, status) = SetMarkAtPlayhead(session, playheadFrame, isIn: false);
+                return true;
+            case EditorCommand.ClearInMark:
+                (mutated, status) = ClearTimelineMarks(session, clearIn: true, clearOut: false);
+                return true;
+            case EditorCommand.ClearOutMark:
+                (mutated, status) = ClearTimelineMarks(session, clearIn: false, clearOut: true);
+                return true;
+            case EditorCommand.ClearMarks:
+                (mutated, status) = ClearTimelineMarks(session, clearIn: true, clearOut: true);
+                return true;
+            case EditorCommand.GoToInMark:
+                (seekFrame, status) = ResolveGoToMark(session.ActiveTimeline, isIn: true);
+                return true;
+            case EditorCommand.GoToOutMark:
+                (seekFrame, status) = ResolveGoToMark(session.ActiveTimeline, isIn: false);
+                return true;
+            default:
+                return false;
+        }
+    }
+
     public static (int? Frame, string Status) ResolveGoToMark(Timeline timeline, bool isIn)
     {
         var target = isIn ? timeline.InFrame : timeline.OutFrame;
@@ -110,5 +184,31 @@ public static class EditorTimelineOperations
             default:
                 return (false, false, null);
         }
+    }
+
+    public static async Task<(bool BindNeeded, bool RefreshNeeded, string? Status)> ApplyTimelineTabActionAsync(
+        ProjectSession session,
+        TimelineTabActionEventArgs e,
+        Func<string, Task<string?>> promptRenameAsync,
+        Func<string, Task<bool>> confirmDeleteAsync)
+    {
+        var (handled, bindNeeded, status) = TryApplySyncTimelineTabAction(session, e.Action, e.TimelineId);
+        if (handled) return (bindNeeded, false, status);
+        if (e.TimelineId is not { } id || session.ProjectFile.Timelines.FirstOrDefault(t => t.Id == id) is not { } target)
+            return (false, false, null);
+        if (e.Action == TimelineTabAction.Rename)
+        {
+            if (await promptRenameAsync(target.Name) is not { } nextName) return (false, false, null);
+            var renamed = TimelineCommands.RenameTimeline(session, id, nextName);
+            return renamed.Ok ? (false, true, null) : (false, false, renamed.Error ?? "Rename failed");
+        }
+        if (e.Action == TimelineTabAction.Delete)
+        {
+            if (session.ProjectFile.Timelines.Count <= 1) return (false, false, "Cannot delete the only timeline");
+            if (!await confirmDeleteAsync(target.Name)) return (false, false, null);
+            var deleted = TimelineCommands.DeleteTimeline(session, id);
+            return deleted.Ok ? (true, false, "Deleted timeline · " + target.Name) : (false, false, deleted.Error ?? "Delete failed");
+        }
+        return (false, false, null);
     }
 }

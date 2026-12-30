@@ -1292,7 +1292,7 @@
                 },
                 "syncLocked": {
                   "type": "boolean",
-                  "description": "Enable/disable sync lock."
+                  "description": "Whether ripple cuts and inserts shift this track along (default true)."
                 },
                 "locked": {
                   "type": "boolean",
@@ -1403,7 +1403,7 @@
     "group": "core",
     "function": {
       "name": "insert_clips",
-      "description": "Insert media assets (or nested timelineIds) at atFrame on an existing track and ripple later clips right in one undoable step. Use add_clips for overwrite placement or auto-creating tracks. Video with audio spawns a linked audio clip and ripples its audio track to stay synced. Returns updated timeline summary.",
+      "description": "Insert media assets (or nested timelineIds) at atFrame on an existing track and ripple later clips right in one undoable step. Use add_clips for overwrite placement or auto-creating tracks. A clip running across atFrame on that track is split so its right part moves with the push, and so are its linked partners. The gap also opens on every sync-locked track (clips there that run across atFrame stay whole) and on the audio track the linked audio lands on; timeline markers at or after atFrame move with it. Refuses an insert through the middle of a multicam clip. Returns updated timeline summary.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -1732,7 +1732,7 @@
     "group": "core",
     "function": {
       "name": "ripple_delete_ranges",
-      "description": "Cut one or more frame/second ranges out and close the resulting gaps in one undoable step. Give exactly one of clipId or trackIndex; use remove_clips to delete whole clips while leaving gaps, or remove_silence/remove_words for audio-driven cuts. Linked partners and multicam siblings are cut by the same frames; refuses before mutating if a partner track holds an unrelated clip inside the cut. Returns updated timeline summary and removedFrames.",
+      "description": "Cut one or more frame/second ranges out and close the resulting gaps in one undoable step. Give exactly one of clipId or trackIndex; use remove_clips to delete whole clips while leaving gaps, or remove_silence/remove_words for audio-driven cuts. Linked partners and multicam siblings are cut by the same frames. Other clips on sync-locked tracks are never cut: each shifts left by the ranges that end at or before its start, so one that begins inside a removed range or runs across it stays where it is (move or trim it yourself if it should follow). Timeline markers follow. Refuses before mutating if a linked clip would run into an unrelated clip, or if a sync-locked track cannot shift; the refusal names the track, and ignoreSyncLockedTracks cuts anyway and leaves that track in place. Returns updated timeline summary and removedFrames.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -1766,7 +1766,7 @@
           },
           "ignoreSyncLockedTracks": {
             "type": "array",
-            "description": "Accepted for Mac parity. Windows has no sync lock, so it has no effect.",
+            "description": "Track indices to exempt from sync lock for this call only: their clips stay put instead of shifting with the cut. Use it after a refusal that names a sync-locked track. A clip linked to the cut is still cut with it.",
             "items": {
               "type": "integer"
             }
@@ -2133,7 +2133,7 @@
     "group": "framing",
     "function": {
       "name": "suggest_crop",
-      "description": "Compute a centered aspect-ratio reframe crop for one video/image clip, and optionally write it to the clip when apply=true. Read-only preview by default (apply=false); set apply=true to overwrite the clip\u0027s existing crop in one undoable step (use set_clip_properties for custom asymmetric insets). targetAspect defaults to the active timeline\u0027s aspect ratio. Returns {crop, targetAspect, applied}.",
+      "description": "Compute a centered aspect-ratio reframe for one video/image clip: the crop, and the placement that draws the cropped picture as large as the frame allows, so with the timeline\u0027s own aspect it covers the frame with no bars. Read-only preview by default (apply=false); set apply=true to overwrite the clip\u0027s crop, position and size in one undoable step (rotation and flips stay; position, scale and crop keyframes are cleared; use set_clip_properties for custom asymmetric insets). targetAspect defaults to the active timeline\u0027s aspect ratio. Returns {crop, transform, targetAspect, applied}.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -2147,7 +2147,7 @@
           },
           "apply": {
             "type": "boolean",
-            "description": "When true, writes the suggested crop onto the clip in one undo step (default false, preview only)."
+            "description": "When true, writes the suggested crop and placement onto the clip in one undo step (default false, preview only)."
           }
         },
         "required": [
@@ -2453,7 +2453,7 @@
     "group": "text",
     "function": {
       "name": "remove_words",
-      "description": "Ripple-delete spoken words from the active timeline by transcript word indices or text phrases in one undoable step. Call get_transcript with granularity=\u0027words\u0027 first to inspect indices; use remove_silence for quiet pauses or ripple_delete_ranges for arbitrary frame spans. Supply either \u0060words\u0060 or \u0060matches\u0060 (not both); linked audio/video partners are cut together and locked/conflicting tracks refuse before mutating. Returns {removedWords, removedFrames, removedText, cutAggressiveness, indicesIgnored}.",
+      "description": "Ripple-delete spoken words from the active timeline by transcript word indices or text phrases in one undoable step. Call get_transcript with granularity=\u0027words\u0027 first to inspect indices; use remove_silence for quiet pauses or ripple_delete_ranges for arbitrary frame spans. Supply either \u0060words\u0060 or \u0060matches\u0060 (not both); linked audio/video partners are cut together, other clips on sync-locked tracks are never cut and shift left by the cuts that end at or before their start (one that begins inside a cut or runs across it stays put), and a locked or blocked track refuses before mutating (the refusal names it). Returns {removedWords, removedFrames, removedText, cutAggressiveness, indicesIgnored}.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -2505,7 +2505,7 @@
     "group": "audio",
     "function": {
       "name": "remove_silence",
-      "description": "Ripple-delete quiet, speech-free dead-air spans from the active timeline\u0027s audio (and linked video partners) in one undoable step. Use remove_words to cut specific spoken phrases or ripple_delete_ranges for manual spans. Pass dryRun=true to preview detected silence ranges without modifying the timeline or undo stack; refuses if a linked partner track holds an unrelated clip inside a cut. Returns {ranges, totalRemovedFrames, sectionsFound, trackIndex}.",
+      "description": "Ripple-delete quiet, speech-free dead-air spans from the active timeline\u0027s audio (and linked video partners) in one undoable step. Dead air is where on-device speech detection hears no speech and the level sits well under the recording\u0027s own speech (12 dB under it, kept between -40 and -22 dBFS), so a quiet voice is not cut. Use remove_words to cut specific spoken phrases or ripple_delete_ranges for manual spans. Pass dryRun=true to preview detected silence ranges without modifying the timeline or undo stack. Other clips on sync-locked tracks are never cut: each shifts left by the dead air that ends at or before its start, so one that begins inside a removed section or runs across it stays where it is. Refuses if a linked clip would run into an unrelated clip or a sync-locked track cannot shift. Returns {ranges, totalRemovedFrames, sectionsFound, trackIndex}.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -2519,7 +2519,7 @@
           },
           "thresholdDb": {
             "type": "number",
-            "description": "Silence threshold in dBFS (default -28)."
+            "description": "Optional fixed quiet level in dBFS, replacing the one taken from the recording\u0027s speech. Detected speech is kept at any level."
           },
           "trackIndex": {
             "type": "integer",
@@ -3415,6 +3415,10 @@
             "type": "boolean",
             "description": "Rejected on Windows Whisper (Apple Speech only)."
           },
+          "removeFillerWords": {
+            "type": "boolean",
+            "description": "Omit hesitation words such as um and uh from generated captions (default false). Keeps the source transcript intact."
+          },
           "maxWords": {
             "type": "integer",
             "description": "Maximum words per caption clip (\u003E= 1)."
@@ -3619,6 +3623,35 @@
     "type": "function",
     "group": "look",
     "function": {
+      "name": "add_adjustment_layer",
+      "description": "Create one adjustment layer over all lower video tracks in one undoable step. Use the returned clipId with apply_color or apply_effect to change the composite, or set_clip_properties for opacity and blend mode. Omit trackIndex for a new top track. Refuses overlaps and locked tracks. Returns clipId and the timeline changes.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "startFrame": {
+            "type": "integer",
+            "description": "First affected timeline frame, zero or greater."
+          },
+          "endFrame": {
+            "type": "integer",
+            "description": "Exclusive end of the adjustment, greater than startFrame."
+          },
+          "trackIndex": {
+            "type": "integer",
+            "description": "Optional zero-based index of an unlocked video track with space for the entire layer."
+          }
+        },
+        "required": [
+          "startFrame",
+          "endFrame"
+        ]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "group": "look",
+    "function": {
       "name": "apply_color",
       "description": "Author, merge, or reset a color grade on one or more video/image clips in one undoable step. Use inspect_color to measure scopes first or apply_effect for non-color effects. Individual knobs merge into each clip\u0027s current grade (set reset=true to clear prior color adjustments first, or pass \u0060color\u0060 alone to replace the entire grade; hueCurves replaces existing hue curves). Refuses audio/text clips and locked tracks. Returns updated timeline summary.",
       "parameters": {
@@ -3815,7 +3848,7 @@
     "group": "look",
     "function": {
       "name": "apply_effect",
-      "description": "Add, update, or remove non-color visual effects on video/image clips in one undoable step (use apply_color for color grading or list_effects to inspect schemas). Merges by type: each effect you pass is added or updated, others stay; optional position sets the final stack index. Params are clamped to their range; omitted ones keep their current value or default. An unknown param or a color.* type is refused. Effects, type (name): param min..max (default): detail.clarity (Clarity \u0026 Haze): clarity -1..1 (0), dehaze -1..1 (0); key.chroma (Chroma Key): keyHue 0..1 (0.333), tolerance 0..1 (0), softness 0..1 (0.5), spill 0..1 (0.5); blur.gaussian (Gaussian Blur): radius 0..100 (8); blur.sharpen (Sharpen): amount 0..2 (0.4); blur.noiseReduction (Noise Reduction): amount 0..1 (0); blur.motion (Motion Blur): radius 0..100 (0), angle -180..180 (0); stylize.grain (Film Grain): amount 0..1 (0), size 0.5..4 (1.5); stylize.vignette (Vignette): amount -1..1 (0), midpoint 0..1 (0.5), roundness -1..1 (0), feather 0..1 (0.5); stylize.glow (Glow): intensity 0..1 (0), radius 0..100 (20), threshold 0..1 (0.6), warmth 0..1 (0). Returns updated timeline summary.",
+      "description": "Add, update, or remove non-color visual effects on video/image clips in one undoable step (use apply_color for color grading or list_effects to inspect schemas). Merges by type: each effect you pass is added or updated, others stay; optional position sets the final stack index. Params are clamped to their range; omitted ones keep their current value or default. An unknown param or a color.* type is refused. Effects, type (name): param min..max (default): detail.clarity (Clarity \u0026 Haze): clarity -1..1 (0), dehaze -1..1 (0); key.chroma (Chroma Key): keyHue 0..1 (0.333), tolerance 0..1 (0), softness 0..1 (0.5), spill 0..1 (0.5); blur.gaussian (Gaussian Blur): radius 0..100 (8); blur.sharpen (Sharpen): amount 0..2 (0.4); blur.noiseReduction (Noise Reduction): amount 0..1 (0); blur.motion (Motion Blur): radius 0..100 (0), angle -180..180 (0); blur.mosaic (Mosaic): size 0.5..25 (4); stylize.grain (Film Grain): amount 0..1 (0), size 0.5..4 (1.5); stylize.vignette (Vignette): amount -1..1 (0), midpoint 0..1 (0.5), roundness -1..1 (0), feather 0..1 (0.5); stylize.glow (Glow): intensity 0..1 (0), radius 0..100 (20), threshold 0..1 (0.6), warmth 0..1 (0). Returns updated timeline summary.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -3860,6 +3893,327 @@
               "type": "string"
             },
             "description": "Effect type IDs to delete from the clips."
+          }
+        },
+        "required": [
+          "clipIds"
+        ]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "group": "look",
+    "function": {
+      "name": "apply_mask",
+      "description": "Add, update or remove masks on video/image/sequence/Lottie clips in one undoable step. A clip mask limits where the clip is visible (cut a picture-in-picture into a circle); with effect set, the masks limit that effect to a region instead (grade only a face, or blur.mosaic over a username to redact it: add the effect with apply_effect first). Geometry is in the clip\u0027s own uncropped picture, 0-1 across it, so a mask follows the content when the clip moves, scales or is cropped. Masks combine in order: add (union), subtract, intersect. Masks are Temno-only: the Mac app plays masked clips unmasked and skips blur.mosaic. Refuses invalid shapes and locked tracks. Returns addedMasks [{clipId, maskId}] and the updated timeline summary; get_timeline lists each clip\u0027s masks.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "clipIds": {
+            "type": "array",
+            "description": "Clip IDs to modify atomically.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "effect": {
+            "type": "string",
+            "description": "Optional effect ID, or effect type such as blur.mosaic (the first one on each clip). The masks go on that effect instead of the clip."
+          },
+          "add": {
+            "type": "array",
+            "description": "New masks, appended in order.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "description": "Omit; a new id is assigned."
+                },
+                "shape": {
+                  "type": "string",
+                  "description": "Default ellipse. Rectangle and ellipse use center, size and rotation; a path uses points.",
+                  "enum": [
+                    "rectangle",
+                    "ellipse",
+                    "path"
+                  ]
+                },
+                "mode": {
+                  "type": "string",
+                  "description": "How it combines with the masks before it (default add).",
+                  "enum": [
+                    "add",
+                    "subtract",
+                    "intersect"
+                  ]
+                },
+                "name": {
+                  "type": "string",
+                  "description": "Optional label shown in the Inspector."
+                },
+                "enabled": {
+                  "type": "boolean",
+                  "description": "Default true."
+                },
+                "inverted": {
+                  "type": "boolean",
+                  "description": "Keep the outside instead of the inside."
+                },
+                "feather": {
+                  "type": "number",
+                  "description": "Soft edge width, 0..0.5 of the picture\u0027s shorter side (default 0)."
+                },
+                "expansion": {
+                  "type": "number",
+                  "description": "Grow (\u002B) or shrink (-) the shape, -0.5..0.5 of the picture\u0027s shorter side."
+                },
+                "opacity": {
+                  "type": "number",
+                  "description": "0..1 (default 1)."
+                },
+                "centerX": {
+                  "type": "number",
+                  "description": "Centre x, 0-1 across the clip\u0027s picture."
+                },
+                "centerY": {
+                  "type": "number",
+                  "description": "Centre y, 0-1 down the clip\u0027s picture."
+                },
+                "width": {
+                  "type": "number",
+                  "description": "Width as a fraction of the picture\u0027s width."
+                },
+                "height": {
+                  "type": "number",
+                  "description": "Height as a fraction of the picture\u0027s height."
+                },
+                "rotation": {
+                  "type": "number",
+                  "description": "Degrees clockwise."
+                },
+                "points": {
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "description": "[x, y] for a corner, or [x, y, inX, inY, outX, outY] with bezier handles relative to the point.",
+                    "items": {
+                      "type": "number"
+                    }
+                  },
+                  "description": "Path points in order, 3 to 256; the path closes itself."
+                },
+                "keyframes": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "frame": {
+                        "type": "integer",
+                        "description": "Clip-relative frame (0 = the clip\u0027s first frame)."
+                      },
+                      "centerX": {
+                        "type": "number",
+                        "description": "Centre x at this key."
+                      },
+                      "centerY": {
+                        "type": "number",
+                        "description": "Centre y at this key."
+                      },
+                      "width": {
+                        "type": "number",
+                        "description": "Width at this key."
+                      },
+                      "height": {
+                        "type": "number",
+                        "description": "Height at this key."
+                      },
+                      "rotation": {
+                        "type": "number",
+                        "description": "Degrees clockwise at this key."
+                      },
+                      "points": {
+                        "type": "array",
+                        "items": {
+                          "type": "array",
+                          "description": "[x, y] for a corner, or [x, y, inX, inY, outX, outY] with bezier handles relative to the point.",
+                          "items": {
+                            "type": "number"
+                          }
+                        },
+                        "description": "Path points at this key; the same count as the mask\u0027s to animate smoothly."
+                      },
+                      "interpolation": {
+                        "type": "string",
+                        "description": "Toward the next key (default linear).",
+                        "enum": [
+                          "linear",
+                          "hold",
+                          "smooth"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "frame"
+                    ]
+                  },
+                  "description": "Replaces the mask\u0027s geometry keyframes; an empty array clears them."
+                }
+              }
+            }
+          },
+          "update": {
+            "type": "array",
+            "description": "Changes to existing masks by id; omitted fields keep their value. The shape cannot change.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "description": "Mask ID from get_timeline or addedMasks."
+                },
+                "shape": {
+                  "type": "string",
+                  "description": "Default ellipse. Rectangle and ellipse use center, size and rotation; a path uses points.",
+                  "enum": [
+                    "rectangle",
+                    "ellipse",
+                    "path"
+                  ]
+                },
+                "mode": {
+                  "type": "string",
+                  "description": "How it combines with the masks before it (default add).",
+                  "enum": [
+                    "add",
+                    "subtract",
+                    "intersect"
+                  ]
+                },
+                "name": {
+                  "type": "string",
+                  "description": "Optional label shown in the Inspector."
+                },
+                "enabled": {
+                  "type": "boolean",
+                  "description": "Default true."
+                },
+                "inverted": {
+                  "type": "boolean",
+                  "description": "Keep the outside instead of the inside."
+                },
+                "feather": {
+                  "type": "number",
+                  "description": "Soft edge width, 0..0.5 of the picture\u0027s shorter side (default 0)."
+                },
+                "expansion": {
+                  "type": "number",
+                  "description": "Grow (\u002B) or shrink (-) the shape, -0.5..0.5 of the picture\u0027s shorter side."
+                },
+                "opacity": {
+                  "type": "number",
+                  "description": "0..1 (default 1)."
+                },
+                "centerX": {
+                  "type": "number",
+                  "description": "Centre x, 0-1 across the clip\u0027s picture."
+                },
+                "centerY": {
+                  "type": "number",
+                  "description": "Centre y, 0-1 down the clip\u0027s picture."
+                },
+                "width": {
+                  "type": "number",
+                  "description": "Width as a fraction of the picture\u0027s width."
+                },
+                "height": {
+                  "type": "number",
+                  "description": "Height as a fraction of the picture\u0027s height."
+                },
+                "rotation": {
+                  "type": "number",
+                  "description": "Degrees clockwise."
+                },
+                "points": {
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "description": "[x, y] for a corner, or [x, y, inX, inY, outX, outY] with bezier handles relative to the point.",
+                    "items": {
+                      "type": "number"
+                    }
+                  },
+                  "description": "Path points in order, 3 to 256; the path closes itself."
+                },
+                "keyframes": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "frame": {
+                        "type": "integer",
+                        "description": "Clip-relative frame (0 = the clip\u0027s first frame)."
+                      },
+                      "centerX": {
+                        "type": "number",
+                        "description": "Centre x at this key."
+                      },
+                      "centerY": {
+                        "type": "number",
+                        "description": "Centre y at this key."
+                      },
+                      "width": {
+                        "type": "number",
+                        "description": "Width at this key."
+                      },
+                      "height": {
+                        "type": "number",
+                        "description": "Height at this key."
+                      },
+                      "rotation": {
+                        "type": "number",
+                        "description": "Degrees clockwise at this key."
+                      },
+                      "points": {
+                        "type": "array",
+                        "items": {
+                          "type": "array",
+                          "description": "[x, y] for a corner, or [x, y, inX, inY, outX, outY] with bezier handles relative to the point.",
+                          "items": {
+                            "type": "number"
+                          }
+                        },
+                        "description": "Path points at this key; the same count as the mask\u0027s to animate smoothly."
+                      },
+                      "interpolation": {
+                        "type": "string",
+                        "description": "Toward the next key (default linear).",
+                        "enum": [
+                          "linear",
+                          "hold",
+                          "smooth"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "frame"
+                    ]
+                  },
+                  "description": "Replaces the mask\u0027s geometry keyframes; an empty array clears them."
+                }
+              },
+              "required": [
+                "id"
+              ]
+            }
+          },
+          "remove": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Mask IDs to delete, or \u0022all\u0022."
           }
         },
         "required": [
@@ -4104,6 +4458,10 @@
             "type": "string",
             "description": "Source video mediaRef."
           },
+          "sourceClipId": {
+            "type": "string",
+            "description": "Optional. A timeline clip (from get_timeline) of sourceVideoMediaRef. When the clip is trimmed, only the range it shows is sent to the model, not the whole source. Hosted: pass it to quote_media, which uploads and prices that range."
+          },
           "referenceImageMediaRefs": {
             "type": "array",
             "description": "Optional library image asset IDs used as visual references (BYOK/demo).",
@@ -4229,6 +4587,18 @@
                 "mediaRef"
               ]
             }
+          },
+          "sourceClipId": {
+            "type": "string",
+            "description": "Optional. A timeline clip (from get_timeline) of the video input. When the clip is trimmed, only the range it shows is uploaded and priced, not the whole source; the result reports it as sourceRange. Changing the clip\u0027s trim afterwards needs a fresh quote."
+          },
+          "videoSourceStartFrame": {
+            "type": "integer",
+            "description": "Video-to-audio operations only. Start frame (timeline) of a span to render and score instead of a source_video input; pair with videoSourceEndFrame. Use get_timeline for frame numbers."
+          },
+          "videoSourceEndFrame": {
+            "type": "integer",
+            "description": "Video-to-audio operations only. End frame (exclusive) of the span to score. Must be greater than videoSourceStartFrame. Editing the span afterwards needs a fresh quote."
           }
         },
         "required": [
@@ -4503,6 +4873,14 @@
             "type": "string",
             "description": "Score this video asset."
           },
+          "videoSourceStartFrame": {
+            "type": "integer",
+            "description": "Video-to-audio models only. Start frame (timeline) of a span to render and score instead of an asset; pair with videoSourceEndFrame. The result lands in the library; place it with add_clips at this frame. Hosted: pass the span to quote_media, which renders and prices it."
+          },
+          "videoSourceEndFrame": {
+            "type": "integer",
+            "description": "Video-to-audio models only. End frame (exclusive) of the span to score. Must be greater than videoSourceStartFrame."
+          },
           "quoteId": {
             "type": "string",
             "description": "Accepted quote_media id. Required for hosted generation."
@@ -4556,6 +4934,10 @@
           "mediaRef": {
             "type": "string",
             "description": "Asset ID to upscale. Required for BYOK and demo; with a quoteId it may be omitted, or must be the quoted source."
+          },
+          "sourceClipId": {
+            "type": "string",
+            "description": "Optional. A video clip (from get_timeline) of mediaRef. When the clip is trimmed, only the range it shows is upscaled, not the whole source. Hosted: pass it to quote_media, which uploads and prices that range."
           },
           "model": {
             "type": "string",
@@ -5111,7 +5493,7 @@
     "group": "loader",
     "function": {
       "name": "load_tools",
-      "description": "Attach the full schemas of one or more tool groups. Only the core group\u0027s tools are attached at first; before you call any tool below, load its group, and call the tool from your next step. A loaded group stays attached for the rest of the chat. Loading changes nothing in the project. Groups:\n- text (titles, captions, transcripts and text styles): add_texts, update_text, apply_style, list_fonts, list_text_styles, save_text_style, remove_text_style, add_captions, get_transcript, remove_words\n- audio (audio analysis, cleanup, ducking, beats, sync and linked audio): inspect_audio, denoise_audio, duck_audio, detect_beats, detect_audio_moments, remove_silence, sync_clips, split_av_trim, restore_linked_audio, link_clips, unlink_clips\n- look (color, effects, keyframes and copying clip attributes): apply_color, inspect_color, apply_effect, list_effects, copy_clip_attributes, set_keyframes\n- transitions (transitions between clips): add_transition, update_transition, remove_transition, list_transitions\n- framing (multi-video layouts, reframing and multicam): apply_layout, suggest_crop, get_multicam, manage_multicam, change_cam\n- markers (markers, moment detection and the timeline\u0027s In and Out marks): add_marker, list_markers, update_marker, remove_marker, set_timeline_marks, detect_shot_cuts, find_similar_frames\n- timeline (timelines, tracks, project settings and project templates): create_timeline, set_active_timeline, manage_tracks, set_project_settings, list_project_templates, save_project_template, remove_project_template\n- media (importing, organizing and relinking library media): import_media, organize_media, relink_media\n- generation (AI image, video and audio generation, quotes and upscaling): list_models, quote_image, quote_media, generate_image, edit_image, generate_video, generate_audio, generate_google, upscale_media, cancel_generation, resume_generation\n- export (exports, export presets and export jobs): export_project, export_frame, list_export_presets, save_export_preset, remove_export_preset, manage_exports",
+      "description": "Attach the full schemas of one or more tool groups. Only the core group\u0027s tools are attached at first; before you call any tool below, load its group, and call the tool from your next step. A loaded group stays attached for the rest of the chat. Loading changes nothing in the project. Groups:\n- text (titles, captions, transcripts and text styles): add_texts, update_text, apply_style, list_fonts, list_text_styles, save_text_style, remove_text_style, add_captions, get_transcript, remove_words\n- audio (audio analysis, cleanup, ducking, beats, sync and linked audio): inspect_audio, denoise_audio, duck_audio, detect_beats, detect_audio_moments, remove_silence, sync_clips, split_av_trim, restore_linked_audio, link_clips, unlink_clips\n- look (color, effects, masks, keyframes and copying clip attributes): add_adjustment_layer, apply_color, inspect_color, apply_effect, apply_mask, list_effects, copy_clip_attributes, set_keyframes\n- transitions (transitions between clips): add_transition, update_transition, remove_transition, list_transitions\n- framing (multi-video layouts, reframing and multicam): apply_layout, suggest_crop, get_multicam, manage_multicam, change_cam\n- markers (markers, moment detection and the timeline\u0027s In and Out marks): add_marker, list_markers, update_marker, remove_marker, set_timeline_marks, detect_shot_cuts, find_similar_frames\n- timeline (timelines, tracks, project settings and project templates): create_timeline, set_active_timeline, manage_tracks, set_project_settings, list_project_templates, save_project_template, remove_project_template\n- media (importing, organizing and relinking library media): import_media, organize_media, relink_media\n- generation (AI image, video and audio generation, quotes and upscaling): list_models, quote_image, quote_media, generate_image, edit_image, generate_video, generate_audio, generate_google, upscale_media, cancel_generation, resume_generation\n- export (exports, export presets and export jobs): export_project, export_frame, list_export_presets, save_export_preset, remove_export_preset, manage_exports",
       "parameters": {
         "type": "object",
         "properties": {

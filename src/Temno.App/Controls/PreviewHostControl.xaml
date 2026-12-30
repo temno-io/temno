@@ -134,6 +134,7 @@
                 PointerMoved="PreviewCanvasGrid_PointerMoved"
                 PointerPressed="PreviewCanvasGrid_PointerPressed"
                 PointerReleased="PreviewCanvasGrid_PointerReleased"
+                RightTapped="PreviewCanvasGrid_RightTapped"
                 SizeChanged="PreviewCanvasGrid_SizeChanged">
                 <MediaPlayerElement
                     x:Name="SourceVideoPlayer"

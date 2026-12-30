@@ -28,6 +28,8 @@ namespace Temno.App.Controls.MediaPanel;
 public sealed partial class MediaLibraryControl : UserControl, IEditorPanelSurface
 {
     internal const string MediaRefDragKey = "temnoMediaRef"; // matches TimelineControl.MediaRefDragKey
+    internal const string MediaSegmentStartDragKey = "temnoMediaSegmentStart"; // matches TimelineControl.MediaSegmentStartDragKey
+    internal const string MediaSegmentEndDragKey = "temnoMediaSegmentEnd"; // matches TimelineControl.MediaSegmentEndDragKey
     private const string MediaIdsDragKey = "Temno.MediaIds";
     private const string MediaFolderDragKey = "Temno.MediaFolderId";
     private const string FolderHeaderTag = "Temno.MediaFolderHeader";
@@ -36,6 +38,8 @@ public sealed partial class MediaLibraryControl : UserControl, IEditorPanelSurfa
     private readonly MediaImportService _importer = new();
     private readonly ThumbnailCache _thumbnailCache = new(MediaCachePaths.Default);
     private readonly Dictionary<(string Id, string SourcePath, int Height), ImageSource> _mediaThumbCache = new();
+    private readonly Dictionary<(string Id, string SourcePath, int TenthSeconds), ImageSource> _momentThumbCache = new();
+    private readonly HashSet<string> _collapsedSearchSections = new(StringComparer.Ordinal);
     private readonly Dictionary<string, SelectableMediaBorder> _liveMediaElements = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Border> _liveFolderElements = new(StringComparer.Ordinal);
     private readonly List<GeneratingOverlayControl> _activeGeneratingOverlays = [];
@@ -57,6 +61,11 @@ public sealed partial class MediaLibraryControl : UserControl, IEditorPanelSurfa
     private string _mediaLiveSearchText = "";
     private IReadOnlyList<string>? _mediaDeepSearchRefs;
     private string? _mediaDeepSearchQuery;
+    private IReadOnlyList<VisualMomentSearchHit> _mediaDeepMomentHits = [];
+    private IReadOnlyList<SpokenSearchHit> _mediaDeepSpokenHits = [];
+    private string? _mediaDeepSearchIndexMode;
+    private LibraryIndexingSnapshot _backgroundIndexing = LibraryIndexingSnapshot.Idle;
+    private int _momentThumbGeneration;
     private IReadOnlyDictionary<string, IReadOnlyList<string>> _mediaMatchedTags = new Dictionary<string, IReadOnlyList<string>>();
     private string? _selectionAnchorMediaId;
     private string? _selectedFolderId;
@@ -93,7 +102,11 @@ public sealed partial class MediaLibraryControl : UserControl, IEditorPanelSurfa
     public event EventHandler? RestoreKeyboardFocusIfTypingRequested;
     public event EventHandler? ToggleGenerationRequested;
     public event EventHandler<MediaEntryItem>? OpenSourceTabRequested;
+    public event EventHandler<MediaSourceSeekRequest>? OpenSourceAtSecondsRequested;
     public event EventHandler<MediaEntryItem>? InsertAtPlayheadRequested;
+    public event EventHandler<MediaSegmentInsertRequest>? InsertSegmentAtPlayheadRequested;
+    public event EventHandler? FindSimilarFramesRequested;
+    public event EventHandler? OpenSearchSettingsRequested;
     public event EventHandler? OpenPropertiesRequested;
     public event EventHandler<MediaClipUsage>? RevealClipInTimelineRequested;
     public event EventHandler<string>? OrganizeWithAgentRequested;
@@ -118,10 +131,10 @@ public sealed partial class MediaLibraryControl : UserControl, IEditorPanelSurfa
             _scrollSizeWired = true;
         }
         SyncMediaViewOptions();
-        MediaSearchBox.PlaceholderText = "Search files, tags, spoken";
+        MediaSearchBox.PlaceholderText = "Search media & moments";
         ToolTipService.SetToolTip(
             MediaSearchBox,
-            "Type to filter by name or tag. Press Enter for spoken words & visual search.\n" + VisualSearchQueryParser.SupportedGrammar);
+            "Type to filter by name or tag. Press Enter to search visual moments and spoken words.");
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
@@ -132,6 +145,7 @@ public sealed partial class MediaLibraryControl : UserControl, IEditorPanelSurfa
             _scrollSizeWired = false;
         }
         _thumbnailGeneration++;
+        _momentThumbGeneration++;
         _mediaSearchGeneration++;
         StopAllGeneratingOverlays();
         CancelMediaMomentDetection();
@@ -159,8 +173,10 @@ public sealed partial class MediaLibraryControl : UserControl, IEditorPanelSurfa
         {
             StopAllGeneratingOverlays();
             _mediaThumbCache.Clear();
+            _momentThumbCache.Clear();
             _selectedMediaIds.Clear();
             _expandedFolderIds.Clear();
+            ClearDeepSearchState();
             _boundSession = null;
             return;
         }
@@ -168,6 +184,7 @@ public sealed partial class MediaLibraryControl : UserControl, IEditorPanelSurfa
         if (!ReferenceEquals(_boundSession, session))
         {
             _mediaThumbCache.Clear();
+            _momentThumbCache.Clear();
             _selectedMediaIds.Clear();
             _selectionAnchorMediaId = null;
             _selectedFolderId = null;
@@ -178,8 +195,7 @@ public sealed partial class MediaLibraryControl : UserControl, IEditorPanelSurfa
             _currentMediaFolderId = null;
             _mediaFilter = MediaLibraryFilter.Empty;
             _mediaLiveSearchText = "";
-            _mediaDeepSearchRefs = null;
-            _mediaDeepSearchQuery = null;
+            ClearDeepSearchState();
             if (MediaSearchBox is not null) MediaSearchBox.Text = "";
         }
 
@@ -198,6 +214,25 @@ public sealed partial class MediaLibraryControl : UserControl, IEditorPanelSurfa
     }
 
     public void SetPlayheadFrame(int frame) => _playheadFrame = Math.Max(0, frame);
+
+    public void SetBackgroundIndexingStatus(LibraryIndexingSnapshot snapshot)
+    {
+        _backgroundIndexing = snapshot ?? LibraryIndexingSnapshot.Idle;
+        UpdateMediaStatusLineForIndexing();
+    }
+
+    private void MediaMatchFrameBtn_Click(object sender, RoutedEventArgs e)
+        => FindSimilarFramesRequested?.Invoke(this, EventArgs.Empty);
+
+    private void ClearDeepSearchState()
+    {
+        _mediaDeepSearchRefs = null;
+        _mediaDeepSearchQuery = null;
+        _mediaDeepMomentHits = [];
+        _mediaDeepSpokenHits = [];
+        _mediaDeepSearchIndexMode = null;
+        _momentThumbGeneration++;
+    }
 
     public void FlushPendingEdits()
     {
@@ -605,10 +640,6 @@ public sealed partial class MediaLibraryControl : UserControl, IEditorPanelSurfa
         importFolder.Click += ImportFolder_Click;
         menu.Items.Add(importFolder);
 
-        var matte = new MenuFlyoutItem { Text = "Create matte\u2026" };
-        matte.Click += CreateMatte_Click;
-        menu.Items.Add(matte);
-
         menu.Items.Add(new MenuFlyoutSeparator());
 
         var selectUnused = new MenuFlyoutItem { Text = "Select unused" };
@@ -642,6 +673,49 @@ public sealed partial class MediaLibraryControl : UserControl, IEditorPanelSurfa
         menu.Items.Add(organizeAgent);
 
         menu.ShowAt(MediaMoreBtn);
+    }
+
+    private void MediaNewItem_Click(object sender, RoutedEventArgs e)
+    {
+        var session = AppSession.Current.Session;
+        var menu = new MenuFlyout { ShouldConstrainToRootBounds = true };
+        var adjustment = new MenuFlyoutItem { Text = ClipPresentation.AdjustmentTitle, IsEnabled = session is not null };
+        AutomationProperties.SetName(adjustment, ClipPresentation.AdjustmentTitle);
+        ToolTipService.SetToolTip(adjustment, "Create a reusable layer to drag above the clips you want to adjust.");
+        adjustment.Click += CreateAdjustmentAsset_Click;
+        menu.Items.Add(adjustment);
+        var matte = new MenuFlyoutItem { Text = "Color matte\u2026", IsEnabled = session is not null };
+        AutomationProperties.SetName(matte, "Color matte");
+        ToolTipService.SetToolTip(matte, "Create a solid color image.");
+        matte.Click += CreateMatte_Click;
+        menu.Items.Add(matte);
+        WindowPopout.ShowMenuAt(menu, MediaNewItemBtn, PopoutSide.Bottom, PopoutAlignment.Right);
+    }
+
+    private void CreateAdjustmentAsset_Click(object sender, RoutedEventArgs e)
+    {
+        if (AppSession.Current.Session is not { } session) return;
+        FlushPendingEdits();
+        var result = MediaLibraryCommands.CreateAdjustmentAsset(session, _currentMediaFolderId, out var asset);
+        if (!result.Ok || asset is null)
+        {
+            ReportStatus(result.Error ?? "Could not create an adjustment layer.");
+            return;
+        }
+        SessionMutated?.Invoke(this, EventArgs.Empty);
+        if (!_liveMediaElements.ContainsKey(asset.Id)) ClearAllMediaFiltersAndSearch();
+        RequestClearTimelineSelection();
+        _selectedMediaIds.Clear();
+        _selectedMediaIds.Add(asset.Id);
+        _selectedFolderId = null;
+        _selectionAnchorMediaId = asset.Id;
+        UpdateMediaSelectionVisuals();
+        MediaSelectionChanged?.Invoke(this, EventArgs.Empty);
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_liveMediaElements.TryGetValue(asset.Id, out var card)) card.StartBringIntoView();
+        });
+        ReportStatus($"Created {asset.Name}. Drag it onto a video track or double-click to add it at the playhead.");
     }
 
     private void RebuildActiveFilterChips()
@@ -754,8 +828,7 @@ public sealed partial class MediaLibraryControl : UserControl, IEditorPanelSurfa
     {
         _mediaFilter = MediaLibraryFilter.Empty;
         _mediaLiveSearchText = "";
-        _mediaDeepSearchRefs = null;
-        _mediaDeepSearchQuery = null;
+        ClearDeepSearchState();
         _mediaSearchGeneration++;
         if (MediaSearchBox is not null) MediaSearchBox.Text = "";
         SyncMediaViewOptions();

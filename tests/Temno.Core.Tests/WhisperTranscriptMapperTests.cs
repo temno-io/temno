@@ -48,7 +48,49 @@ public sealed class WhisperTranscriptMapperTests
             ],
         };
         var words = WhisperTranscriptMapper.FromSegments([segment], "en").Words;
-        Assert.Equal([(1.1, 1.5), (2.0, 3.1), (3.1, 3.5)], words.Select(w => (w.Start!.Value, w.End!.Value)));
+        // A valid decoder end is a ceiling even when the next attention peak comes later.
+        Assert.Equal([(1.1, 1.5), (2.0, 3.0), (3.1, 3.5)], words.Select(w => (w.Start!.Value, w.End!.Value)));
+    }
+
+    [Fact]
+    public void Dtw_RejectsAnEarlyContractionPeak_AndCapsWordEndsEvenWithoutEnergyPauses()
+    {
+        var segment = new WhisperMappedSegment
+        {
+            Text = "else I'm here", Start = 3, End = 18,
+            Tokens =
+            [
+                new(" else", 3.7, 4.2) { DtwTime = 3.8 },
+                new(" I", 5.08, 5.58) { DtwTime = 5.58 },
+                new("'m", 5.58, 11.16) { DtwTime = 11.04 },
+                new(" here", 11.16, 18) { DtwTime = 11.16 },
+            ],
+        };
+        var words = WhisperTranscriptMapper.FromSegments([segment], "en").Words;
+        Assert.Equal(4.2, words[0].End);
+        Assert.Equal("I'm", words[1].Text);
+        Assert.Equal(11.04, words[1].Start);
+        Assert.Equal(11.16, words[1].End);
+        Assert.Equal(12.36, words[2].End!.Value, 6);
+
+        var mapped = new TranscriptionResult();
+        WhisperTranscriptMapper.AppendWindow(mapped, [segment], [new(4, 10.9), new(11.6, 18)], 50, 0, 18);
+        Assert.Equal(54, mapped.Words[0].End);
+        Assert.Equal(61.04, mapped.Words[1].Start!.Value, 6);
+        Assert.Equal(61.6, mapped.Words[^1].End);
+    }
+
+    [Fact]
+    public void Pauses_ExcludeDecoderNoiseAndBoundUntimedFallbackWords()
+    {
+        var mapped = new TranscriptionResult();
+        WhisperTranscriptMapper.AppendWindow(mapped,
+            [new() { Text = "speech noise tail", Start = 0, End = 12 }],
+            [new(0.8, 8.2)], 0, 0, 12);
+        Assert.Equal(["speech", "tail"], mapped.Words.Select(w => w.Text));
+        Assert.Equal(0.8, mapped.Words[0].End);
+        Assert.Equal(8.2, mapped.Words[1].Start);
+        Assert.Equal(9.4, mapped.Words[1].End!.Value, 6);
     }
 
     [Fact]

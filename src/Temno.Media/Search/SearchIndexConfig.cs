@@ -63,9 +63,27 @@ public static class SearchIndexConfig
         ISemanticVisualEmbedder onnx;
         try
         {
-            onnx = options.OnnxFactory is not null
-                ? options.OnnxFactory(path)
-                : OnnxSiglipEmbedder.Load(path);
+            if (options.OnnxFactory is not null)
+            {
+                onnx = options.OnnxFactory(path);
+            }
+            else
+            {
+                var explicitText = options.TextModelPath;
+                var explicitTok = options.TokenizerPath;
+                if (!string.IsNullOrWhiteSpace(explicitText) && !string.IsNullOrWhiteSpace(explicitTok))
+                {
+                    onnx = OnnxSiglipEmbedder.Load(path, explicitText, explicitTok);
+                }
+                else if (SiglipModelStore.TryResolveTextPair(path, out var textPath, out var tokPath))
+                {
+                    onnx = OnnxSiglipEmbedder.Load(path, textPath, tokPath);
+                }
+                else
+                {
+                    onnx = OnnxSiglipEmbedder.Load(path);
+                }
+            }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -75,9 +93,9 @@ public static class SearchIndexConfig
 
         if (onnx is OnnxSiglipEmbedder { Status: SemanticEmbedderStatus.Ready, EncodesPixels: true, SupportsTextEncoding: false } imageOnly)
         {
-            // D-3 ships the SigLIP 2 vision-only image tower for query-by-example visual
-            // similarity (VisualSimilarityDetector). Free-text Moments search stays on
-            // concept-space-v1 until a tokenizer + text tower ship.
+            // Vision-only ONNX powers query-by-example (VisualSimilarityDetector). Free-text
+            // Moments search falls back to concept-space-v1 until the paired text model + tokenizer
+            // are downloaded in Settings → Search.
             imageOnly.Dispose();
             return new SemanticConceptEmbedder(
                 $"SigLIP2 ONNX at '{path}' is image-tower-only (used for visual similarity). "
@@ -101,6 +119,12 @@ public sealed class SearchIndexCreateOptions
 
     /// <summary>Explicit file path (tests / injected stub). Skips store search when set.</summary>
     public string? ModelPath { get; init; }
+
+    /// <summary>Optional explicit SigLIP 2 text ONNX path (paired with <see cref="TokenizerPath"/>).</summary>
+    public string? TextModelPath { get; init; }
+
+    /// <summary>Optional explicit SentencePiece tokenizer.model path (paired with <see cref="TextModelPath"/>).</summary>
+    public string? TokenizerPath { get; init; }
 
     /// <summary>From <see cref="UserPreferences.ResolveSiglipModelPath"/> when using the store.</summary>
     public string? PreferencesModelPath { get; init; }

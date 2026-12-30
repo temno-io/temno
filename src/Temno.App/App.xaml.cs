@@ -39,6 +39,7 @@ public partial class App : Application
             // A development build seeds its own root first, so the newer shared state wins over Palmier Pro's.
             UserDataMigration.EnsureDevelopmentRootSeeded();
             UserDataMigration.EnsureMigrated();
+            UserDataMigration.EnsureNewChatModelDefaultCohort();
         }
         catch (Exception ex)
         {

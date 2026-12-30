@@ -2,6 +2,13 @@ using Temno.Core.Models;
 
 namespace Temno.Core.Editing;
 
+public enum ClipTrimEdge
+{
+    None,
+    Left,
+    Right,
+}
+
 /// <summary>
 /// Pure layout math for the timeline (Mac: Timeline/TimelineGeometry.swift).
 /// Frames → X uses <see cref="PixelsPerFrame"/>; Y uses per-track heights.
@@ -16,6 +23,7 @@ public sealed class TimelineGeometry
     public const double MinTrackHeight = 32.0;
     public const double MaxTrackHeight = 200.0;
     public const double TrackResizeHandleZone = 6.0;
+    public const double MinSelectTrimClipWidth = 6.0;
     public const double DefaultRulerHeight = 24.0;
     public const double DefaultHeaderWidth = 100.0;
     public const double ClipVerticalInset = 2.0;
@@ -357,5 +365,85 @@ public sealed class TimelineGeometry
         var fillsViewport = (double.IsFinite(scrollableHeight) && scrollableHeight > 1)
             || (double.IsFinite(viewportHeight) && viewportHeight > 1 && content + lip > viewportHeight);
         return fillsViewport ? Math.Max(0, content - lip) : content;
+    }
+
+    /// <summary>
+    /// Returns the track index whose bottom resize edge lies within <paramref name="zone"/>
+    /// of <paramref name="y"/> (matching <see cref="TrackYAt"/>), or <c>-1</c> if none.
+    /// </summary>
+    public int HitTestTrackResizeEdge(double y, double zone = TrackResizeHandleZone)
+    {
+        if (!double.IsFinite(y) || !double.IsFinite(zone) || zone <= 0)
+            return -1;
+
+        var bestIndex = -1;
+        var bestDistance = double.PositiveInfinity;
+        for (var i = 0; i < TrackCount; i++)
+        {
+            var bottom = CumulativeY[i] + TrackHeights[i];
+            var distance = Math.Abs(y - bottom);
+            if (distance <= zone && distance < bestDistance)
+            {
+                bestDistance = distance;
+                bestIndex = i;
+            }
+        }
+        return bestIndex;
+    }
+
+    /// <summary>
+    /// Resolves whether a pointer at <paramref name="contentX"/> inside a clip spanning
+    /// [<paramref name="clipX"/>, <paramref name="clipX"/> + <paramref name="clipWidth"/>]
+    /// targets the clip's left trim edge, right trim edge, or body (<see cref="ClipTrimEdge.None"/>).
+    /// </summary>
+    public static ClipTrimEdge HitTestClipTrimEdge(
+        double contentX,
+        double clipX,
+        double clipWidth,
+        double edgeHitPx,
+        bool trimToolActive,
+        bool allowLeft = true,
+        bool allowRight = true)
+    {
+        if (!double.IsFinite(contentX) || !double.IsFinite(clipX) || !double.IsFinite(clipWidth) || clipWidth <= 0)
+            return ClipTrimEdge.None;
+        if (!allowLeft && !allowRight)
+            return ClipTrimEdge.None;
+
+        var localX = contentX - clipX;
+        if (localX < 0 || localX > clipWidth)
+            return ClipTrimEdge.None;
+
+        if (trimToolActive)
+        {
+            if (allowLeft && allowRight)
+                return localX < clipWidth * 0.5 ? ClipTrimEdge.Left : ClipTrimEdge.Right;
+            return allowLeft ? ClipTrimEdge.Left : ClipTrimEdge.Right;
+        }
+
+        if (!double.IsFinite(edgeHitPx) || edgeHitPx <= 0 || clipWidth < MinSelectTrimClipWidth)
+            return ClipTrimEdge.None;
+
+        // Reserve the center third of narrow clips for body move/selection so edges stay symmetric.
+        var effectiveHit = Math.Min(edgeHitPx, clipWidth / 3.0);
+        var inLeft = allowLeft && localX <= effectiveHit;
+        var inRight = allowRight && localX >= clipWidth - effectiveHit;
+        if (inLeft && inRight)
+            return localX <= clipWidth * 0.5 ? ClipTrimEdge.Left : ClipTrimEdge.Right;
+        if (inLeft) return ClipTrimEdge.Left;
+        if (inRight) return ClipTrimEdge.Right;
+        return ClipTrimEdge.None;
+    }
+
+    /// <summary>
+    /// Visual trim handle width capped inside narrow clips so left and right handles stay flush
+    /// inside [<c>clipX</c>, <c>clipX + clipWidth</c>] and never spill into neighbouring clips.
+    /// </summary>
+    public static double TrimHandleVisualWidth(double clipWidth, double maxHandleWidth, bool trimToolActive)
+    {
+        if (!double.IsFinite(clipWidth) || clipWidth <= 0 || !double.IsFinite(maxHandleWidth) || maxHandleWidth <= 0)
+            return 0;
+        var cap = trimToolActive ? clipWidth * 0.5 : clipWidth / 3.0;
+        return Math.Clamp(cap, Math.Min(2.0, clipWidth), Math.Min(maxHandleWidth, clipWidth));
     }
 }

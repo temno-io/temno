@@ -242,8 +242,13 @@ public sealed class TranscriptIndexViewModelTests
         Assert.Equal("L1", restoredA.LinkGroupId);
     }
 
-    [Fact]
-    public void CutPlan_LinkedAvPartnerTrackWithStrayClip_RefusesCleanly()
+    // The linked picture sits on a track with an unrelated clip. When the linked picture comes first nothing linked
+    // has to move, so the cut goes ahead and the unrelated clip stays whole; when it comes last it would have to move
+    // left into that clip, and the cut is refused.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void CutPlan_LinkedAvPartnerTrackWithStrayClip_NeverCutsTheStray(bool linkedPictureLast)
     {
         var words = new[]
         {
@@ -263,12 +268,12 @@ public sealed class TranscriptIndexViewModelTests
         session.ActiveTimeline.Tracks[0].Clips.Add(new Clip
         {
             Id = "v1", MediaRef = "media", MediaType = ClipType.video,
-            StartFrame = 0, DurationFrames = 10, LinkGroupId = "L1",
+            StartFrame = linkedPictureLast ? 90 : 0, DurationFrames = 10, LinkGroupId = "L1",
         });
         session.ActiveTimeline.Tracks[0].Clips.Add(new Clip
         {
             Id = "stray", MediaRef = "otherMedia", MediaType = ClipType.video,
-            StartFrame = 10, DurationFrames = 90,
+            StartFrame = linkedPictureLast ? 0 : 10, DurationFrames = 90,
         });
         session.ActiveTimeline.Tracks[2].Clips.Add(new Clip
         {
@@ -277,11 +282,18 @@ public sealed class TranscriptIndexViewModelTests
         });
 
         var result = plan.ApplyTo(session);
-        Assert.False(result.Ok);
-        Assert.Contains("unlinked clip", result.Error, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("broll", result.Error, StringComparison.Ordinal);
+        var stray = session.ActiveTimeline.Tracks[0].Clips.Single(c => c.Id == "stray");
+        Assert.Equal((linkedPictureLast ? 0 : 10, 90), (stray.StartFrame, stray.DurationFrames));
         Assert.Equal(2, session.ActiveTimeline.Tracks[0].Clips.Count);
-        Assert.Equal(100, Assert.Single(session.ActiveTimeline.Tracks[2].Clips).DurationFrames);
+        if (linkedPictureLast)
+        {
+            Assert.False(result.Ok);
+            Assert.Contains("Nothing was cut: track 0 (V2) holds clip stray (\"broll\") inside the cut", result.Error, StringComparison.Ordinal);
+            Assert.Equal(100, Assert.Single(session.ActiveTimeline.Tracks[2].Clips).DurationFrames);
+            return;
+        }
+        Assert.True(result.Ok, result.Error);
+        Assert.Equal(100 - plan.RemovedFrames, session.ActiveTimeline.Tracks[2].Clips.Sum(c => c.DurationFrames));
     }
 
     [Fact]

@@ -169,6 +169,12 @@ public static class KeyframeCommands
         if (prop is null)
             return EditResult.Fail($"Unknown keyframe property: {property}");
 
+        // Nothing on this frame: nothing to remove, and no undo step that would undo nothing.
+        if (FindEditableClip(session, clipId, out var present).Ok
+            && TryOffset(present!, timelineFrame, out _)
+            && !HasKeyframeAt(present!, prop, timelineFrame))
+            return EditResult.Success();
+
         return WithUndo(session, () =>
         {
             var found = FindEditableClip(session, clipId, out var clip);

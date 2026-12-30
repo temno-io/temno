@@ -23,13 +23,41 @@ using Windows.Foundation;
 using Windows.System;
 using Windows.UI;
 using Windows.UI.Core;
+using ClipModel = Temno.Core.Models.Clip;
 using Colors = Microsoft.UI.Colors;
 
 namespace Temno.App.Controls;
 
 public sealed partial class TimelineControl : UserControl
 {
+    public const string MediaSegmentStartDragKey = "temnoMediaSegmentStart";
+    public const string MediaSegmentEndDragKey = "temnoMediaSegmentEnd";
+
     // drag media from the panel onto the timeline ---
+
+    private static bool TryReadDraggedSegment(DataPackageView data, out double startSeconds, out double endSeconds)
+    {
+        startSeconds = 0;
+        endSeconds = 0;
+        if (data.Properties.TryGetValue(MediaSegmentStartDragKey, out var sObj)
+            && data.Properties.TryGetValue(MediaSegmentEndDragKey, out var eObj)
+            && sObj is double start && eObj is double end
+            && double.IsFinite(start) && double.IsFinite(end)
+            && start >= 0 && end > start)
+        {
+            startSeconds = start;
+            endSeconds = end;
+            return true;
+        }
+        return false;
+    }
+
+    private int SegmentDurationFrames(string? mediaRef, double startSeconds, double endSeconds)
+    {
+        var fps = _session?.ActiveTimeline.Rate.FramesPerSecond ?? 30;
+        var entry = _session?.Manifest.Entries.FirstOrDefault(e => e.Id == mediaRef);
+        return EditCommands.ComputeTrimmedSegmentFrames(startSeconds, endSeconds, entry?.Duration ?? 0, fps).DurationFrames;
+    }
 
     private void LaneCanvas_DragOver(object sender, DragEventArgs e)
     {
@@ -55,6 +83,28 @@ public sealed partial class TimelineControl : UserControl
         }
 
         var mediaRef = e.DataView.Properties[MediaRefDragKey] as string;
+        if (ClipModel.IsAdjustmentReference(mediaRef))
+        {
+            var target = AdjustmentTarget(e.GetPosition(BodyScroll));
+            if (MediaLibraryCommands.PlanAdjustmentDrop(_session.ActiveTimeline, target.Frame, target.Track) is not { } drop)
+            {
+                HideDropGhost();
+                e.AcceptedOperation = DataPackageOperation.None;
+                e.Handled = true;
+                return;
+            }
+            e.AcceptedOperation = DataPackageOperation.Copy;
+            if (e.DragUIOverride is { } ui)
+            {
+                ui.IsContentVisible = false;
+                ui.Caption = drop.NewTrack ? "Add layer above" : "Add adjustment layer";
+                ui.IsCaptionVisible = true;
+            }
+            if (drop.NewTrack) ShowDropNewTrackIndicator(drop.TrackIndex, drop.StartFrame, drop.EndFrame - drop.StartFrame);
+            else ShowDropGhost(drop.TrackIndex, drop.StartFrame, drop.EndFrame - drop.StartFrame);
+            e.Handled = true;
+            return;
+        }
         var mediaType = MediaTypeForRef(mediaRef);
         var (trackIndex, startFrame, newTrackInsertIndex) = DropTarget(e, mediaType);
         if (trackIndex < 0 && newTrackInsertIndex is null)
@@ -73,10 +123,15 @@ public sealed partial class TimelineControl : UserControl
             e.DragUIOverride.IsGlyphVisible = false;
         }
 
+        var hasSegment = TryReadDraggedSegment(e.DataView, out var segStart, out var segEnd);
+        var dropDurationFrames = hasSegment
+            ? SegmentDurationFrames(mediaRef, segStart, segEnd)
+            : MediaDurationFrames(mediaRef);
+
         if (newTrackInsertIndex is int insertAt)
-            ShowDropNewTrackIndicator(insertAt, startFrame, MediaDurationFrames(mediaRef));
+            ShowDropNewTrackIndicator(insertAt, startFrame, dropDurationFrames);
         else
-            ShowDropGhost(trackIndex, startFrame, MediaDurationFrames(mediaRef));
+            ShowDropGhost(trackIndex, startFrame, dropDurationFrames);
         e.Handled = true;
     }
 
@@ -92,6 +147,12 @@ public sealed partial class TimelineControl : UserControl
 
         var entry = _session.Manifest.Entries.FirstOrDefault(x => x.Id == mediaRef);
         if (entry is null) return;
+        if (ClipModel.IsAdjustmentReference(mediaRef))
+        {
+            var target = AdjustmentTarget(e.GetPosition(BodyScroll));
+            e.Handled = InsertAdjustmentAsset(mediaRef, target.Frame, target.Track);
+            return;
+        }
 
         var mediaType = entry.Type switch
         {
@@ -116,30 +177,59 @@ public sealed partial class TimelineControl : UserControl
             if (trackIndex < 0 && newTrackInsertIndex is null) return;
         }
 
+        (int TrimStartFrame, int DurationFrames, int TrimEndFrame)? segmentRange = null;
+        if (mediaType != ClipType.image && TryReadDraggedSegment(e.DataView, out var segStart, out var segEnd))
+        {
+            segmentRange = EditCommands.ComputeTrimmedSegmentFrames(
+                segStart, segEnd, entry.Duration, _session.ActiveTimeline.Rate.FramesPerSecond);
+        }
+
         e.Handled = newTrackInsertIndex is int insertAt
-            ? InsertLibraryMediaToNewTrack(mediaRef, insertAt, startFrame)
-            : InsertLibraryMedia(mediaRef, trackIndex, startFrame);
+            ? InsertLibraryMediaToNewTrack(mediaRef, insertAt, startFrame, segmentRange)
+            : InsertLibraryMedia(mediaRef, trackIndex, startFrame, segmentRange);
     }
 
     public bool InsertLibraryMediaAtPlayhead(string mediaRef)
+        => InsertLibraryMediaAtPlayheadCore(mediaRef, segmentRange: null);
+
+    public bool InsertLibraryMediaSegmentAtPlayhead(string mediaRef, double startSeconds, double endSeconds)
     {
         if (_session is null) return false;
+        var entry = _session.Manifest.Entries.FirstOrDefault(e => e.Id == mediaRef);
+        if (entry is null) return false;
+        if (entry.Type == ClipType.image || !double.IsFinite(startSeconds) || !double.IsFinite(endSeconds) || endSeconds <= startSeconds)
+            return InsertLibraryMediaAtPlayhead(mediaRef);
+        var range = EditCommands.ComputeTrimmedSegmentFrames(
+            startSeconds, endSeconds, entry.Duration, _session.ActiveTimeline.Rate.FramesPerSecond);
+        return InsertLibraryMediaAtPlayheadCore(mediaRef, range);
+    }
+
+    private bool InsertLibraryMediaAtPlayheadCore(
+        string mediaRef,
+        (int TrimStartFrame, int DurationFrames, int TrimEndFrame)? segmentRange)
+    {
+        if (_session is null) return false;
+        if (ClipModel.IsAdjustmentReference(mediaRef))
+            return InsertAdjustmentAsset(mediaRef, _playheadFrame, null);
         var mediaType = MediaTypeForRef(mediaRef);
         var track = EditCommands.DefaultTrackForMedia(_session.ActiveTimeline, mediaType);
         if (track >= 0)
-            return InsertLibraryMedia(mediaRef, track, _playheadFrame);
+            return InsertLibraryMedia(mediaRef, track, _playheadFrame, segmentRange);
         var insertAt = EditCommands.PartitionedInsertionIndex(
             _session.ActiveTimeline, mediaType == ClipType.audio ? ClipType.audio : ClipType.video);
-        return InsertLibraryMediaToNewTrack(mediaRef, insertAt, _playheadFrame);
+        return InsertLibraryMediaToNewTrack(mediaRef, insertAt, _playheadFrame, segmentRange);
     }
 
-    private bool InsertLibraryMediaToNewTrack(string mediaRef, int insertIndex, int startFrame)
+    private bool InsertLibraryMediaToNewTrack(
+        string mediaRef, int insertIndex, int startFrame,
+        (int TrimStartFrame, int DurationFrames, int TrimEndFrame)? segmentRange = null)
     {
         if (_session is null) return false;
         var entry = _session.Manifest.Entries.FirstOrDefault(e => e.Id == mediaRef);
         if (entry is null) return false;
         var mediaType = MediaTypeForRef(mediaRef);
-        var duration = MediaDurationFrames(mediaRef);
+        var fullDuration = MediaDurationFrames(mediaRef);
+        var (trimStart, duration, trimEnd) = segmentRange ?? (0, fullDuration, 0);
         var trackType = mediaType == ClipType.audio ? ClipType.audio : ClipType.video;
         var clip = new Clip
         {
@@ -148,6 +238,8 @@ public sealed partial class TimelineControl : UserControl
             SourceClipType = mediaType,
             StartFrame = startFrame,
             DurationFrames = duration,
+            TrimStartFrame = trimStart,
+            TrimEndFrame = trimEnd,
             Transform = LayoutEngine.FitTransform(entry, _session.ActiveTimeline),
         };
 
@@ -172,13 +264,16 @@ public sealed partial class TimelineControl : UserControl
         return true;
     }
 
-    private bool InsertLibraryMedia(string mediaRef, int trackIndex, int startFrame)
+    private bool InsertLibraryMedia(
+        string mediaRef, int trackIndex, int startFrame,
+        (int TrimStartFrame, int DurationFrames, int TrimEndFrame)? segmentRange = null)
     {
         if (_session is null) return false;
         var entry = _session.Manifest.Entries.FirstOrDefault(e => e.Id == mediaRef);
         if (entry is null) return false;
         var mediaType = MediaTypeForRef(mediaRef);
-        var duration = MediaDurationFrames(mediaRef);
+        var fullDuration = MediaDurationFrames(mediaRef);
+        var (trimStart, duration, trimEnd) = segmentRange ?? (0, fullDuration, 0);
         var videoClip = new Clip
         {
             MediaRef = mediaRef,
@@ -186,6 +281,8 @@ public sealed partial class TimelineControl : UserControl
             SourceClipType = mediaType,
             StartFrame = startFrame,
             DurationFrames = duration,
+            TrimStartFrame = trimStart,
+            TrimEndFrame = trimEnd,
             Transform = LayoutEngine.FitTransform(entry, _session.ActiveTimeline),
         };
 

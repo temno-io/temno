@@ -37,6 +37,7 @@ $repoRoot = Get-TemnoRepoRoot -StartPath $PSScriptRoot
 $projectPath = Join-Path $repoRoot 'src\Temno.App\Temno.App.csproj'
 $coreProjectPath = Join-Path $repoRoot 'src\Temno.Core\Temno.Core.csproj'
 $whisperModelPath = Join-Path $repoRoot 'tools\whisper\ggml-base.en.bin'
+$siglipModelPath = Join-Path $repoRoot 'tools\siglip\siglip2-base-patch16-256.onnx'
 
 # Every check on a finished ZIP, in the order a wrong build is cheapest to refuse. Returns what the ZIP is.
 function Assert-TemnoZipPayload {
@@ -94,6 +95,8 @@ function Assert-TemnoZipPayload {
     }
 
     $whisper = Assert-TemnoWhisperPackageEntry -PackagePath $PackagePath
+    $siglip = Assert-TemnoSiglipPackageEntry -PackagePath $PackagePath
+    $silero = Assert-TemnoSileroPackageEntry -PackagePath $PackagePath
     Assert-TemnoFfmpegPackage -PackagePath $PackagePath -Pin $FfmpegPin
     Assert-TemnoPackageRootNotices -PackagePath $PackagePath -RepoRoot $repoRoot -FfmpegNoticesPath $FfmpegNoticesPath
     $vcRuntime = Assert-TemnoVcRuntimePackaged -PackagePath $PackagePath -ExpectedHashes $ExpectedVcRuntimeHashes
@@ -109,6 +112,10 @@ function Assert-TemnoZipPayload {
         Entries = $names.Count
         LongestEntry = $longest.Length
         WhisperModelSha256 = $whisper.Sha256
+        SiglipModelSha256 = $siglip.Sha256
+        SiglipTextModelSha256 = $siglip.TextSha256
+        SiglipTokenizerSha256 = $siglip.TokenizerSha256
+        SileroModelSha256 = $silero.Sha256
         FfmpegVersion = $FfmpegPin.Version
         FfmpegSourceCommit = $FfmpegPin.SourceCommit
         VcRuntimeVersion = $vcRuntime.Version
@@ -158,8 +165,12 @@ $zipPath = Join-Path $fullOutputDirectory $zipName
 $buildingPath = "$zipPath.building"
 
 & (Join-Path $PSScriptRoot 'ensure-whisper-model.ps1')
+& (Join-Path $PSScriptRoot 'ensure-siglip-model.ps1')
+& (Join-Path $PSScriptRoot 'ensure-silero-vad-model.ps1')
 $whisperModelInfo = Assert-TemnoWhisperModelFile -Path $whisperModelPath
 Write-Host "Whisper model verified: $($whisperModelInfo.Bytes) bytes, SHA-256 $($whisperModelInfo.Sha256)" -ForegroundColor DarkGray
+$siglipModelInfo = Assert-TemnoSiglipModelFile -Path $siglipModelPath
+Write-Host "SigLIP 2 models verified: vision $($siglipModelInfo.Bytes) B, text $($siglipModelInfo.TextBytes) B, tokenizer $($siglipModelInfo.TokenizerBytes) B" -ForegroundColor DarkGray
 
 # Temno.App.csproj ships the runtime only when this folder holds it, so a clean clone would publish without it.
 $vcRuntimeDir = Join-Path $repoRoot 'tools\vcruntime'

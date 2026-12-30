@@ -137,6 +137,136 @@ public sealed class SequentialFrameSourceTests
     }
 
     [Fact]
+    public async Task ConcurrentColdRequestsShareAnOpenWhileAnUnrelatedPositionStartsIndependently()
+    {
+        if (!IsFfmpegAvailable()) return;
+        var path = await GenerateTestVideoAsync();
+        try
+        {
+            var probe = new PausedProbe();
+            using var source = new SequentialFrameSource(probe: probe, maxDimension: 320);
+            var first = source.GetFrameAsync(path, 0);
+            var copy = source.GetFrameAsync(path, 0);
+            var warm = source.PrerollAsync(path, 0);
+            using var stop = new CancellationTokenSource();
+            var cancelled = source.GetFrameAsync(path, 0, stop.Token);
+            stop.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelled);
+
+            // The other side of the dissolve is still within the forward catch-up
+            // window. It must not queue behind the blocked cold read at zero.
+            var incoming = source.GetFrameAsync(path, 1);
+            var simultaneous = probe.Calls;
+            probe.Release.SetResult();
+            using var a = await first;
+            using var b = await copy;
+            using var c = await incoming;
+            await warm;
+            Assert.Equal(2, simultaneous);
+            Assert.Equal(2, source.RestartCount);
+            Assert.Equal(2, source.LivePipeCount);
+            Assert.Equal(0, source.PrerollCount);
+            Assert.NotSame(a, b);
+            Assert.Same(a.Data, b.Data);
+            Assert.NotEqual(a.Data, c.Data);
+            using var left = await source.GetFrameAsync(path, 1 / 30d);
+            using var right = await source.GetFrameAsync(path, 31 / 30d);
+            Assert.Equal(2, source.RestartCount);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public async Task CancelledColdOpenerReleasesTheGateForAnotherDemand()
+    {
+        if (!IsFfmpegAvailable()) return;
+        var path = await GenerateTestVideoAsync();
+        try
+        {
+            var probe = new PausedProbe();
+            using var source = new SequentialFrameSource(probe: probe, maxDimension: 320);
+            using var stop = new CancellationTokenSource();
+            var first = source.GetFrameAsync(path, 0, stop.Token);
+            var follower = source.GetFrameAsync(path, 0);
+            Assert.Equal(1, probe.Calls);
+            stop.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
+            probe.Release.SetResult();
+            using var frame = await follower.WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.Equal(320, frame.Width);
+            Assert.Equal(1, source.RestartCount);
+            Assert.Equal(1, source.LivePipeCount);
+        }
+        finally { File.Delete(path); }
+    }
+
+    private sealed class PausedProbe : IMediaProbe
+    {
+        public readonly TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public int Calls;
+
+        public async Task<MediaProbeResult> ProbeAsync(string path, CancellationToken cancellationToken = default)
+        {
+            Interlocked.Increment(ref Calls);
+            await Release.Task.WaitAsync(cancellationToken);
+            return new MediaProbeResult(2, 320, 240, 30, false, true, "h264");
+        }
+    }
+
+    [Fact]
+    public async Task IdleReaderExpiresWithoutANewDemandButReservedCutAndHeldPixelsSurvive()
+    {
+        if (!IsFfmpegAvailable()) return;
+        var path = await GenerateTestVideoAsync();
+        try
+        {
+            using var source = new SequentialFrameSource(maxDimension: 320);
+            using var held = await source.GetFrameAsync(path, 0);
+            var saved = held.Data.ToArray();
+            await source.PrerollAsync(path, 1);
+            Assert.Equal(2, source.LivePipeCount);
+
+            // The playback clock is stopped. Polling the count must not be
+            // required for cleanup, and the upcoming cut stays reserved.
+            await Task.Delay(SequentialFrameSource.IdlePipeMilliseconds + 750);
+            Assert.Equal(1, source.LivePipeCount);
+            using var cut = await source.GetFrameAsync(path, 1);
+            Assert.Equal(1, source.RestartCount);
+            Assert.Equal(1, source.PrerollCount);
+            Assert.NotEqual(saved, cut.Data);
+            Assert.Equal(saved, held.Data);
+            using var rewind = await source.GetFrameAsync(path, 0);
+            Assert.Equal(2, source.RestartCount);
+            Assert.Equal(saved, rewind.Data);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public async Task ConvergedReadersReleaseTheOlderDecoderAndKeepTheNextFrameWarm()
+    {
+        if (!IsFfmpegAvailable()) return;
+        var path = await GenerateTestVideoAsync();
+        try
+        {
+            using var source = new SequentialFrameSource(maxDimension: 320);
+            using var first = await source.GetFrameAsync(path, 0);
+            await source.PrerollAsync(path, 1);
+            using var second = await source.GetFrameAsync(path, 1);
+            using var previous = await source.GetFrameAsync(path, 29 / 30d);
+            using var converged = await source.GetFrameAsync(path, 1);
+            Assert.Equal(second.Data, converged.Data);
+            Assert.Equal(2, source.LivePipeCount);
+            await Task.Delay((int)SequentialFrameSource.HotPipeMilliseconds * 3);
+            Assert.Equal(1, source.LivePipeCount);
+            using var next = await source.GetFrameAsync(path, 31 / 30d);
+            Assert.Equal(1, source.RestartCount);
+            Assert.Equal(1, source.PrerollCount);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
     public async Task DuplicateTimestamp_ReusesLastFrameWithoutRestart()
     {
         if (!IsFfmpegAvailable())
@@ -204,8 +334,8 @@ public sealed class SequentialFrameSourceTests
         }
         finally
         {
-            if (File.Exists(path))
-                try { File.Delete(path); } catch { /* ignore */ }
+            File.Delete(path);
+            Assert.False(File.Exists(path));
         }
     }
 

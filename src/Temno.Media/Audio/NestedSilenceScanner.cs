@@ -183,9 +183,15 @@ public sealed class NestedSilenceScanner
             var stereo = AudioMixer.Mix(decoded.Segments, carrier.StartFrame, carrier.DurationFrames,
                 timeline.Rate, SilenceDetector.SampleRate, 2);
             var peaks = new float[stereo.Length / 2];
+            var mono = new float[peaks.Length];
             for (var i = 0; i < peaks.Length; i++)
+            {
                 peaks[i] = Math.Max(Math.Abs(stereo[i * 2]), Math.Abs(stereo[i * 2 + 1]));
-            foreach (var range in SilenceDetector.AnalyzeSamples(peaks, SilenceDetector.SampleRate, options))
+                mono[i] = (stereo[i * 2] + stereo[i * 2 + 1]) * 0.5f;
+            }
+            // The same speech gate a plain clip gets: the voice model listens to the mixed program.
+            var speech = SilenceDetector.SpeechCells(mono, cancellationToken);
+            foreach (var range in SilenceDetector.AnalyzeSamples(peaks, SilenceDetector.SampleRate, options, speech))
             {
                 int Place(double seconds) => Math.Clamp(carrier.StartFrame
                     + (int)Math.Round(timeline.Rate.FramesForSeconds(seconds), MidpointRounding.AwayFromZero),

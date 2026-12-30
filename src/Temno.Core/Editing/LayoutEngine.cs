@@ -235,6 +235,51 @@ public static class LayoutEngine
         return PlaceInRect(s.Rect, parsedFit, sourceW, sourceH, canvasW, canvasH, ax, ay);
     }
 
+    /// <summary>
+    /// Reframes a source to <paramref name="targetAspect"/> (width over height, in pixels): the centered crop that
+    /// gives the picture that shape, and the transform that draws the cropped picture as large as the canvas allows.
+    /// With the canvas's own aspect the picture covers the frame, so a 16:9 clip on a 9:16 timeline shows no bars.
+    /// A crop alone leaves the clip at its fitted size, bars and all.
+    /// </summary>
+    /// <param name="rotationDegrees">
+    /// The clip's own turn, which the caller keeps. A turned picture covers the target rectangle when the part of
+    /// it that shows is as large as that rectangle's bounding box along the picture's own axes, so the crop and
+    /// the size are worked out for that box: a 16:9 clip turned 90 degrees fills a 9:16 frame uncropped.
+    /// </param>
+    public static (Transform Transform, Crop Crop) Reframe(
+        double sourceW,
+        double sourceH,
+        double targetAspect,
+        int canvasW,
+        int canvasH,
+        double rotationDegrees = 0)
+    {
+        var canvasAspect = canvasW / (double)Math.Max(1, canvasH);
+        if (targetAspect <= 0 || canvasAspect <= 0)
+            return (new Transform(), new Crop());
+        var rect = targetAspect >= canvasAspect
+            ? new LayoutRect(0, (1 - canvasAspect / targetAspect) / 2, 1, canvasAspect / targetAspect)
+            : new LayoutRect((1 - targetAspect / canvasAspect) / 2, 0, targetAspect / canvasAspect, 1);
+
+        var radians = double.IsFinite(rotationDegrees) ? rotationDegrees * Math.PI / 180 : 0;
+        var sin = Math.Abs(Math.Sin(radians));
+        var cos = Math.Abs(Math.Cos(radians));
+        if (sin < 1e-9)
+            return PlaceInRect(rect, LayoutFit.Fill, sourceW, sourceH, canvasW, canvasH);
+
+        var slotW = rect.W * canvasW;
+        var slotH = rect.H * canvasH;
+        var needW = slotW * cos + slotH * sin;
+        var needH = slotW * sin + slotH * cos;
+        var crop = CropFittingAspect(sourceW, sourceH, needW / needH);
+        var shownW = Math.Max(1e-9, 1 - crop.Left - crop.Right);
+        var shownH = Math.Max(1e-9, 1 - crop.Top - crop.Bottom);
+        var w = needW / shownW / canvasW;
+        var h = needH / shownH / Math.Max(1, canvasH);
+        // The crop is centered, so the part that shows turns about the rectangle's own center.
+        return (Transform.FromTopLeft(rect.X + rect.W / 2 - w / 2, rect.Y + rect.H / 2 - h / 2, w, h), crop);
+    }
+
     /// <summary>Mac: EditorViewModel.layoutPlacement(for:in:fit:anchorX:anchorY:).</summary>
     public static (Transform Transform, Crop Crop) PlaceInRect(
         LayoutRect rect,

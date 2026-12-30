@@ -31,6 +31,7 @@ public sealed partial class TimelineControl : UserControl
 {
     private string ClipLabel(Clip clip)
     {
+        if (clip.IsAdjustmentLayer) return ClipPresentation.Title(clip, _session?.Manifest);
         if (!string.IsNullOrWhiteSpace(clip.TextContent)) return clip.TextContent!;
         if (_session is not null)
         {
@@ -121,9 +122,20 @@ public sealed partial class TimelineControl : UserControl
         ToggleOverwrite.IsChecked = EditorEditContext.Current.OverwriteOnMove;
         ToggleSnap.IsChecked = EditorEditContext.Current.SnapEnabled;
         if (mode != EditorToolMode.Blade)
+        {
             ClearBladeIndication();
-        else if (_bladeHoverPoint is { } hover)
-            UpdateBladeIndication(hover);
+            UpdateClipTrimEdgeIndicators();
+        }
+        else
+        {
+            _hoveredClipEdge = null;
+            _transitionTabHover = false;
+            _resizeCursor = false;
+            HideClipTrimEdgeIndicators();
+            if (_bladeHoverPoint is { } hover)
+                UpdateBladeIndication(hover);
+        }
+        SyncTimelineCursor();
     }
 
     private void ZoomIn_Click(object sender, RoutedEventArgs e) => ZoomIn();
@@ -331,6 +343,8 @@ public sealed partial class TimelineControl : UserControl
             }
         }
         SyncPlayheadTransforms();
+        if (_dragKind == DragKind.None && _hoveredClipEdge is not null)
+            ClearClipTrimHover();
         if (EditorEditContext.Current.ToolMode == EditorToolMode.Blade && _bladeHoverPoint is { } hover)
         {
             var adjusted = new Point(
@@ -357,6 +371,8 @@ public sealed partial class TimelineControl : UserControl
 
     private void HeaderScroll_ViewChanged(object? sender, ScrollViewerViewChangedEventArgs e)
     {
+        if (_trackResize is null && _hoveredTrackResizeId is not null)
+            ClearTrackResizeHover();
         if (_syncingScroll) return;
         if (_expectedHeaderSyncY is double expected)
         {

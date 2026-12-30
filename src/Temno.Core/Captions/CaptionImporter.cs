@@ -40,8 +40,9 @@ public static class CaptionImporter
     /// <summary>
     /// Builds one text clip per cue (sorted by start time). Timing policy is
     /// <see cref="CaptionSpecBuilder"/>: overlap ownership first, then gap closing (off by default
-    /// for subtitle import, matching Mac). A cue a later cue fully covers is dropped, and one that
-    /// loses frames to its neighbour is reported in <see cref="CaptionImportResult.Warnings"/>.
+    /// for subtitle import, matching Mac). No cue is dropped: two that start on the same frame keep
+    /// their order, the first on one frame and the second from the next. A cue that loses frames to
+    /// its neighbour is reported in <see cref="CaptionImportResult.Warnings"/>.
     /// Negative starts clamp to frame 0. All clips share one captionGroupId (fresh unless
     /// supplied), mirroring the Mac caption-generation pipeline. When style is null the TextStyle
     /// defaults are serialized explicitly so the clip round-trips like a Mac text clip.
@@ -108,10 +109,16 @@ public static class CaptionImporter
                 result.Warnings.Add(
                     $"Cue {cue.Index}: dropped; a later cue starts on or before its start frame.");
             }
-            else if (cue.Clip.DurationFrames < cue.DurationFrames || cue.Clip.StartFrame != cue.StartFrame)
+            else if (cue.Clip.StartFrame != cue.StartFrame)
             {
-                // Compare the start too: a cue that lost its first frame to the previous cue and was
-                // then extended forward by gap closing can end up longer than it started.
+                // A cue that lost its first frames to the cue before it. Report the start, not the
+                // length: gap closing can then extend it past the length it started with.
+                var frames = cue.Clip.StartFrame - cue.StartFrame;
+                result.Warnings.Add(
+                    $"Cue {cue.Index}: starts {frames} frame{(frames == 1 ? "" : "s")} later so it does not overlap the cue before it.");
+            }
+            else if (cue.Clip.DurationFrames < cue.DurationFrames)
+            {
                 result.Warnings.Add(
                     $"Cue {cue.Index}: trimmed to the next cue's start to avoid overlap.");
             }

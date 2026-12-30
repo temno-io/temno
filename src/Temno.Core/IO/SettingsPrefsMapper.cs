@@ -20,6 +20,7 @@ public sealed class SettingsDraft
     public bool TelemetryEnabled { get; set; }
     public bool PreferOnnx { get; set; } = true;
     public string OnnxModelPath { get; set; } = "";
+    public bool BackgroundIndexingEnabled { get; set; } = true;
     public string UpdateFeedUrl { get; set; } = "";
     public bool PreferHardwareEncode { get; set; } = true;
     public bool AgentPreferByok { get; set; }
@@ -48,6 +49,7 @@ public static class SettingsPrefsMapper
             TelemetryEnabled = prefs.Telemetry.Enabled,
             PreferOnnx = prefs.Search.PreferOnnx,
             OnnxModelPath = prefs.Search.OnnxModelPath,
+            BackgroundIndexingEnabled = prefs.Search.BackgroundIndexingEnabled,
             UpdateFeedUrl = prefs.Updates.FeedUrl,
             PreferHardwareEncode = prefs.Export.PreferHardwareEncode,
             AgentPreferByok = prefs.Agent.PreferByok,
@@ -75,6 +77,7 @@ public static class SettingsPrefsMapper
         prefs.Telemetry.Enabled = draft.TelemetryEnabled;
         prefs.Search.PreferOnnx = draft.PreferOnnx;
         prefs.Search.OnnxModelPath = draft.OnnxModelPath.Trim();
+        prefs.Search.BackgroundIndexingEnabled = draft.BackgroundIndexingEnabled;
         prefs.Updates.FeedUrl = draft.UpdateFeedUrl.Trim();
         prefs.Export.PreferHardwareEncode = draft.PreferHardwareEncode;
         prefs.Agent.PreferByok = draft.AgentPreferByok;

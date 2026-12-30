@@ -1,4 +1,5 @@
 ﻿using System;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Threading;
@@ -12,6 +13,9 @@ namespace Temno.Media.Cache;
 /// </summary>
 public sealed class ProxyTranscoder
 {
+    private static readonly TimeSpan ReapTimeout = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan StdioDrainTimeout = TimeSpan.FromSeconds(5);
+
     /// <summary>Pure, testable ffmpeg argument string for the proxy transcode.</summary>
     public static string BuildArguments(string sourcePath, string outputPath, int proxyHeight)
     {
@@ -40,6 +44,8 @@ public sealed class ProxyTranscoder
         int proxyHeight,
         CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         if (!File.Exists(sourcePath))
         {
             throw new FileNotFoundException("Media file not found.", sourcePath);
@@ -47,6 +53,8 @@ public sealed class ProxyTranscoder
 
         var ffmpegPath = FFmpegResolver.GetFFmpegPath();
         var arguments = BuildArguments(sourcePath, outputPath, proxyHeight);
+
+        cancellationToken.ThrowIfCancellationRequested();
 
         using var process = new Process();
         process.StartInfo.FileName = ffmpegPath;
@@ -60,21 +68,163 @@ public sealed class ProxyTranscoder
         {
             throw new InvalidOperationException($"Failed to start ffmpeg process: '{ffmpegPath}'");
         }
-        // Keep background proxy transcodes from starving interactive preview decode and playback.
-        try { process.PriorityClass = ProcessPriorityClass.BelowNormal; }
-        catch { /* process may have exited already or OS denied priority change */ }
-        using var cancellationRegistration = ProcessCancellation.KillOnCancellation(process, cancellationToken);
 
-        var stdoutTask = process.StandardOutput.ReadToEndAsync(cancellationToken);
-        var stderrTask = process.StandardError.ReadToEndAsync(cancellationToken);
-
-        await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
-        await stdoutTask.ConfigureAwait(false);
-        var stderr = await stderrTask.ConfigureAwait(false);
-
-        if (process.ExitCode != 0)
+        CancellationTokenRegistration cancellationRegistration = default;
+        StreamReader? stdoutReader = null;
+        StreamReader? stderrReader = null;
+        Task<string>? stdoutTask = null;
+        Task<string>? stderrTask = null;
+        var completedNormally = false;
+        try
         {
-            throw new InvalidOperationException($"ffmpeg exited with code {process.ExitCode}. Stderr: {stderr}");
+            cancellationRegistration = ProcessCancellation.KillOnCancellation(process, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+
+            // Keep background proxy transcodes from starving interactive preview decode and playback.
+            try { process.PriorityClass = ProcessPriorityClass.BelowNormal; }
+            catch { /* process may have exited already or OS denied priority change */ }
+
+            stdoutReader = process.StandardOutput;
+            stderrReader = process.StandardError;
+            stdoutTask = stdoutReader.ReadToEndAsync(CancellationToken.None);
+            stderrTask = stderrReader.ReadToEndAsync(CancellationToken.None);
+
+            await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+            await stdoutTask.WaitAsync(cancellationToken).ConfigureAwait(false);
+            var stderr = await stderrTask.WaitAsync(cancellationToken).ConfigureAwait(false);
+
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (process.ExitCode != 0)
+            {
+                throw new InvalidOperationException($"ffmpeg exited with code {process.ExitCode}. Stderr: {stderr}");
+            }
+
+            completedNormally = true;
         }
+        catch (Exception ex) when (ex is not OperationCanceledException && cancellationToken.IsCancellationRequested)
+        {
+            // Keep cancellation typed as cancellation even if the kill caused a non-zero exit
+            // or broken pipe before WaitForExitAsync observed the token.
+            cancellationToken.ThrowIfCancellationRequested();
+            throw;
+        }
+        finally
+        {
+            try
+            {
+                // Wait for any in-flight cancellation callback before reaping and disposing readers/process.
+                await cancellationRegistration.DisposeAsync().ConfigureAwait(false);
+                if (!completedNormally)
+                {
+                    // Process.Dispose does not stop or reap a running child; ensure ffmpeg has exited
+                    // and drain/observe stdio before closing reader handles and unwinding.
+                    await ReapProcessAsync(process, stdoutTask, stderrTask).ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                // Process.Dispose does not dispose redirected StreamReaders, which otherwise retain
+                // parent-side pipe handles until GC finalization.
+                DisposeReaderSafe(stdoutReader, stdoutTask);
+                DisposeReaderSafe(stderrReader, stderrTask);
+            }
+        }
+    }
+
+    private static void DisposeReaderSafe(StreamReader? reader, Task? drainTask)
+    {
+        if (reader is null)
+        {
+            return;
+        }
+
+        if (drainTask is not null && !drainTask.IsCompletedSuccessfully)
+        {
+            ObserveFault(drainTask);
+        }
+
+        try
+        {
+            reader.Dispose();
+        }
+        catch (Exception)
+        {
+            // Teardown errors must not mask cancellation or the primary transcode exception.
+        }
+    }
+
+    private static async Task ReapProcessAsync(
+        Process process,
+        Task<string>? stdoutTask,
+        Task<string>? stderrTask)
+    {
+        try
+        {
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+            }
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or NotSupportedException or Win32Exception)
+        {
+            // The process already exited or cannot be killed on this platform.
+        }
+
+        try
+        {
+            using var reapCts = new CancellationTokenSource(ReapTimeout);
+            await process.WaitForExitAsync(reapCts.Token).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or InvalidOperationException or Win32Exception)
+        {
+            // Avoid hanging indefinitely or masking the caller's exception if reaping times out or fails.
+        }
+
+        Task? allDrains = (stdoutTask, stderrTask) switch
+        {
+            (not null, not null) => Task.WhenAll(stdoutTask, stderrTask),
+            (not null, null) => stdoutTask,
+            (null, not null) => stderrTask,
+            _ => null,
+        };
+        if (allDrains is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await allDrains.WaitAsync(StdioDrainTimeout, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            ObserveFault(stdoutTask);
+            ObserveFault(stderrTask);
+            if (!ReferenceEquals(allDrains, stdoutTask) && !ReferenceEquals(allDrains, stderrTask))
+            {
+                ObserveFault(allDrains);
+            }
+        }
+        catch (Exception)
+        {
+            // The primary transcode or cancellation outcome takes precedence over a broken stdio drain.
+            ObserveFault(stdoutTask);
+            ObserveFault(stderrTask);
+        }
+    }
+
+    private static void ObserveFault(Task? task)
+    {
+        if (task is null)
+        {
+            return;
+        }
+
+        _ = task.ContinueWith(
+            static t => _ = t.Exception,
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
     }
 }

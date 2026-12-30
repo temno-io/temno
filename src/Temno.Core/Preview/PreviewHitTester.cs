@@ -314,7 +314,7 @@ public static class PreviewHitTester
 
     private static bool IsVisibleMediaClip(Clip clip, int frame)
     {
-        if (!clip.Enabled) return false;
+        if (!clip.Enabled || clip.IsAdjustmentLayer) return false;
         if (clip.MediaType is not (ClipType.video or ClipType.image or ClipType.sequence or ClipType.lottie))
             return false;
         if (!clip.Contains(frame)) return false;

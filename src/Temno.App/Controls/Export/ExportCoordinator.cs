@@ -43,6 +43,11 @@ public sealed class ExportCoordinator
         _dispatcherQueue = dispatcherQueue;
         ToolExecutor.ExportQueue.JobChanged += OnExportJobChanged;
         _attached = true;
+        try { ToolExecutor.ExportQueue.RestoreRecoveries(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            ReportStatus("Could not load retained exports. " + ex.Message);
+        }
     }
 
     public void Detach()
@@ -72,6 +77,33 @@ public sealed class ExportCoordinator
                 xamlRoot, dispatcherQueue, timeline, projectName, playheadFrame, initialStillFrame, session.PackagePath);
             switch (choice.Action)
             {
+                case ExportDialogAction.RetryAudio:
+                    ToolExecutor.ExportQueue.RetryAudio(choice.RecoveryId!, timeline, session.Resolver,
+                        SessionTimelineLookup.For(session), choice.RetrySettings!);
+                    ReportStatus("Retrying audio with the saved video…");
+                    QueueStateChanged?.Invoke(this, EventArgs.Empty);
+                    return;
+
+                case ExportDialogAction.DiscardRecovery:
+                    var discard = AppDialog.Create(xamlRoot);
+                    discard.Title = "Discard saved video?";
+                    discard.Content = new TextBlock
+                    {
+                        TextWrapping = TextWrapping.Wrap,
+                        Text = $"Discard the saved video and audio mix for {Path.GetFileName(choice.OutputPath)}? " +
+                            "You’ll need to render again. Your project and exported files stay intact."
+                    };
+                    discard.PrimaryButtonText = "Discard";
+                    discard.CloseButtonText = "Cancel";
+                    discard.DefaultButton = ContentDialogButton.Close;
+                    if (await discard.ShowAsync() == ContentDialogResult.Primary)
+                    {
+                        ReportStatus(ToolExecutor.ExportQueue.DiscardRecovery(choice.RecoveryId!)
+                            ? "Saved video discarded." : "The saved video is busy or unavailable.");
+                        QueueStateChanged?.Invoke(this, EventArgs.Empty);
+                    }
+                    return;
+
                 case ExportDialogAction.CancelPendingJobs:
                     var pendingIds = ToolExecutor.ExportQueue.Jobs
                         .Where(j => j.State.IsPending()).Select(j => j.Id).ToList();
@@ -120,7 +152,8 @@ public sealed class ExportCoordinator
             var preset = choice.Preset;
             if (outputPath is null || preset is null) return;
 
-            if (File.Exists(outputPath))
+            var replaceConfirmed = File.Exists(outputPath);
+            if (replaceConfirmed)
             {
                 var replace = AppDialog.Create(xamlRoot);
                 replace.Title = "Replace existing export?";
@@ -130,8 +163,8 @@ public sealed class ExportCoordinator
                 if (await replace.ShowAsync() != ContentDialogResult.Primary) return;
             }
 
-            // Compositor and renderer resolve from one seam.
-            var acceleration = choice.PreferHardware
+            // Compositor and effects resolve process-wide; PreferHardware selects the video encoder only.
+            var encodeAcceleration = choice.PreferHardware
                 ? HardwareAccelerationMode.PreferHardware
                 : HardwareAccelerationMode.Software;
             var exporter = new TimelineExporter(
@@ -139,12 +172,12 @@ public sealed class ExportCoordinator
                 new ExportFrameSource(),
                 session.Resolver,
                 timelineLookup: SessionTimelineLookup.For(session),
-                acceleration: acceleration,
+                acceleration: encodeAcceleration,
                 ownsFrameSource: true);
             exporter.AllowPartialPicture = allowPartialPicture;
 
             var enqueued = ToolExecutor.ExportQueue.EnqueueVideo(
-                exporter, timeline, preset, outputPath, range: choice.Range);
+                exporter, timeline, preset, outputPath, overwrite: replaceConfirmed, range: choice.Range);
             _exportersByJob[enqueued.Id] = exporter;
             ReportStatus(allowPartialPicture && preflight.HasProblems
                 ? $"Export queued with missing media · {preflight.Sentence}"
@@ -195,14 +228,12 @@ public sealed class ExportCoordinator
         }
 
         ReportStatus($"Exporting frame {choice.StillFrame}…");
-        var preferHw = UserPreferences.Load().ResolvePreferHardwareEncode();
-        var acceleration = preferHw ? HardwareAccelerationMode.PreferHardware : HardwareAccelerationMode.Software;
+        // Still-frame export uses no video encoder; compositor and effects resolve process-wide.
         using var exporter = new TimelineExporter(
             CompositorFactory.Create(),
             new ExportFrameSource(),
             session.Resolver,
             timelineLookup: SessionTimelineLookup.For(session),
-            acceleration: acceleration,
             ownsFrameSource: true);
         exporter.AllowPartialPicture = allowPartialPicture;
 
@@ -230,7 +261,7 @@ public sealed class ExportCoordinator
                         + (string.IsNullOrEmpty(job.EncoderNote) ? "" : $" — {job.EncoderNote}")
                         + " → " + job.OutputPath
                         + DroppedPictureSuffix(job.Id),
-                    ExportJobState.Failed => "Export failed: " + (job.Error ?? "unknown"),
+                    ExportJobState.Failed => "Export failed: " + (ExportQueueChrome.FailureMessage(job.Error, job.Recovery != null) ?? "unknown"),
                     ExportJobState.Cancelled => "Export canceled",
                     _ => null,
                 };
@@ -241,7 +272,8 @@ public sealed class ExportCoordinator
             else if (job.State == ExportJobState.Rendering)
             {
                 var pct = (int)Math.Round(job.Progress * 100);
-                ReportStatus($"Exporting… {pct}% ({job.CurrentFrame}/{job.TotalFrames})");
+                ReportStatus(job.Stage is { } stage && stage != "Rendering video" ? stage + "…"
+                    : $"Exporting… {pct}% ({job.CurrentFrame}/{job.TotalFrames})");
             }
         });
     }
@@ -365,12 +397,13 @@ public sealed class ExportCoordinator
         var file = await picker.PickSaveFileAsync();
         if (file is null) return;
 
-        var lookup = SessionTimelineLookup.For(session);
-        var report = fcpxml
-            ? FcpXmlExporter.Export(timeline, session.Resolver, file.Path, resolveTimeline: lookup)
-            : XmemlExporter.Export(timeline, session.Resolver, file.Path, resolveTimeline: lookup);
+        var path = file.Path;
+        var (report, companions) = await Task.Run(() =>
+            InterchangeMediaExporter.ExportAsync(session, timeline.Id, path, fcpxml, overwrite: true));
         // Name what the file does not carry rather than a bare "Exported".
         var exported = (fcpxml ? "Exported FCPXML → " : "Exported XMEML → ") + file.Name;
+        if (companions.Count > 0)
+            exported += companions.Count == 1 ? " + 1 animation" : $" + {companions.Count} animations";
         ReportStatus(report.OmissionSummary is { } left
             ? exported + " · not carried: " + left
             : exported);

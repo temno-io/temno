@@ -9,6 +9,7 @@ using Temno.App.Controls.Editor;
 using Temno.App.Controls.Shared;
 using Temno.App.Services;
 using Temno.App.Theme;
+using Temno.App.Views.Editor;
 using Temno.Core.Editing;
 using Temno.Core.Models;
 using Temno.Core.Session;
@@ -30,14 +31,21 @@ public sealed partial class TranscriptIndexControl : UserControl
     public event EventHandler<int>? SeekRequested;
     public event EventHandler? TimelineEdited;
     public event EventHandler? OpenCaptionsRequested;
+    public event EventHandler<EditorCommand>? DetectCommandRequested;
+    public event EventHandler<int>? SplitAtFrameRequested;
+    public event EventHandler<string>? AskAgentRequested;
 
     private readonly Dictionary<int, WordChip> _chips = [];
     private readonly Dictionary<int, FrameworkElement> _rowElements = [];
     private readonly SolidColorBrush _selectedFill;
     private readonly MarkerFilterStrip _markerFilterStrip = new();
+    private readonly MenuFlyout _markerDetectMenu = new();
     private readonly MenuFlyout _markerClearMenu = new();
     private readonly Dictionary<string, MarkerCard> _markerCards = new(StringComparer.Ordinal);
     private string? _currentMarkerId;
+    private string _transcriptSearchText = "";
+    private string _markerSearchText = "";
+    private bool _syncingSearchBox;
 
     private TranscriptIndexViewModel? _vm;
     private ProjectSession? _lastMarkersSession;
@@ -66,6 +74,9 @@ public sealed partial class TranscriptIndexControl : UserControl
 
         InitializeComponent();
         MarkerFilterChipsSlot.Child = _markerFilterStrip;
+        _markerDetectMenu.Opening += MarkerDetectMenu_Opening;
+        MarkerDetectBtn.Flyout = _markerDetectMenu;
+        WindowPopout.AttachMenu(_markerDetectMenu, MarkerDetectBtn, PopoutSide.Bottom, PopoutAlignment.Right);
         _markerClearMenu.Opening += MarkerClearMenu_Opening;
         MarkerClearBtn.Flyout = _markerClearMenu;
         WindowPopout.AttachMenu(_markerClearMenu, MarkerClearBtn, PopoutSide.Bottom, PopoutAlignment.Right);
@@ -135,6 +146,8 @@ public sealed partial class TranscriptIndexControl : UserControl
 
     private void DismissMarkerClearFlyout()
     {
+        MarkerDetectBtn.Flyout?.Hide();
+        _markerDetectMenu.Hide();
         MarkerClearBtn.Flyout?.Hide();
         _markerClearMenu.Hide();
     }
@@ -188,8 +201,8 @@ public sealed partial class TranscriptIndexControl : UserControl
 
             _vm = vm;
             _dirty = false;
-            if (vm is not null && !string.IsNullOrWhiteSpace(SearchBox.Text))
-                vm.SetSearchQuery(SearchBox.Text);
+            if (vm is not null && !string.IsNullOrWhiteSpace(_transcriptSearchText))
+                vm.SetSearchQuery(_transcriptSearchText);
             if (vm is null
                 || (_anchorWord is int a && vm.Words.All(w => w.Index != a))
                 || (_extentWord is int b && vm.Words.All(w => w.Index != b)))
@@ -249,22 +262,57 @@ public sealed partial class TranscriptIndexControl : UserControl
     {
         if (sender is not FrameworkElement fe || fe.Tag is not string tag)
             return;
-        _transcriptMode = tag != "Markers";
+        var nextTranscript = tag != "Markers";
+        if (nextTranscript == _transcriptMode)
+            return;
+        _transcriptMode = nextTranscript;
         if (_transcriptMode)
             DismissMarkerClearFlyout();
         TranscriptModeBtn.IsChecked = _transcriptMode;
         MarkersModeBtn.IsChecked = !_transcriptMode;
-        ApplySurface();
-        UpdateSelectionChrome();
+        SyncSearchBoxForMode();
         if (!_transcriptMode)
             RenderMarkers(AppSession.Current.Session);
+        ApplySurface();
+        UpdateSelectionChrome();
+    }
+
+    private void SyncSearchBoxForMode()
+    {
+        _syncingSearchBox = true;
+        try
+        {
+            SearchBox.Text = _transcriptMode ? _transcriptSearchText : _markerSearchText;
+            SearchBox.PlaceholderText = _transcriptMode ? "Search transcript" : "Filter markers";
+            AutomationProperties.SetName(SearchBox, _transcriptMode ? "Search transcript" : "Filter markers");
+            ToolTipService.SetToolTip(
+                SearchBox,
+                _transcriptMode
+                    ? "Filter sentences. Enter jumps to the next match."
+                    : "Filter markers by name, kind, note, or timecode. Enter jumps to the next match.");
+        }
+        finally
+        {
+            _syncingSearchBox = false;
+        }
     }
 
     private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
     {
+        if (_syncingSearchBox)
+            return;
+        var text = SearchBox.Text ?? "";
+        if (!_transcriptMode)
+        {
+            _markerSearchText = text;
+            RenderMarkers(AppSession.Current.Session);
+            ApplySurface();
+            return;
+        }
+        _transcriptSearchText = text;
         if (_vm is null)
             return;
-        _vm.SetSearchQuery(SearchBox.Text);
+        _vm.SetSearchQuery(text);
         RenderTranscript();
         ApplySurface();
         ApplyWordChrome();
@@ -282,6 +330,11 @@ public sealed partial class TranscriptIndexControl : UserControl
         if (e.Key != VirtualKey.Enter)
             return;
         e.Handled = true;
+        if (!_transcriptMode)
+        {
+            TryJumpAdjacentMarker(forward: true, out _, wrap: true);
+            return;
+        }
         if (_vm is null)
             return;
         var row = _vm.MoveToNextSearchResult();
@@ -290,6 +343,68 @@ public sealed partial class TranscriptIndexControl : UserControl
         if (_rowElements.TryGetValue(row.FirstWordIndex, out var element))
             element.StartBringIntoView();
         SeekRequested?.Invoke(this, row.StartFrame);
+    }
+
+    /// <summary>
+    /// Jumps the timeline playhead to the next or previous marker matching the active kind and text
+    /// filters. Used by both <c>Shift+M</c> / <c>Ctrl+Shift+M</c> and Enter inside the marker filter box.
+    /// </summary>
+    public bool TryJumpAdjacentMarker(bool forward, out Marker? landed, bool wrap = false)
+    {
+        landed = null;
+        var session = AppSession.Current.Session;
+        if (session is null)
+            return false;
+
+        var timeline = session.ActiveTimeline;
+        var fps = timeline.Fps;
+        var dropFrame = timeline.UsesDropFrame;
+        bool Predicate(Marker m) => MatchesActiveMarkerFilters(m, fps, dropFrame);
+
+        var target = EditCommands.FindAdjacentMarker(timeline, _playheadFrame, forward, Predicate);
+        if (target is null && wrap)
+        {
+            var ordered = timeline.Markers.Where(Predicate).OrderBy(m => m.Frame).ToList();
+            target = ordered.Count == 0 ? null : (forward ? ordered[0] : ordered[^1]);
+        }
+
+        if (target is null)
+            return false;
+
+        landed = target;
+        if (!_transcriptMode && _markerCards.TryGetValue(target.Id, out var card))
+            card.Root.StartBringIntoView();
+        SeekRequested?.Invoke(this, target.Frame);
+        return true;
+    }
+
+    private bool MatchesActiveMarkerFilters(Marker marker, int fps, bool dropFrame)
+        => MarkerPalette.MatchesActiveFilter(marker)
+           && MatchesMarkerSearch(marker, fps, dropFrame, _markerSearchText);
+
+    private static bool MatchesMarkerSearch(Marker marker, int fps, bool dropFrame, string? query)
+    {
+        if (string.IsNullOrWhiteSpace(query))
+            return true;
+
+        var needle = query.Trim();
+        if (!string.IsNullOrEmpty(marker.Name) && marker.Name.Contains(needle, StringComparison.OrdinalIgnoreCase))
+            return true;
+        if (!string.IsNullOrEmpty(marker.Note) && marker.Note.Contains(needle, StringComparison.OrdinalIgnoreCase))
+            return true;
+        var kindName = MarkerPalette.KindDisplayName(marker.Kind);
+        if (!string.IsNullOrEmpty(kindName) && kindName.Contains(needle, StringComparison.OrdinalIgnoreCase))
+            return true;
+        var timecode = TimelineGeometry.FormatTimecodeFull(marker.Frame, fps, dropFrame);
+        if (timecode.Contains(needle, StringComparison.OrdinalIgnoreCase))
+            return true;
+        if (marker.EndFrame is int ef && ef > marker.Frame)
+        {
+            var endTimecode = TimelineGeometry.FormatTimecodeFull(ef, fps, dropFrame);
+            if (endTimecode.Contains(needle, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
     }
 
     private void Root_KeyDown(object sender, KeyRoutedEventArgs e)
@@ -500,15 +615,101 @@ public sealed partial class TranscriptIndexControl : UserControl
     {
         if (!_transcriptMode)
         {
-            if (MarkerPalette.ActiveFilter != MarkerKindFilter.All)
+            var hadTextFilter = !string.IsNullOrWhiteSpace(_markerSearchText);
+            var hadKindFilter = MarkerPalette.ActiveFilter != MarkerKindFilter.All;
+            if (hadTextFilter || hadKindFilter)
             {
-                MarkerPalette.ActiveFilter = MarkerKindFilter.All;
+                if (hadTextFilter)
+                {
+                    _markerSearchText = "";
+                    SyncSearchBoxForMode();
+                }
+                if (hadKindFilter)
+                    MarkerPalette.ActiveFilter = MarkerKindFilter.All;
+                RenderMarkers(AppSession.Current.Session);
+                ApplySurface();
                 return;
             }
             AddMarkerAtPlayhead();
             return;
         }
         OpenCaptionsRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void EmptySecondaryAction_Click(object sender, RoutedEventArgs e)
+    {
+        if (_transcriptMode || AppSession.Current.Session is null)
+            return;
+        WindowPopout.ShowMenuAt(_markerDetectMenu, EmptySecondaryActionBtn, PopoutSide.Bottom, PopoutAlignment.Center);
+    }
+
+    private void MarkerDetectMenu_Opening(object? sender, object e)
+    {
+        _markerDetectMenu.Items.Clear();
+        var session = AppSession.Current.Session;
+        var timeline = session?.ActiveTimeline;
+        var hasSession = session is not null;
+        var allMarkers = timeline?.Markers ?? [];
+        var counts = MarkerPalette.CountByKind(allMarkers);
+        var fps = timeline?.Fps ?? 30;
+        var dropFrame = timeline?.UsesDropFrame == true;
+        var visible = allMarkers
+            .Where(m => MatchesActiveMarkerFilters(m, fps, dropFrame))
+            .OrderBy(m => m.Frame)
+            .ToList();
+
+        void AddCmd(string label, EditorCommand command, bool enabled = true)
+        {
+            var item = new MenuFlyoutItem { Text = label, IsEnabled = hasSession && enabled };
+            item.Click += (_, _) => DetectCommandRequested?.Invoke(this, command);
+            _markerDetectMenu.Items.Add(item);
+        }
+
+        AddCmd("Shot cuts", EditorCommand.DetectShotCuts);
+        AddCmd("Audio moments", EditorCommand.DetectAudioMoments);
+        AddCmd("Find similar frames\u2026", EditorCommand.FindSimilarFrames);
+        _markerDetectMenu.Items.Add(new MenuFlyoutSeparator());
+        AddCmd(
+            counts.ShotCut > 0 ? $"Split clips at shot cuts ({counts.ShotCut})" : "Split clips at shot cuts",
+            EditorCommand.SplitAtShotCuts,
+            enabled: counts.ShotCut > 0);
+
+        var askAgent = new MenuFlyoutItem
+        {
+            Text = visible.Count > 0
+                ? $"Ask Agent about visible markers ({visible.Count})\u2026"
+                : "Ask Agent about visible markers\u2026",
+            IsEnabled = hasSession && visible.Count > 0,
+        };
+        askAgent.Click += (_, _) => RaiseAskAgentForMarkers(visible, fps, dropFrame);
+        _markerDetectMenu.Items.Add(askAgent);
+    }
+
+    private void RaiseAskAgentForMarkers(IReadOnlyList<Marker> visible, int fps, bool dropFrame)
+    {
+        if (visible.Count == 0)
+            return;
+        var filterParts = new List<string>();
+        if (MarkerPalette.ActiveFilter != MarkerKindFilter.All)
+            filterParts.Add(MarkerPalette.FilterFullName(MarkerPalette.ActiveFilter).ToLowerInvariant());
+        if (!string.IsNullOrWhiteSpace(_markerSearchText))
+            filterParts.Add($"matching \"{_markerSearchText.Trim()}\"");
+        var scopeText = filterParts.Count > 0
+            ? $"{visible.Count} {string.Join(" ", filterParts)} markers"
+            : $"{visible.Count} markers";
+
+        var samples = visible.Take(15).Select(m =>
+        {
+            var start = TimelineGeometry.FormatTimecodeFull(m.Frame, fps, dropFrame);
+            var range = m.EndFrame is int ef && ef > m.Frame
+                ? $"{start}\u2013{TimelineGeometry.FormatTimecodeFull(ef, fps, dropFrame)}"
+                : start;
+            var label = string.IsNullOrWhiteSpace(m.Name) ? "Marker" : m.Name.Trim();
+            return $"{range} ({label})";
+        });
+        var suffix = visible.Count > 15 ? $", and {visible.Count - 15} more" : "";
+        var prompt = $"Review these {scopeText} on the active timeline and suggest edits: {string.Join("; ", samples)}{suffix}.";
+        AskAgentRequested?.Invoke(this, prompt);
     }
 
     /// <summary>The empty Markers view's primary action, the same command as M.</summary>
@@ -734,12 +935,12 @@ public sealed partial class TranscriptIndexControl : UserControl
         // DESIGN.md section 4: a control with nothing to act on stays visible, at Opacity.Strong.
         MarkerClearBtn.Opacity = MarkerClearBtn.IsEnabled ? AppTheme.Opacity.Opaque : AppTheme.Opacity.Strong;
 
-        var visibleMarkers = allMarkers
-            .Where(MarkerPalette.MatchesActiveFilter)
-            .OrderBy(m => m.Frame)
-            .ToList();
         var fps = session?.ActiveTimeline.Fps ?? 30;
         var dropFrame = session?.ActiveTimeline.UsesDropFrame == true;
+        var visibleMarkers = allMarkers
+            .Where(m => MatchesActiveMarkerFilters(m, fps, dropFrame))
+            .OrderBy(m => m.Frame)
+            .ToList();
         foreach (var marker in visibleMarkers)
         {
             MarkersHost.Children.Add(BuildMarkerRow(marker, fps, dropFrame));
@@ -1011,12 +1212,17 @@ public sealed partial class TranscriptIndexControl : UserControl
             a11yParts.Add(scoreLabel);
         a11yParts.Add("at " + timeText);
         AutomationProperties.SetName(border, string.Join(", ", a11yParts));
-        ToolTipService.SetToolTip(border, MarkerPalette.FormatTooltip(marker, fps, dropFrame) + "\nClick to seek. Double-click to edit.");
+        ToolTipService.SetToolTip(border, MarkerPalette.FormatTooltip(marker, fps, dropFrame) + "\nClick to seek. Double-click to edit. Right-click for actions.");
         border.PointerEntered += (_, _) => card.SetHovered(true);
         border.PointerExited += (_, _) => card.SetHovered(false);
         border.PointerCanceled += (_, _) => card.SetHovered(false);
         border.GotFocus += (_, _) => card.SetFocused(true);
         border.LostFocus += (_, _) => card.SetFocused(false);
+        border.RightTapped += (_, e) =>
+        {
+            e.Handled = true;
+            ShowMarkerContextMenu(border, e.GetPosition(border), marker);
+        };
         border.PointerPressed += (_, e) =>
         {
             if (e.OriginalSource is DependencyObject origin
@@ -1039,6 +1245,49 @@ public sealed partial class TranscriptIndexControl : UserControl
             e.Handled = true;
         };
         return border;
+    }
+
+    private void ShowMarkerContextMenu(FrameworkElement target, Point position, Marker marker)
+    {
+        var session = AppSession.Current.Session;
+        if (session is null)
+            return;
+
+        var flyout = new MenuFlyout();
+        if (marker.EndFrame is int endFrame && endFrame > marker.Frame)
+        {
+            var setRange = new MenuFlyoutItem { Text = "Set In/Out to range" };
+            setRange.Click += (_, _) =>
+            {
+                var res = EditCommands.SetMarks(session, marker.Frame, endFrame);
+                if (!res.Ok)
+                {
+                    ErrorBar.Message = res.Error ?? "Could not set In/Out marks.";
+                    ErrorBar.IsOpen = true;
+                    return;
+                }
+                ErrorBar.IsOpen = false;
+                TimelineEdited?.Invoke(this, EventArgs.Empty);
+                SeekRequested?.Invoke(this, marker.Frame);
+            };
+            flyout.Items.Add(setRange);
+        }
+
+        var split = new MenuFlyoutItem { Text = "Split clips at marker" };
+        split.Click += (_, _) => SplitAtFrameRequested?.Invoke(this, marker.Frame);
+        flyout.Items.Add(split);
+
+        flyout.Items.Add(new MenuFlyoutSeparator());
+
+        var editItem = new MenuFlyoutItem { Text = "Edit marker\u2026" };
+        editItem.Click += (_, _) => _ = EditMarkerAsync(marker.Id);
+        flyout.Items.Add(editItem);
+
+        var deleteItem = new MenuFlyoutItem { Text = "Delete marker" };
+        deleteItem.Click += (_, _) => DeleteMarker(marker.Id);
+        flyout.Items.Add(deleteItem);
+
+        WindowPopout.ShowContextMenuAt(flyout, target, position);
     }
 
     private void DeleteMarker(string markerId)
@@ -1099,14 +1348,16 @@ public sealed partial class TranscriptIndexControl : UserControl
     private void ApplySurface()
     {
         var searching = _transcriptMode
-            && !string.IsNullOrWhiteSpace(SearchBox.Text)
+            && !string.IsNullOrWhiteSpace(_transcriptSearchText)
             && _vm is not null
             && !_vm.IsEmpty;
         var hasTranscript = _vm is not null && !_vm.IsEmpty && _vm.VisibleRows.Count > 0;
         var session = AppSession.Current.Session;
         var allMarkers = session?.ActiveTimeline.Markers ?? [];
+        var fps = session?.ActiveTimeline.Fps ?? 30;
+        var dropFrame = session?.ActiveTimeline.UsesDropFrame == true;
         var totalMarkers = allMarkers.Count;
-        var visibleMarkers = allMarkers.Count(MarkerPalette.MatchesActiveFilter);
+        var visibleMarkers = allMarkers.Count(m => MatchesActiveMarkerFilters(m, fps, dropFrame));
         var hasMarkers = visibleMarkers > 0;
         var availability = session is null
             ? TranscriptIndexAvailability.NoSpeechMedia
@@ -1114,17 +1365,20 @@ public sealed partial class TranscriptIndexControl : UserControl
 
         var hasCached = session is not null && availability == TranscriptIndexAvailability.Cached;
 
-        SearchBox.Visibility = _transcriptMode ? Visibility.Visible : Visibility.Collapsed;
+        SearchBox.Visibility = Visibility.Visible;
         TranscriptActions.Visibility = _transcriptMode ? Visibility.Visible : Visibility.Collapsed;
         TranscriptClearBtn.IsEnabled = hasCached;
         TranscriptClearBtn.Opacity = hasCached ? AppTheme.Opacity.Opaque : AppTheme.Opacity.Strong;
-        MarkerClearBtn.Visibility = !_transcriptMode ? Visibility.Visible : Visibility.Collapsed;
+        MarkerActions.Visibility = !_transcriptMode ? Visibility.Visible : Visibility.Collapsed;
+        MarkerDetectBtn.IsEnabled = session is not null;
+        MarkerDetectBtn.Opacity = MarkerDetectBtn.IsEnabled ? AppTheme.Opacity.Opaque : AppTheme.Opacity.Strong;
         MarkerFilterChipsSlot.Visibility = !_transcriptMode && (totalMarkers > 0 || MarkerPalette.ActiveFilter != MarkerKindFilter.All)
             ? Visibility.Visible
             : Visibility.Collapsed;
 
         if (_transcriptMode)
         {
+            EmptySecondaryActionBtn.Visibility = Visibility.Collapsed;
             EmptyIcon.Icon = Icons.DocumentText;
             EmptyActionBtn.Content = "Open Captions";
             AutomationProperties.SetName(EmptyActionBtn, "Open Captions to generate transcript");
@@ -1174,31 +1428,38 @@ public sealed partial class TranscriptIndexControl : UserControl
         if (hasMarkers)
         {
             EmptyState.Visibility = Visibility.Collapsed;
+            EmptySecondaryActionBtn.Visibility = Visibility.Collapsed;
             return;
         }
 
         EmptyState.Visibility = Visibility.Visible;
-        if (totalMarkers > 0 && MarkerPalette.ActiveFilter != MarkerKindFilter.All)
+        var hasTextFilter = !string.IsNullOrWhiteSpace(_markerSearchText);
+        var hasKindFilter = MarkerPalette.ActiveFilter != MarkerKindFilter.All;
+        if (totalMarkers > 0 && (hasTextFilter || hasKindFilter))
         {
+            EmptySecondaryActionBtn.Visibility = Visibility.Collapsed;
             EmptyIcon.Icon = Icons.Filter;
-            EmptyTitle.Text = $"No {MarkerPalette.FilterFullName(MarkerPalette.ActiveFilter).ToLowerInvariant()}";
+            EmptyTitle.Text = hasTextFilter
+                ? "No matching markers"
+                : $"No {MarkerPalette.FilterFullName(MarkerPalette.ActiveFilter).ToLowerInvariant()}";
             EmptyBody.Text = totalMarkers == 1
-                ? "The filter hides the 1 other marker on this timeline."
-                : $"The filter hides the {totalMarkers} other markers on this timeline.";
-            EmptyActionBtn.Content = "Show all markers";
-            AutomationProperties.SetName(EmptyActionBtn, "Show all markers");
-            ToolTipService.SetToolTip(EmptyActionBtn, "Reset marker filter to show all kinds");
+                ? "The filter hides the 1 marker on this timeline."
+                : $"The filter hides all {totalMarkers} markers on this timeline.";
+            EmptyActionBtn.Content = hasTextFilter ? "Clear filter" : "Show all markers";
+            AutomationProperties.SetName(EmptyActionBtn, hasTextFilter ? "Clear marker filter" : "Show all markers");
+            ToolTipService.SetToolTip(EmptyActionBtn, "Reset marker filter to show all markers");
             EmptyActionBtn.Visibility = Visibility.Visible;
             return;
         }
 
         EmptyIcon.Icon = Icons.Diamond;
         EmptyTitle.Text = "No markers on this timeline";
-        EmptyBody.Text = "Mark a moment at the playhead (M), or let Edit \u2192 Detect Moments find shot cuts, audio peaks and look-alike frames.";
+        EmptyBody.Text = "Mark a moment at the playhead (M), or detect shot cuts, audio peaks, and similar frames.";
         EmptyActionBtn.Content = "Add marker";
         AutomationProperties.SetName(EmptyActionBtn, "Add a marker at the playhead");
         ToolTipService.SetToolTip(EmptyActionBtn, "Add a marker at the playhead (M)");
         EmptyActionBtn.Visibility = session is null ? Visibility.Collapsed : Visibility.Visible;
+        EmptySecondaryActionBtn.Visibility = session is null ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void OnWordClick(TimelineWord word, bool extend)
@@ -1312,6 +1573,7 @@ public sealed partial class TranscriptIndexControl : UserControl
     /// </summary>
     private sealed class MarkerCard(Border root, UIElement actions, UIElement? score)
     {
+        public FrameworkElement Root => root;
         private bool _hovered;
         private bool _focused;
         private bool _current;

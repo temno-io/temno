@@ -1,3 +1,4 @@
+using System.Buffers;
 using Temno.Core.Models;
 
 namespace Temno.Media.Compositing;
@@ -19,6 +20,10 @@ public static class TransitionRenderer
         CompositorLayer incoming,
         TransitionType type,
         double progress)
+        => Render(outgoing, incoming, type, progress, null);
+
+    internal static VideoFrame Render(
+        CompositorLayer outgoing, CompositorLayer incoming, TransitionType type, double progress, FrameBufferPool? pool)
     {
         ArgumentNullException.ThrowIfNull(outgoing);
         ArgumentNullException.ThrowIfNull(incoming);
@@ -33,8 +38,23 @@ public static class TransitionRenderer
         var p = Math.Clamp(progress, 0.0, 1.0);
         var width = Math.Max(a.Width, b.Width);
         var height = Math.Max(a.Height, b.Height);
-        var dst = new byte[width * height * 4];
+        var output = pool?.Rent(width, height, "rgba")
+            ?? new VideoFrame(width, height, new byte[checked(width * height * 4)], "rgba");
+        try
+        {
+            Blend(a, b, output.Data, width, height, type, p);
+            return output;
+        }
+        catch
+        {
+            output.Dispose();
+            throw;
+        }
+    }
 
+    private static void Blend(
+        VideoFrame a, VideoFrame b, byte[] dst, int width, int height, TransitionType type, double p)
+    {
         switch (type)
         {
             case TransitionType.CrossDissolve:
@@ -64,11 +84,9 @@ public static class TransitionRenderer
             default:
                 throw new ArgumentOutOfRangeException(nameof(type), type, "Unknown transition type.");
         }
-
-        return new VideoFrame(width, height, dst, "rgba");
     }
 
-    /// <summary>Convenience: same as <see cref="Render"/> wrapped in a full-opacity layer.</summary>
+    /// <summary>Convenience: same as <see cref="Render(CompositorLayer, CompositorLayer, TransitionType, double)"/> wrapped in a full-opacity layer.</summary>
     public static CompositorLayer RenderLayer(
         CompositorLayer outgoing,
         CompositorLayer incoming,
@@ -92,6 +110,44 @@ public static class TransitionRenderer
             return;
         }
 
+        var bytes = checked(width * height * 4);
+        if (bytes >= 65536 && a.Width == width && a.Height == height && a.Data.Length >= bytes &&
+            b.Width == width && b.Height == height && b.Data.Length >= bytes)
+        {
+            // Timeline transitions arrive flattened to equal-sized canvases. Every channel
+            // (including alpha) uses the same 256² possible pairs and midpoint rules.
+            var table = ArrayPool<byte>.Shared.Rent(DissolveTableSize);
+            try
+            {
+                FillDissolveTable(table, p);
+                const int chunk = 64 * 1024;
+                Parallel.For(0, (bytes - 1) / chunk + 1, part =>
+                {
+                    var start = part * chunk;
+                    var end = start + Math.Min(chunk, bytes - start);
+                    var srcA = a.Data;
+                    var srcB = b.Data;
+                    var swapA = string.Equals(a.PixelFormat, "bgra", StringComparison.OrdinalIgnoreCase);
+                    var swapB = string.Equals(b.PixelFormat, "bgra", StringComparison.OrdinalIgnoreCase);
+                    if (!swapA && !swapB)
+                    {
+                        for (var i = start; i < end; i++)
+                            dst[i] = table[(srcA[i] << 8) | srcB[i]];
+                        return;
+                    }
+                    for (var i = start; i < end; i += 4)
+                    {
+                        dst[i] = table[(srcA[i + (swapA ? 2 : 0)] << 8) | srcB[i + (swapB ? 2 : 0)]];
+                        dst[i + 1] = table[(srcA[i + 1] << 8) | srcB[i + 1]];
+                        dst[i + 2] = table[(srcA[i + (swapA ? 0 : 2)] << 8) | srcB[i + (swapB ? 0 : 2)]];
+                        dst[i + 3] = table[(srcA[i + 3] << 8) | srcB[i + 3]];
+                    }
+                });
+            }
+            finally { ArrayPool<byte>.Shared.Return(table); }
+            return;
+        }
+
         var inv = 1.0 - p;
         for (var y = 0; y < height; y++)
         {
@@ -106,6 +162,15 @@ public static class TransitionRenderer
                 dst[i + 3] = LerpByte(aa, ba, inv, p);
             }
         }
+    }
+
+    internal const int DissolveTableSize = 256 * 256;
+
+    internal static void FillDissolveTable(Span<byte> table, double progress)
+    {
+        for (var a = 0; a < 256; a++)
+            for (var b = 0; b < 256; b++)
+                table[(a << 8) | b] = LerpByte((byte)a, (byte)b, 1.0 - progress, progress);
     }
 
     private static void FadeThroughColor(
@@ -249,6 +314,13 @@ public static class TransitionRenderer
 
     private static void CopyScaled(VideoFrame src, byte[] dst, int width, int height)
     {
+        var bytes = checked(width * height * 4);
+        if (src.Width == width && src.Height == height && src.Data.Length >= bytes
+            && !string.Equals(src.PixelFormat, "bgra", StringComparison.OrdinalIgnoreCase))
+        {
+            src.Data.AsSpan(0, bytes).CopyTo(dst);
+            return;
+        }
         for (var y = 0; y < height; y++)
         {
             for (var x = 0; x < width; x++)
@@ -285,9 +357,10 @@ public static class TransitionRenderer
         if (sy < 0) sy = 0;
 
         var idx = (sy * src.Width + sx) * 4;
-        r = src.Data[idx];
+        var bgra = string.Equals(src.PixelFormat, "bgra", StringComparison.OrdinalIgnoreCase);
+        r = src.Data[idx + (bgra ? 2 : 0)];
         g = src.Data[idx + 1];
-        b = src.Data[idx + 2];
+        b = src.Data[idx + (bgra ? 0 : 2)];
         a = src.Data[idx + 3];
     }
 

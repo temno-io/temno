@@ -92,7 +92,7 @@ public static partial class EditCommands
     /// <c>overwrite: true</c>. On the default V/V/A/A layout both video tracks resolved to Audio 1, so
     /// a partner could silently delete music the user had already put there, or delete the partner of
     /// another clip in the same batch. Found by the spot-check (Grok 4.6 xhigh, 2026-09-04).
-    /// Pass null only where the caller has already made room — <c>InsertClips</c> ripples the track
+    /// Pass null only where the caller makes room itself — <c>InsertClips</c> ripples the track
     /// open before it places anything.
     /// </para>
     /// </param>
@@ -100,14 +100,18 @@ public static partial class EditCommands
         Timeline timeline,
         int videoTrackIndex,
         (int Start, int End)? freeRange,
-        int? noClipAcross = null)
+        int? noClipAcross = null,
+        IReadOnlySet<string>? splitAtThatFrame = null)
     {
         bool Qualifies(Track track)
         {
             if (track.Type != ClipType.audio || track.Locked) return false;
-            // An insert pushes only clips that start at or after the point, so a clip running across it
-            // would stay and overlap the new partner, and the decoder would drop the partner's sound.
-            if (noClipAcross is { } at && track.Clips.Any(c => c.StartFrame < at && c.EndFrame > at)) return false;
+            // An insert pushes only clips that start at or after the point, so a clip running across it would stay
+            // and overlap the new partner, and the decoder would drop the partner's sound. A clip the insert splits
+            // there is no obstacle.
+            if (noClipAcross is { } at && track.Clips.Any(c =>
+                    c.StartFrame < at && c.EndFrame > at && splitAtThatFrame?.Contains(c.Id) != true))
+                return false;
             if (freeRange is not { } range) return true;
             return !track.Clips.Any(c => c.EndFrame > range.Start && c.StartFrame < range.End);
         }
@@ -218,6 +222,8 @@ public static partial class EditCommands
                 return EditResult.Fail(TrackLockedError);
 
             var any = false;
+            // Mac rippleDeleteSelectedClips: markers close up with the tracks that shift, one range list per track.
+            var closedByTrack = new List<IReadOnlyList<FrameRange>>();
             foreach (var track in timeline.Tracks)
             {
                 if (track.Locked) continue;
@@ -227,6 +233,12 @@ public static partial class EditCommands
                         .Select(c => (c.Id, c.StartFrame, c.EndFrame))
                         .ToList();
                     var shifts = RippleEngine.ComputeRippleShifts(spans, unlockedIds);
+                    var closed = track.Clips
+                        .Where(c => unlockedIds.Contains(c.Id))
+                        .Select(c => new FrameRange(c.StartFrame, c.EndFrame))
+                        .ToList();
+                    if (closed.Count > 0)
+                        closedByTrack.Add(closed);
                     track.Clips.RemoveAll(c => unlockedIds.Contains(c.Id));
                     foreach (var shift in shifts)
                     {
@@ -242,6 +254,12 @@ public static partial class EditCommands
                     if (track.Clips.Count != before) any = true;
                 }
             }
+
+            if (closedByTrack.Count > 0)
+                RippleMarkersClosing(timeline, closedByTrack);
+
+            // A transition names its two clips; one that names a deleted clip can never resolve.
+            PruneTransitionsForClips(timeline, unlockedIds);
 
             // ripple path always dirties if ids might have matched
             session.MarkDirty();
@@ -919,6 +937,15 @@ public static partial class EditCommands
         return EditResult.Success();
     }
 
+    /// <summary>
+    /// Mac <c>rippleInsertClips(specs:)</c>: opens a gap of the clips' total length at <paramref name="atFrame"/>
+    /// and lays them into it, in one undo step. The gap opens on the target track, on the audio track the linked
+    /// audio lands on, and on every sync-locked track. A clip running across the insert point on the target track
+    /// is split so its right part rides the push, and so is any clip linked to a clip that is split or pushed.
+    /// Other clips that run across the point stay whole, and the linked audio lands on a track where none does: a
+    /// music bed is not cut in two for an insert elsewhere. A track joins the push when one of its clips is linked
+    /// to a pushed clip, sync lock or not. Timeline markers at or after the point move with it.
+    /// </summary>
     public static EditResult InsertClips(
         ProjectSession session,
         int trackIndex,
@@ -939,13 +966,138 @@ public static partial class EditCommands
 
             var totalInsertDuration = clipsToInsert.Sum(c => c.DurationFrames);
 
-            foreach (var c in track.Clips)
+            var pushTracks = new HashSet<int> { trackIndex };
+            for (var t = 0; t < timeline.Tracks.Count; t++)
             {
-                if (c.StartFrame >= atFrame)
+                if (timeline.Tracks[t].SyncLocked && !timeline.Tracks[t].Locked)
+                    pushTracks.Add(t);
+            }
+
+            var trackOf = new Dictionary<string, int>(StringComparer.Ordinal);
+            var linked = new Dictionary<string, List<Clip>>(StringComparer.Ordinal);
+            for (var t = 0; t < timeline.Tracks.Count; t++)
+            {
+                foreach (var clip in timeline.Tracks[t].Clips)
                 {
-                    c.StartFrame += totalInsertDuration;
+                    trackOf[clip.Id] = t;
+                    if (string.IsNullOrEmpty(clip.LinkGroupId)) continue;
+                    if (!linked.TryGetValue(clip.LinkGroupId, out var list))
+                        linked[clip.LinkGroupId] = list = [];
+                    list.Add(clip);
                 }
             }
+
+            bool Across(Clip clip) => clip.StartFrame < atFrame && atFrame < clip.EndFrame;
+            var toSplit = new HashSet<string>(StringComparer.Ordinal);
+            if (track.Clips.FirstOrDefault(Across) is { } straddler)
+                toSplit.Add(straddler.Id);
+
+            // To a fixed point: a link carries its clips together, so a group with a clip that is split or pushed
+            // has its other clips split or pushed too, and their tracks join the push.
+            void FollowLinks()
+            {
+                for (var changed = true; changed;)
+                {
+                    changed = false;
+                    foreach (var group in linked.Values)
+                    {
+                        var moves = group.Any(c => toSplit.Contains(c.Id)
+                            || (c.StartFrame >= atFrame && pushTracks.Contains(trackOf[c.Id])));
+                        if (!moves) continue;
+                        foreach (var clip in group)
+                        {
+                            if (Across(clip))
+                                changed |= toSplit.Add(clip.Id);
+                            if (clip.EndFrame > atFrame)
+                                changed |= pushTracks.Add(trackOf[clip.Id]);
+                        }
+                    }
+                }
+            }
+            FollowLinks();
+
+            // Pin the linked audio's track before pushing, so it is pushed too: one where no clip runs across the
+            // point once the splits above are made.
+            int? audioTrackIndex = null;
+            if (clipsToInsert.Any(c => SourceHasAudio(session, c)))
+            {
+                audioTrackIndex = ResolveLinkedAudioTrackIndex(
+                    timeline, trackIndex, freeRange: null, noClipAcross: atFrame, splitAtThatFrame: toSplit);
+                if (pushTracks.Add(audioTrackIndex.Value))
+                    FollowLinks();
+            }
+            if (pushTracks.Any(t => timeline.Tracks[t].Locked))
+                return EditResult.Fail(TrackLockedError);
+
+            // Mac multicamManualRippleViolation: a multicam group moves whole or not at all, and is never rippled
+            // through the middle of one of its clips.
+            foreach (var group in timeline.Tracks.SelectMany(t => t.Clips)
+                .Where(c => !string.IsNullOrEmpty(c.MulticamGroupId))
+                .GroupBy(c => c.MulticamGroupId!, StringComparer.Ordinal))
+            {
+                var tracks = group.Select(c => trackOf[c.Id]).Distinct().ToList();
+                var moving = tracks.Where(pushTracks.Contains).ToList();
+                if (moving.Count == 0) continue;
+                var name = session.ProjectFile.MulticamGroups?.FirstOrDefault(g => g.Id == group.Key)?.Name;
+                name = string.IsNullOrWhiteSpace(name) ? "Multicam" : name;
+                if (moving.Count != tracks.Count)
+                    return EditResult.Fail($"Can't shift part of multicam group \"{name}\": some of its tracks would stay behind and fall out of sync.");
+                if (group.Any(Across))
+                    return EditResult.Fail($"Can't insert through multicam group \"{name}\": split its clips at frame {atFrame} first, or insert at one of its cuts.");
+            }
+
+            var splitGroups = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var pushedTrack in timeline.Tracks)
+            {
+                for (var i = 0; i < pushedTrack.Clips.Count; i++)
+                {
+                    var clip = pushedTrack.Clips[i];
+                    if (!toSplit.Contains(clip.Id) || !Across(clip)) continue;
+                    pushedTrack.Clips.Insert(i + 1, SplitOffRightHalf(timeline, clip, atFrame));
+                    if (!string.IsNullOrEmpty(clip.LinkGroupId))
+                        splitGroups.Add(clip.LinkGroupId);
+                    i++;
+                }
+            }
+
+            // The clips of a split group that now start at the point leave it together, as after a blade cut.
+            foreach (var groupId in splitGroups)
+            {
+                var members = timeline.Tracks.SelectMany(t => t.Clips)
+                    .Where(c => string.Equals(c.LinkGroupId, groupId, StringComparison.Ordinal))
+                    .ToList();
+                var after = members.Where(c => c.StartFrame >= atFrame).ToList();
+                if (after.Count == members.Count) continue;
+                var rightGroup = after.Count > 1 ? Timeline.NewId() : null;
+                foreach (var clip in after)
+                    clip.LinkGroupId = rightGroup;
+            }
+
+            // A transition whose cut is the insert point no longer joins two neighbours.
+            if (timeline.Transitions.Count > 0)
+            {
+                var ending = new HashSet<string>(StringComparer.Ordinal);
+                var starting = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var t in pushTracks)
+                {
+                    foreach (var clip in timeline.Tracks[t].Clips)
+                    {
+                        if (clip.EndFrame == atFrame) ending.Add(clip.Id);
+                        if (clip.StartFrame == atFrame) starting.Add(clip.Id);
+                    }
+                }
+                timeline.Transitions.RemoveAll(tr => ending.Contains(tr.ClipIdA) && starting.Contains(tr.ClipIdB));
+            }
+
+            foreach (var t in pushTracks)
+            {
+                foreach (var existing in timeline.Tracks[t].Clips)
+                {
+                    if (existing.StartFrame >= atFrame)
+                        existing.StartFrame += totalInsertDuration;
+                }
+            }
+            RippleMarkersOpening(timeline, atFrame, totalInsertDuration);
 
             var currentStart = atFrame;
             var partners = new List<Clip>();
@@ -957,24 +1109,14 @@ public static partial class EditCommands
                 if (SourceHasAudio(session, c))
                     partners.Add(CreateLinkedAudioPartner(c));
             }
-
             track.Clips.Sort((a, b) => a.StartFrame.CompareTo(b.StartFrame));
 
             // Mac insert_clips: the push is applied to the target track "AND the audio track any
             // auto-created linked audio lands on -- so a clip and its linked audio stay aligned"
-            // (ToolDefinitions.swift:311). Without this the pair desynchronises on the next insert.
-            if (partners.Count > 0)
+            // (ToolDefinitions.swift:311).
+            if (partners.Count > 0 && audioTrackIndex is { } audioIndex)
             {
-                // null: the push below opens the range on whichever track is chosen, so an
-                // occupancy check here would send every insert to a fresh track.
-                var audioTrack = timeline.Tracks[
-                    ResolveLinkedAudioTrackIndex(timeline, trackIndex, freeRange: null, noClipAcross: atFrame)];
-                foreach (var existing in audioTrack.Clips)
-                {
-                    if (existing.StartFrame >= atFrame)
-                        existing.StartFrame += totalInsertDuration;
-                }
-
+                var audioTrack = timeline.Tracks[audioIndex];
                 audioTrack.Clips.AddRange(partners);
                 audioTrack.Clips.Sort((a, b) => a.StartFrame.CompareTo(b.StartFrame));
             }
@@ -991,83 +1133,68 @@ public static partial class EditCommands
         => RippleDeleteRanges(session, [trackIndex], ranges);
 
     /// <summary>
-    /// Ripple-delete the same frame ranges on every listed track in one undo step.
-    /// Used so linked A/V partners stay aligned after word-cut / silence removal.
+    /// Ripple-deletes the same frame ranges on exactly the listed tracks in one undo step: every clip there loses
+    /// the ranges, and no other track moves. Timeline markers follow. The cut tools plan with
+    /// <see cref="PlanRippleCut"/> instead, which carries linked clips and sync-locked tracks.
     /// </summary>
     public static EditResult RippleDeleteRanges(
         ProjectSession session,
         IReadOnlyList<int> trackIndices,
         IReadOnlyList<(int Start, int End)> ranges)
     {
+        var timeline = session.ActiveTimeline;
+        if (trackIndices.Count == 0)
+            return EditResult.Fail("No tracks specified.");
+        var tracks = trackIndices.Distinct().OrderBy(i => i).ToList();
+        foreach (var trackIndex in tracks)
+        {
+            if (trackIndex < 0 || trackIndex >= timeline.Tracks.Count)
+                return EditResult.Fail($"trackIndex {trackIndex} out of range");
+            if (timeline.Tracks[trackIndex].Locked)
+                return EditResult.Fail(TrackLockedError);
+        }
+
+        var merged = RippleEngine.MergeRanges(ranges.Where(r => r.End > r.Start).Select(r => new FrameRange(r.Start, r.End)).ToList());
+        if (merged.Count == 0)
+            return EditResult.Success();
+
+        return ApplyRippleCut(session, new RippleCutPlan
+        {
+            Ranges = merged,
+            SeedTracks = tracks,
+            CutTracks = tracks,
+            FamilyClipIds = tracks.SelectMany(t => timeline.Tracks[t].Clips).Select(c => c.Id).ToHashSet(StringComparer.Ordinal),
+        });
+    }
+
+    /// <summary>
+    /// Writes a reframe onto one clip in one undo step: the crop, and the placement that goes with it. The clip's
+    /// rotation and flips stay; position, scale and crop keyframes go, because a static reframe replaces them.
+    /// </summary>
+    public static EditResult ReframeClip(ProjectSession session, string clipId, Transform placement, Crop crop)
+    {
+        ArgumentNullException.ThrowIfNull(placement);
+        ArgumentNullException.ThrowIfNull(crop);
         return ExecuteWithUndo(session, () =>
         {
-            var timeline = session.ActiveTimeline;
-            if (trackIndices.Count == 0)
-                return EditResult.Fail("No tracks specified.");
-            foreach (var trackIndex in trackIndices.Distinct())
+            foreach (var track in session.ActiveTimeline.Tracks)
             {
-                if (trackIndex < 0 || trackIndex >= timeline.Tracks.Count)
-                    return EditResult.Fail($"trackIndex {trackIndex} out of range");
-                if (timeline.Tracks[trackIndex].Locked)
+                var clip = track.Clips.FirstOrDefault(c => c.Id == clipId);
+                if (clip is null) continue;
+                if (track.Locked)
                     return EditResult.Fail(TrackLockedError);
+                clip.Transform.CenterX = placement.CenterX;
+                clip.Transform.CenterY = placement.CenterY;
+                clip.Transform.Width = placement.Width;
+                clip.Transform.Height = placement.Height;
+                clip.Crop = crop.Clone();
+                clip.PositionTrack = null;
+                clip.ScaleTrack = null;
+                clip.CropTrack = null;
+                session.MarkDirty();
+                return EditResult.Success();
             }
-
-            var sortedRanges = ranges.OrderByDescending(r => r.Start).ToList();
-            foreach (var trackIndex in trackIndices.Distinct().OrderBy(i => i))
-            {
-                var track = timeline.Tracks[trackIndex];
-                foreach (var range in sortedRanges)
-                {
-                    var start = range.Start;
-                    var end = range.End;
-                    if (end <= start)
-                        continue;
-                    var duration = end - start;
-
-                    // Mid-clip holes need real splits; shrinking DurationFrames would keep
-                    // the deleted source audio/video in the remaining piece.
-                    SplitClipAtFrame(track, start);
-                    SplitClipAtFrame(track, end);
-
-                    var toRemove = new List<Clip>();
-                    foreach (var clip in track.Clips)
-                    {
-                        var clipStart = clip.StartFrame;
-                        var clipEnd = clip.EndFrame;
-
-                        if (clipStart >= start && clipEnd <= end)
-                        {
-                            toRemove.Add(clip);
-                        }
-                        else if (clipStart < start && clipEnd > start)
-                        {
-                            clip.DurationFrames = start - clipStart;
-                        }
-                        else if (clipStart < end && clipEnd > end)
-                        {
-                            var shift = end - clipStart;
-                            clip.StartFrame = start;
-                            clip.DurationFrames -= shift;
-                            clip.TrimStartFrame += shift;
-                            ClipSplitPreservation.ShiftRelativeTimings(clip, -shift);
-                        }
-                    }
-
-                    foreach (var clip in toRemove)
-                        track.Clips.Remove(clip);
-
-                    foreach (var clip in track.Clips)
-                    {
-                        if (clip.StartFrame >= end)
-                            clip.StartFrame -= duration;
-                    }
-                }
-
-                track.Clips.Sort((a, b) => a.StartFrame.CompareTo(b.StartFrame));
-            }
-
-            session.MarkDirty();
-            return EditResult.Success();
+            return EditResult.Fail("No clips found with the specified IDs");
         });
     }
 
@@ -1380,6 +1507,11 @@ public static partial class EditCommands
         if (named.Count == 0)
             return ClipPropertyEditResult.Fail("Provide a non-empty 'clipIds' array");
 
+        if (named.Any(n => n.Clip.IsAdjustmentLayer)
+            && (edit.Transform is not null || edit.Crop is not null || edit.Speed is not null
+                || edit.TrimStartFrame is not null || edit.TrimEndFrame is not null || edit.Volume is not null))
+            return ClipPropertyEditResult.Fail("Adjustment layers support duration, opacity, fades, blend mode and enabled state.");
+
         if (edit.HasTiming && named.Any(n => !string.IsNullOrEmpty(n.Clip.MulticamGroupId)))
             return ClipPropertyEditResult.Fail(
                 "Timing fields would slip a multicam clip out of sync — switch angles with change_cam; split/delete and property fields (volume, opacity, transform) stay editable.");
@@ -1604,7 +1736,7 @@ public static partial class EditCommands
         var sourceDomains = new List<ClipAttributeDomain>(distinctDomains.Count);
         foreach (var domain in distinctDomains)
         {
-            if (ClipSupportsDomain(source.MediaType, domain))
+            if (ClipSupportsDomain(source, domain))
                 sourceDomains.Add(domain);
             else
                 notes.Add($"{DomainName(domain)} skipped (source clip {source.Id} is {source.MediaType})");
@@ -1621,7 +1753,7 @@ public static partial class EditCommands
             var skippedForTarget = new List<string>();
             foreach (var domain in sourceDomains)
             {
-                if (ClipSupportsDomain(target.MediaType, domain))
+                if (ClipSupportsDomain(target, domain))
                     applicable.Add(domain);
                 else
                     skippedForTarget.Add(DomainName(domain));
@@ -1740,14 +1872,14 @@ public static partial class EditCommands
             notes);
     }
 
-    private static bool ClipSupportsDomain(ClipType mediaType, ClipAttributeDomain domain) => domain switch
+    private static bool ClipSupportsDomain(Clip clip, ClipAttributeDomain domain) => domain switch
     {
         ClipAttributeDomain.Color or ClipAttributeDomain.Effects =>
-            mediaType is ClipType.video or ClipType.image or ClipType.sequence or ClipType.lottie,
+            clip.MediaType is ClipType.video or ClipType.image or ClipType.sequence or ClipType.lottie,
         ClipAttributeDomain.Transform or ClipAttributeDomain.Crop =>
-            mediaType is ClipType.video or ClipType.image or ClipType.sequence or ClipType.lottie or ClipType.text,
-        ClipAttributeDomain.Fades => TransitionBlocks.SupportsFade(mediaType),
-        ClipAttributeDomain.Audio => mediaType is ClipType.audio or ClipType.video or ClipType.sequence,
+            !clip.IsAdjustmentLayer && clip.MediaType is ClipType.video or ClipType.image or ClipType.sequence or ClipType.lottie or ClipType.text,
+        ClipAttributeDomain.Fades => TransitionBlocks.SupportsFade(clip.MediaType),
+        ClipAttributeDomain.Audio => clip.MediaType is ClipType.audio or ClipType.video or ClipType.sequence,
         _ => false,
     };
 
@@ -1772,6 +1904,7 @@ public static partial class EditCommands
     {
         var copy = effect.Clone();
         copy.Id = Timeline.NewId();
+        foreach (var mask in copy.Masks ?? []) mask.Id = Timeline.NewId();   // new effect, new mask ids
         return copy;
     }
 

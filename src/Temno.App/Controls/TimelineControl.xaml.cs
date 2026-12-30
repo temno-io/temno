@@ -75,9 +75,6 @@ public sealed partial class TimelineControl : UserControl
     private bool _preferCachedStrip;
     private bool _stripPassUsedFallback;
     private int _stripInflight;
-    /// <summary>Lane elements owned by one track, so a trim preview can replace that track and leave the rest.</summary>
-    private readonly Dictionary<int, List<UIElement>> _laneByTrack = new();
-    private List<UIElement>? _laneBucket;
     private readonly List<Border> _dragGhosts = [];
     private readonly SnapEngine.SnapState _snapState = new();
     private readonly SnapEngine.SnapState _bladeSnapState = new();
@@ -103,7 +100,6 @@ public sealed partial class TimelineControl : UserControl
 
     // Clip content (thumbnails + waveforms), generated lazily and cached per mediaRef.
     // Waveforms are time-indexed envelopes sampled per visible column in source seconds.
-    private const int WaveformColumnsMax = 1024;
     private const double WaveformStateMinWidth = 60;
     private readonly ThumbnailCache _thumbnailCache = new(Temno.Media.Cache.MediaCachePaths.Default);
     /// <summary>One image per (mediaRef, source second). One per asset was the defect.</summary>
@@ -119,8 +115,10 @@ public sealed partial class TimelineControl : UserControl
     private CancellationTokenSource _stripCts = new();
     private int _stripGeneration;
     private readonly Dictionary<string, WaveformEntry> _waveformCache = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, CancellationTokenSource> _waveformInflight = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (WaveformEntry Entry, WaveformTileSpan Span, string MediaRef, bool FirstAudio)> _waveformViews = new(StringComparer.Ordinal);
+    private readonly Dictionary<(WaveformEntry Entry, long Index), CancellationTokenSource> _waveformInflight = [];
     private long _waveformGeneration;
+    private long _waveformRevision;
     /// <summary>Ready revalidation and offline re-resolve cadence — one stat per mediaRef per interval, never per redraw.</summary>
     private static readonly TimeSpan WaveformRevalidateInterval = TimeSpan.FromSeconds(2);
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _redrawTimer;
@@ -237,6 +235,7 @@ public sealed partial class TimelineControl : UserControl
             _zoomSettleTimer?.Stop();
             _isZooming = false;
             StopTrimRendering();
+            DisposeTimelineCursors();
             CancelStripRequests();
             CancelWaveformRequests();
             _waveformGeneration++;
@@ -313,6 +312,7 @@ public sealed partial class TimelineControl : UserControl
         _pendingInitialFit = false;
         _isZooming = false;
         _zoomSettleTimer?.Stop();
+        ClearAllEdgeHovers();
         CancelStripRequests();
         CancelWaveformRequests();
         _waveformGeneration++;
@@ -328,6 +328,7 @@ public sealed partial class TimelineControl : UserControl
         else
         {
             _stripCache.Clear();
+            _stillSources.Clear();
             _stripRequested.Clear();
             _waveformCache.Clear();
         }
@@ -651,9 +652,8 @@ public sealed partial class TimelineControl : UserControl
         if (timeline is null)
         {
             _boundTimelineId = null;
-            RulerCanvas.Children.Clear();
-            LaneCanvas.Children.Clear();
-            HeaderCanvas.Children.Clear();
+            ClearAllEdgeHovers();
+            ResetRetainedVisuals();
             BodyContent.Width = 400;
             BodyContent.Height = 120;
             SyncViewportSurfaces(120);

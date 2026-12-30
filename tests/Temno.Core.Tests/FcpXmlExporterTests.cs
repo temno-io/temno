@@ -603,6 +603,179 @@ public class FcpXmlExporterTests
             AssertTime((101, 20), doc.Descendants("timept").Last().Attribute("time")!.Value);
     }
 
+    [Theory]
+    [InlineData(30, 107892, true, false)]
+    [InlineData(60, 215784, true, true)]
+    [InlineData(30, 108000, false, false)]
+    [InlineData(24, 86400, false, true)]
+    public void FractionalSource_UsesProbedRateForOriginFormatAndTrim(int nominal, int frame, bool drop, bool withAudio)
+    {
+        var timeline = new Timeline
+        {
+            Fps = 25,
+            Tracks = [new Track { Clips = [new Clip { MediaRef = "cam", DurationFrames = 50, TrimStartFrame = 5 }] }],
+        };
+        var builder = new ManifestBuilder();
+        // Stale manifest rate. The measured clock has precedence even for non-drop labels.
+        builder.AddVideo("cam", "/assets/cam.mov", fps: 30, hasAudio: withAudio);
+        var resolver = new MediaResolver(() => builder.Manifest, () => null);
+        var timecodes = new Dictionary<string, SourceTimecode>
+        {
+            ["cam"] = new SourceTimecode(frame, nominal, drop, 1001.0 / (1000 * nominal)),
+        };
+
+        var doc = XDocument.Parse(FcpXmlExporter.Render(timeline, resolver, startTimecodes: timecodes));
+        var asset = Assert.Single(doc.Descendants("asset"));
+        var format = doc.Descendants("format").Single(f => f.Attribute("id")!.Value == asset.Attribute("format")!.Value);
+        AssertTime((1001, nominal * 1000), format.Attribute("frameDuration")!.Value);
+        long origin = frame * 1001L;
+        AssertTime((origin, nominal * 1000), asset.Attribute("start")!.Value);
+        var inner = Assert.Single(doc.Descendants("asset-clip"));
+        Assert.Equal(drop ? "DF" : "NDF", (string?)inner.Attribute("tcFormat"));
+        AssertTime((origin + (withAudio ? 0 : nominal * 200), nominal * 1000), inner.Attribute("start")!.Value);
+        if (withAudio)
+            AssertTime((1, 5), Assert.Single(doc.Descendants("ref-clip")).Attribute("start")!.Value);
+    }
+
+    [Theory]
+    [InlineData(TransitionType.FadeToBlack, "Fade To Color", "0 0 0 1")]
+    [InlineData(TransitionType.FadeToWhite, "Fade To Color", "1 1 1 1")]
+    [InlineData(TransitionType.Wipe, "Wipe", null)]
+    public void NestedStory_AnchorsMarkersAndTransitionRunInChildTime(TransitionType type, string effectName, string? color)
+    {
+        var builder = new ManifestBuilder();
+        builder.AddVideo("cam", "/assets/cam.mov", fps: 24, hasAudio: false);
+        var resolver = new MediaResolver(() => builder.Manifest, () => null);
+        var child = new Timeline
+        {
+            Rate = new FrameRate(24000, 1001),
+            Tracks =
+            [
+                new Track { Clips = [new Clip { MediaRef = "cam", StartFrame = 18, DurationFrames = 24 }] },
+                new Track { Clips =
+                [
+                    new Clip { Id = "a", MediaRef = "cam", StartFrame = 6, DurationFrames = 24 },
+                    new Clip { Id = "b", MediaRef = "cam", StartFrame = 30, DurationFrames = 24, TrimStartFrame = 6 },
+                    new Clip { Id = "c", MediaRef = "cam", StartFrame = 54, DurationFrames = 24, TrimStartFrame = 8 },
+                ] },
+            ],
+            Transitions =
+            [
+                new Transition { ClipIdA = "a", ClipIdB = "b", DurationFrames = 5 },
+                new Transition { ClipIdA = "b", ClipIdB = "c", Type = type, DurationFrames = 8 },
+            ],
+            Markers =
+            [
+                new Marker { Name = "tail", Frame = 77 },
+                new Marker { Name = "A & <B>", Frame = 12, EndFrame = 54, Note = "one\ntwo" },
+                new Marker { Name = "outside", Frame = 78 },
+            ],
+        };
+        var root = new Timeline
+        {
+            Fps = 30,
+            Tracks = [new Track { Clips = [new Clip { MediaRef = child.Id, SourceClipType = ClipType.sequence, DurationFrames = 90 }] }],
+        };
+
+        var (xml, report) = FcpXmlExporter.RenderWithReport(root, resolver, id => id == child.Id ? child : null);
+        Assert.Equal("1 marker", report.OmissionSummary);
+        var doc = XDocument.Parse(xml);
+        var gap = Assert.Single(doc.Descendants("media").Descendants("gap"));
+        var spine = Assert.Single(gap.Elements("spine"));
+        Assert.Equal("1", (string?)spine.Attribute("lane"));
+        AssertTime((6 * 1001, 24000), spine.Attribute("offset")!.Value);
+        Assert.Equal("2", (string?)gap.Element("asset-clip")!.Attribute("lane"));
+        Assert.Equal(new[] { "asset-clip", "transition", "asset-clip", "transition", "asset-clip" },
+            spine.Elements().Select(e => e.Name.LocalName));
+        Assert.All(spine.Elements(), node => Assert.Null(node.Attribute("lane")));
+        var offsets = new[] { 0, 22, 24, 44, 48 };
+        foreach (var (node, i) in spine.Elements().Select((n, i) => (n, i)))
+            AssertTime((offsets[i] * 1001, 24000), node.Attribute("offset")!.Value);
+        var cuts = spine.Elements("transition").ToList();
+        AssertTime((5 * 1001, 24000), cuts[0].Attribute("duration")!.Value);
+        AssertTime((8 * 1001, 24000), cuts[1].Attribute("duration")!.Value);
+        Assert.Equal(color, (string?)cuts[1].Descendants("param").SingleOrDefault()?.Attribute("value"));
+        var effects = doc.Descendants("effect").ToDictionary(e => e.Attribute("id")!.Value);
+        Assert.Equal("Cross Dissolve", (string?)effects[cuts[0].Element("filter-video")!.Attribute("ref")!.Value].Attribute("name"));
+        Assert.Equal(effectName, (string?)effects[cuts[1].Element("filter-video")!.Attribute("ref")!.Value].Attribute("name"));
+        var markers = gap.Elements("marker").ToList();
+        Assert.Equal(2, markers.Count);
+        Assert.Equal("A & <B>", (string?)markers[0].Attribute("value"));
+        Assert.Equal("one\ntwo", (string?)markers[0].Attribute("note"));
+        AssertTime((12 * 1001, 24000), markers[0].Attribute("start")!.Value);
+        AssertTime((42 * 1001, 24000), markers[0].Attribute("duration")!.Value);
+        AssertTime((1001, 24000), markers[1].Attribute("duration")!.Value);
+        Assert.Same(markers[1], gap.Elements().Last());
+    }
+
+    [Theory]
+    [InlineData(TransitionType.SlideDown, 20, 20)]
+    [InlineData(TransitionType.CrossDissolve, 5, 5)]
+    [InlineData(TransitionType.CrossDissolve, 6, 4)]
+    public void UnsupportedOrShortHandles_LeaveCutUnchangedAndReportOmission(TransitionType type, int tail, int head)
+    {
+        var builder = new ManifestBuilder();
+        builder.AddVideo("cam", "/assets/cam.mov", duration: (30 + tail) / 30.0, hasAudio: false);
+        builder.AddVideo("next", "/assets/next.mov", hasAudio: false);
+        var resolver = new MediaResolver(() => builder.Manifest, () => null);
+        var timeline = new Timeline
+        {
+            Tracks = [new Track { Clips =
+            [
+                new Clip { Id = "a", MediaRef = "cam", DurationFrames = 30, TrimEndFrame = 20 },
+                new Clip { Id = "b", MediaRef = "next", DurationFrames = 30, StartFrame = 30, TrimStartFrame = head },
+            ] }],
+            Transitions = [new Transition { ClipIdA = "a", ClipIdB = "b", Type = type, DurationFrames = 11 }],
+        };
+
+        var (xml, report) = FcpXmlExporter.RenderWithReport(timeline, resolver);
+        Assert.Equal("1 transition", report.OmissionSummary);
+        var doc = XDocument.Parse(xml);
+        Assert.Empty(doc.Descendants("transition"));
+        Assert.Empty(doc.Descendants("effect"));
+        var clips = doc.Descendants("gap").Elements("asset-clip").ToList();
+        Assert.Equal(2, clips.Count);
+        Assert.Equal("1s", clips[1].Attribute("offset")!.Value);
+        AssertTime((head, 30), clips[1].Attribute("start")!.Value);
+    }
+
+    [Fact]
+    public void LinkedAudioTransition_RetainsSeparateSoundAndPictureDurations()
+    {
+        var builder = new ManifestBuilder();
+        builder.AddVideo("cam", "/assets/cam.mov", hasAudio: true);
+        var resolver = new MediaResolver(() => builder.Manifest, () => null);
+        Track Pair(ClipType type) => new()
+        {
+            Type = type,
+            Clips =
+            [
+                new Clip { Id = type + "A", MediaRef = "cam", MediaType = type, DurationFrames = 30, TrimEndFrame = 10, LinkGroupId = "A" },
+                new Clip { Id = type + "B", MediaRef = "cam", MediaType = type, DurationFrames = 30, StartFrame = 30, TrimStartFrame = 10, LinkGroupId = "B" },
+            ],
+        };
+        var timeline = new Timeline
+        {
+            Tracks = [Pair(ClipType.video), Pair(ClipType.audio)],
+            Transitions =
+            [
+                new Transition { ClipIdA = "videoA", ClipIdB = "videoB", DurationFrames = 8 },
+                new Transition { ClipIdA = "audioA", ClipIdB = "audioB", Type = TransitionType.ConstantPower, DurationFrames = 10 },
+            ],
+        };
+        var (xml, report) = FcpXmlExporter.RenderWithReport(timeline, resolver);
+        Assert.Empty(report.Omissions);
+        var doc = XDocument.Parse(xml);
+        var lanes = doc.Descendants("gap").Elements("spine").ToDictionary(e => e.Attribute("lane")!.Value);
+        AssertTime((8, 30), lanes["1"].Element("transition")!.Attribute("duration")!.Value);
+        AssertTime((10, 30), lanes["-1"].Element("transition")!.Attribute("duration")!.Value);
+        Assert.All(lanes["1"].Elements("ref-clip"), clip => Assert.Equal("video", (string?)clip.Attribute("srcEnable")));
+        Assert.All(lanes["-1"].Elements("ref-clip"), clip => Assert.Equal("audio", (string?)clip.Attribute("srcEnable")));
+        var filter = Assert.Single(lanes["-1"].Descendants("filter-audio"));
+        Assert.Contains(doc.Descendants("effect"), e => (string?)e.Attribute("id") == (string?)filter.Attribute("ref")
+            && (string?)e.Attribute("uid") == "FFAudioTransition");
+    }
+
     private static decimal Interpolate(XElement timeMap, decimal localTime)
     {
         var pts = timeMap.Elements("timept")

@@ -52,9 +52,107 @@ public sealed partial class PreviewHostControl : UserControl
 
     private void CancelPrerolls()
     {
-        var previous = _prerollCts;
-        _prerollCts = new CancellationTokenSource();
-        try { previous.Cancel(); } catch (ObjectDisposedException) { }
+        var queue = _previewQueue;
+        _previewQueue = null;
+        queue?.Dispose();
+    }
+
+    private long _queueStarted;
+
+    private void BeginPreviewQueue(int start)
+    {
+        CancelPrerolls();
+        var provider = _provider;
+        var session = _session;
+        if (provider is null || session is null || _resourcesDisposed || !_tabs.IsTimeline || UsesNativeVideo) return;
+        var timeline = session.ActiveTimeline;
+        var end = timeline.TotalFrames;
+        if (start >= end) return;
+
+        // Join an in-flight paused render at the same position. Only its waiter is superseded.
+        _decodeGeneration++;
+        _decodeCts?.Cancel();
+        _decodeBusy = false;
+        _pendingFrame = null;
+        var preroll = new PreviewPreroll(_playbackFrames, timeline, session.Resolver, SessionTimelineLookup.For(session));
+        _queueStarted = System.Diagnostics.Stopwatch.GetTimestamp();
+        var queue = provider.StartQueue(timeline, start, preroll, _displayPool,
+            string.IsNullOrEmpty(PlaybackTracePath) ? null : PlaybackTrace);
+        _previewQueue = queue;
+        ObserveDecode(WatchQueueAsync(queue));
+    }
+
+    private async Task WatchQueueAsync(PreviewFrameQueue queue)
+    {
+        try { await queue.Completion.ConfigureAwait(true); }
+        catch (Exception ex)
+        {
+            if (_resourcesDisposed || _previewQueue != queue) return;
+            CancelPrerolls();
+            if (ex is not OperationCanceledException)
+                await ShowDecodeErrorAsync(ShortStatus(ex.Message)).ConfigureAwait(true);
+        }
+    }
+
+    private async Task AwaitPreviewAsync(int frame, CancellationToken token)
+    {
+        if (_previewQueue is not { } queue) return;
+        var started = _queueStarted;
+        TimeSpan Elapsed() => System.Diagnostics.Stopwatch.GetElapsedTime(started);
+        // Several cold readers may need to seek together. Keep the device clock
+        // parked until we have their first composite, with a deadline for broken media.
+        var deadline = TimeSpan.FromSeconds(5);
+        try
+        {
+            var remaining = deadline - Elapsed();
+            if (remaining > TimeSpan.Zero)
+                await queue.FirstReady.WaitAsync(remaining, token).ConfigureAwait(true);
+            token.ThrowIfCancellationRequested();
+            if (_previewQueue != queue) return;
+            PresentDueFrame(frame);
+
+            // A stopped seek may supply just one cached picture while frame two
+            // still needs a new decoder. Only a run of pictures proves a warm start.
+            var first = Elapsed();
+            remaining = deadline - first;
+            if (remaining > TimeSpan.Zero)
+                await queue.Primed.WaitAsync(remaining, token).ConfigureAwait(true);
+
+            // A warm producer can keep filling during the device's silent lead-in.
+            // A cached first picture can precede the decoder by a whole seek.
+            // Count the extra lead from when the decoder actually started moving.
+            var elapsed = Elapsed();
+            if (elapsed < TimeSpan.FromMilliseconds(100) || queue.Buffered.IsCompleted) return;
+            var limit = elapsed + TimeSpan.FromMilliseconds(500);
+            remaining = (limit < deadline ? limit : deadline) - elapsed;
+            if (remaining > TimeSpan.Zero)
+                await queue.Buffered.WaitAsync(remaining, token).ConfigureAwait(true);
+        }
+        catch (TimeoutException)
+        {
+            PlaybackTrace(queue.Primed.IsCompleted ? "video-lead-limit" : "video-timeout", frame);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            if (!token.IsCancellationRequested && _previewQueue == queue)
+                await ShowDecodeErrorAsync(ShortStatus(ex.Message)).ConfigureAwait(true);
+        }
+    }
+
+    private void PresentDueFrame(int due)
+    {
+        if (_previewQueue is not { } queue || !_followPlayhead || UsesNativeVideo) return;
+        if (!queue.TryTake(due, out var frame, out var video)) return;
+        if (video is null)
+        {
+            ShowEmptyTimelineFrame(frame, frame);
+            return;
+        }
+        using (video)
+        {
+            PresentBgraBuffer(video.Data, checked(video.Width * video.Height * 4), video.Width, video.Height, frame, null);
+        }
     }
 
     private void ResetTransportState()
@@ -63,9 +161,8 @@ public sealed partial class PreviewHostControl : UserControl
         _decodeGeneration++;
         _decodeCts?.Cancel();
         CancelPrerolls();
-        _audioCts?.Cancel();
-        _audioPlayback.Clear();
-        _audioProgram = null;
+        CancelAudio();
+        _audioBuffer = null;
         _scrubbing = false;
         _resumeAfterScrub = false;
         _decodeBusy = false;
@@ -86,7 +183,7 @@ public sealed partial class PreviewHostControl : UserControl
         _playbackFrames.OutputFps = fps;
         if (_clock is null || reset)
         {
-            _clock = new PlaybackClock(_time, fps, dur);
+            _clock = new PlaybackClock(_audioPlayback, fps, dur);
             _clock.FrameChanged += OnClockFrame;
             _clock.IsPlayingChanged += OnClockPlayingChanged;
         }
@@ -99,8 +196,18 @@ public sealed partial class PreviewHostControl : UserControl
 
     private void OnClockFrame(int frame)
     {
-        DispatcherQueue.TryEnqueue(() =>
+        // The scrub setter already publishes this seek. Enqueuing it again would
+        // bypass the gesture throttle and decode intermediate positions twice.
+        if (_scrubbing && DispatcherQueue.HasThreadAccess) return;
+        var generation = _transportGeneration;
+        if (_previewQueue is not null && DispatcherQueue.HasThreadAccess)
+            Publish();
+        else
+            DispatcherQueue.TryEnqueue(Publish);
+
+        void Publish()
         {
+            if (_resourcesDisposed || generation != _transportGeneration) return;
             StorePlayhead(frame);
             UpdateLabels(frame);
             if (TracingPlaybackTicks)
@@ -108,39 +215,8 @@ public sealed partial class PreviewHostControl : UserControl
                 PlaybackTrace("tick", frame);
                 TraceGcPause();
             }
-            if (_followPlayhead && !UsesNativeVideo)
-            {
-                RequestFrame(frame);
-                PrerollUpcomingClips(frame);
-            }
+            if (_followPlayhead && !UsesNativeVideo && _previewQueue is null) RequestFrame(frame);
             RaisePlayheadChanged(frame);
-        });
-    }
-
-    /// <summary>
-    /// Starts the decoder for each clip that becomes visible within
-    /// <see cref="PlaybackPreroll.LeadSeconds"/>, so a cut finds its first frame already decoded.
-    /// Without this every clip boundary restarted ffmpeg on demand and the picture froze for
-    /// 377–685 ms while audio played on. Starts run on the pool: spawning a process is synchronous
-    /// and does not belong on the dispatcher. Playing the timeline only — a scrub or a paused
-    /// playhead has no next cut to get ahead of.
-    /// </summary>
-    private void PrerollUpcomingClips(int frame)
-    {
-        if (!_tabs.IsTimeline || _scrubbing || _clock?.IsPlaying != true || _resourcesDisposed) return;
-        var session = _session;
-        if (session is null) return;
-
-        var timeline = session.ActiveTimeline;
-        var prerollToken = _prerollCts.Token;
-        var targets = PlaybackPreroll.Plan(
-            timeline, frame, PlaybackPreroll.LeadFrames(timeline.Rate.FramesPerSecond), session.Resolver);
-        foreach (var target in targets)
-        {
-            var frames = _playbackFrames;
-            var mediaPath = target.MediaPath;
-            var sourceSeconds = target.SourceSeconds;
-            ObserveDecode(Task.Run(() => frames.PrerollAsync(mediaPath, sourceSeconds, prerollToken), prerollToken));
         }
     }
 
@@ -148,49 +224,89 @@ public sealed partial class PreviewHostControl : UserControl
     {
         DispatcherQueue.TryEnqueue(() =>
         {
-            if (isPlaying || _resourcesDisposed || _clock?.IsPlaying == true) return;
+            if (isPlaying || _resourcesDisposed || IsPlaying || _scrubbing) return;
             StopTimer();
+            CancelPrerolls();
             _pendingNativePlay = false;
             if (UsesNativeVideo)
                 _sourcePlayer.Pause();
-            if (_audioPlayback.IsReady)
-                _audioPlayback.PauseAtFrame(_clock?.CurrentFrame ?? 0);
+            CancelAudio();
             SetPlayIcon(isPlaying: false);
             PlaybackStateChanged?.Invoke(this, EventArgs.Empty);
         });
     }
 
+    private bool _reportedAudioGap;
+
+    private void CancelAudio()
+    {
+        var previous = _audioCts;
+        _audioCts = null;
+        if (previous is not null)
+        {
+            _ = CancelAsync(previous);
+            if (TracingPlaybackTicks || _audioPlayback.IsReady)
+                PlaybackTrace("audio-underrun-samples", (int)Math.Min(int.MaxValue, _audioPlayback.MissingFrames));
+        }
+        _audioPlayback.Clear();
+        _reportedAudioGap = false;
+        _preparingAudio = false;
+        SetAudioPreparingUi(false);
+        SetAudioStatus(null);
+
+        static async Task CancelAsync(CancellationTokenSource source)
+        {
+            try { await source.CancelAsync().ConfigureAwait(false); }
+            catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex); }
+            finally { source.Dispose(); }
+        }
+    }
+
     private async Task PrepareAudioForScrubAsync()
     {
-        if (UsesNativeSourceVideo)
-            return;
-        if (await PrepareAudioAsync().ConfigureAwait(true) && _scrubbing)
-            _audioPlayback.PlayScrubAtFrame(PlayheadFrame);
+        if (UsesNativeSourceVideo || !_scrubbing) return;
+        CancelAudio();
+        var request = _audioCts = new CancellationTokenSource();
+        await PrepareAudioAsync(PlayheadFrame, scrub: true, request.Token).ConfigureAwait(true);
     }
 
     private async Task StartPlaybackAsync()
     {
-        PlaybackTrace("lifecycle-start-frame", PlayheadFrame);
-        if (_clock?.IsPlaying == true) return;
-        if (_preparingAudio)
-        {
-            _audioCts?.Cancel();
-            _preparingAudio = false;
-        }
-        var startId = ++_playbackStartId;
-        var playbackGeneration = _transportGeneration;
+        if (IsPlaying || _resourcesDisposed) return;
         EnsureClock();
-        if (!string.IsNullOrEmpty(PlaybackTracePath))
+        var frame = _clock!.CurrentFrame;
+        if (frame >= MonitorDurationFrames)
         {
-            PlaybackTrace("fps", MonitorFps);
-            PlaybackTrace("dur", MonitorDurationFrames);
+            PlayheadFrame = 0;
+            frame = 0;
         }
-        var frame = _clock?.CurrentFrame ?? 0;
-        if (_tabs.IsTimeline)
-            ConfigureTimelineNative(frame);
+        PlaybackTrace("lifecycle-start-frame", frame);
+        PlaybackTrace("fps", MonitorFps);
+        PlaybackTrace("dur", MonitorDurationFrames);
+        if (_tabs.IsTimeline) ConfigureTimelineNative(frame);
         var useNative = UsesNativeVideo;
         var mixWasapi = _tabs.IsTimeline || !useNative;
-        _clock?.Play();
+        CancelAudio();
+        var request = _audioCts = new CancellationTokenSource();
+        var token = request.Token;
+        _preparingAudio = mixWasapi;
+        if (_tabs.IsTimeline && !useNative)
+        {
+            PlaybackTimerResolution.Acquire();
+            BeginPreviewQueue(frame);
+        }
+        SetPlayIcon(isPlaying: true);
+        if (mixWasapi)
+        {
+            PlaybackStateChanged?.Invoke(this, EventArgs.Empty);
+            await PrepareAudioAsync(frame, scrub: false, token).ConfigureAwait(true);
+            if (token.IsCancellationRequested) return;
+            _preparingAudio = false;
+        }
+        if (_audioPlayback.StartSeconds is { } start)
+            _clock!.PlayAt(start);
+        else
+            _clock!.Play();
         if (useNative)
         {
             RouteNativeAudio();
@@ -202,78 +318,25 @@ public sealed partial class PreviewHostControl : UserControl
                 _sourcePlayer.Play();
             }
         }
+        PresentDueFrame(frame);
         StartTimer();
         PlaybackStateChanged?.Invoke(this, EventArgs.Empty);
-        _preparingAudio = true;
-        SetAudioPreparingUi(true);
-        SetPlayIcon(isPlaying: true);
-        try
-        {
-            var playbackSession = _session;
-            var playbackMonitorId = _tabs.ActiveId;
-
-            var audioReady = false;
-            if (mixWasapi)
-            {
-                audioReady = await PrepareAudioAsync().ConfigureAwait(true);
-            }
-
-            if (PlaybackStartAborted(startId, playbackGeneration, playbackSession, playbackMonitorId))
-            {
-                return;
-            }
-
-            if (mixWasapi && audioReady)
-                _audioPlayback.PlayFromFrame(_clock?.CurrentFrame ?? frame);
-
-            SetPlayIcon(isPlaying: true);
-        }
-        finally
-        {
-            if (startId == _playbackStartId)
-            {
-                _preparingAudio = false;
-                SetAudioPreparingUi(false);
-            }
-        }
     }
-
-    private bool PlaybackStartAborted(
-        int startId,
-        int generation,
-        ProjectSession? session,
-        string monitorId)
-        => startId != _playbackStartId
-            || generation != _transportGeneration
-            || !ReferenceEquals(session, _session)
-            || !string.Equals(monitorId, _tabs.ActiveId, StringComparison.Ordinal);
 
     private void PauseTransport()
     {
         PlaybackTrace("lifecycle-pause-frame", PlayheadFrame);
         _transportGeneration++;
         CancelPrerolls();
-        _audioCts?.Cancel();
-        _preparingAudio = false;
         _pendingNativePlay = false;
-        SetAudioPreparingUi(false);
-        if (_clock is null)
+        if (UsesNativeVideo)
         {
-            SetPlayIcon(isPlaying: false);
-            PlaybackStateChanged?.Invoke(this, EventArgs.Empty);
-            return;
-        }
-
-        var native = UsesNativeVideo;
-        var frame = native ? NativeMonitorFrame() : _clock.CurrentFrame;
-        if (native)
-        {
+            var frame = NativeMonitorFrame();
             _sourcePlayer.Pause();
-            _clock.SeekToFrame(frame);
+            _clock?.SeekToFrame(frame);
         }
-        _clock.Pause();
-        if (_audioPlayback.IsReady)
-            _audioPlayback.PauseAtFrame(frame);
+        _clock?.Pause();
+        CancelAudio();
         StopTimer();
         SetPlayIcon(isPlaying: false);
         PlaybackStateChanged?.Invoke(this, EventArgs.Empty);
@@ -284,83 +347,106 @@ public sealed partial class PreviewHostControl : UserControl
         PlayIcon.Icon = isPlaying ? Temno.App.Controls.Shared.Icons.Pause : Temno.App.Controls.Shared.Icons.Play;
     }
 
-    private async Task<bool> PrepareAudioAsync()
+    private async Task PrepareAudioAsync(int frame, bool scrub, CancellationToken token)
     {
-        if (_audioPlayback.IsReady && _audioProgram is not null)
-            return true;
-
         var session = _session;
-        if (session is null)
-        {
-            SetAudioStatus("Audio unavailable: no timeline.");
-            return false;
-        }
-
-        var timeline = _tabs.IsTimeline ? session.ActiveTimeline : _sourceAudioTimeline;
-        if (timeline is null)
-        {
-            if (SourceMonitorPlayback.IsSequence(_tabs.Active.MediaType))
-                SetAudioStatus(SourceMonitorPlayback.SequenceAudioStatus);
-            else
-                SetAudioStatus(null);
-            return false;
-        }
-
-        _audioCts?.Cancel();
-        _audioCts = new CancellationTokenSource();
-        var cancellationToken = _audioCts.Token;
-        SetAudioStatus("Preparing audio…");
+        var timeline = _tabs.IsTimeline ? session?.ActiveTimeline : _sourceAudioTimeline;
+        if (session is null || timeline is null) return;
+        var pictureReady = Task.CompletedTask;
         try
         {
-            var decoded = await _audioDecoder.DecodeAsync(
-                timeline,
-                session.Resolver.ResolvePath,
-                cancellationToken: cancellationToken,
-                timelineLookup: SessionTimelineLookup.For(session)).ConfigureAwait(true);
-            if (cancellationToken.IsCancellationRequested || !ReferenceEquals(session, _session))
-                return false;
-            if (decoded.Segments.Count == 0)
+            if (scrub)
+                await Task.Delay(40, token).ConfigureAwait(true);
+            token.ThrowIfCancellationRequested();
+            SetAudioStatus("Preparing audio…");
+            SetAudioPreparingUi(true);
+            if (!scrub) pictureReady = AwaitPreviewAsync(frame, token);
+            if (_audioBuffer is null || _audioRevision != session.Revision)
             {
-                var reason = decoded.Diagnostics.FirstOrDefault()?.Reason ?? "no active audio clips.";
-                if (TimelineHasRepairableVideo(session, timeline))
-                    reason = "clips lack linked audio: Edit > Restore Linked Audio";
-                SetAudioStatus($"Audio unavailable: {ShortStatus(reason)}");
-                return false;
+                _audioRevision = session.Revision;
+                _audioBuffer = PreviewAudioSnapshot.Create(session, timeline);
+            }
+            if (_audioBuffer is null)
+            {
+                if (!pictureReady.IsCompleted) SetAudioStatus("Preparing preview…");
+                await pictureReady.ConfigureAwait(true);
+                token.ThrowIfCancellationRequested();
+                SetAudioStatus(TimelineHasRepairableVideo(session, timeline)
+                    ? "Audio unavailable: clips lack linked audio. Edit > Restore Linked Audio"
+                    : "No active audio clips");
+                return;
             }
 
-            var program = decoded.Mix(timeline);
-            if (!_audioPlayback.TryLoad(program, out var error))
+            var buffer = _audioBuffer;
+            var stream = await Task.Run(() => buffer.OpenAsync(frame, scrub, token), token).ConfigureAwait(true);
+            token.ThrowIfCancellationRequested();
+            using var deviceFailed = !scrub ? new CancellationTokenSource() : null;
+            var reportedWarning = false;
+            if (deviceFailed is not null)
             {
-                SetAudioStatus($"Audio device unavailable: {ShortStatus(error)}");
-                return false;
+                // Start the next large PCM allocations before the first tick.
+                // The bounded producer can fill while the decoder and device open.
+                _ = BufferAheadAsync(stream, token, deviceFailed.Token, reason =>
+                {
+                    reportedWarning = true;
+                    SetAudioStatus($"Audio warning: {ShortStatus(reason)}");
+                });
+                if (!pictureReady.IsCompleted) SetAudioStatus("Preparing preview…");
             }
-
-            _audioProgram = program;
-            var appliedEffects = decoded.Effects.Count(effect => effect.State == TimelineAudioEffectState.Applied);
-            var bypassedEffects = decoded.Effects.Count(effect => effect.State == TimelineAudioEffectState.Bypassed);
-            var unavailableEffects = decoded.Effects.Count(effect => effect.State == TimelineAudioEffectState.Unavailable);
-            var statusParts = new List<string> { "Audio ready" };
-            if (appliedEffects > 0)
-                statusParts.Add($"{appliedEffects} effect(s) applied");
-            if (bypassedEffects > 0)
-                statusParts.Add($"{bypassedEffects} effect(s) bypassed");
-            if (unavailableEffects > 0)
-                statusParts.Add($"{unavailableEffects} effect(s) unavailable");
-            if (decoded.Diagnostics.Count > 0)
-                statusParts.Add($"{decoded.Diagnostics.Count} source(s) skipped");
-            SetAudioStatus(string.Join(" · ", statusParts));
-            return true;
+            try
+            {
+                await _audioPlayback.PlayAsync(stream, scrub, pictureReady, token).ConfigureAwait(true);
+            }
+            catch (Exception ex) when (!token.IsCancellationRequested)
+            {
+                deviceFailed?.Cancel();
+                await pictureReady.ConfigureAwait(true);
+                token.ThrowIfCancellationRequested();
+                SetAudioStatus($"Audio device unavailable: {ShortStatus(ex.Message)}");
+                return;
+            }
+            token.ThrowIfCancellationRequested();
+            if (stream.Diagnostics.Count > 0)
+                SetAudioStatus($"Audio warning: {stream.Diagnostics.Count} skipped. {ShortStatus(stream.Diagnostics[0].Reason)}");
+            else if (!reportedWarning)
+            {
+                var status = new List<string> { "Audio ready" };
+                foreach (var group in stream.Effects.GroupBy(effect => effect.State))
+                    status.Add($"{group.Count()} effect(s) {group.Key.ToString().ToLowerInvariant()}");
+                SetAudioStatus(string.Join(" · ", status));
+            }
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            return false;
-        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception ex)
         {
-            SetAudioStatus($"Audio unavailable: {ShortStatus(ex.Message)}");
-            return false;
+            await pictureReady.ConfigureAwait(true);
+            if (!token.IsCancellationRequested)
+                SetAudioStatus($"Audio unavailable: {ShortStatus(ex.Message)}");
+        }
+        finally
+        {
+            if (!token.IsCancellationRequested)
+                SetAudioPreparingUi(false);
         }
     }
+
+    private async Task BufferAheadAsync(PreviewAudioStream stream, CancellationToken playback,
+        CancellationToken deviceFailed, Action<string> onWarning)
+    {
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(playback, deviceFailed);
+        var token = stop.Token;
+        void Report(string reason) => DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!playback.IsCancellationRequested && !deviceFailed.IsCancellationRequested) onWarning(reason);
+        });
+        try
+        {
+            await Task.Run(() => stream.FillAsync(issue => Report(issue.Reason), token), token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception ex) { Report(ex.Message); }
+    }
+
 
     /// <summary>
     /// Reflects one media file's proxy state into the preview status line. Only the file
@@ -458,6 +544,8 @@ public sealed partial class PreviewHostControl : UserControl
         return value.Length > 52 ? value[..52] + "…" : value;
     }
 
+    private bool _ticking;
+
     private void StartTimer()
     {
         StopTimer();
@@ -465,8 +553,19 @@ public sealed partial class PreviewHostControl : UserControl
         _timer = DispatcherQueue.CreateTimer();
         // Sample the clock more often than frames are due; dispatcher jitter must not skip frames.
         // PlaybackClock only emits FrameChanged when the logical frame actually advances.
-        _timer.Interval = TimeSpan.FromMilliseconds(1000.0 / (2 * Math.Max(30, MonitorRate.FramesPerSecond)));
-        _timer.Tick += (_, _) => TickTransport();
+        _timer.Interval = TimeSpan.FromMilliseconds(1000.0 / (4 * Math.Max(30, MonitorRate.FramesPerSecond)));
+        _timer.Tick += (timer, _) =>
+        {
+            // WinUI can pump another timer callback while crossing a COM boundary.
+            if (_ticking || !ReferenceEquals(_timer, timer)) return;
+            _ticking = true;
+            try
+            {
+                TickTransport();
+                if (_previewQueue is not null) PresentDueFrame(PlayheadFrame);
+            }
+            finally { _ticking = false; }
+        };
         _timer.Start();
     }
 
@@ -495,7 +594,6 @@ public sealed partial class PreviewHostControl : UserControl
     private static class PlaybackTimerResolution
     {
         private static int _held;
-
         [System.Runtime.InteropServices.DllImport("winmm.dll")]
         private static extern uint timeBeginPeriod(uint period);
 
@@ -504,16 +602,18 @@ public sealed partial class PreviewHostControl : UserControl
 
         public static void Acquire()
         {
-            if (System.Threading.Interlocked.Exchange(ref _held, 1) == 0)
-                timeBeginPeriod(1);
+            if (Interlocked.Exchange(ref _held, 1) != 0) return;
+            timeBeginPeriod(1);
         }
 
         public static void Release()
         {
-            if (System.Threading.Interlocked.Exchange(ref _held, 0) == 1)
-                timeEndPeriod(1);
+            if (Interlocked.Exchange(ref _held, 0) != 1) return;
+            timeEndPeriod(1);
         }
     }
+
+    private int _decodingFrame = -1;
 
     private void RequestFrame(int frame, bool force = false)
     {
@@ -526,6 +626,14 @@ public sealed partial class PreviewHostControl : UserControl
 
         if (!force && frame == _displayFrame)
             return;
+
+        // A released scrub takes priority over a slow intermediate sample.
+        if (_decodeBusy && force && !_scrubbing && _decodingFrame != frame)
+        {
+            _decodeCts?.Cancel();
+            _decodeBusy = false;
+            _pendingFrame = null;
+        }
 
         if (_decodeBusy)
         {
@@ -560,12 +668,13 @@ public sealed partial class PreviewHostControl : UserControl
         {
             try
             {
-                if (!_playbackTraceHeader)
+                if (_traceWriter is null)
                 {
-                    _playbackTraceHeader = true;
-                    File.AppendAllText(PlaybackTracePath, $"freq {System.Diagnostics.Stopwatch.Frequency}{Environment.NewLine}");
+                    _traceWriter = new StreamWriter(new FileStream(PlaybackTracePath, FileMode.Append, FileAccess.Write,
+                        FileShare.ReadWrite | FileShare.Delete)) { AutoFlush = true };
+                    _traceWriter.WriteLine($"freq {System.Diagnostics.Stopwatch.Frequency}");
                 }
-                File.AppendAllText(PlaybackTracePath, $"{System.Diagnostics.Stopwatch.GetTimestamp()} {evt} {value}{Environment.NewLine}");
+                _traceWriter.WriteLine($"{System.Diagnostics.Stopwatch.GetTimestamp()} {evt} {value}");
             }
             catch { /* a diagnostic must never break playback */ }
         }
@@ -600,7 +709,7 @@ public sealed partial class PreviewHostControl : UserControl
     private static readonly string? PlaybackTracePath =
         EnvCompat.Get("TEMNO_PLAYBACK_TRACE");
 
-    private static bool _playbackTraceHeader;
+    private static StreamWriter? _traceWriter;
 
     /// <summary>True while a playback trace is being recorded on the timeline.</summary>
     internal bool TracingPlayback =>
@@ -654,6 +763,7 @@ public sealed partial class PreviewHostControl : UserControl
         }
 
         _decodeBusy = true;
+        _decodingFrame = frame;
         var decodeId = ++_decodeGeneration;
         if (!IsPlaying || _scrubbing)
             _decodeCts?.Cancel();
@@ -680,7 +790,12 @@ public sealed partial class PreviewHostControl : UserControl
 
             // The transport parks on the exclusive out-point, which no clip contains.
             var picture = TimelineGeometry.MonitorPictureFrame(frame, _session.ActiveTimeline.TotalFrames);
-            using var video = await _provider.GetCompositedFrameAsync(_session.ActiveTimeline, picture, ct).ConfigureAwait(false);
+            // Keep the initial and settled samples. A drag can cross hundreds of
+            // throwaway frames and should not evict recently visited positions.
+            var intermediate = _scrubbing && _lastScrubRefreshTicks != 0;
+            using var video = await (IsPlaying || intermediate
+                ? _provider.GetCompositedFrameAsync(_session.ActiveTimeline, picture, ct)
+                : _provider.GetSeekFrameAsync(_session.ActiveTimeline, picture, ct)).ConfigureAwait(false);
             if (ct.IsCancellationRequested) return;
 
             if (video is null)
@@ -688,25 +803,7 @@ public sealed partial class PreviewHostControl : UserControl
                 await EnqueueUiAsync(() =>
                 {
                     if (ct.IsCancellationRequested || UsesNativeVideo) return;
-                    _lastPresentedSize = null;
-                    FindTimelinePendingEntryAtFrame(picture, out var generatingEntry, out var failedEntry);
-                    if (generatingEntry is not null)
-                    {
-                        ShowGeneratingPreview(generatingEntry);
-                        SetStatusText(MediaGenerationPresentation.PhaseLabel(generatingEntry.GenerationStatus) ?? "Generating…");
-                    }
-                    else if (failedEntry is not null)
-                    {
-                        ShowPlaceholder(MediaGenerationPresentation.FormatFailedLabel(failedEntry.GenerationStatus), isError: true);
-                        SetStatusText(failedEntry.Name);
-                    }
-                    else
-                    {
-                        ShowPlaceholder();
-                        SetStatusText("No media under playhead");
-                    }
-                    UpdatePreviewResolutionLabel();
-                    _displayFrame = frame;
+                    ShowEmptyTimelineFrame(frame, picture);
                 }).ConfigureAwait(true);
                 return;
             }
@@ -729,6 +826,29 @@ public sealed partial class PreviewHostControl : UserControl
         {
             CompleteDecode(decodeId);
         }
+    }
+
+    private void ShowEmptyTimelineFrame(int frame, int picture)
+    {
+        _lastPresentedSize = null;
+        FindTimelinePendingEntryAtFrame(picture, out var generatingEntry, out var failedEntry);
+        if (generatingEntry is not null)
+        {
+            ShowGeneratingPreview(generatingEntry);
+            SetStatusText(MediaGenerationPresentation.PhaseLabel(generatingEntry.GenerationStatus) ?? "Generating…");
+        }
+        else if (failedEntry is not null)
+        {
+            ShowPlaceholder(MediaGenerationPresentation.FormatFailedLabel(failedEntry.GenerationStatus), isError: true);
+            SetStatusText(failedEntry.Name);
+        }
+        else
+        {
+            ShowPlaceholder();
+            SetStatusText("No media under playhead");
+        }
+        UpdatePreviewResolutionLabel();
+        _displayFrame = frame;
     }
 
     private async Task ShowDecodeErrorAsync(string message)
@@ -864,7 +984,29 @@ public sealed partial class PreviewHostControl : UserControl
             _lastPresentedSize = null;
             HideGeneratingPreview();
             ShowSoftwarePreview();
-            PreviewImage.Source = new BitmapImage(new Uri(path));
+            if (_provider?.MatteOverride is { ClipId: null, Source: { } source } matte && matte.MediaRef == mediaRef)
+            {
+                // Keep the original aspect and soft edges while dragging the swatch.
+                var scale = 128d / Math.Max(source.Width, source.Height);
+                var w = Math.Max(1, (int)Math.Round(source.Width * scale));
+                var h = Math.Max(1, (int)Math.Round(source.Height * scale));
+                var solid = new WriteableBitmap(w, h);
+                var pixels = new byte[w * h * 4];
+                for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                {
+                    var a = source.AlphaAt(x * source.Width / w, y * source.Height / h);
+                    var offset = (y * w + x) * 4;
+                    pixels[offset] = (byte)(matte.B * a / 255);
+                    pixels[offset + 1] = (byte)(matte.G * a / 255);
+                    pixels[offset + 2] = (byte)(matte.R * a / 255);
+                    pixels[offset + 3] = a;
+                }
+                using (var stream = solid.PixelBuffer.AsStream()) stream.Write(pixels);
+                solid.Invalidate();
+                PreviewImage.Source = solid;
+            }
+            else PreviewImage.Source = new BitmapImage(new Uri(path));
             Placeholder.Visibility = Visibility.Collapsed;
             SetStatusText(tab.Title);
             UpdatePreviewResolutionLabel();
@@ -1124,20 +1266,36 @@ public sealed partial class PreviewHostControl : UserControl
         => EnqueueUiAsync(() =>
         {
             if (ct.IsCancellationRequested || UsesNativeVideo) return;
-            var tracing = TracingPlayback;
-            if (tracing)
-                PlaybackTrace("marshal", frame);
+            PresentBgraBuffer(bgra, length, width, height, frame, status);
+        });
+
+    private void PresentBgraBuffer(byte[] bgra, int length, int width, int height, int frame, string? status)
+    {
+        var tracing = TracingPlayback;
+        if (tracing)
+            PlaybackTrace("marshal", frame);
+        // Only switch surfaces on a real transition. Reassigning the same XAML
+        // properties and stopping a hidden overlay on each tick churns COM references.
+        var unchanged = _previewQueue is not null && _lastPresentedSize == (width, height)
+            && _displayBitmap is not null && ReferenceEquals(PreviewImage.Source, _displayBitmap)
+            && _statusMessage == status && PreviewImage.Visibility == Visibility.Visible;
+        var bitmap = BgraToBitmap(bgra, length, width, height);
+        if (!unchanged)
+        {
             HideGeneratingPreview();
             ShowSoftwarePreview();
-            PreviewImage.Source = BgraToBitmap(bgra, length, width, height);
+            if (!ReferenceEquals(PreviewImage.Source, bitmap)) PreviewImage.Source = bitmap;
             Placeholder.Visibility = Visibility.Collapsed;
             _lastPresentedSize = (width, height);
             SetStatusText(status);
             UpdatePreviewResolutionLabel();
-            _displayFrame = frame;
-            if (tracing)
-                PlaybackTrace("present", frame);
-        });
+        }
+        _displayFrame = frame;
+        if (tracing)
+            PlaybackTrace("present", frame);
+        else if (_preparingAudio && _previewQueue is not null)
+            PlaybackTrace("startup-picture", frame);
+    }
 
     private static byte[] EncodeDisplayBgra(VideoFrame frame)
     {

@@ -97,7 +97,22 @@ public sealed class FrameBufferPool
         }
 
         Interlocked.Increment(ref _allocated);
-        return new byte[length];
+        return GC.AllocateUninitializedArray<byte>(length);
+    }
+
+    /// <summary>Reserve idle slots during startup, outside the timed display loop.</summary>
+    internal void Reserve(int width, int height, int count)
+    {
+        var length = checked(width * height * 4);
+        lock (_free)
+        {
+            var missing = Math.Min(count, _maxRetainedBytes / length) - _free.Count(buffer => buffer.Length == length);
+            while (missing-- > 0)
+            {
+                Interlocked.Increment(ref _allocated);
+                Return(GC.AllocateUninitializedArray<byte>(length));
+            }
+        }
     }
 
     private void Return(byte[] buffer)

@@ -1,5 +1,6 @@
 using Temno.Core.Models;
 using Temno.Media.Cache;
+using Temno.Media.Playback;
 
 namespace Temno.Media;
 
@@ -7,7 +8,7 @@ namespace Temno.Media;
 /// Preview <see cref="IFrameSource"/>: sequential ffmpeg pipes while requests walk forward in time,
 /// process-per-frame seek only on reverse / large jumps (scrub).
 ///
-/// One pipe is kept per media path (bounded by <see cref="MaxLivePipes"/>, least-recently-used
+/// Pipes are kept by media path and position (bounded by <see cref="MaxLivePipes"/>, least-recently-used
 /// evicted). A composited timeline frame asks for one path per visible layer, so a single-pipe
 /// source restarted ffmpeg — probe, spawn, kill — once per layer on every clock tick.
 ///
@@ -24,7 +25,7 @@ namespace Temno.Media;
 /// itself is still a short lock, and eviction never takes a pipe that is in use.
 ///
 /// A pipe is chosen by position, not only by path, so one file can have more than one
-/// pipe — the one playing now and one <see cref="PrerollAsync"/> started at the next cut. A cold
+/// pipe — the one playing now and one <see cref="PrerollAsync(string, double, CancellationToken)"/> started at the next cut. A cold
 /// start (probe, spawn, D3D11 init, seek) at every clip boundary held the picture for 377–685 ms
 /// in the running app while audio played on.
 /// </summary>
@@ -33,13 +34,31 @@ public sealed class SequentialFrameSource : IFrameSource, IDisposable
     public const int CatchUpRestartFrames = 45;
 
     /// <summary>Live ffmpeg pipes retained across calls. Covers a multi-layer composite plus scrub.</summary>
-    public const int MaxLivePipes = 3;
+    public const int MaxLivePipes = 7;
+
+    private const long StillBudgetBytes = 128L * 1024 * 1024;
+    private const long SeekBudgetBytes = 384L * 1024 * 1024;
+    private readonly PreviewStillCache _stills;
+    private readonly PreviewStillCache _seeks;
+    private int _stillDecodeCount;
+
+    public long StillCacheBytes => _stills.Bytes;
+    public long SeekCacheBytes => _seeks.Bytes;
+    public Action? SeekCacheHit;
+    public Action? SeekCacheEvicted;
+    public int StillDecodeCount => Volatile.Read(ref _stillDecodeCount);
+    public Action? StillCacheHit;
+    public Action? StillCacheEvicted;
 
     /// <summary>
     /// A pipe read within this window belongs to a layer that is playing now. A preroll may
     /// only evict a pipe colder than this, or it would trade the next cut's stall for one mid-clip.
     /// </summary>
     internal const long HotPipeMilliseconds = 500;
+
+    // Keep short pauses and scrubs cheap, but don't park whole decoder processes
+    // for as long as the editor stays open. A pending cut has its own reserve.
+    internal const int IdlePipeMilliseconds = 3000;
 
     /// <summary>
     /// How long a prerolled pipe that nobody has read yet is protected from another
@@ -59,13 +78,14 @@ public sealed class SequentialFrameSource : IFrameSource, IDisposable
     private int _maxDimension;
     private readonly bool _preferHardware;
     private readonly List<Pipe> _pipes = [];
+    private Timer? _idleSweep;
     private readonly FrameBufferPool _framePool = new();
-    private readonly Dictionary<string, MediaProbeResult> _probeCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, (MediaProbeResult Info, PreviewStillCache.Version Version)> _probeCache = new(StringComparer.OrdinalIgnoreCase);
     private long _useCounter;
     private FrameRate _outputFps = 30;
     private int _restartCount;
     private int _prerollCount;
-    private bool _disposed;
+    private volatile bool _disposed;
 
     /// <param name="proxies">
     /// When supplied, a heavy source decodes through its cached scrub proxy instead of the
@@ -80,6 +100,16 @@ public sealed class SequentialFrameSource : IFrameSource, IDisposable
         ProxySourceSelector? proxies = null,
         bool preferHardware = false)
     {
+        _stills = new PreviewStillCache(StillBudgetBytes, DecodeStillAsync)
+        {
+            Hit = () => StillCacheHit?.Invoke(),
+            Evicted = () => StillCacheEvicted?.Invoke(),
+        };
+        _seeks = new PreviewStillCache(SeekBudgetBytes, (path, _, seconds, token) => GetFrameAsync(path, seconds, token))
+        {
+            Hit = () => SeekCacheHit?.Invoke(),
+            Evicted = () => SeekCacheEvicted?.Invoke(),
+        };
         _seek = seek ?? new FfmpegFrameSource(probe);
         _probe = probe ?? new FfmpegMediaProbe();
         if (maxDimension <= 0) throw new ArgumentOutOfRangeException(nameof(maxDimension));
@@ -108,6 +138,8 @@ public sealed class SequentialFrameSource : IFrameSource, IDisposable
             _framePool.Clear();
         }
     }
+
+    internal long IdlePoolBudget => PoolBudgetFor(MaxDimension);
 
     private static long PoolBudgetFor(int maxDimension)
         => maxDimension > 1920 ? 192L * 1024 * 1024 : FrameBufferPool.DefaultMaxRetainedBytes;
@@ -161,32 +193,36 @@ public sealed class SequentialFrameSource : IFrameSource, IDisposable
     /// </summary>
     public Action? DecoderRestarted;
 
-    /// <summary>Same contract as <see cref="DecoderRestarted"/>, for a start made by <see cref="PrerollAsync"/>.</summary>
+    /// <summary>Same contract as <see cref="DecoderRestarted"/>, for a start made by <see cref="PrerollAsync(string, double, CancellationToken)"/>.</summary>
     public Action? DecoderPrerolled;
 
     public async Task<VideoFrame> GetFrameAsync(string path, double sourceSeconds, CancellationToken cancellationToken = default)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        cancellationToken.ThrowIfCancellationRequested();
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
 
-        var dt = _outputFps.SecondsForFrames(1);
         var t = Math.Max(0, sourceSeconds);
-        var pipe = RentPipe(path, t, dt);
+        if (t == 0 && ProxyPolicy.IsStillImagePath(path))
+            return await GetStillFrameAsync(path, cancellationToken).ConfigureAwait(false);
+        var pipe = RentPipe(path, t, out var reserved, out var evicted);
         try
         {
-            // A pipe still being prerolled holds its gate, so a request that arrives at the cut
-            // waits for that start instead of spawning a second ffmpeg for the same position.
-            await pipe.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            // The first reader owns the gate before publishing the position.
+            // Parallel layers requesting that same picture join the cold open.
+            if (!reserved) await pipe.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                if (TryReuseLast(pipe, t, dt) is { } reused)
-                    return reused;
-
-                return await ReadForwardAsync(pipe, path, t, dt, allowRestartRetry: true, cancellationToken)
+                evicted?.Dispose();
+                cancellationToken.ThrowIfCancellationRequested();
+                return await ReadForwardAsync(pipe, path, t, allowRestartRetry: true, cancellationToken)
                     .ConfigureAwait(false);
             }
             finally
             {
+                if (reserved)
+                {
+                    lock (_pipes) pipe.PendingSeconds = null;
+                }
                 pipe.Gate.Release();
             }
         }
@@ -194,6 +230,90 @@ public sealed class SequentialFrameSource : IFrameSource, IDisposable
         {
             ReleasePipe(pipe);
         }
+    }
+
+    /// <summary>Read-only source pixels for paused timeline requests. Never populated by continuous playback.</summary>
+    internal async Task<VideoFrame> GetSeekFrameAsync(string path, double sourceSeconds, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (_disposed) throw new OperationCanceledException("Playback has ended.");
+        var file = new FileInfo(path);
+        path = file.FullName;
+        var version = PreviewStillCache.Version.Capture(file);
+        lock (_pipes)
+        {
+            // A new cache key alone is insufficient if the old pipe still holds this timestamp.
+            if (_probeCache.TryGetValue(path, out var previous) && previous.Version != version)
+            {
+                _probeCache.Remove(path);
+                _seek.ClearProbeCache();
+                for (var i = _pipes.Count - 1; i >= 0; i--)
+                {
+                    var pipe = _pipes[i];
+                    if (!IsPath(pipe, path)) continue;
+                    _pipes.RemoveAt(i);
+                    Retire(pipe);
+                }
+            }
+        }
+        if (version == default) throw new FileNotFoundException("Media file not found.", path);
+        if (_proxies is not null)
+        {
+            var info = await ProbeAsync(path, token).ConfigureAwait(false);
+            if (_proxies.Cache.Policy.ShouldProxyForPreview(
+                    info.Width, info.Height, info.VideoCodecName, _proxies.PreviewMaxDimension))
+                return await GetFrameAsync(path, sourceSeconds, token).ConfigureAwait(false);
+        }
+        return await _seeks.ReadAsync(path, MaxDimension, token, Math.Max(0, sourceSeconds)).ConfigureAwait(false);
+    }
+
+    /// <summary>Give public callers their own writable pixels, separate from the cache.</summary>
+    public async Task<VideoFrame> GetStillFrameAsync(string path, CancellationToken cancellationToken = default)
+    {
+        using var cached = await ShareStillFrameAsync(path, cancellationToken).ConfigureAwait(false);
+        var copy = _framePool.Rent(cached.Width, cached.Height, cached.PixelFormat);
+        cached.Data.AsSpan().CopyTo(copy.Data);
+        return copy;
+    }
+
+    /// <summary>For the renderer only. Its effect and crop paths never mutate the original.</summary>
+    internal Task<VideoFrame> ShareStillFrameAsync(string path, CancellationToken cancellationToken = default)
+        => _stills.ReadAsync(path, MaxDimension, cancellationToken);
+
+    private async Task<VideoFrame> DecodeStillAsync(string path, int maxDimension, CancellationToken token)
+    {
+        // Probe this version of the file, not a cached video header from a former occupant.
+        var info = await _probe.ProbeAsync(path, token).ConfigureAwait(false);
+        if (!info.HasVideo || info.Width is not int sw || info.Height is not int sh)
+            throw new InvalidOperationException("The media file does not contain a valid video stream.");
+        var (dw, dh) = info.DecodedSize ?? (sw, sh);
+        var (w, h) = PreviewRaster.Fit(sw, sh, maxDimension);
+        var (numerator, denominator) = info.Fps is > 0 ? Export.ExportFrameSource.DecodeRate(info.Fps.Value)
+            : (_outputFps.Numerator, _outputFps.Denominator);
+        using var decoder = await FfmpegPlaybackDecoder.StartPreviewAsync(
+            // PNG has no D3D11VA decoder. Device creation can stall the compositor at a cut.
+            path, 0, new FrameRate(numerator, denominator), w, h, dw, dh, token,
+            preferHardware: _preferHardware && info.VideoCodecName != "png",
+            sizedTransport: OperatingSystem.IsWindows() && (long)w * h >= 1920L * 1080L,
+            framePool: _framePool, sourceInfo: info).ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        Interlocked.Increment(ref _stillDecodeCount);
+        Interlocked.Increment(ref _restartCount);
+        DecoderRestarted?.Invoke();
+        return await decoder.ReadFrameAsync(token).ConfigureAwait(false);
+    }
+
+    public Task PrerollAsync(PrerollTarget target, CancellationToken cancellationToken = default)
+        => target.IsStill ? WarmStillAsync(target.MediaPath, cancellationToken)
+            : PrerollAsync(target.MediaPath, target.SourceSeconds, cancellationToken);
+
+    private async Task WarmStillAsync(string path, CancellationToken token)
+    {
+        try
+        {
+            using var warm = await ShareStillFrameAsync(path, token).ConfigureAwait(false);
+        }
+        catch (Exception) { /* Advisory. Demand retries and reports decode failures. */ }
     }
 
     /// <summary>
@@ -207,60 +327,72 @@ public sealed class SequentialFrameSource : IFrameSource, IDisposable
     {
         if (_disposed || string.IsNullOrWhiteSpace(path)) return;
 
-        var dt = _outputFps.SecondsForFrames(1);
         var t = Math.Max(0, sourceSeconds);
+        if (t == 0 && ProxyPolicy.IsStillImagePath(path))
+        {
+            await WarmStillAsync(path, cancellationToken).ConfigureAwait(false);
+            return;
+        }
         Pipe pipe;
+        Pipe? evicted = null;
         lock (_pipes)
         {
+            if (_disposed) return;
             // Stricter than a demand read: a pipe that could reach t only by discarding up to
             // CatchUpRestartFrames would still stall the cut for that many decodes.
             foreach (var existing in _pipes)
             {
-                if (IsPath(existing, path) && CanServe(existing, t, dt, out var lead)
-                    && lead <= PrerollToleranceFrames * dt)
+                if (IsPath(existing, path) && CanServe(existing, t, out var lead)
+                    && lead <= PrerollToleranceFrames * existing.Rate.SecondsForFrames(1))
+                {
+                    if (existing.UseCount == 0 || existing.PrerolledAtTicks is not null)
+                    {
+                        existing.PrerollOwner = cancellationToken;
+                        existing.PrerolledAtTicks = Environment.TickCount64;
+                    }
                     return;
+                }
             }
 
-            while (_pipes.Count >= MaxLivePipes)
+            if (_pipes.Count > MaxLivePipes) return;
+            if (_pipes.Count == MaxLivePipes)
             {
-                if (ColdestEvictablePipe() is not { } victim)
-                    return;
-                _pipes.Remove(victim);
-                Retire(victim);
+                evicted = ColdestEvictablePipe();
+                if (evicted is null) return;
+                _pipes.Remove(evicted);
             }
 
-            pipe = new Pipe(path) { PendingSeconds = t, UseCount = 1, LastUsed = ++_useCounter };
+            // Reserve the gate before publishing. A demand following immediately must join
+            // this decoder, even if closing the evicted process takes a whole frame period.
+            pipe = new Pipe(path, _outputFps, t, preroll: true) { UseCount = 1, LastUsed = ++_useCounter };
             _pipes.Add(pipe);
         }
 
         try
         {
-            await pipe.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
-            try
+            // The victim was idle and removed under the lock. Never wait for ffmpeg to exit
+            // while holding up reads from all the other pipes.
+            evicted?.Dispose();
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!pipe.Retired)
             {
-                if (!pipe.Retired)
+                await RestartAsync(pipe, path, t, cancellationToken, preroll: true).ConfigureAwait(false);
+                lock (_pipes)
                 {
-                    await RestartAsync(pipe, path, t, cancellationToken, preroll: true).ConfigureAwait(false);
                     pipe.PrerolledAtTicks = Environment.TickCount64;
+                    pipe.PrerollOwner = cancellationToken;
                 }
             }
-            catch (Exception)
-            {
-                pipe.Dispose();
-            }
-            finally
-            {
-                pipe.PendingSeconds = null;
-                pipe.Gate.Release();
-            }
         }
-        catch (OperationCanceledException)
+        catch (Exception)
         {
-            // Cancelled while waiting for the gate; nothing was started.
+            pipe.Dispose();
         }
         finally
         {
-            ReleasePipe(pipe);
+            lock (_pipes) pipe.PendingSeconds = null;
+            pipe.Gate.Release();
+            ReleasePipe(pipe, demand: false);
         }
     }
 
@@ -268,6 +400,8 @@ public sealed class SequentialFrameSource : IFrameSource, IDisposable
     {
         lock (_pipes)
         {
+            _idleSweep?.Dispose();
+            _idleSweep = null;
             foreach (var pipe in _pipes)
                 Retire(pipe);
             _pipes.Clear();
@@ -275,6 +409,9 @@ public sealed class SequentialFrameSource : IFrameSource, IDisposable
             _probeCache.Clear();
         }
 
+        _stills.Clear();
+        _seeks.Clear();
+        Interlocked.Exchange(ref _stillDecodeCount, 0);
         Interlocked.Exchange(ref _restartCount, 0);
         Interlocked.Exchange(ref _prerollCount, 0);
     }
@@ -283,40 +420,43 @@ public sealed class SequentialFrameSource : IFrameSource, IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        _stills.Dispose();
+        _seeks.Dispose();
         Reset();
     }
 
     /// <summary>
     /// Caller does NOT hold the pipe-table lock. Takes a use on the pipe for this path that is
     /// positioned to serve <paramref name="t"/> — the nearest one when several are — so eviction
-    /// cannot take it mid-decode; pair every return with <see cref="ReleasePipe"/>. With no such
-    /// pipe, the least recently used idle pipe for the path is taken (it will restart), and only
-    /// when every pipe for the path is busy is a new one added.
+    /// cannot take it mid-decode; pair every return with <see cref="ReleasePipe"/>. A distant
+    /// seek needs a different pipe. Reusing the only idle pipe for a path can kill the decoder
+    /// supplying the other side of a same-source dissolve on every frame.
     /// </summary>
-    private Pipe RentPipe(string path, double t, double dt)
+    private Pipe RentPipe(string path, double t, out bool reserved, out Pipe? evicted)
     {
         lock (_pipes)
         {
+            // A nested decode queued before session close may reach us afterwards.
+            // Check under the table lock so it cannot create a pipe after the final reset.
+            if (_disposed) throw new OperationCanceledException("Playback has ended.");
             Pipe? best = null;
             var bestLead = double.MaxValue;
-            Pipe? idle = null;
             foreach (var candidate in _pipes)
             {
                 if (!IsPath(candidate, path)) continue;
-                if (CanServe(candidate, t, dt, out var lead) && lead < bestLead)
-                {
-                    best = candidate;
-                    bestLead = lead;
-                }
-
-                if (candidate.UseCount == 0 && (idle is null || candidate.LastUsed < idle.LastUsed))
-                    idle = candidate;
+                if (!CanServe(candidate, t, out var lead) || lead >= bestLead) continue;
+                // A simultaneous layer at another position needs its own forward
+                // reader. Joining an unfinished demand would serialize both layers.
+                if (candidate.PendingSeconds is not null && !candidate.StartedForPreroll && lead != 0) continue;
+                best = candidate;
+                bestLead = lead;
             }
 
-            var pipe = best ?? idle;
+            var pipe = best;
+            reserved = pipe is null;
             if (pipe is null)
             {
-                pipe = new Pipe(path);
+                pipe = new Pipe(path, _outputFps, t, preroll: false);
                 _pipes.Add(pipe);
             }
 
@@ -324,43 +464,86 @@ public sealed class SequentialFrameSource : IFrameSource, IDisposable
             pipe.LastUsed = ++_useCounter;
             pipe.LastUsedTicks = Environment.TickCount64;
             pipe.PrerolledAtTicks = null;
-            EvictLeastRecentlyUsed();
+            evicted = reserved ? TakeExcessPipe() : null;
             return pipe;
         }
     }
 
-    private void ReleasePipe(Pipe pipe)
+    private void ReleasePipe(Pipe pipe, bool demand = true)
     {
+        Pipe? evicted;
         lock (_pipes)
         {
             pipe.UseCount--;
+            if (demand)
+            {
+                pipe.PrerollOwner = default;
+                pipe.PrerolledAtTicks = null;
+                pipe.LastUsedTicks = Environment.TickCount64;
+            }
             // Retired while in use (Reset, eviction race): whatever a restart put back in it is
             // owned by nobody now, and would otherwise outlive the table as an orphan ffmpeg.
-            if (pipe.UseCount == 0 && pipe.Retired)
-                pipe.Dispose();
+            evicted = pipe.UseCount == 0 && pipe.Retired ? pipe : TakeExcessPipe();
+            if (_pipes.Count > 0 && !_disposed)
+                _idleSweep ??= new Timer(static owner => ((SequentialFrameSource)owner!).SweepIdlePipes(),
+                    this, HotPipeMilliseconds, HotPipeMilliseconds);
         }
+        evicted?.Dispose();
     }
 
-    /// <summary>Caller holds the pipe-table lock.</summary>
-    private void EvictLeastRecentlyUsed()
+    // Pausing the transport stops frame requests, so trimming only on the
+    // next demand would leave every decoder, thread pool and buffer alive.
+    private void SweepIdlePipes()
     {
-        while (_pipes.Count > MaxLivePipes)
+        List<Pipe>? expired = null;
+        lock (_pipes)
         {
-            Pipe? oldest = null;
-            foreach (var candidate in _pipes)
+            var now = Environment.TickCount64;
+            for (var i = _pipes.Count - 1; i >= 0; i--)
             {
-                // In-use pipes are never taken: a concurrent decode owns their decoder fields
-                // under the pipe gate. The table can transiently exceed the budget instead —
-                // bounded by concurrent callers, drained on release.
-                if (candidate.UseCount > 0) continue;
-                if (oldest is not null && candidate.LastUsed >= oldest.LastUsed) continue;
-                oldest = candidate;
+                var pipe = _pipes[i];
+                if (pipe.UseCount != 0 || IsProtected(pipe, now)) continue;
+                if (now - pipe.LastUsedTicks < IdlePipeMilliseconds && !HasNewerCopy(pipe)) continue;
+                _pipes.RemoveAt(i);
+                (expired ??= []).Add(pipe);
             }
-
-            if (oldest is null) return;
-            _pipes.Remove(oldest);
-            Retire(oldest);
+            if (_pipes.Count == 0)
+            {
+                _idleSweep?.Dispose();
+                _idleSweep = null;
+            }
         }
+        if (expired is not null)
+            foreach (var pipe in expired) pipe.Dispose();
+    }
+
+    // Two readers can converge after a rewind. Compare their current positions,
+    // never just their opening seeks: a dissolve may still need both positions.
+    private bool HasNewerCopy(Pipe pipe)
+    {
+        if (pipe.LastFrame is null) return false;
+        foreach (var other in _pipes)
+        {
+            if (other.UseCount == 0 && other.LastUsed > pipe.LastUsed && other.LastFrame is not null
+                && other.Rate == pipe.Rate && other.NextFrame == pipe.NextFrame && IsPath(other, pipe.Path))
+                return true;
+        }
+        return false;
+    }
+
+    // Caller holds the table lock. Each rent or release can introduce at
+    // most one excess idle pipe. Never wait for process exit under the lock.
+    private Pipe? TakeExcessPipe()
+    {
+        if (_pipes.Count <= MaxLivePipes) return null;
+        Pipe? oldest = null;
+        foreach (var candidate in _pipes)
+        {
+            if (candidate.UseCount != 0) continue;
+            if (oldest is null || candidate.LastUsed < oldest.LastUsed) oldest = candidate;
+        }
+        if (oldest is not null) _pipes.Remove(oldest);
+        return oldest;
     }
 
     /// <summary>
@@ -374,7 +557,7 @@ public sealed class SequentialFrameSource : IFrameSource, IDisposable
         if (pipe.UseCount == 0)
             pipe.Dispose();
         else
-            pipe.StopDecoder();
+            pipe.Decoder?.Dispose(); // Leave the reference intact until the reader exits.
     }
 
     /// <summary>
@@ -389,14 +572,21 @@ public sealed class SequentialFrameSource : IFrameSource, IDisposable
         foreach (var pipe in _pipes)
         {
             if (pipe.UseCount > 0) continue;
-            if (now - pipe.LastUsedTicks <= HotPipeMilliseconds) continue;
-            if (pipe.PrerolledAtTicks is { } prerolled && now - prerolled <= PrerollReserveMilliseconds) continue;
+            if (IsProtected(pipe, now)) continue;
             if (coldest is not null && pipe.LastUsed >= coldest.LastUsed) continue;
             coldest = pipe;
         }
 
         return coldest;
     }
+
+    // A seek can abandon a whole lookahead window. Its parked decoders are still useful
+    // for a matching position but must release their reserved slots for the new owner.
+    private static bool IsProtected(Pipe pipe, long now)
+        => pipe.Decoder is not null &&
+            (pipe.LastFrame is not null && now - pipe.LastUsedTicks <= HotPipeMilliseconds ||
+             pipe.PrerolledAtTicks is { } started && !pipe.PrerollOwner.IsCancellationRequested
+                 && now - started <= PrerollReserveMilliseconds);
 
     private static bool IsPath(Pipe pipe, string path)
         => string.Equals(pipe.Path, path, StringComparison.OrdinalIgnoreCase);
@@ -409,26 +599,20 @@ public sealed class SequentialFrameSource : IFrameSource, IDisposable
     /// Read under the table lock while a reader may be advancing the pipe, so this is a choice,
     /// not a guarantee: <see cref="ReadForwardAsync"/> re-checks and restarts if it was wrong.
     /// </summary>
-    private static bool CanServe(Pipe pipe, double t, double dt, out double lead)
+    private static bool CanServe(Pipe pipe, double t, out double lead)
     {
         lead = double.MaxValue;
         if (pipe.Retired) return false;
-
-        var next = pipe.PendingSeconds ?? pipe.NextSeconds;
-        if (pipe.PendingSeconds is null)
-        {
-            if (pipe.Decoder is null) return false;
-            if (pipe.LastFrame is not null && t + dt * 0.5 < next && t + dt * 1.5 >= next)
-            {
-                lead = 0;
-                return true;
-            }
-        }
-
-        if (t + dt * 0.75 < next) return false;
-        var ahead = t - next;
-        if (ahead > CatchUpRestartFrames * dt) return false;
-        lead = Math.Max(0, ahead);
+        var rate = pipe.Rate;
+        var target = FfmpegPlaybackDecoder.NearestFrame(rate, t);
+        var pending = pipe.PendingSeconds;
+        if (pending is null && pipe.Decoder is null) return false;
+        var next = pending is { } start ? FfmpegPlaybackDecoder.NearestFrame(rate, start) : pipe.NextFrame;
+        var skip = target - next;
+        if (pending is null && pipe.LastFrame is not null && skip == -1)
+            skip = 0;
+        if (skip < 0 || skip > CatchUpRestartFrames) return false;
+        lead = rate.SecondsForFrames(skip);
         return true;
     }
 
@@ -436,37 +620,48 @@ public sealed class SequentialFrameSource : IFrameSource, IDisposable
         Pipe pipe,
         string path,
         double t,
-        double dt,
         bool allowRestartRetry,
         CancellationToken cancellationToken)
     {
         try
         {
-            if (!CanContinue(pipe, t, dt))
-                await RestartAsync(pipe, path, t, cancellationToken).ConfigureAwait(false);
+            pipe.ThrowIfRetired();
+            var target = FfmpegPlaybackDecoder.NearestFrame(pipe.Rate, t);
+            if (pipe.LastFrame is { } held && target == pipe.NextFrame - 1)
+                return held.Share();
 
-            var skipped = 0;
-            while (pipe.NextSeconds + dt * 0.5 < t)
+            if (pipe.Decoder is null || target < pipe.NextFrame || target - pipe.NextFrame > CatchUpRestartFrames)
             {
-                if (skipped >= CatchUpRestartFrames)
-                {
-                    await RestartAsync(pipe, path, t, cancellationToken).ConfigureAwait(false);
-                    break;
-                }
-
-                if (pipe.Decoder is null)
-                    await RestartAsync(pipe, path, t, cancellationToken).ConfigureAwait(false);
-
-                await pipe.Decoder!.DiscardFrameAsync(cancellationToken).ConfigureAwait(false);
-                pipe.NextSeconds += dt;
-                skipped++;
+                await RestartAsync(pipe, path, t, cancellationToken).ConfigureAwait(false);
+                target = pipe.NextFrame;
             }
 
-            var frame = await pipe.Decoder!.ReadFrameAsync(cancellationToken).ConfigureAwait(false);
+            while (pipe.NextFrame < target)
+            {
+                if (pipe.Ahead is not null)
+                    (await pipe.TakeAheadAsync(cancellationToken).ConfigureAwait(false)).Dispose();
+                else
+                    await pipe.Decoder!.DiscardFrameAsync(cancellationToken).ConfigureAwait(false);
+                pipe.NextFrame++;
+            }
+
+            var frame = pipe.Ahead is not null
+                ? await pipe.TakeAheadAsync(cancellationToken).ConfigureAwait(false)
+                : await pipe.Decoder!.ReadFrameAsync(cancellationToken).ConfigureAwait(false);
             pipe.LastFrame?.Dispose();
             pipe.LastFrame = frame;
-            pipe.NextSeconds += dt;
+            pipe.NextFrame++;
+            pipe.ThrowIfRetired();
+            // A full BGRA transfer can consume a whole frame period. Read just the next
+            // picture while this one is being composited. The pipe owns that read until
+            // the next demand or retirement, independent of this caller's cancellation.
+            if (pipe.Decoder!.FrameSize is >= 1280 * 720 * 4 and <= 4096 * 2160 * 4)
+                pipe.Ahead = pipe.Decoder.ReadFrameAsync();
             return frame.Share();
+        }
+        catch (Exception ex) when (pipe.Retired && ex is IOException or ObjectDisposedException)
+        {
+            throw new OperationCanceledException("Playback has ended.", cancellationToken);
         }
         catch (EndOfStreamException)
         {
@@ -474,6 +669,8 @@ public sealed class SequentialFrameSource : IFrameSource, IDisposable
                 return last.Share();
 
             pipe.Dispose();
+            if (t > 0)
+                throw new InvalidOperationException("No video frame was available at the requested position.");
             return await _seek.GetPreviewFrameAsync(path, t, Volatile.Read(ref _maxDimension), cancellationToken)
                 .ConfigureAwait(false);
         }
@@ -491,28 +688,9 @@ public sealed class SequentialFrameSource : IFrameSource, IDisposable
                 _proxies?.ReportProxyUnusable(path, ex.Message);
             pipe.Dispose();
             await RestartAsync(pipe, path, t, cancellationToken).ConfigureAwait(false);
-            return await ReadForwardAsync(pipe, path, t, dt, allowRestartRetry: false, cancellationToken)
+            return await ReadForwardAsync(pipe, path, t, allowRestartRetry: false, cancellationToken)
                 .ConfigureAwait(false);
         }
-    }
-
-    private static VideoFrame? TryReuseLast(Pipe pipe, double t, double dt)
-    {
-        if (pipe.LastFrame is not { } last)
-            return null;
-        // Same clock tick / inspector invalidate / 1-frame-behind float: do not kill the pipe.
-        if (t + dt * 0.5 < pipe.NextSeconds && t + dt * 1.5 >= pipe.NextSeconds)
-            return last.Share();
-        return null;
-    }
-
-    private static bool CanContinue(Pipe pipe, double t, double dt)
-    {
-        if (pipe.Decoder is null)
-            return false;
-        if (t + dt * 0.75 < pipe.NextSeconds)
-            return false;
-        return true;
     }
 
     /// <param name="preroll">
@@ -522,6 +700,7 @@ public sealed class SequentialFrameSource : IFrameSource, IDisposable
     private async Task RestartAsync(
         Pipe pipe, string path, double t, CancellationToken cancellationToken, bool preroll = false)
     {
+        pipe.ThrowIfRetired();
         pipe.Dispose();
         var info = await ProbeAsync(path, cancellationToken).ConfigureAwait(false);
         if (!info.HasVideo || info.Width is not int sw || info.Height is not int sh)
@@ -543,14 +722,22 @@ public sealed class SequentialFrameSource : IFrameSource, IDisposable
         // Named-pipe 1 MiB transport cuts 4K frame read overhead from ~85 ms to ~16 ms
         // on Windows while falling back cleanly to stdout if ffmpeg cannot open the pipe.
         var useSizedTransport = OperatingSystem.IsWindows() && (long)w * h >= 1920L * 1080L;
+        pipe.ThrowIfRetired();
+        var decodeInfo = proxyInfo ?? info;
         var outputRate = _outputFps;
-        pipe.Decoder = await FfmpegPlaybackDecoder.StartAsync(
-                decodePath, t, outputRate.Numerator, w, h, dw, dh, cancellationToken, preferHardware: _preferHardware,
-                sizedTransport: useSizedTransport,
-                framePool: _framePool, outputFpsDenominator: outputRate.Denominator)
+        if (decodeInfo.Fps is > 0)
+        {
+            var (num, den) = Export.ExportFrameSource.DecodeRate(decodeInfo.Fps.Value);
+            outputRate = new FrameRate(num, den);
+        }
+        pipe.Rate = outputRate;
+        pipe.Decoder = await FfmpegPlaybackDecoder.StartPreviewAsync(
+                decodePath, t, outputRate, w, h, dw, dh, cancellationToken, _preferHardware,
+                useSizedTransport, _framePool, decodeInfo)
             .ConfigureAwait(false);
         pipe.ProxyPathInUse = proxyInfo is null ? null : decodePath;
-        pipe.NextSeconds = t;
+        pipe.ThrowIfRetired();
+        pipe.NextFrame = FfmpegPlaybackDecoder.NearestFrame(outputRate, t);
         if (preroll)
         {
             Interlocked.Increment(ref _prerollCount);
@@ -605,44 +792,72 @@ public sealed class SequentialFrameSource : IFrameSource, IDisposable
         lock (_pipes)
         {
             if (_probeCache.TryGetValue(path, out var cached))
-                return cached;
+                return cached.Info;
         }
+        var version = PreviewStillCache.Version.Capture(new FileInfo(path));
         var info = await _probe.ProbeAsync(path, cancellationToken).ConfigureAwait(false);
         lock (_pipes)
         {
-            _probeCache[path] = info;
+            _probeCache.TryAdd(path, (info, version));
         }
         return info;
     }
 
     /// <summary>One media path live ffmpeg pipe plus its forward-read position.</summary>
-    private sealed class Pipe(string path) : IDisposable
+    private sealed class Pipe(string path, FrameRate rate, double start, bool preroll) : IDisposable
     {
         public readonly string Path = path;
-        /// <summary>Serializes requests on this pipe; other pipes decode concurrently.</summary>
-        public readonly SemaphoreSlim Gate = new(1, 1);
+        public readonly bool StartedForPreroll = preroll;
+        /// <summary>The opener owns the gate until its first read or preroll completes.</summary>
+        public readonly SemaphoreSlim Gate = new(0, 1);
         /// <summary>Rents outstanding. Eviction only takes pipes at zero.</summary>
         public int UseCount;
         public FfmpegPlaybackDecoder? Decoder;
         public VideoFrame? LastFrame;
-        public double NextSeconds;
+        public Task<VideoFrame>? Ahead;
+        public FrameRate Rate = rate;
+        public long NextFrame;
         public long LastUsed;
         /// <summary><see cref="Environment.TickCount64"/> of the last demand read.</summary>
         public long LastUsedTicks = Environment.TickCount64;
-        /// <summary>The position a preroll is starting this pipe at; null once started.</summary>
-        public double? PendingSeconds;
+        /// <summary>The reserved position during cold startup. Cleared before releasing the gate.</summary>
+        public double? PendingSeconds = start;
         /// <summary>When a preroll finished starting this pipe; null once a demand read it.</summary>
         public long? PrerolledAtTicks;
+        public CancellationToken PrerollOwner;
         /// <summary>Removed from the table; disposed by its last user.</summary>
-        public bool Retired;
+        public volatile bool Retired;
+
+        public void ThrowIfRetired()
+        {
+            if (Retired) throw new OperationCanceledException("Playback has ended.");
+        }
 
         /// <summary>The proxy this pipe is reading, or null when it is on the original.</summary>
         public string? ProxyPathInUse;
+
+        public async Task<VideoFrame> TakeAheadAsync(CancellationToken token)
+        {
+            var result = await Ahead!.WaitAsync(token).ConfigureAwait(false);
+            Ahead = null;
+            return result;
+        }
 
         public void StopDecoder()
         {
             Decoder?.Dispose();
             Decoder = null;
+            if (Ahead is { } abandoned)
+            {
+                Ahead = null;
+                _ = ReleaseAsync(abandoned);
+            }
+        }
+
+        private static async Task ReleaseAsync(Task<VideoFrame> read)
+        {
+            try { (await read.ConfigureAwait(false)).Dispose(); }
+            catch (Exception) { /* Normal on cancellation, EOF or a pipe stopped during reset. */ }
         }
 
         /// <summary>Caller holds this pipe's gate, or the pipe has no users.</summary>
@@ -651,7 +866,7 @@ public sealed class SequentialFrameSource : IFrameSource, IDisposable
             StopDecoder();
             LastFrame?.Dispose();
             LastFrame = null;
-            NextSeconds = 0;
+            NextFrame = 0;
             ProxyPathInUse = null;
         }
     }

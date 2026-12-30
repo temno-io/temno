@@ -10,11 +10,77 @@ $whisperModelBytes = 147964211
 $whisperModelSha256 = 'A03779C86DF3323075F5E796CB2CE5029F00EC8869EEE3FDFB897AFE36C6D002'
 $whisperPackageEntry = 'whisper/ggml-base.en.bin'
 
-# SigLIP 2 vision-only ONNX image tower (onnx-community/siglip2-base-patch16-256-ONNX onnx/vision_model_q4.onnx,
-# derived from Apache-2.0 google/siglip2-base-patch16-256). Same pin in scripts/ensure-siglip-model.ps1 and SiglipModelStore.
+# Silero VAD v6.3. Both build entry points and the download script verify the same bytes.
+$sileroModelBytes = 2204103
+$sileroModelSha256 = 'F6F4407B41E05E277E7F5CFD9B9AE957B1DFE763C6076A934734C0B448E09B31'
+$sileroPackageEntry = 'silero/silero_vad.onnx'
+
+function Assert-TemnoSileroStream([IO.Stream]$Stream, [long]$Bytes) {
+    if ($Bytes -ne $sileroModelBytes) { throw "Silero VAD length $Bytes, expected $sileroModelBytes." }
+    $hash = [Security.Cryptography.SHA256]::Create()
+    try { $actual = [BitConverter]::ToString($hash.ComputeHash($Stream)).Replace('-', '') }
+    finally { $hash.Dispose() }
+    if ($actual -ne $sileroModelSha256) { throw "Silero VAD SHA-256 $actual, expected $sileroModelSha256." }
+    return [pscustomobject]@{ Bytes = $Bytes; Sha256 = $actual }
+}
+
+function Assert-TemnoSileroModelFile([string]$Path) {
+    $stream = [IO.File]::OpenRead((Get-Item -LiteralPath $Path -ErrorAction Stop).FullName)
+    try { Assert-TemnoSileroStream $stream $stream.Length }
+    finally { $stream.Dispose() }
+}
+
+function Assert-TemnoSileroPackageEntry([string]$PackagePath) {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $archive = [IO.Compression.ZipFile]::OpenRead($PackagePath)
+    try {
+        $entries = @($archive.Entries | Where-Object { $_.FullName.Replace('\', '/') -ieq $sileroPackageEntry })
+        if ($entries.Count -ne 1) { throw "Expected one $sileroPackageEntry in $PackagePath." }
+        $stream = $entries[0].Open()
+        try { Assert-TemnoSileroStream $stream $entries[0].Length }
+        finally { $stream.Dispose() }
+    }
+    finally { $archive.Dispose() }
+}
+
+# SigLIP 2 ONNX vision tower, text tower, and SentencePiece BPE tokenizer (onnx-community/siglip2-base-patch16-256-ONNX,
+# derived from Apache-2.0 google/siglip2-base-patch16-256). Same pins in scripts/ensure-siglip-model.ps1 and SiglipModelStore.
 $siglipModelBytes = 63451786
 $siglipModelSha256 = '712064DAE0CCE3FB4C94497C7DFD65D11F4AD34EADAFE09442208474068CF777'
 $siglipPackageEntry = 'siglip/siglip2-base-patch16-256.onnx'
+
+$siglipTextModelBytes = 283438275
+$siglipTextModelSha256 = '6F59B39D880C413042314B79302B74D0DD93B273CAF8FBFDB1EB2DF61A7FEFD4'
+$siglipTextPackageEntry = 'siglip/siglip2-base-patch16-256-text.onnx'
+
+$siglipTokenizerBytes = 4241003
+$siglipTokenizerSha256 = '61A7B147390C64585D6C3543DD6FC636906C9AF3865A5548F27F31AEE1D4C8E2'
+$siglipTokenizerPackageEntry = 'siglip/siglip2-tokenizer.model'
+
+function Assert-TemnoPinnedAssetFile {
+    param(
+        [Parameter(Mandatory)] [string]$Path,
+        [Parameter(Mandatory)] [string]$Label,
+        [Parameter(Mandatory)] [long]$ExpectedBytes,
+        [Parameter(Mandatory)] [string]$ExpectedSha256
+    )
+
+    $file = Get-Item -LiteralPath $Path -ErrorAction Stop
+    if ($file.Length -ne $ExpectedBytes) {
+        throw "$Label '$Path' is $($file.Length) bytes; expected $ExpectedBytes bytes."
+    }
+
+    $actualSha256 = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash
+    if ($actualSha256 -ne $ExpectedSha256) {
+        throw "$Label '$Path' has SHA-256 $actualSha256; expected $ExpectedSha256. Delete the cached file and rerun the build to fetch the pinned payload."
+    }
+
+    return [pscustomobject]@{
+        Path = $file.FullName
+        Bytes = $file.Length
+        Sha256 = $actualSha256
+    }
+}
 
 function Assert-TemnoSiglipModelFile {
     [CmdletBinding()]
@@ -23,20 +89,19 @@ function Assert-TemnoSiglipModelFile {
         [string]$Path
     )
 
-    $model = Get-Item -LiteralPath $Path -ErrorAction Stop
-    if ($model.Length -ne $siglipModelBytes) {
-        throw "SigLIP 2 model '$Path' is $($model.Length) bytes; expected $siglipModelBytes bytes."
-    }
-
-    $actualSha256 = (Get-FileHash -LiteralPath $model.FullName -Algorithm SHA256).Hash
-    if ($actualSha256 -ne $siglipModelSha256) {
-        throw "SigLIP 2 model '$Path' has SHA-256 $actualSha256; expected $siglipModelSha256. Delete the cached file and rerun the build to fetch the pinned payload."
-    }
+    $vision = Assert-TemnoPinnedAssetFile -Path $Path -Label 'SigLIP 2 vision model' -ExpectedBytes $siglipModelBytes -ExpectedSha256 $siglipModelSha256
+    $dir = Split-Path -Parent $vision.Path
+    $text = Assert-TemnoPinnedAssetFile -Path (Join-Path $dir 'siglip2-base-patch16-256-text.onnx') -Label 'SigLIP 2 text model' -ExpectedBytes $siglipTextModelBytes -ExpectedSha256 $siglipTextModelSha256
+    $tokenizer = Assert-TemnoPinnedAssetFile -Path (Join-Path $dir 'siglip2-tokenizer.model') -Label 'SigLIP 2 tokenizer' -ExpectedBytes $siglipTokenizerBytes -ExpectedSha256 $siglipTokenizerSha256
 
     return [pscustomobject]@{
-        Path = $model.FullName
-        Bytes = $model.Length
-        Sha256 = $actualSha256
+        Path = $vision.Path
+        Bytes = $vision.Bytes
+        Sha256 = $vision.Sha256
+        TextBytes = $text.Bytes
+        TextSha256 = $text.Sha256
+        TokenizerBytes = $tokenizer.Bytes
+        TokenizerSha256 = $tokenizer.Sha256
     }
 }
 
@@ -47,41 +112,60 @@ function Assert-TemnoSiglipPackageEntry {
         [string]$PackagePath
     )
 
+    $required = @(
+        @{ Key = 'Vision';    Entry = $siglipPackageEntry;          Label = 'SigLIP 2 vision model'; Bytes = $siglipModelBytes;     Sha256 = $siglipModelSha256 },
+        @{ Key = 'Text';      Entry = $siglipTextPackageEntry;      Label = 'SigLIP 2 text model';   Bytes = $siglipTextModelBytes; Sha256 = $siglipTextModelSha256 },
+        @{ Key = 'Tokenizer'; Entry = $siglipTokenizerPackageEntry; Label = 'SigLIP 2 tokenizer';    Bytes = $siglipTokenizerBytes; Sha256 = $siglipTokenizerSha256 }
+    )
+
+    $verified = @{}
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $archive = [System.IO.Compression.ZipFile]::OpenRead($PackagePath)
     try {
-        $entry = $archive.Entries |
-            Where-Object { $_.FullName.Replace('\', '/') -ieq $siglipPackageEntry } |
-            Select-Object -First 1
-        if ($null -eq $entry) {
-            throw "Package '$PackagePath' does not contain $siglipPackageEntry."
-        }
-        if ($entry.Length -ne $siglipModelBytes) {
-            throw "Packaged SigLIP 2 model is $($entry.Length) bytes; expected $siglipModelBytes bytes."
-        }
+        foreach ($item in $required) {
+            $entry = $archive.Entries |
+                Where-Object { $_.FullName.Replace('\', '/') -ieq $item.Entry } |
+                Select-Object -First 1
+            if ($null -eq $entry) {
+                throw "Package '$PackagePath' does not contain $($item.Entry)."
+            }
+            if ($entry.Length -ne $item.Bytes) {
+                throw "Packaged $($item.Label) is $($entry.Length) bytes; expected $($item.Bytes) bytes."
+            }
 
-        $stream = $entry.Open()
-        $sha256 = [System.Security.Cryptography.SHA256]::Create()
-        try {
-            $actualSha256 = [BitConverter]::ToString($sha256.ComputeHash($stream)).Replace('-', '')
-        }
-        finally {
-            $sha256.Dispose()
-            $stream.Dispose()
+            $stream = $entry.Open()
+            $sha256 = [System.Security.Cryptography.SHA256]::Create()
+            try {
+                $actualSha256 = [BitConverter]::ToString($sha256.ComputeHash($stream)).Replace('-', '')
+            }
+            finally {
+                $sha256.Dispose()
+                $stream.Dispose()
+            }
+
+            if ($actualSha256 -ne $item.Sha256) {
+                throw "Packaged $($item.Label) has SHA-256 $actualSha256; expected $($item.Sha256)."
+            }
+
+            $verified[$item.Key] = [pscustomobject]@{
+                Entry = $item.Entry
+                Bytes = $entry.Length
+                Sha256 = $actualSha256
+            }
         }
     }
     finally {
         $archive.Dispose()
     }
 
-    if ($actualSha256 -ne $siglipModelSha256) {
-        throw "Packaged SigLIP 2 model has SHA-256 $actualSha256; expected $siglipModelSha256."
-    }
-
     return [pscustomobject]@{
-        Entry = $siglipPackageEntry
-        Bytes = $entry.Length
-        Sha256 = $actualSha256
+        Entry = $verified['Vision'].Entry
+        Bytes = $verified['Vision'].Bytes
+        Sha256 = $verified['Vision'].Sha256
+        TextBytes = $verified['Text'].Bytes
+        TextSha256 = $verified['Text'].Sha256
+        TokenizerBytes = $verified['Tokenizer'].Bytes
+        TokenizerSha256 = $verified['Tokenizer'].Sha256
     }
 }
 

@@ -1,3 +1,7 @@
+using System.Buffers;
+using System.Numerics;
+using System.Runtime.InteropServices;
+
 namespace Temno.Media.Text;
 
 /// <summary>
@@ -19,15 +23,66 @@ internal static class TextBlur
     {
         ArgumentNullException.ThrowIfNull(pixels);
         if (width <= 0 || height <= 0) return;
-        if (pixels.Length < checked(width * height * 4)) throw new ArgumentException("Buffer too small.", nameof(pixels));
+        var bytes = checked(width * height * 4);
+        if (pixels.Length < bytes) throw new ArgumentException("Buffer too small.", nameof(pixels));
         var r = BoxRadiusFor(sigma);
         if (r <= 0) return;
 
-        var scratch = new byte[pixels.Length];
-        for (var pass = 0; pass < 3; pass++)
+        var alphaOnly = IsBlack(pixels.AsSpan(0, bytes));
+        var scratch = ArrayPool<byte>.Shared.Rent(alphaOnly ? bytes / 4 : bytes);
+        try
         {
-            BoxHorizontal(pixels, scratch, width, height, r);
-            BoxVertical(scratch, pixels, width, height, r);
+            for (var pass = 0; pass < 3; pass++)
+            {
+                if (alphaOnly)
+                {
+                    // Black shadows stay black in every pass. Only the intermediate alpha
+                    // needs storage, with the original integer truncation at each axis.
+                    for (var y = 0; y < height; y++)
+                        AlphaLine(pixels, y * width * 4 + 3, 4, scratch, y * width, 1, width, r);
+                    for (var x = 0; x < width; x++)
+                        AlphaLine(scratch, x, width, pixels, x * 4 + 3, width * 4, height, r);
+                }
+                else
+                {
+                    BoxHorizontal(pixels, scratch, width, height, r);
+                    BoxVertical(scratch, pixels, width, height, r);
+                }
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(scratch);
+        }
+    }
+
+    private static bool IsBlack(ReadOnlySpan<byte> bgra)
+    {
+        // Test the actual colour bytes, even on pixels with alpha zero.
+        var pixels = MemoryMarshal.Cast<byte, uint>(bgra);
+        var rgbMask = BitConverter.IsLittleEndian ? 0x00ffffffu : 0xffffff00u;
+        var mask = new Vector<uint>(rgbMask);
+        var i = 0;
+        for (; i <= pixels.Length - Vector<uint>.Count; i += Vector<uint>.Count)
+            if ((new Vector<uint>(pixels[i..]) & mask) != Vector<uint>.Zero) return false;
+        for (; i < pixels.Length; i++)
+            if ((pixels[i] & rgbMask) != 0) return false;
+        return true;
+    }
+
+    private static void AlphaLine(byte[] src, int input, int inputStride,
+        byte[] dst, int output, int outputStride, int count, int r)
+    {
+        // Transparent padding contributes nothing to the sum but still counts in the divisor.
+        var window = 2 * r + 1;
+        var sum = 0;
+        for (var i = 0; i < r && i < count; i++)
+            sum += src[input + i * inputStride];
+        for (var i = 0; i < count; i++)
+        {
+            if (i < count - r) sum += src[input + (i + r) * inputStride];
+            if (i > r) sum -= src[input + (i - r - 1) * inputStride];
+            dst[output + i * outputStride] = (byte)(sum / window);
         }
     }
 

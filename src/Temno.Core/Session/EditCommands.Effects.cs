@@ -88,6 +88,19 @@ public static partial class EditCommands
                 {
                     return EditResult.Fail($"Clip {clipId} is a {foundClip.MediaType} clip; apply_effect needs a video or image clip.");
                 }
+                // An update keeps the first effect of its type and drops the rest. When one of them carries masks
+                // that would lose where it applies (a second redaction), so refuse instead.
+                foreach (var e in adds)
+                {
+                    if (removes.Contains(e.Type)) continue;
+                    var same = (foundClip.Effects ?? []).Where(x => x.Type == e.Type).ToList();
+                    if (same.Count > 1 && same.Any(x => x.Masks is { Count: > 0 }))
+                    {
+                        return EditResult.Fail(
+                            $"Clip {clipId} has more than one {e.Type} effect and one carries masks; apply_effect would merge them " +
+                            "and lose where they apply. Change them in the Inspector, or remove the masks first.");
+                    }
+                }
                 clipsToMutate.Add(foundClip);
             }
 
@@ -216,6 +229,12 @@ public static partial class EditCommands
                 {
                     return EditResult.Fail($"Clip {clipId} is a {foundClip.MediaType} clip; apply_color needs a video or image clip.");
                 }
+                if (args.Color is null && args.Reset != true && AmbiguousMaskedColorType(foundClip) is { } ambiguous)
+                {
+                    return EditResult.Fail(
+                        $"Clip {clipId} has more than one {ambiguous} effect and one carries masks; apply_color would merge them and lose " +
+                        "where the grade applies. Edit them with apply_effect, or remove the masks first.");
+                }
                 clipsToMutate.Add(foundClip);
             }
 
@@ -259,6 +278,7 @@ public static partial class EditCommands
                     }
                 }
 
+                if (!reset) KeepColorMasks(clip, colorStack);
                 nonColor.AddRange(colorStack);
                 clip.Effects = nonColor.Count == 0 ? null : nonColor;
             }
@@ -266,5 +286,42 @@ public static partial class EditCommands
             session.MarkDirty();
             return EditResult.Success();
         });
+    }
+
+    /// <summary>
+    /// A colour type the grade rebuild would merge while one of its effects carries masks, or null.
+    /// </summary>
+    private static string? AmbiguousMaskedColorType(Clip clip) =>
+        (clip.Effects ?? [])
+            .Where(e => e.Type.StartsWith("color.", StringComparison.Ordinal))
+            .GroupBy(e => e.Type, StringComparer.Ordinal)
+            .FirstOrDefault(g => g.Count() > 1 && g.Any(e => e.Masks is { Count: > 0 }))?.Key;
+
+    /// <summary>
+    /// A knob merge rebuilds the colour effects. A masked one keeps its id and masks on the rebuilt effect of its
+    /// type; when the merge leaves that type at identity (a straight curve, which the rebuild omits), the masked
+    /// effect stays at identity instead of being dropped, so a later edit stays inside its masks. Reset
+    /// and a pasted grade replace the grade, masks included, and carry nothing.
+    /// </summary>
+    private static void KeepColorMasks(Clip clip, List<Effect> rebuilt)
+    {
+        foreach (var old in clip.Effects ?? [])
+        {
+            if (old.Masks is not { Count: > 0 } || !old.Type.StartsWith("color.", StringComparison.Ordinal)) continue;
+            if (rebuilt.FirstOrDefault(e => e.Type == old.Type) is { } target)
+            {
+                target.Id = old.Id;
+                target.Masks = old.Masks;
+                continue;
+            }
+            rebuilt.Add(new Effect
+            {
+                Id = old.Id,
+                Type = old.Type,
+                Enabled = old.Enabled,
+                Params = EffectStackCommands.IdentityParams(old.Type),
+                Masks = old.Masks,
+            });
+        }
     }
 }

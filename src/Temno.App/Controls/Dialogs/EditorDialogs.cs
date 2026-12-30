@@ -26,6 +26,15 @@ public static class EditorDialogs
         => WinRT.Interop.WindowNative.GetWindowHandle(
             App.MainAppWindow ?? throw new InvalidOperationException("No main window is available."));
 
+    public static async Task CheckForUpdatesAsync(XamlRoot xamlRoot)
+    {
+        UpdateCheckResult result;
+        try { result = await AppUpdateService.Current.CheckAsync(force: true); }
+        catch (Exception ex) { await ShowSimpleAsync(xamlRoot, "Check for Updates", ex.Message); return; }
+        if (result.Kind == UpdateCheckKind.UpdateAvailable) await AppUpdateService.Current.PromptInstallAsync(xamlRoot);
+        else await ShowSimpleAsync(xamlRoot, "Check for Updates", AppUpdateService.FormatStatus(result));
+    }
+
     public static async Task ShowSimpleAsync(XamlRoot xamlRoot, string title, string body)
     {
         var dialog = new ContentDialog
@@ -75,6 +84,7 @@ public static class EditorDialogs
             [
                 ("B", "Split selection (and linked A/V) at playhead"),
                 ("M", "Add marker at playhead"),
+                ("Shift+M / Ctrl+Shift+M", "Next / previous marker"),
                 ("I / O", "Mark In / Out at playhead"),
                 ("X / Shift+X", "Mark clip / clear In and Out"),
                 ("C  or  3", "Blade tool — click a clip to cut"),

@@ -13,6 +13,7 @@ namespace Temno.Core.Tests;
 /// Verifies the single-producer / single-consumer frame-ahead pipelining in <see cref="TimelineExporter"/>.
 /// Covers in-order frame delivery, exception isolation, and prompt cancellation.
 /// </summary>
+[Collection("EnvRegistry")] // No concurrent test export may race the temporary-file assertions.
 public sealed class ExportPipeliningTests
 {
     private static (Timeline Timeline, MediaResolver Resolver) CreateTimelineWithResolver(
@@ -121,6 +122,8 @@ public sealed class ExportPipeliningTests
         }
     }
 
+    private static string[] ExportTemps() => Directory.GetFiles(Path.GetTempPath(), "temno_export_*");
+
     [Fact]
     public async Task ExportAsync_RenderSideException_SurfacesAsItself_NotFfmpegEncodeException()
     {
@@ -133,17 +136,19 @@ public sealed class ExportPipeliningTests
             var (timeline, resolver) = CreateTimelineWithResolver(totalFrames: 10, fps: 10);
 
             var frameSource = new ThrowingFrameSource(throwAtFrame: 5, fps: 10);
-            var exporter = new TimelineExporter(
+            using var exporter = new TimelineExporter(
                 new CpuCompositor(),
                 frameSource,
                 resolver,
                 acceleration: HardwareAccelerationMode.Software);
 
+            var before = ExportTemps();
             var ex = await Assert.ThrowsAsync<CustomRenderException>(() =>
                 exporter.ExportAsync(timeline, new ExportPreset("test"), outputPath));
 
             Assert.Equal("Render failed at frame 5", ex.Message);
             Assert.IsNotType<FfmpegEncodeException>(ex);
+            Assert.Empty(ExportTemps().Except(before));
         }
         finally
         {
@@ -163,17 +168,19 @@ public sealed class ExportPipeliningTests
             var (timeline, resolver) = CreateTimelineWithResolver(totalFrames: 10, fps: 10);
 
             var frameSource = new ThrowingIoFrameSource(throwAtFrame: 5, fps: 10);
-            var exporter = new TimelineExporter(
+            using var exporter = new TimelineExporter(
                 new CpuCompositor(),
                 frameSource,
                 resolver,
                 acceleration: HardwareAccelerationMode.Software);
 
+            var before = ExportTemps();
             var ex = await Assert.ThrowsAsync<IOException>(() =>
                 exporter.ExportAsync(timeline, new ExportPreset("test"), outputPath));
 
             Assert.Equal("Simulated disk read error at frame 5", ex.Message);
             Assert.IsNotType<FfmpegEncodeException>(ex);
+            Assert.Empty(ExportTemps().Except(before));
         }
         finally
         {

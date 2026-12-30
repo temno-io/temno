@@ -337,6 +337,9 @@ public sealed partial class PreviewHostControl : UserControl
     /// </summary>
     public bool TryHandleEscape()
     {
+        if (TryHandleMaskEscape())
+            return true;
+
         if (_transformDragging || _transformDragLive.IsActive)
         {
             FinishTransformDrag(commit: false, releasePointer: null, disarmAfter: true, notify: true);
@@ -417,6 +420,9 @@ public sealed partial class PreviewHostControl : UserControl
 
     private bool HandlePreviewDoubleTap(Point pos)
     {
+        if (_maskTarget is not null)
+            return HandleMaskDoubleTap(pos);
+
         if (!_tabs.IsTimeline || IsCaptionOverlayActive || _session is null)
             return false;
 
@@ -458,6 +464,12 @@ public sealed partial class PreviewHostControl : UserControl
         var point = e.GetCurrentPoint(PreviewCanvasGrid);
         if (!point.Properties.IsLeftButtonPressed)
             return;
+
+        if (HandleMaskPointerPressed(point.Position, e.Pointer, IsAltKeyDown()))
+        {
+            e.Handled = true;
+            return;
+        }
 
         if (HandleTransformPointerPress(point.Position, e.Pointer))
             e.Handled = true;
@@ -609,6 +621,14 @@ public sealed partial class PreviewHostControl : UserControl
 
     private void PreviewCanvasGrid_PointerMoved(object sender, PointerRoutedEventArgs e)
     {
+        if (_maskTarget is not null
+            && (_maskDrag == MaskDragKind.None || e.Pointer.PointerId == _maskPointerId)
+            && HandleMaskPointerMoved(e.GetCurrentPoint(PreviewCanvasGrid).Position, IsShiftKeyDown()))
+        {
+            e.Handled = true;
+            return;
+        }
+
         if (_transformDragging)
         {
             if (e.Pointer.PointerId != _transformDragPointerId)
@@ -642,6 +662,13 @@ public sealed partial class PreviewHostControl : UserControl
 
     private void PreviewCanvasGrid_PointerReleased(object sender, PointerRoutedEventArgs e)
     {
+        if (_maskDrag != MaskDragKind.None && e.Pointer.PointerId == _maskPointerId)
+        {
+            HandleMaskPointerReleased(e.GetCurrentPoint(PreviewCanvasGrid).Position, e.Pointer, IsShiftKeyDown());
+            e.Handled = true;
+            return;
+        }
+
         if (!_transformDragging || e.Pointer.PointerId != _transformDragPointerId)
             return;
 
@@ -655,6 +682,13 @@ public sealed partial class PreviewHostControl : UserControl
 
     private void PreviewCanvasGrid_PointerCanceled(object sender, PointerRoutedEventArgs e)
     {
+        if (_maskDrag != MaskDragKind.None && e.Pointer.PointerId == _maskPointerId)
+        {
+            FinishMaskDrag(commit: false, e.Pointer);
+            e.Handled = true;
+            return;
+        }
+
         if (!_transformDragging || e.Pointer.PointerId != _transformDragPointerId)
             return;
 
@@ -664,6 +698,13 @@ public sealed partial class PreviewHostControl : UserControl
 
     private void PreviewCanvasGrid_PointerCaptureLost(object sender, PointerRoutedEventArgs e)
     {
+        // A finished mask gesture clears _maskDrag before it releases capture, so this is a real loss.
+        if (_maskDrag != MaskDragKind.None && e.Pointer.PointerId == _maskPointerId)
+        {
+            FinishMaskDrag(commit: false, releasePointer: null);
+            return;
+        }
+
         if (!_transformDragging || e.Pointer.PointerId != _transformDragPointerId)
             return;
 
@@ -1199,6 +1240,7 @@ public sealed partial class PreviewHostControl : UserControl
 
     private void SyncTransformOverlay()
     {
+        SyncMaskOverlay();
         if (TransformOverlay is null)
             return;
 
@@ -1785,6 +1827,8 @@ public sealed partial class PreviewHostControl : UserControl
                 return;
 
             default:
+                if (TryExecuteMaskProbe(verb, parts))
+                    return;
                 throw new ArgumentException($"Unknown preview probe command: {verb}");
         }
     }
@@ -2026,6 +2070,7 @@ public sealed partial class PreviewHostControl : UserControl
             viewport = new { w = viewW, h = viewH },
             letterbox = new { x = lb.X, y = lb.Y, w = lb.Width, h = lb.Height },
             clips,
+            mask = MaskProbeState(),
             error,
         };
 

@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using System.Text.Json.Nodes;
 using Temno.Core.Agent;
 using Temno.Core.IO;
@@ -21,6 +22,72 @@ public sealed class HostedTurnOriginsTests : IDisposable
     }
 
     private static string Key() => Guid.NewGuid().ToString("D");
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void LockedDestination_RetriesTheMoveOrPreservesTheOldRecord(bool releaseAfterFirstFailure)
+    {
+        if (!OperatingSystem.IsWindows()) return;
+
+        var key = Key();
+        var turn = Guid.NewGuid();
+        HostedTurnOrigins.Record(key, "a", D);
+        var original = System.IO.File.ReadAllBytes(File);
+        using var reader = new FileStream(File, FileMode.Open, FileAccess.Read, FileShare.Read);
+
+        // Allow the writer to read the old record but prevent its replacement. Release the
+        // handle on an actual sharing failure so the first attempt cannot win a timer race.
+        var writer = Environment.CurrentManagedThreadId;
+        var failures = new HashSet<Exception>(ReferenceEqualityComparer.Instance);
+        void OnFailure(object? sender, FirstChanceExceptionEventArgs e)
+        {
+            if (Environment.CurrentManagedThreadId != writer ||
+                e.Exception is not (IOException or UnauthorizedAccessException) ||
+                (e.Exception.HResult & 0xffff) is not (5 or 32 or 33)) return;
+            failures.Add(e.Exception);
+            if (releaseAfterFirstFailure || failures.Count > 5) reader.Dispose();
+        }
+
+        Exception? error;
+        AppDomain.CurrentDomain.FirstChanceException += OnFailure;
+        try { error = Record.Exception(() => HostedTurnOrigins.RecordTurn(key, turn)); }
+        finally { AppDomain.CurrentDomain.FirstChanceException -= OnFailure; }
+
+        if (releaseAfterFirstFailure)
+        {
+            Assert.Null(error);
+            Assert.InRange(failures.Count, 1, 4);
+        }
+        else
+        {
+            Assert.True(error is IOException or UnauthorizedAccessException);
+            Assert.Equal(5, failures.Count);
+            Assert.Equal(original, System.IO.File.ReadAllBytes(File));
+        }
+        Assert.Equal(releaseAfterFirstFailure, HostedTurnOrigins.Matches(key, "a", D, turn.ToString("D")));
+        Assert.Empty(Directory.EnumerateFiles(_folder, "*.tmp"));
+    }
+
+    [Fact]
+    public void RapidOverwrites_KeepOnlyTheLatestTurnAndLeaveNoTemporaryFiles()
+    {
+        var key = Key();
+        HostedTurnOrigins.Record(key, "a", D);
+        var previous = Guid.NewGuid();
+        for (var i = 0; i < 200; i++)
+        {
+            var current = Guid.NewGuid();
+            HostedTurnOrigins.RecordTurn(key, current);
+            Assert.True(HostedTurnOrigins.Matches(key, "a", D, current.ToString("D")));
+            Assert.False(HostedTurnOrigins.Matches(key, "a", D, previous.ToString("D")));
+            previous = current;
+        }
+        var turns = JsonNode.Parse(System.IO.File.ReadAllText(File))!["turns"]!.AsArray();
+        Assert.Single(turns);
+        Assert.Equal(previous, turns[0]!["turn"]!.GetValue<Guid>());
+        Assert.Empty(Directory.EnumerateFiles(_folder, "*.tmp"));
+    }
 
     [Fact]
     public void ARecordedTurn_MatchesOnlyItsKeyAccountAndSubmission()

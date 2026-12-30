@@ -42,6 +42,7 @@ public sealed partial class CaptionsTabControl : UserControl, IEditorPanelSurfac
     private TextBlock CaptionsHonestyLabel = null!;
     private SectionHeader CaptionsSourceSection = null!;
     private ToggleSwitch CaptionsPreviewToggle = null!;
+    private ToggleSwitch CaptionsFillerToggle = null!;
     private bool _captionDefaultsOpen;
     private ComboBox CaptionsCaseBox = null!;
     private TextStyleRows CaptionsStyleRows = null!;
@@ -93,7 +94,11 @@ public sealed partial class CaptionsTabControl : UserControl, IEditorPanelSurfac
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
-        EnsureCaptionForm();
+        if (_captionFormBuilt) AttachCaptionForm();
+    }
+
+    private void AttachCaptionForm()
+    {
         if (CaptionsPosXField is not null)
             AutomationProperties.SetName(CaptionsPosXField, "Caption position X");
         if (CaptionsPosYField is not null)
@@ -127,6 +132,7 @@ public sealed partial class CaptionsTabControl : UserControl, IEditorPanelSurfac
     public void ActivateTab()
     {
         EnsureCaptionForm();
+        if (IsLoaded && !_layoutUpdatedSubscribed) AttachCaptionForm();
         RefreshCaptionsSourceLabel();
     }
 
@@ -364,6 +370,23 @@ public sealed partial class CaptionsTabControl : UserControl, IEditorPanelSurfac
             RowContent = CaptionsLanguageBox,
         };
         rows.Children.Add(CaptionsLanguageRow);
+
+        const string fillerLabel = "Remove filler words";
+        const string fillerHelp = "Skip hesitations like “um” and “uh” in new captions. The transcript stays intact. Use Agent Mode for contextual edits like removing “you know”.";
+        CaptionsFillerToggle = new ToggleSwitch
+        {
+            IsOn = false, MinWidth = 0, OnContent = fillerLabel, OffContent = fillerLabel,
+        };
+        AutomationProperties.SetName(CaptionsFillerToggle, fillerLabel);
+        AutomationProperties.SetHelpText(CaptionsFillerToggle, fillerHelp);
+        ToolTipService.SetToolTip(CaptionsFillerToggle, fillerHelp);
+        var fillerRow = new EditorRow
+        {
+            Label = fillerLabel, ShowLabel = false, RowContent = CaptionsFillerToggle,
+        };
+        CaptionsFillerToggle.Toggled += (_, _) => fillerRow.CanReset = CaptionsFillerToggle.IsOn;
+        fillerRow.ResetRequested += (_, _) => CaptionsFillerToggle.IsOn = false;
+        rows.Children.Add(fillerRow);
 
         CaptionsPreviewToggle = new ToggleSwitch { IsOn = false, MinWidth = 0, OnContent = "On", OffContent = "Off" };
         AutomationProperties.SetName(CaptionsPreviewToggle, "Preview captions");
@@ -701,6 +724,7 @@ public sealed partial class CaptionsTabControl : UserControl, IEditorPanelSurfac
             MaxWords = CaptionFormLogic.UnlimitedOrCount(CaptionsMaxWordsField?.Value ?? CaptionFormLogic.DefaultMaxWords),
             MaxCharacters = CaptionFormLogic.UnlimitedOrCount(CaptionsMaxCharsField?.Value ?? 0),
             MaximumGapSeconds = CaptionFormLogic.GapMsToSeconds(CaptionsGapField?.Value ?? CaptionFormLogic.GapMsDefault),
+            RemoveFillerWords = CaptionsFillerToggle.IsOn,
         };
 
         if (CaptionsCaseBox?.SelectedItem is ComboBoxItem caseItem

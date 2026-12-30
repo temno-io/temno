@@ -48,6 +48,12 @@ public static class ExportTransportDiagnostics
     /// <summary>Raised on a transition only, with the same text written to the log.</summary>
     public static event Action<string>? Transition;
 
+    /// <summary>
+    /// Raised whenever any export decoder counter advances, so live UI surfaces such as Settings
+    /// can update counters even during steady-state repeat decodes without extra log writes.
+    /// </summary>
+    public static event Action? ActivityChanged;
+
     /// <summary>Append-only transition log, shared with other processes and attributed per line.</summary>
     public static string LogPath { get; } =
         Path.Combine(UserDataRoots.LocalAppDataRoot, "logs", "export-transport.log");
@@ -145,9 +151,27 @@ public static class ExportTransportDiagnostics
             }
         }
 
-        if (transition is null) return;
-        Write(transition);
-        Transition?.Invoke(transition);
+        if (transition is not null)
+        {
+            Write(transition);
+            Transition?.Invoke(transition);
+        }
+
+        ActivityChanged?.Invoke();
+    }
+
+    /// <summary>Test seam: counters and the transition memo are process-global by design.</summary>
+    internal static void ResetForTests()
+    {
+        lock (Gate)
+        {
+            _namedPipeDecoders = 0;
+            _anonymousPipeDecoders = 0;
+            _lastTransition = null;
+            LastTransport = null;
+            LastDetail = null;
+            LastFallbackReason = null;
+        }
     }
 
     private static string Describe(FrameTransport transport, string? detail)

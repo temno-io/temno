@@ -40,6 +40,12 @@ public sealed record MediaProbeResult(
     int Rotation = 0,
     double SampleAspect = 1.0)
 {
+    /// <summary>First video PTS in seconds on the original stream clock, before FFmpeg rebases it.</summary>
+    internal double? VideoStartTimestamp { get; init; }
+    internal string? VideoPixelFormat { get; init; }
+    internal string? VideoFieldOrder { get; init; }
+    internal string? VideoColorRange { get; init; }
+
     /// <summary>The size ffmpeg decodes to before scaling; the decode paths scale it to <c>Width</c>x<c>Height</c>.</summary>
     public (int Width, int Height)? DecodedSize =>
         (DecodedWidth ?? Width, DecodedHeight ?? Height) is (int w, int h) ? (w, h) : null;

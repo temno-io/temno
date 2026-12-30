@@ -71,14 +71,7 @@ public sealed class ExternalAgentConsent : IAgentToolConsent
         dialog.PrimaryButtonText = request.Action;
         dialog.CloseButtonText = "Don't allow";
         dialog.DefaultButton = ContentDialogButton.Close;
-        var queue = window.DispatcherQueue;
-        using var hide = cancellationToken.Register(() => queue.TryEnqueue(dialog.Hide));
-        // A cancel that lands while the dialog is still opening would find nothing to hide.
-        dialog.Opened += (_, _) =>
-        {
-            if (cancellationToken.IsCancellationRequested)
-                dialog.Hide();
-        };
+        using var hide = AppDialog.HideWhenCancelled(dialog, cancellationToken);
         FlashIfInBackground(window);
 
         ContentDialogResult result;

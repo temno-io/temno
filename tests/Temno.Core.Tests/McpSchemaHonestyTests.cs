@@ -191,12 +191,30 @@ public sealed class McpSchemaHonestyTests : IDisposable
 
     // --- schemas ---
 
+    // These Mac keys were on the schemas and never read, so they were taken off. They are back now that the
+    // executor reads them (TrimmedRangeGenerationTests, HostedTrimmedRangeQuoteTests), on the tools that take the
+    // source and on quote_media, where a hosted upload happens.
     [Theory]
-    [InlineData("generate_video", "sourceClipId")]
-    [InlineData("upscale_media", "sourceClipId")]
-    [InlineData("generate_audio", "videoSourceStartFrame")]
-    [InlineData("generate_audio", "videoSourceEndFrame")]
-    public void DeadGenerationKeys_AreGone_AndRefusedAsUnknown(string tool, string key)
+    [InlineData("generate_video", "sourceClipId", "string")]
+    [InlineData("upscale_media", "sourceClipId", "string")]
+    [InlineData("quote_media", "sourceClipId", "string")]
+    [InlineData("generate_audio", "videoSourceStartFrame", "integer")]
+    [InlineData("generate_audio", "videoSourceEndFrame", "integer")]
+    [InlineData("quote_media", "videoSourceStartFrame", "integer")]
+    [InlineData("quote_media", "videoSourceEndFrame", "integer")]
+    public void TrimmedRangeKeys_AreDeclared_AndNoLongerRefusedAsUnknown(string tool, string key, string type)
+    {
+        Assert.Equal(type, Properties(tool)[key]!["type"]!.GetValue<string>());
+
+        var result = ToolExecutor.Execute(tool, new JsonObject { [key] = type == "string" ? "y" : 1 });
+        Assert.DoesNotContain("unknown argument(s)", result.Content[0].Text);
+    }
+
+    [Theory]
+    [InlineData("generate_audio", "sourceClipId")]
+    [InlineData("generate_video", "videoSourceStartFrame")]
+    [InlineData("upscale_media", "videoSourceEndFrame")]
+    public void TrimmedRangeKeys_StayOffTheToolsThatDoNotReadThem(string tool, string key)
     {
         Assert.Null(Properties(tool)[key]);
 

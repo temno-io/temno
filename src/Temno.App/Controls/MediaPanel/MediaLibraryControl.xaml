@@ -19,8 +19,8 @@
         <!-- Row 0: External Media Bar, Breadcrumbs, Search/Filter/Sort, Active Chips, Spoken Hint, Actions -->
         <StackPanel
             Grid.Row="0"
-            Padding="{StaticResource AppTheme.Padding.ChipDense}"
-            Spacing="{StaticResource AppTheme.Spacing.Sm}">
+            Padding="{StaticResource AppTheme.Padding.SmMdXxs}"
+            Spacing="{StaticResource AppTheme.Spacing.Xs}">
 
             <!-- Files this project names outside its folder stay blocked until allowed -->
             <InfoBar
@@ -42,10 +42,11 @@
                 </InfoBar.ActionButton>
             </InfoBar>
 
-            <!-- Breadcrumbs + filtered scope counter -->
+            <!-- Breadcrumbs, filtered scope and project item creation -->
             <Grid ColumnSpacing="{StaticResource AppTheme.Spacing.Xs}">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <ScrollViewer
@@ -66,12 +67,31 @@
                         FontSize="{StaticResource AppTheme.FontSize.Xs}"
                         Foreground="{StaticResource AppTheme.Accent.Readable}" />
                 </Border>
+                <Button
+                    x:Name="MediaNewItemBtn"
+                    Grid.Column="2"
+                    MinHeight="{StaticResource AppTheme.ComponentSize.CompactButtonHeight}"
+                    Padding="{StaticResource AppTheme.Padding.SmXs}"
+                    Background="{StaticResource AppTheme.Background.Raised}"
+                    BorderBrush="{StaticResource AppTheme.Border.Primary}"
+                    CornerRadius="{StaticResource AppTheme.CornerRadius.XsSm}"
+                    Click="MediaNewItem_Click"
+                    AutomationProperties.Name="New item"
+                    AutomationProperties.AutomationId="MediaNewItemButton"
+                    ToolTipService.ToolTip="Create an adjustment layer or color matte in this folder">
+                    <StackPanel Orientation="Horizontal" Spacing="{StaticResource AppTheme.Spacing.Xs}">
+                        <shared:FluentIcon Width="{StaticResource AppTheme.IconSize.Xs}" Height="{StaticResource AppTheme.IconSize.Xs}" Fill="{StaticResource AppTheme.Text.Primary}" Icon="{x:Bind shared:Icons.Add}" />
+                        <TextBlock Text="New item" FontSize="{StaticResource AppTheme.FontSize.Sm}" Foreground="{StaticResource AppTheme.Text.Primary}" />
+                        <shared:FluentIcon Width="{StaticResource AppTheme.IconSize.Xs}" Height="{StaticResource AppTheme.IconSize.Xs}" Fill="{StaticResource AppTheme.Text.Secondary}" Icon="{x:Bind shared:Icons.ChevronDown}" />
+                    </StackPanel>
+                </Button>
             </Grid>
 
-            <!-- Search + Filter + Sort & Group -->
+            <!-- Search + Match frame + Filter + Sort & Group -->
             <Grid ColumnSpacing="{StaticResource AppTheme.Spacing.Xs}">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
@@ -79,7 +99,7 @@
                     x:Name="MediaSearchBox"
                     FontSize="{StaticResource AppTheme.FontSize.Sm}"
                     AutomationProperties.AutomationId="MediaSearchBox"
-                    AutomationProperties.Name="Search media by name, tag, or spoken words"
+                    AutomationProperties.Name="Search media by name, tag, spoken words, or visual moments"
                     QuerySubmitted="MediaSearch_QuerySubmitted"
                     TextChanged="MediaSearch_TextChanged">
                     <AutoSuggestBox.QueryIcon>
@@ -87,8 +107,28 @@
                     </AutoSuggestBox.QueryIcon>
                 </AutoSuggestBox>
                 <Button
-                    x:Name="MediaFilterBtn"
+                    x:Name="MediaMatchFrameBtn"
                     Grid.Column="1"
+                    MinWidth="{StaticResource AppTheme.ComponentSize.CompactButtonHeight}"
+                    Height="{StaticResource AppTheme.ComponentSize.ControlHeight}"
+                    Padding="{StaticResource AppTheme.Padding.Xs}"
+                    Background="Transparent"
+                    BorderBrush="Transparent"
+                    BorderThickness="1"
+                    CornerRadius="{StaticResource AppTheme.CornerRadius.XsSm}"
+                    Click="MediaMatchFrameBtn_Click"
+                    AutomationProperties.AutomationId="MediaMatchFrameButton"
+                    AutomationProperties.Name="Find visually similar frames"
+                    ToolTipService.ToolTip="Find moments matching the current frame or an image">
+                    <shared:FluentIcon
+                        Width="{StaticResource AppTheme.IconSize.Xs}"
+                        Height="{StaticResource AppTheme.IconSize.Xs}"
+                        Fill="{StaticResource AppTheme.Text.Secondary}"
+                        Icon="{x:Bind shared:Icons.Image}" />
+                </Button>
+                <Button
+                    x:Name="MediaFilterBtn"
+                    Grid.Column="2"
                     MinWidth="{StaticResource AppTheme.ComponentSize.CompactButtonHeight}"
                     Height="{StaticResource AppTheme.ComponentSize.ControlHeight}"
                     Padding="{StaticResource AppTheme.Padding.Xs}"
@@ -117,7 +157,7 @@
                 </Button>
                 <Button
                     x:Name="MediaSortBtn"
-                    Grid.Column="2"
+                    Grid.Column="3"
                     MinWidth="{StaticResource AppTheme.ComponentSize.CompactButtonHeight}"
                     Height="{StaticResource AppTheme.ComponentSize.ControlHeight}"
                     Padding="{StaticResource AppTheme.Padding.Xs}"
@@ -274,7 +314,7 @@
                     Click="MediaMoreBtn_Click"
                     AutomationProperties.AutomationId="MediaMoreButton"
                     AutomationProperties.Name="More media actions"
-                    ToolTipService.ToolTip="More actions: import folder, matte, select unused, relink, organize with agent">
+                    ToolTipService.ToolTip="Import a folder, select unused media, relink or organize">
                     <shared:FluentIcon Width="{StaticResource AppTheme.IconSize.Xs}" Height="{StaticResource AppTheme.IconSize.Xs}" Fill="{StaticResource AppTheme.Text.Secondary}" Icon="{x:Bind shared:Icons.MoreHorizontal}" />
                 </Button>
             </Grid>

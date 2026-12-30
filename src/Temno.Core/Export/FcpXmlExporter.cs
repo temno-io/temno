@@ -196,7 +196,10 @@ public static class FcpXmlExporter
                 .Replace("<", "&lt;")
                 .Replace(">", "&gt;")
                 .Replace("\"", "&quot;")
-                .Replace("'", "&apos;");
+                .Replace("'", "&apos;")
+                .Replace("\r", "&#13;")
+                .Replace("\n", "&#10;")
+                .Replace("\t", "&#9;");
     }
 
     private static string RenderFcpXml(FcpXmlNode node, int indent)
@@ -239,6 +242,8 @@ public static class FcpXmlExporter
         private readonly Dictionary<string, Clip> _linkedAudioForVideo = new();
         private readonly HashSet<string> _redundantAudioClipIds = new();
         private readonly HashSet<string> _usedCompoundIds = new();
+        private readonly Dictionary<Timeline, TransitionIndex> _cuts = new();
+        private readonly Dictionary<string, FcpXmlNode> _transitionEffects = new();
         private readonly List<(string MediaId, Timeline Timeline)> _nests = new();
         private readonly Dictionary<string, string> _nestIndex = new();
 
@@ -271,8 +276,11 @@ public static class FcpXmlExporter
             public Uri Url { get; }
             /// <summary>Source length, independent of any sequence's frame rate.</summary>
             public Seconds Duration { get; }
+            public Seconds AvailableDuration { get; }
             public bool HasVideo { get; }
             public bool HasAudio { get; }
+            public double SourceFps { get; }
+            public string? TcFormat { get; }
             /// <summary>Embedded start timecode: the asset's own time at its first frame.</summary>
             public Seconds Origin { get; }
 
@@ -283,10 +291,11 @@ public static class FcpXmlExporter
                 string? compoundId,
                 MediaManifestEntry entry,
                 Uri url,
-                Seconds duration,
+                Seconds referencedDuration,
                 bool hasVideo,
                 bool hasAudio,
-                Seconds origin)
+                double sourceFps,
+                SourceTimecode? timecode)
             {
                 MediaRef = mediaRef;
                 AssetId = assetId;
@@ -294,10 +303,17 @@ public static class FcpXmlExporter
                 CompoundId = compoundId;
                 Entry = entry;
                 Url = url;
-                Duration = duration;
                 HasVideo = hasVideo;
                 HasAudio = hasAudio;
-                Origin = origin;
+                SourceFps = sourceFps;
+                TcFormat = timecode is { } tc ? (tc.DropFrame ? "DF" : "NDF") : null;
+                var frame = FrameLength(sourceFps);
+                Origin = frame.Times(timecode?.Frame ?? 0, 1);
+                // Preserve all authored trims in the XML duration. Only the actual source
+                // length can establish transition handles when metadata is available.
+                var frames = (long)Math.Round(entry.Duration * frame.D / frame.N);
+                AvailableDuration = frames > 0 ? frame.Times(frames, 1) : referencedDuration;
+                Duration = Seconds.Max(AvailableDuration, referencedDuration);
             }
         }
 
@@ -338,6 +354,8 @@ public static class FcpXmlExporter
         public string Build()
         {
             CollectNests();
+            foreach (var timeline in _nests.Select(n => n.Timeline).Prepend(_timeline))
+                _cuts[timeline] = new TransitionIndex(timeline);
             var clips = EmittableClips(_timeline);
             var nestedClips = _nests.SelectMany(n => EmittableClips(n.Timeline)).ToList();
             var allClips = clips.Concat(nestedClips).ToList();
@@ -348,12 +366,16 @@ public static class FcpXmlExporter
 
             bool hasTitles = allClips.Any(c => c.Clip.MediaType == ClipType.text);
 
+            var resources = ResourcesNode(hasTitles);
+            var library = LibraryNode(clips);
+            // Both the nested and root stories can reference the same transition effect.
+            resources.Children.AddRange(_transitionEffects.Values);
             var root = new FcpXmlNode("fcpxml",
                 new List<(string, string)> { ("version", _version.ToRawValue()) },
                 new List<FcpXmlNode>
                 {
-                    ResourcesNode(hasTitles),
-                    LibraryNode(clips)
+                    resources,
+                    library
                 });
 
             return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE fcpxml>\n" + RenderFcpXml(root, 0);
@@ -376,11 +398,17 @@ public static class FcpXmlExporter
 
         private void IndexLinkedPairs(List<EmittableClip> clips)
         {
+            // Keep audio crossfades on their own lane even when a linked picture cut has
+            // a different duration or no transition at all.
+            var crossfading = _cuts.Values.SelectMany(index => index.Resolved)
+                .Where(cut => cut.Transition.Type == TransitionType.ConstantPower)
+                .SelectMany(cut => new[] { cut.ClipA, cut.ClipB })
+                .ToHashSet();
             var byGroup = new Dictionary<string, (List<EmittableClip> Videos, List<EmittableClip> Audios)>();
             foreach (var item in clips)
             {
                 var group = item.Clip.LinkGroupId;
-                if (group == null) continue;
+                if (group == null || crossfading.Contains(item.Clip)) continue;
 
                 if (!byGroup.TryGetValue(group, out var pair))
                 {
@@ -562,6 +590,7 @@ public static class FcpXmlExporter
                 ("offset", "0s"),
                 ("format", resource.FormatId ?? _sequenceFormatId),
             });
+            if (resource.TcFormat != null) innerClip.Attributes.Add(("tcFormat", resource.TcFormat));
 
             var sequence = new FcpXmlNode("sequence", new List<(string, string)>
             {
@@ -606,8 +635,7 @@ public static class FcpXmlExporter
             }
             else
             {
-                // No story to walk, but its markers are still not in the file.
-                Omissions.TimelineWritten(_timeline);
+                Omissions.TimelineWritten(_timeline, 0, 0);
                 spine = new FcpXmlNode("spine");
             }
 
@@ -627,7 +655,6 @@ public static class FcpXmlExporter
 
         private List<FcpXmlNode> StoryNodes(Timeline timeline, List<EmittableClip> clips)
         {
-            Omissions.TimelineWritten(timeline);
             foreach (var clip in timeline.Tracks.SelectMany(t => t.Clips))
             {
                 if (CarriesContent(clip) && !IsEmittable(clip))
@@ -640,7 +667,7 @@ public static class FcpXmlExporter
                 .ThenBy(c => c.Lane)
                 .ToList();
 
-            var nodes = new List<FcpXmlNode>();
+            var placed = new Dictionary<Clip, FcpXmlNode>();
             foreach (var item in sorted)
             {
                 FcpXmlNode? node = null;
@@ -658,7 +685,7 @@ public static class FcpXmlExporter
                 }
                 if (node != null)
                 {
-                    nodes.Add(node);
+                    placed[item.Clip] = node;
                     if (item.Clip.SourceClipType == ClipType.sequence)
                         Omissions.CarrierWritten(timeline, item.Clip);
                 }
@@ -667,7 +694,122 @@ public static class FcpXmlExporter
                     Omissions.ClipSkipped(timeline, SkipReason(item.Clip));
                 }
             }
+            // A transition belongs between siblings in a spine. Put only the connected run
+            // on a secondary storyline so overlays and other tracks retain their own lanes.
+            var cuts = _cuts[timeline];
+            var nodes = new List<FcpXmlNode>();
+            int transitionsWritten = 0;
+            foreach (var item in sorted)
+            {
+                var clip = item.Clip;
+                if (!placed.Remove(clip, out var first)) continue;
+                var origin = clip.StartFrame;
+                FcpXmlNode? spine = null;
+                while (cuts.AtTail(clip) is { } cut && placed.ContainsKey(cut.ClipB)
+                       && TransitionNode(cut, origin) is { } transition)
+                {
+                    spine ??= new FcpXmlNode("spine",
+                        [("lane", item.Lane.ToString()), ("offset", Time(origin))],
+                        [SpineItem(first, 0)]);
+                    spine.Children.Add(transition);
+                    clip = cut.ClipB;
+                    spine.Children.Add(SpineItem(placed[clip], clip.StartFrame - origin));
+                    placed.Remove(clip);
+                    transitionsWritten++;
+                }
+                nodes.Add(spine ?? first);
+            }
+
+            // The full-length gap starts at zero. Its markers stay in sequence time even
+            // when the underlying clips have a source timecode, trims or a speed change.
+            int markersWritten = 0;
+            int total = timeline.TotalFrames;
+            foreach (var marker in timeline.Markers.OrderBy(m => m.Frame))
+            {
+                if (marker.Frame < 0 || marker.Frame >= total) continue;
+                int end = marker.EndFrame ?? marker.Frame + 1;
+                if (end <= marker.Frame || end > total) continue;
+                var attrs = new List<(string, string)>
+                {
+                    ("start", Time(marker.Frame)),
+                    ("duration", Time(end - marker.Frame)),
+                    ("value", string.IsNullOrWhiteSpace(marker.Name) ? MarkerKinds.DefaultNameFor(marker.Kind) : marker.Name),
+                };
+                if (marker.Note != null) attrs.Add(("note", marker.Note));
+                nodes.Add(new FcpXmlNode("marker", attrs));
+                markersWritten++;
+            }
+            Omissions.TimelineWritten(timeline, markersWritten, transitionsWritten);
             return nodes;
+        }
+
+        private FcpXmlNode SpineItem(FcpXmlNode node, int localFrame)
+        {
+            node.Attributes.RemoveAll(a => a.Name is "lane" or "offset");
+            node.Attributes.Add(("offset", Time(localFrame)));
+            return node;
+        }
+
+        private FcpXmlNode? TransitionNode(ResolvedTransition cut, int origin)
+        {
+            var kind = cut.Transition.Type;
+            string id, name, uid;
+            switch (kind)
+            {
+                case TransitionType.CrossDissolve:
+                    (id, name, uid) = ("crossDissolve", "Cross Dissolve", "FxPlug:4731E73A-8DAC-4113-9A30-AE85B1761265");
+                    break;
+                case TransitionType.FadeToBlack:
+                case TransitionType.FadeToWhite:
+                    (id, name, uid) = ("fadeToColor", "Fade To Color", "FxPlug:F779C565-486D-4633-8035-0374B4DB8F5C");
+                    break;
+                case TransitionType.Wipe:
+                    (id, name, uid) = ("wipe", "Wipe", "FxPlug:857E2FBA-98DB-411B-A88C-CE6ABC1F65D8");
+                    break;
+                case TransitionType.ConstantPower:
+                    (id, name, uid) = ("audioCrossfade", "Audio Crossfade", "FFAudioTransition");
+                    break;
+                default:
+                    return null;
+            }
+            if (!HasTransitionHandles(cut)) return null;
+
+            if (!_transitionEffects.ContainsKey(id))
+                _transitionEffects[id] = new FcpXmlNode("effect", [("id", id), ("name", name), ("uid", uid)]);
+            var filter = new FcpXmlNode(TransitionBlocks.IsAudio(kind) ? "filter-audio" : "filter-video",
+                [("ref", id), ("name", name)]);
+            if (kind is TransitionType.FadeToBlack or TransitionType.FadeToWhite)
+            {
+                var color = kind == TransitionType.FadeToWhite ? "1 1 1 1" : "0 0 0 1";
+                filter.Children.Add(new FcpXmlNode("param", [("name", "color"), ("key", "3"), ("value", color)]));
+            }
+            return new FcpXmlNode("transition",
+                [("name", name), ("offset", Time(cut.StartFrame - origin)), ("duration", Time(cut.Frames))],
+                [filter]);
+        }
+
+        // Final Cut draws past each side of the edit using real source handles. Temno can
+        // hold an edge frame instead, which a native transition cannot request.
+        private bool HasTransitionHandles(ResolvedTransition cut)
+        {
+            var a = cut.ClipA;
+            var b = cut.ClipB;
+            static double Speed(Clip clip) => clip.SourceClipType == ClipType.sequence || Math.Abs(clip.Speed - 1) <= 0.001
+                ? 1 : clip.Speed;
+            if (b.MediaType != ClipType.image)
+            {
+                var (headP, headQ) = RationalSpeed(Speed(b));
+                if ((long)b.TrimStartFrame * headQ < (long)(cut.CutFrame - cut.StartFrame) * headP)
+                    return false;
+            }
+            if (a.MediaType == ClipType.image) return true;
+            var available = a.SourceClipType == ClipType.sequence && _resolveTimeline(a.MediaRef) is { } child
+                ? Seconds.Frames(child.TotalFrames, child.Rate)
+                : _resources[_resourceIndex[a.MediaRef]].AvailableDuration;
+            var (p, q) = RationalSpeed(Speed(a));
+            var needed = Seconds.Frames(a.TrimStartFrame, _fps)
+                       + Seconds.Frames(cut.EndFrame - a.StartFrame, _fps).Times(p, q);
+            return available.CompareTo(needed) >= 0;
         }
 
         /// <summary>False for a clip that shows and sounds like nothing, so leaving it out loses nothing.</summary>
@@ -731,8 +873,8 @@ public static class FcpXmlExporter
 
                 var refChildren = new List<FcpXmlNode?>
                 {
-                    new FcpXmlNode("adjust-conform", new List<(string, string)> { ("type", "fit") }),
                     CropNode(clip),
+                    new FcpXmlNode("adjust-conform", new List<(string, string)> { ("type", "fit") }),
                     TransformNode(clip),
                     BlendNode(clip),
                     nestLinkedAudio != null ? VolumeNode(nestLinkedAudio) : null
@@ -802,6 +944,11 @@ public static class FcpXmlExporter
             }.Where(x => x != null).Cast<FcpXmlNode>().ToList();
 
             var nodeName = clip.MediaType == ClipType.image ? "video" : "asset-clip";
+            if (nodeName == "asset-clip" && resource.TcFormat != null)
+            {
+                flatAttrs.Add(("tcFormat", resource.TcFormat));
+                if (resource.FormatId != null) flatAttrs.Add(("format", resource.FormatId));
+            }
             return new FcpXmlNode(nodeName, flatAttrs, flatChildren);
         }
 
@@ -1134,7 +1281,7 @@ public static class FcpXmlExporter
                 var uri = PathToFileUri(path);
                 var key = SourceKey(uri);
 
-                var duration = SourceDuration(entry, clip, item.Fps);
+                var duration = Seconds.Frames(clip.SourceDurationFrames, item.Fps);
                 bool isVisual = clip.MediaType != ClipType.audio;
                 bool isAudio = clip.MediaType == ClipType.audio || (clip.MediaType == ClipType.video && entry.HasAudio == true);
 
@@ -1165,17 +1312,25 @@ public static class FcpXmlExporter
                     _resourceIndex[refStr] = _resources.Count;
                 }
 
-                var origin = Seconds.Zero;
+                SourceTimecode? timecode = null;
                 foreach (var refStr in c.MediaRefs)
                 {
-                    if (_startTimecodes.TryGetValue(refStr, out var tc))
+                    if (_startTimecodes.TryGetValue(refStr, out var tc) && tc.Quanta > 0)
                     {
-                        // Nominal count / quanta, exact: the same instant in every sequence that uses it.
-                        origin = tc.Quanta > 0 ? Seconds.Of(tc.Frame, tc.Quanta) : Seconds.Zero;
+                        timecode = tc;
                         break;
                     }
                 }
 
+                // Counted frames belong to the source clock, including NDF on fractional media.
+                // Choose it once for the origin, declared frame duration and source length.
+                double sourceFps = timecode switch
+                {
+                    { FrameDuration: double duration and > 0 } => 1.0 / duration,
+                    { DropFrame: true } df => df.Quanta * 1000.0 / 1001,
+                    { } ndf when Math.Round(c.Entry.SourceFps ?? 0) != ndf.Quanta => ndf.Quanta,
+                    _ => c.Entry.SourceFps ?? _rootFps.FramesPerSecond,
+                };
                 _resources.Add(new MediaResource(
                     mediaRef: c.MediaRefs.FirstOrDefault() ?? c.Entry.Id,
                     assetId: $"asset{id}",
@@ -1183,10 +1338,11 @@ public static class FcpXmlExporter
                     compoundId: (c.HasVideo && c.HasAudio) ? $"media{id}" : null,
                     entry: c.Entry,
                     url: c.Url,
-                    duration: c.Duration,
+                    referencedDuration: c.Duration,
                     hasVideo: c.HasVideo,
                     hasAudio: c.HasAudio,
-                    origin: origin
+                    sourceFps: sourceFps,
+                    timecode: timecode
                 ));
             }
         }
@@ -1208,20 +1364,7 @@ public static class FcpXmlExporter
             return new Uri(Path.GetFullPath(path));
         }
 
-        /// <summary>
-        /// Media length as the manifest states it, counted on the frame grid the asset's own
-        /// <c>format</c> declares (source rate, else the root's) so it is the same whichever sequence
-        /// uses the asset — or as far as this clip reads, whichever is longer.
-        /// </summary>
-        private Seconds SourceDuration(MediaManifestEntry entry, Clip clip, FrameRate fps)
-        {
-            var frame = FrameLength(entry.SourceFps ?? _rootFps.FramesPerSecond);
-            var frames = Math.Max(0L, (long)Math.Round(entry.Duration * frame.D / frame.N));
-            var manifest = Seconds.Of(frames * frame.N, frame.D);
-            return Seconds.Max(manifest, Seconds.Frames(clip.SourceDurationFrames, fps));
-        }
-
-        /// <summary>One frame at <paramref name="rawFps"/>, NTSC-aware: the value <see cref="FrameDuration"/> writes.</summary>
+        /// <summary>One frame at the source rate, NTSC-aware.</summary>
         private static Seconds FrameLength(double rawFps)
         {
             int rounded = Math.Max(1, (int)Math.Round(rawFps));
@@ -1332,17 +1475,6 @@ public static class FcpXmlExporter
             return rounded.ToString();
         }
 
-        private string FrameDuration(double rawFps)
-        {
-            int rounded = Math.Max(1, (int)Math.Round(rawFps));
-            double ntscRate = rounded * 1000.0 / 1001.0;
-            if (Math.Abs(rawFps - ntscRate) < Math.Abs(rawFps - rounded))
-            {
-                return $"1001/{rounded * 1000}s";
-            }
-            return $"1/{rounded}s";
-        }
-
         private string ColorString(TextStyle.RGBA color)
         {
             return $"{FormatNumber(color.R)} {FormatNumber(color.G)} {FormatNumber(color.B)} {FormatNumber(color.A)}";
@@ -1451,12 +1583,12 @@ public static class FcpXmlExporter
             if (resource.FormatId == null) return null;
             var width = resource.Entry.SourceWidth ?? _rootWidth;
             var height = resource.Entry.SourceHeight ?? _rootHeight;
-            var rawFPS = resource.Entry.SourceFps ?? _rootFps.FramesPerSecond;
+            var rawFPS = resource.SourceFps;
             return new FcpXmlNode("format", new List<(string, string)>
             {
                 ("id", resource.FormatId),
                 ("name", VideoFormatName(width, height, rawFPS)),
-                ("frameDuration", FrameDuration(rawFPS)),
+                ("frameDuration", FrameLength(rawFPS).ToString()),
                 ("width", width.ToString()),
                 ("height", height.ToString()),
                 ("colorSpace", "1-1-1 (Rec. 709)"),

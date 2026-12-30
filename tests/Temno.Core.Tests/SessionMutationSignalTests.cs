@@ -463,12 +463,9 @@ public sealed class SessionMutationSignalTests
     // ---- the threading contract -------------------------------------------------------------
 
     /// <summary>
-    /// Reproduces the shape that makes a blocking handler fatal. <c>import_media</c> is off-dispatcher
-    /// and takes <c>ToolExecutor._sessionLock</c> on a thread-pool thread without the ProjectHub gate
-    /// (<c>ToolExecutor.cs:2142</c> → <c>:6244</c>), while every generation landing takes the same
-    /// lock from inside <c>RunSerialized</c>, i.e. on the UI thread. If a Changed handler waited for
-    /// the dispatcher from the pool side, the pool thread would hold the lock while the UI thread
-    /// waited for it. EditorPage's handler only posts, which is what this asserts is sufficient.
+    /// A pool caller can signal while holding a lock that a dispatcher caller also needs.
+    /// A blocking handler would wait for the dispatcher while the dispatcher waited for
+    /// the lock. The editor handler only posts, which is what this asserts is sufficient.
     /// </summary>
     [Fact]
     public async Task ChangedHandlerThatOnlyPosts_DoesNotDeadlockWithALockHeldOffDispatcher()

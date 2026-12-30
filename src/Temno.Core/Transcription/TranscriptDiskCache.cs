@@ -58,17 +58,25 @@ public static class TranscriptDiskCache
     public static string PathForKey(string key)
         // KeyForPath also identifies media for resumable hosted requests. Version the cached
         // transcription separately so an alignment upgrade cannot change that source identity.
-        => Path.Combine(RootDirectory, key + ".v2.json");
+        => Path.Combine(RootDirectory, key + ".v3.json");
 
     public static bool TryLoad(string mediaPath, out TranscriptionResult? result)
+        => TryLoad(mediaPath, out result, reuseEmptyLegacy: false);
+
+    internal static bool TryLoad(string mediaPath, out TranscriptionResult? result, bool reuseEmptyLegacy)
     {
         result = null;
         try
         {
             if (string.IsNullOrWhiteSpace(mediaPath) || !File.Exists(mediaPath))
                 return false;
-            var path = PathForKey(KeyForPath(mediaPath));
-            if (!File.Exists(path)) return false;
+            var key = KeyForPath(mediaPath);
+            var path = PathForKey(key);
+            if (!File.Exists(path))
+            {
+                result = ReadLegacyCloud(key, reuseEmptyLegacy);
+                return result is not null;
+            }
             var bytes = File.ReadAllBytes(path);
             result = JsonSerializer.Deserialize<TranscriptionResult>(JsonOptions.StripUtf8Bom(bytes), JsonOptions.ForProject);
             return result is not null;
@@ -77,6 +85,25 @@ public static class TranscriptDiskCache
         {
             return false;
         }
+    }
+
+    private static string LegacyPath(string key) => Path.Combine(RootDirectory, key + ".v2.json");
+
+    private static TranscriptionResult? ReadLegacyCloud(string key, bool reuseEmpty)
+    {
+        var path = LegacyPath(key);
+        if (!File.Exists(path)) return null;
+        var bytes = File.ReadAllBytes(path);
+        var prior = JsonSerializer.Deserialize<TranscriptionResult>(JsonOptions.StripUtf8Bom(bytes), JsonOptions.ForProject);
+        if (prior is null) return null;
+        // v2 has no provider field. Hosted speech carries speaker labels (including "unknown"),
+        // which local Whisper never wrote. An empty result is ambiguous: allow a local retry
+        // but avoid starting another paid transcription just because the cache version changed.
+        if (prior.Words.Any(w => !string.IsNullOrWhiteSpace(w.Speaker)) ||
+            prior.Segments.Any(s => !string.IsNullOrWhiteSpace(s.Speaker)))
+            return prior;
+        return reuseEmpty && prior.Words.Count == 0 && prior.Segments.Count == 0 &&
+            string.IsNullOrWhiteSpace(prior.Text) ? prior : null;
     }
 
     public static void Store(string mediaPath, TranscriptionResult result)
@@ -100,7 +127,8 @@ public static class TranscriptDiskCache
         try
         {
             if (string.IsNullOrWhiteSpace(mediaPath) || !File.Exists(mediaPath)) return false;
-            return File.Exists(PathForKey(KeyForPath(mediaPath)));
+            var key = KeyForPath(mediaPath);
+            return File.Exists(PathForKey(key)) || ReadLegacyCloud(key, reuseEmpty: false) is not null;
         }
         catch
         {
@@ -117,9 +145,13 @@ public static class TranscriptDiskCache
         {
             try
             {
-                var path = PathForKey(KeyForPath(mediaPath));
-                if (!File.Exists(path))
+                var key = KeyForPath(mediaPath);
+                var path = PathForKey(key);
+                var legacy = LegacyPath(key);
+                if (!File.Exists(path) && !File.Exists(legacy))
                     return false;
+                // An explicit clear must not let a previous hosted result reappear.
+                File.Delete(legacy);
                 File.Delete(path);
                 return true;
             }

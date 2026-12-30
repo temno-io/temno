@@ -33,7 +33,10 @@ public sealed partial class TimelineControl : UserControl
 
     private void TimelineBody_PointerExited(object sender, PointerRoutedEventArgs e)
     {
+        _hoverPoint = null;
         ClearBladeIndication();
+        ClearClipTrimHover();
+        SetTransitionTabHover(false);
         if (_dragKind != DragKind.Transition)
             ClearTransitionHover();
     }
@@ -42,13 +45,7 @@ public sealed partial class TimelineControl : UserControl
     {
         if (_bladeBodyCursor == on) return;
         _bladeBodyCursor = on;
-        _transparentBladeCursor ??= CreateTransparentCursor()
-            ?? InputSystemCursor.Create(InputSystemCursorShape.Arrow);
-        // The XAML blade badge is the visual pointer. A transparent native cursor avoids a
-        // competing arrow/crosshair while preserving a safe arrow fallback if interop is unavailable.
-        ProtectedCursor = on
-            ? _transparentBladeCursor
-            : InputSystemCursor.Create(InputSystemCursorShape.Arrow);
+        SyncTimelineCursor();
     }
 
     private void TryBladeSplit(string clipId, Point lanePoint)
@@ -567,5 +564,7 @@ public sealed partial class TimelineControl : UserControl
         _snapState.CurrentlySnappedTo = null;
         ClearDragGhosts();
         HideSnapIndicator();
+        UpdateClipTrimEdgeIndicators();
+        SyncTimelineCursor();
     }
 }

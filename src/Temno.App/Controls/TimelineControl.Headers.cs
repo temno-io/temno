@@ -29,58 +29,53 @@ namespace Temno.App.Controls;
 
 public sealed partial class TimelineControl : UserControl
 {
+    private readonly List<TrackHeader> _headers = [];
+    private Retained<Border>? _headerDivider;
+
     private void DrawHeaders(Timeline timeline)
     {
-        HeaderCanvas.Children.Clear();
-        for (var ti = 0; ti < timeline.Tracks.Count; ti++)
+        var tracks = timeline.Tracks;
+        var wanted = new List<TrackHeader>(tracks.Count);
+        foreach (var track in tracks)
         {
-            var track = timeline.Tracks[ti];
+            var audio = track.Type == ClipType.audio;
+            wanted.Add(_headers.Find(header => header.TrackId == track.Id && header.IsAudio == audio && !wanted.Contains(header))
+                ?? MakeTrackHeader(track.Id, audio));
+        }
+        SyncOrder(HeaderCanvas.Children, _headers, wanted);
+
+        for (var ti = 0; ti < tracks.Count; ti++)
+        {
             // Header canvas Y is track-local (ruler lives in the fixed XAML spacer above HeaderScroll).
+            var header = _headers[ti];
             var y = HeaderTrackY(ti);
             var h = _geo.TrackHeightAt(ti);
-            var color = TrackColor(track.Type);
-            var bg = new Border
-            {
-                Width = HeaderCol.Width.Value,
-                Height = h,
-                Background = AppTheme.Background.RaisedBrush,
-                BorderBrush = AppTheme.Border.SubtleBrush,
-                BorderThickness = new Thickness(0, 0, 1, 1),
-                Tag = track.Id,
-                Child = BuildTrackHeader(timeline, ti, track, color),
-            };
-            bg.RightTapped += TrackHeader_RightTapped;
-            Canvas.SetLeft(bg, 0);
-            Canvas.SetTop(bg, y);
-            HeaderCanvas.Children.Add(bg);
-
-            var resizeHandle = new Border
-            {
-                Width = HeaderCol.Width.Value,
-                Height = TimelineGeometry.TrackResizeHandleZone * 2,
-                Background = new SolidColorBrush(Colors.Transparent),
-                Tag = track.Id,
-            };
-            resizeHandle.PointerPressed += TrackResizeHandle_PointerPressed;
-            Canvas.SetLeft(resizeHandle, 0);
-            Canvas.SetTop(resizeHandle, y + h - TimelineGeometry.TrackResizeHandleZone);
-            HeaderCanvas.Children.Add(resizeHandle);
+            header.Panel.Size(HeaderCol.Width.Value, h);
+            header.Panel.Place(0, y);
+            header.Resizer.Size(HeaderCol.Width.Value, TimelineGeometry.TrackResizeHandleZone * 2);
+            header.Resizer.Place(0, y + h - TimelineGeometry.TrackResizeHandleZone);
+            header.SetLook(new TrackHeaderLook(
+                TrackDisplayLabel(timeline, ti), TrackColor(tracks[ti].Type), tracks[ti].Muted, tracks[ti].Hidden, tracks[ti].Locked));
         }
 
-        var firstAudio = timeline.Tracks.FindIndex(track => track.Type == ClipType.audio);
-        if (firstAudio > 0 && firstAudio < timeline.Tracks.Count)
+        var firstAudio = tracks.FindIndex(track => track.Type == ClipType.audio);
+        if (_headerDivider is null)
         {
-            var divider = new Border
-            {
-                Width = HeaderCol.Width.Value,
-                Height = 2,
-                Background = AppTheme.Border.PrimaryBrush,
-                IsHitTestVisible = false,
-            };
-            Canvas.SetLeft(divider, 0);
-            Canvas.SetTop(divider, HeaderTrackY(firstAudio) - 1);
-            HeaderCanvas.Children.Add(divider);
+            _headerDivider = new(new Border { Background = AppTheme.Border.PrimaryBrush, IsHitTestVisible = false });
+            Canvas.SetZIndex(_headerDivider.Element, 1);
+            HeaderCanvas.Children.Add(_headerDivider.Element);
         }
+        _headerDivider.Show(firstAudio > 0);
+        if (firstAudio > 0)
+        {
+            _headerDivider.Size(HeaderCol.Width.Value, 2);
+            _headerDivider.Place(0, HeaderTrackY(firstAudio) - 1);
+        }
+
+        // As over the lanes: the tracks may have moved under a resting pointer.
+        if (_headerHoverPoint is { } hover)
+            UpdateTrackResizeHover(new Point(hover.X, hover.Y + HeaderScroll.VerticalOffset));
+        UpdateTrackResizeIndicators();
     }
 
     /// <summary>
@@ -88,140 +83,153 @@ public sealed partial class TimelineControl : UserControl
     /// </summary>
     private double HeaderTrackY(int index) => _geo.TrackYAt(index);
 
-    private Grid BuildTrackHeader(Timeline timeline, int trackIndex, Track track, Color color)
+    private readonly record struct TrackHeaderLook(string Label, Color Color, bool Muted, bool Hidden, bool Locked);
+
+    /// <summary>One track's header: grip, name, colour bar and buttons, and the strip that resizes the track.</summary>
+    private sealed class TrackHeader : IRetainedParts
     {
-        var grid = new Grid
-        {
-            // Timeline track-header chrome (off-scale 3 px)
-            Margin = new Thickness(3, 0, 3, 0),
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        private readonly TextBlock _name;
+        private readonly Border _swatch;
+        private readonly FluentIcon _switchGlyph = FluentPath.At(Icons.Eye, AppTheme.IconSize.Xs, AppTheme.Text.TertiaryBrush);
+        private readonly FluentIcon _lockGlyph = FluentPath.At(Icons.LockOpen, AppTheme.IconSize.Xs, AppTheme.Text.TertiaryBrush);
+        private TrackHeaderLook? _look;
 
-        var grip = new Border
+        public TrackHeader(string trackId, bool isAudio)
         {
-            Width = 18,
-            Height = 18,
-            // A null Background is not hit-testable — the press fell through to
-            // HeaderCanvas and the drag never started (found driving the reorder receipt).
-            Background = new SolidColorBrush(Colors.Transparent),
-            Tag = track.Id,
-            Child = FluentPath.At(Icons.ReOrderDotsVertical, AppTheme.IconSize.Xs, AppTheme.Text.TertiaryBrush),
-        };
-        ToolTipService.SetToolTip(grip, "Drag to reorder this track");
-        AutomationProperties.SetName(grip, $"Drag {TrackDisplayLabel(timeline, trackIndex)} to reorder");
-        grip.PointerPressed += TrackReorderGrip_PointerPressed;
-        grid.Children.Add(grip);
+            TrackId = trackId;
+            IsAudio = isAudio;
+            Switch = HeaderButton(trackId, isAudio ? TrackHeaderAction.ToggleMuted : TrackHeaderAction.ToggleHidden, _switchGlyph);
+            Lock = HeaderButton(trackId, TrackHeaderAction.ToggleLocked, _lockGlyph);
 
-        var label = new StackPanel
-        {
-            Margin = new Thickness(3, 0, 2, 0), // Timeline track-header chrome (off-scale 3 px)
-            Spacing = AppTheme.Spacing.Xxs,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        label.Children.Add(new TextBlock
-        {
-            Text = TrackDisplayLabel(timeline, trackIndex),
-            FontSize = AppTheme.FontSize.Xs,
-            Foreground = AppTheme.Text.SecondaryBrush,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-        });
-        label.Children.Add(new Border
-        {
-            Width = 22,
-            Height = 3,
-            CornerRadius = new CornerRadius(1),
-            Background = new SolidColorBrush(color),
-        });
-        Grid.SetColumn(label, 1);
-        grid.Children.Add(label);
+            var grid = new Grid
+            {
+                // Timeline track-header chrome (off-scale 3 px)
+                Margin = new Thickness(3, 0, 3, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        var controls = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = AppTheme.Spacing.Hairline,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        if (track.Type == ClipType.audio)
-        {
-            var mutedBrush = track.Muted ? AppTheme.Accent.PrimaryBrush : AppTheme.Text.TertiaryBrush;
-            controls.Children.Add(CreateTrackHeaderButton(
-                track.Id,
-                TrackHeaderAction.ToggleMuted,
-                track.Muted ? TrackGlyph.MutedSpeaker(mutedBrush) : TrackGlyph.Speaker(mutedBrush),
-                track.Muted,
-                track.Muted ? "Unmute track" : "Mute track",
-                track.Muted ? "Unmute track" : "Mute track"));
+            Grip = new Border
+            {
+                Width = 18,
+                Height = 18,
+                // A null Background is not hit-testable — the press fell through to
+                // HeaderCanvas and the drag never started (found driving the reorder receipt).
+                Background = new SolidColorBrush(Colors.Transparent),
+                Tag = trackId,
+                Child = FluentPath.At(Icons.ReOrderDotsVertical, AppTheme.IconSize.Xs, AppTheme.Text.TertiaryBrush),
+            };
+            ToolTipService.SetToolTip(Grip, "Drag to reorder this track");
+            grid.Children.Add(Grip);
+
+            _name = new TextBlock
+            {
+                FontSize = AppTheme.FontSize.Xs,
+                Foreground = AppTheme.Text.SecondaryBrush,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+            };
+            _swatch = new Border { Width = 22, Height = 3, CornerRadius = new CornerRadius(1) };
+            var label = new StackPanel
+            {
+                Margin = new Thickness(3, 0, 2, 0), // Timeline track-header chrome (off-scale 3 px)
+                Spacing = AppTheme.Spacing.Xxs,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            label.Children.Add(_name);
+            label.Children.Add(_swatch);
+            Grid.SetColumn(label, 1);
+            grid.Children.Add(label);
+
+            var controls = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = AppTheme.Spacing.Hairline,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            controls.Children.Add(Switch);
+            controls.Children.Add(Lock);
+            Grid.SetColumn(controls, 2);
+            grid.Children.Add(controls);
+
+            Panel = new(new Border
+            {
+                Background = AppTheme.Background.RaisedBrush,
+                BorderBrush = AppTheme.Border.SubtleBrush,
+                BorderThickness = new Thickness(0, 0, 1, 1),
+                Tag = trackId,
+                Child = grid,
+            });
+            Resizer = new(new Border { Background = new SolidColorBrush(Colors.Transparent), Tag = trackId });
+            Canvas.SetZIndex(Resizer.Element, TrackResizeHandleZIndex);
+            Parts = [Panel.Element, Resizer.Element];
         }
-        else
-        {
-            var hiddenBrush = track.Hidden ? AppTheme.Accent.PrimaryBrush : AppTheme.Text.TertiaryBrush;
-            controls.Children.Add(CreateTrackHeaderButton(
-                track.Id,
-                TrackHeaderAction.ToggleHidden,
-                track.Hidden ? TrackGlyph.HiddenEye(hiddenBrush) : TrackGlyph.Eye(hiddenBrush),
-                track.Hidden,
-                track.Hidden ? "Show track in preview and export" : "Hide track from preview and export",
-                track.Hidden ? "Show track" : "Hide track"));
-        }
-        var trackLabel = TrackDisplayLabel(timeline, trackIndex);
-        var lockedBrush = track.Locked ? AppTheme.Accent.PrimaryBrush : AppTheme.Text.TertiaryBrush;
-        controls.Children.Add(CreateTrackHeaderButton(
-            track.Id,
-            TrackHeaderAction.ToggleLocked,
-            track.Locked ? TrackGlyph.LockClosed(lockedBrush) : TrackGlyph.LockOpen(lockedBrush),
-            track.Locked,
-            track.Locked ? $"Unlock {trackLabel} to allow edits" : $"Lock {trackLabel} to prevent edits",
-            track.Locked ? $"Unlock {trackLabel}" : $"Lock {trackLabel}"));
-        Grid.SetColumn(controls, 2);
-        grid.Children.Add(controls);
-        return grid;
-    }
 
-    private Button CreateTrackHeaderButton(
-        string trackId,
-        TrackHeaderAction action,
-        FrameworkElement glyph,
-        bool active,
-        string tooltip,
-        string automationName,
-        bool enabled = true)
-    {
-        var button = new Button
+        public string TrackId { get; }
+        public bool IsAudio { get; }
+        public UIElement[] Parts { get; }
+        public Retained<Border> Panel { get; }
+        public Retained<Border> Resizer { get; }
+        public Border Grip { get; }
+
+        /// <summary>Mute on an audio track, hide on a picture track.</summary>
+        public Button Switch { get; }
+        public Button Lock { get; }
+
+        public void SetLook(in TrackHeaderLook look)
         {
-            MinWidth = TrackGlyph.ButtonSize,
-            MinHeight = TrackGlyph.ButtonSize,
+            if (_look == look) return;
+            _look = look;
+            _name.Text = look.Label;
+            _swatch.Background = new SolidColorBrush(look.Color);
+            AutomationProperties.SetName(Grip, $"Drag {look.Label} to reorder");
+            AutomationProperties.SetName(Resizer.Element, $"Resize {look.Label} track height");
+            ToolTipService.SetToolTip(Resizer.Element, $"Drag to resize {look.Label} track height");
+            if (IsAudio)
+                SetButton(Switch, _switchGlyph, look.Muted ? Icons.SpeakerMute : Icons.Speaker2, look.Muted,
+                    look.Muted ? "Unmute track" : "Mute track", look.Muted ? "Unmute track" : "Mute track");
+            else
+                SetButton(Switch, _switchGlyph, look.Hidden ? Icons.EyeOff : Icons.Eye, look.Hidden,
+                    look.Hidden ? "Show track in preview and export" : "Hide track from preview and export",
+                    look.Hidden ? "Show track" : "Hide track");
+            SetButton(Lock, _lockGlyph, look.Locked ? Icons.LockClosed : Icons.LockOpen, look.Locked,
+                look.Locked ? $"Unlock {look.Label} to allow edits" : $"Lock {look.Label} to prevent edits",
+                look.Locked ? $"Unlock {look.Label}" : $"Lock {look.Label}");
+        }
+
+        private static Button HeaderButton(string trackId, TrackHeaderAction action, FluentIcon glyph) => new()
+        {
+            MinWidth = HeaderButtonSize,
+            MinHeight = HeaderButtonSize,
             Padding = new Thickness(0),
             Content = glyph,
-            Opacity = active ? 1 : 0.58,
-            IsEnabled = enabled,
             Tag = new TrackHeaderActionTag(trackId, action),
         };
-        ToolTipService.SetToolTip(button, tooltip);
-        AutomationProperties.SetName(button, automationName);
-        button.Click += TrackHeaderAction_Click;
-        return button;
+
+        private static void SetButton(Button button, FluentIcon glyph, IconDefinition icon, bool active, string tooltip, string name)
+        {
+            glyph.Icon = icon;
+            glyph.Fill = active ? AppTheme.Accent.PrimaryBrush : AppTheme.Text.TertiaryBrush;
+            button.Opacity = active ? 1 : 0.58;
+            ToolTipService.SetToolTip(button, tooltip);
+            AutomationProperties.SetName(button, name);
+        }
     }
 
-    /// <summary>
-    /// Eye / speaker / lock glyphs for the track-header buttons, replacing the H and S
-    /// letters. Hand paths on the 16-grid (the track header never got the catalog pass —
-    /// see that package for the shared icon rule). States keep the old button pattern: the accent
-    /// brush at full opacity when on, the tertiary brush at 0.58 when off. Headers rebuild on
-    /// every state change, so the eye-off / muted-speaker glyphs always match the track.
-    /// </summary>
-    private static class TrackGlyph
+    private TrackHeader MakeTrackHeader(string trackId, bool isAudio)
     {
-        public const double ButtonSize = 20;
-        public static FrameworkElement Eye(Brush brush) => FluentPath.At(Icons.Eye, AppTheme.IconSize.Xs, brush);
-        public static FrameworkElement HiddenEye(Brush brush) => FluentPath.At(Icons.EyeOff, AppTheme.IconSize.Xs, brush);
-        public static FrameworkElement Speaker(Brush brush) => FluentPath.At(Icons.Speaker2, AppTheme.IconSize.Xs, brush);
-        public static FrameworkElement MutedSpeaker(Brush brush) => FluentPath.At(Icons.SpeakerMute, AppTheme.IconSize.Xs, brush);
-        public static FrameworkElement LockClosed(Brush brush) => FluentPath.At(Icons.LockClosed, AppTheme.IconSize.Xs, brush);
-        public static FrameworkElement LockOpen(Brush brush) => FluentPath.At(Icons.LockOpen, AppTheme.IconSize.Xs, brush);
+        var header = new TrackHeader(trackId, isAudio);
+        header.Panel.Element.RightTapped += TrackHeader_RightTapped;
+        header.Resizer.Element.RightTapped += TrackHeader_RightTapped;
+        header.Resizer.Element.PointerPressed += TrackResizeHandle_PointerPressed;
+        header.Grip.PointerPressed += TrackReorderGrip_PointerPressed;
+        header.Switch.Click += TrackHeaderAction_Click;
+        header.Lock.Click += TrackHeaderAction_Click;
+        return header;
     }
+
+    private const double HeaderButtonSize = 20;
 
     private static string TrackDisplayLabel(Timeline timeline, int trackIndex)
     {
@@ -270,6 +278,7 @@ public sealed partial class TimelineControl : UserControl
         var sourceIndex = _session.ActiveTimeline.Tracks.FindIndex(track => track.Id == trackId);
         if (sourceIndex < 0) return;
 
+        ClearTrackResizeHover();
         _trackReorder = new TrackReorderState(trackId, sourceIndex);
         HoldHeaderScroll();
         ShowTrackReorderIndicator(sourceIndex);
@@ -284,6 +293,9 @@ public sealed partial class TimelineControl : UserControl
         if (track is null) return;
 
         _trackResize = new TrackResizeState(trackId, track.DisplayHeight);
+        _hoveredTrackResizeId = trackId;
+        UpdateTrackResizeIndicators();
+        SyncTimelineCursor();
         HoldHeaderScroll();
         HeaderCanvas.CapturePointer(e.Pointer);
         e.Handled = true;
@@ -334,7 +346,17 @@ public sealed partial class TimelineControl : UserControl
                 ShowTrackReorderIndicator(targetIndex);
             }
             e.Handled = true;
+            return;
         }
+
+        _headerHoverPoint = e.GetCurrentPoint(HeaderScroll).Position;
+        UpdateTrackResizeHover(point);
+    }
+
+    private void HeaderCanvas_PointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        _headerHoverPoint = null;
+        ClearTrackResizeHover();
     }
 
     private void HeaderCanvas_PointerReleased(object sender, PointerRoutedEventArgs e)
@@ -364,6 +386,7 @@ public sealed partial class TimelineControl : UserControl
         RestoreHeaderScroll();
         if (changed && result.Ok) NotifyEdited();
         else Rebuild();
+        UpdateTrackResizeHover(e.GetCurrentPoint(HeaderCanvas).Position);
         e.Handled = true;
     }
 
@@ -374,9 +397,11 @@ public sealed partial class TimelineControl : UserControl
         if (_trackResize is { })
         {
             var (changed, result) = CommitTrackResizeIfActive();
+            _hoveredTrackResizeId = null;
             RestoreHeaderScroll();
             if (changed && result.Ok) NotifyEdited();
             else Rebuild();
+            SyncTimelineCursor();
             return;
         }
 
@@ -384,6 +409,7 @@ public sealed partial class TimelineControl : UserControl
         HideTrackReorderIndicator();
         RestoreHeaderScroll();
         Rebuild();
+        SyncTimelineCursor();
     }
 
     /// <summary>

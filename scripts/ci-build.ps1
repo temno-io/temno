@@ -15,10 +15,15 @@ param(
 
     [switch]$SkipTests,
 
+    # Leaves out the solution build and its check: the tests restore and build the projects they need. Nothing is
+    # packaged from such a run, so it needs -SkipMsix.
+    [switch]$SkipBuild,
+
     [switch]$SkipMsix
 )
 
 $ErrorActionPreference = 'Stop'
+if ($SkipBuild -and -not $SkipMsix) { throw '-SkipBuild needs -SkipMsix: a package comes only from a checked solution build.' }
 $repoRoot = Split-Path -Parent $PSScriptRoot
 Set-Location -LiteralPath $repoRoot
 $out = [System.IO.Path]::GetFullPath((Join-Path $repoRoot $OutputDirectory))
@@ -60,27 +65,29 @@ Invoke-Step 'environment' {
     git log -1 --format='%H %s'
 }
 
-# Restores keep to the lock files: a package whose bytes or dependencies differ from them stops the build.
-Invoke-Step 'build' {
-    if ($chosen) {
-        dotnet build TemnoWindows.sln -c Release -p:Platform=x64 -p:TemnoEnvironment=$Environment -p:RestoreLockedMode=true -nologo
+if (-not $SkipBuild) {
+    # Restores keep to the lock files: a package whose bytes or dependencies differ from them stops the build.
+    Invoke-Step 'build' {
+        if ($chosen) {
+            dotnet build TemnoWindows.sln -c Release -p:Platform=x64 -p:TemnoEnvironment=$Environment -p:RestoreLockedMode=true -nologo
+        }
+        else {
+            dotnet build TemnoWindows.sln -c Release -p:Platform=x64 -p:RestoreLockedMode=true -nologo
+        }
     }
-    else {
-        dotnet build TemnoWindows.sln -c Release -p:Platform=x64 -p:RestoreLockedMode=true -nologo
-    }
-}
 
-# The app's own copy of Temno.Core says which backend the build belongs to; the test step rebuilds Temno.Core's
-# bin as a development build, so it is not read there.
-Invoke-Step 'environment-check' {
-    . (Join-Path $repoRoot 'scripts\lib\temno-environment.ps1')
-    $core = Get-ChildItem -LiteralPath (Join-Path $repoRoot 'src\Temno.App\bin\x64\Release') -Recurse -Filter 'Temno.Core.dll' | Select-Object -First 1
-    if ($null -eq $core) { throw 'The build left no Temno.Core.dll beside Temno.App.' }
-    $bytes = [System.IO.File]::ReadAllBytes($core.FullName)
-    $built = (Get-TemnoAssemblyMetadataValues -Bytes $bytes -Key 'TemnoEnvironment' -Source $core.FullName) -join ','
-    $official = (Get-TemnoAssemblyMetadataValues -Bytes $bytes -Key 'TemnoOfficialBuild' -Source $core.FullName) -join ','
-    Write-Output "Temno.App's Temno.Core: TemnoEnvironment=$built TemnoOfficialBuild=$official ($($core.FullName))"
-    if ($built -ne $Environment) { throw "The app was built for '$built', not '$Environment'." }
+    # The app's own copy of Temno.Core says which backend the build belongs to; the test step rebuilds Temno.Core's
+    # bin as a development build, so it is not read there.
+    Invoke-Step 'environment-check' {
+        . (Join-Path $repoRoot 'scripts\lib\temno-environment.ps1')
+        $core = Get-ChildItem -LiteralPath (Join-Path $repoRoot 'src\Temno.App\bin\x64\Release') -Recurse -Filter 'Temno.Core.dll' | Select-Object -First 1
+        if ($null -eq $core) { throw 'The build left no Temno.Core.dll beside Temno.App.' }
+        $bytes = [System.IO.File]::ReadAllBytes($core.FullName)
+        $built = (Get-TemnoAssemblyMetadataValues -Bytes $bytes -Key 'TemnoEnvironment' -Source $core.FullName) -join ','
+        $official = (Get-TemnoAssemblyMetadataValues -Bytes $bytes -Key 'TemnoOfficialBuild' -Source $core.FullName) -join ','
+        Write-Output "Temno.App's Temno.Core: TemnoEnvironment=$built TemnoOfficialBuild=$official ($($core.FullName))"
+        if ($built -ne $Environment) { throw "The app was built for '$built', not '$Environment'." }
+    }
 }
 
 if (-not $SkipTests) {

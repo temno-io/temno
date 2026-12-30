@@ -5,7 +5,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="using:Temno.App.Controls"
     xmlns:shared="using:Temno.App.Controls.Shared"
-    IsTabStop="True" AutomationProperties.Name="Inspector">
+    IsTabStop="True" AutomationProperties.AutomationId="Inspector.Root" AutomationProperties.Name="Inspector">
 
     <Grid Background="{StaticResource AppTheme.Background.Surface}">
         <Grid.RowDefinitions>
@@ -356,6 +356,7 @@
                         </StackPanel>
                     </StackPanel>
 
+                    <StackPanel x:Name="MediaMatteRows" Visibility="Collapsed" Spacing="{StaticResource AppTheme.Spacing.Sm}" />
                     <shared:SectionHeader Title="Label and tags" SectionId="inspector.media.labels">
                         <shared:SectionHeader.SectionContent>
                             <Grid ColumnSpacing="{StaticResource AppTheme.Spacing.Md}" RowSpacing="{StaticResource AppTheme.Spacing.SmMd}">
@@ -479,7 +480,7 @@
                         </shared:SectionHeader.SectionContent>
                     </shared:SectionHeader>
 
-                    <shared:SectionHeader Title="File" SectionId="inspector.media.file">
+                    <shared:SectionHeader x:Name="MediaFileSection" Title="File" SectionId="inspector.media.file">
                         <shared:SectionHeader.SectionContent>
                             <Grid ColumnSpacing="{StaticResource AppTheme.Spacing.Md}" RowSpacing="{StaticResource AppTheme.Spacing.Sm}">
                                 <Grid.ColumnDefinitions>
@@ -649,10 +650,12 @@
                     </Button>
                 </StackPanel>
 
-                <StackPanel x:Name="FieldsPanel" Spacing="{StaticResource AppTheme.Spacing.Xxs}" Visibility="Collapsed"
-                            XYFocusKeyboardNavigation="Disabled">
+                <!-- Keep the visibility binding alive even before a clip has been selected. -->
+                <Grid x:Name="FieldsPanel" Visibility="Collapsed" XYFocusKeyboardNavigation="Disabled">
+                <StackPanel x:Name="ClipFieldRows" x:Load="False" Spacing="{StaticResource AppTheme.Spacing.Xxs}">
                     <!-- VIDEO tab -->
                     <StackPanel x:Name="VideoTabPane" Spacing="{StaticResource AppTheme.Spacing.Sm}" Visibility="Collapsed">
+                        <StackPanel x:Name="ClipMatteRows" Visibility="Collapsed" Spacing="{StaticResource AppTheme.Spacing.Sm}" />
                         <!-- Lottie animation metadata, missing-font warning, and read-only D-4 slots -->
                         <shared:SectionHeader
                             x:Name="LottieSection"
@@ -733,12 +736,12 @@
                                 <StackPanel Spacing="{StaticResource AppTheme.Spacing.Xxs}">
                                     <shared:EditorRow x:Name="StartRow" Label="Start">
                                         <shared:EditorRow.RowContent>
-                                            <shared:UnitNumberField x:Name="StartBox" />
+                                            <shared:UnitNumberField x:Name="StartBox" AutomationProperties.AutomationId="Inspector.Start" AutomationProperties.Name="Start" ToolTipService.ToolTip="Clip start position, in frames" />
                                         </shared:EditorRow.RowContent>
                                     </shared:EditorRow>
                                     <shared:EditorRow x:Name="DurationRow" Label="Duration">
                                         <shared:EditorRow.RowContent>
-                                            <shared:UnitNumberField x:Name="DurationBox" />
+                                            <shared:UnitNumberField x:Name="DurationBox" AutomationProperties.AutomationId="Inspector.Duration" AutomationProperties.Name="Duration" ToolTipService.ToolTip="Clip duration, in frames" />
                                         </shared:EditorRow.RowContent>
                                     </shared:EditorRow>
                                     <TextBlock
@@ -751,7 +754,7 @@
                             </shared:SectionHeader.SectionContent>
                         </shared:SectionHeader>
 
-                        <shared:SectionHeader Title="Transform" SectionId="inspector.video.transform">
+                        <shared:SectionHeader x:Name="TransformSection" Title="Transform" SectionId="inspector.video.transform">
                             <shared:SectionHeader.SectionContent>
                                 <StackPanel Spacing="{StaticResource AppTheme.Spacing.Xxs}">
 
@@ -759,32 +762,32 @@
 
                                     <shared:EditorRow x:Name="ScaleRow" Label="Scale">
                                         <shared:EditorRow.RowContent>
-                                            <shared:UnitNumberField x:Name="ScaleBox" AutomationProperties.AutomationId="Inspector.Scale" />
+                                            <shared:UnitNumberField x:Name="ScaleBox" AutomationProperties.AutomationId="Inspector.Scale" AutomationProperties.Name="Scale" ToolTipService.ToolTip="Clip scale, in percent" />
                                         </shared:EditorRow.RowContent>
                                     <shared:EditorRow.RowAccessory><Button x:Name="ScaleKfStampBtn" AllowFocusOnInteraction="False" Width="{StaticResource AppTheme.ComponentSize.KeyframeButtonSize}" MinWidth="0" Height="{StaticResource AppTheme.ComponentSize.KeyframeButtonSize}" MinHeight="0" Background="Transparent" BorderThickness="0" Padding="{StaticResource AppTheme.Padding.Xxs}" Click="ScaleKfStamp_Click" AutomationProperties.Name="Stamp scale keyframe at playhead" ToolTipService.ToolTip="Stamp / remove scale keyframe at playhead" ><shared:FluentIcon Width="{StaticResource AppTheme.IconSize.Xs}" Height="{StaticResource AppTheme.IconSize.Xs}" Fill="{x:Bind ScaleKfStampBtn.Foreground, Mode=OneWay}" Icon="{x:Bind shared:Icons.Diamond}" /></Button></shared:EditorRow.RowAccessory>
                                     </shared:EditorRow>
 
                                     <shared:EditorRow x:Name="PosXRow" Label="Center X">
                                         <shared:EditorRow.RowContent>
-                                            <shared:UnitNumberField x:Name="PosXBox" />
+                                            <shared:UnitNumberField x:Name="PosXBox" AutomationProperties.AutomationId="Inspector.PosX" AutomationProperties.Name="Center X" ToolTipService.ToolTip="Horizontal center position, in canvas pixels" />
                                         </shared:EditorRow.RowContent>
                                     <shared:EditorRow.RowAccessory><Button x:Name="PositionKfStampBtn" AllowFocusOnInteraction="False" Width="{StaticResource AppTheme.ComponentSize.KeyframeButtonSize}" MinWidth="0" Height="{StaticResource AppTheme.ComponentSize.KeyframeButtonSize}" MinHeight="0" Background="Transparent" BorderThickness="0" Padding="{StaticResource AppTheme.Padding.Xxs}" Click="PositionKfStamp_Click" AutomationProperties.Name="Stamp position keyframe at playhead" ToolTipService.ToolTip="Stamp / remove position keyframe at playhead" ><shared:FluentIcon Width="{StaticResource AppTheme.IconSize.Xs}" Height="{StaticResource AppTheme.IconSize.Xs}" Fill="{x:Bind PositionKfStampBtn.Foreground, Mode=OneWay}" Icon="{x:Bind shared:Icons.Diamond}" /></Button></shared:EditorRow.RowAccessory>
                                     </shared:EditorRow>
                                     <shared:EditorRow x:Name="PosYRow" Label="Center Y">
                                         <shared:EditorRow.RowContent>
-                                            <shared:UnitNumberField x:Name="PosYBox" />
+                                            <shared:UnitNumberField x:Name="PosYBox" AutomationProperties.AutomationId="Inspector.PosY" AutomationProperties.Name="Center Y" ToolTipService.ToolTip="Vertical center position, in canvas pixels" />
                                         </shared:EditorRow.RowContent>
                                     </shared:EditorRow>
 
                                     <shared:EditorRow x:Name="RotationRow" Label="Rotation">
                                         <shared:EditorRow.RowContent>
-                                            <shared:UnitNumberField x:Name="RotBox" />
+                                            <shared:UnitNumberField x:Name="RotBox" AutomationProperties.AutomationId="Inspector.Rotation" AutomationProperties.Name="Rotation" ToolTipService.ToolTip="Clip rotation, in degrees" />
                                         </shared:EditorRow.RowContent>
                                     <shared:EditorRow.RowAccessory><Button x:Name="RotationKfStampBtn" AllowFocusOnInteraction="False" Width="{StaticResource AppTheme.ComponentSize.KeyframeButtonSize}" MinWidth="0" Height="{StaticResource AppTheme.ComponentSize.KeyframeButtonSize}" MinHeight="0" Background="Transparent" BorderThickness="0" Padding="{StaticResource AppTheme.Padding.Xxs}" Click="RotationKfStamp_Click" AutomationProperties.Name="Stamp rotation keyframe at playhead" ToolTipService.ToolTip="Stamp / remove rotation keyframe at playhead" ><shared:FluentIcon Width="{StaticResource AppTheme.IconSize.Xs}" Height="{StaticResource AppTheme.IconSize.Xs}" Fill="{x:Bind RotationKfStampBtn.Foreground, Mode=OneWay}" Icon="{x:Bind shared:Icons.Diamond}" /></Button></shared:EditorRow.RowAccessory>
                                     </shared:EditorRow>
 <shared:EditorRow x:Name="OpacityRow" Label="Opacity">
                                         <shared:EditorRow.RowContent>
-                                            <shared:UnitNumberField x:Name="OpacityBox" AutomationProperties.AutomationId="Inspector.Opacity" />
+                                            <shared:UnitNumberField x:Name="OpacityBox" AutomationProperties.AutomationId="Inspector.Opacity" AutomationProperties.Name="Opacity" ToolTipService.ToolTip="Clip opacity, in percent" />
                                         </shared:EditorRow.RowContent>
                                     <shared:EditorRow.RowAccessory><Button x:Name="OpacityKfStampBtn" AllowFocusOnInteraction="False" Width="{StaticResource AppTheme.ComponentSize.KeyframeButtonSize}" MinWidth="0" Height="{StaticResource AppTheme.ComponentSize.KeyframeButtonSize}" MinHeight="0" Background="Transparent" BorderThickness="0" Padding="{StaticResource AppTheme.Padding.Xxs}" Click="OpacityKfStamp_Click" AutomationProperties.Name="Stamp opacity keyframe at playhead" ToolTipService.ToolTip="Stamp / remove opacity keyframe at playhead" ><shared:FluentIcon Width="{StaticResource AppTheme.IconSize.Xs}" Height="{StaticResource AppTheme.IconSize.Xs}" Fill="{x:Bind OpacityKfStampBtn.Foreground, Mode=OneWay}" Icon="{x:Bind shared:Icons.Diamond}" /></Button></shared:EditorRow.RowAccessory>
                                     </shared:EditorRow>
@@ -800,9 +803,9 @@
                                     </shared:EditorRow>
 
 
-                                    <StackPanel Orientation="Horizontal" Spacing="{StaticResource AppTheme.Spacing.Sm}">
-                                        <ToggleButton x:Name="FlipHBtn" Content="Flip H" Click="Flip_Click" />
-                                        <ToggleButton x:Name="FlipVBtn" Content="Flip V" Click="Flip_Click" />
+                                    <StackPanel x:Name="FlipControls" Orientation="Horizontal" Spacing="{StaticResource AppTheme.Spacing.Sm}">
+                                        <ToggleButton x:Name="FlipHBtn" Content="Flip H" Click="Flip_Click" AutomationProperties.AutomationId="Inspector.FlipH" AutomationProperties.Name="Flip horizontal" ToolTipService.ToolTip="Flip picture horizontally" />
+                                        <ToggleButton x:Name="FlipVBtn" Content="Flip V" Click="Flip_Click" AutomationProperties.AutomationId="Inspector.FlipV" AutomationProperties.Name="Flip vertical" ToolTipService.ToolTip="Flip picture vertically" />
                                     </StackPanel>
                                     <shared:EditorRow x:Name="BlendModeRow" Label="Blend mode">
                                         <shared:EditorRow.RowContent>
@@ -821,40 +824,40 @@
                             </shared:SectionHeader.SectionContent>
                         </shared:SectionHeader>
 
-                        <shared:SectionHeader Title="Playback" SectionId="inspector.video.playback" IsExpanded="False">
+                        <shared:SectionHeader x:Name="PlaybackSection" Title="Playback" SectionId="inspector.video.playback" IsExpanded="False">
                             <shared:SectionHeader.SectionContent>
                                 <StackPanel Spacing="{StaticResource AppTheme.Spacing.Xxs}">
                                     <shared:EditorRow x:Name="SpeedRow" Label="Speed">
                                         <shared:EditorRow.RowContent>
-                                            <shared:UnitNumberField x:Name="SpeedBox" />
+                                            <shared:UnitNumberField x:Name="SpeedBox" AutomationProperties.AutomationId="Inspector.Speed" AutomationProperties.Name="Speed" ToolTipService.ToolTip="Playback speed multiplier" />
                                         </shared:EditorRow.RowContent>
                                     </shared:EditorRow>
                                 </StackPanel>
                             </shared:SectionHeader.SectionContent>
                         </shared:SectionHeader>
 
-                        <shared:SectionHeader Title="Crop" SectionId="inspector.video.crop" IsExpanded="False">
+                        <shared:SectionHeader x:Name="CropSection" Title="Crop" SectionId="inspector.video.crop" IsExpanded="False">
                             <shared:SectionHeader.SectionContent>
                                 <StackPanel Spacing="{StaticResource AppTheme.Spacing.Xxs}">
                                     <shared:EditorRow x:Name="CropLRow" Label="Left">
                                         <shared:EditorRow.RowContent>
-                                            <shared:UnitNumberField x:Name="CropLBox" />
+                                            <shared:UnitNumberField x:Name="CropLBox" AutomationProperties.AutomationId="Inspector.CropLeft" AutomationProperties.Name="Crop left" ToolTipService.ToolTip="Left crop, in percent" />
                                         </shared:EditorRow.RowContent>
                                     <shared:EditorRow.RowAccessory><Button x:Name="CropKfStampBtn" AllowFocusOnInteraction="False" Width="{StaticResource AppTheme.ComponentSize.KeyframeButtonSize}" MinWidth="0" Height="{StaticResource AppTheme.ComponentSize.KeyframeButtonSize}" MinHeight="0" Background="Transparent" BorderThickness="0" Padding="{StaticResource AppTheme.Padding.Xxs}" Click="CropKfStamp_Click" AutomationProperties.Name="Stamp crop keyframe at playhead" ToolTipService.ToolTip="Stamp / remove crop keyframe at playhead" ><shared:FluentIcon Width="{StaticResource AppTheme.IconSize.Xs}" Height="{StaticResource AppTheme.IconSize.Xs}" Fill="{x:Bind CropKfStampBtn.Foreground, Mode=OneWay}" Icon="{x:Bind shared:Icons.Diamond}" /></Button></shared:EditorRow.RowAccessory>
                                     </shared:EditorRow>
                                     <shared:EditorRow x:Name="CropTRow" Label="Top">
                                         <shared:EditorRow.RowContent>
-                                            <shared:UnitNumberField x:Name="CropTBox" />
+                                            <shared:UnitNumberField x:Name="CropTBox" AutomationProperties.AutomationId="Inspector.CropTop" AutomationProperties.Name="Crop top" ToolTipService.ToolTip="Top crop, in percent" />
                                         </shared:EditorRow.RowContent>
                                     </shared:EditorRow>
                                     <shared:EditorRow x:Name="CropRRow" Label="Right">
                                         <shared:EditorRow.RowContent>
-                                            <shared:UnitNumberField x:Name="CropRBox" />
+                                            <shared:UnitNumberField x:Name="CropRBox" AutomationProperties.AutomationId="Inspector.CropRight" AutomationProperties.Name="Crop right" ToolTipService.ToolTip="Right crop, in percent" />
                                         </shared:EditorRow.RowContent>
                                     </shared:EditorRow>
                                     <shared:EditorRow x:Name="CropBRow" Label="Bottom">
                                         <shared:EditorRow.RowContent>
-                                            <shared:UnitNumberField x:Name="CropBBox" />
+                                            <shared:UnitNumberField x:Name="CropBBox" AutomationProperties.AutomationId="Inspector.CropBottom" AutomationProperties.Name="Crop bottom" ToolTipService.ToolTip="Bottom crop, in percent" />
                                         </shared:EditorRow.RowContent>
                                     </shared:EditorRow>
 
@@ -864,6 +867,11 @@
                                         Text="Values commit live (one undo per edit gesture). Drag to scrub; Shift for fine. ◆ stamps a keyframe at the playhead."
                                         TextWrapping="WrapWholeWords" />
                                 </StackPanel>
+                            </shared:SectionHeader.SectionContent>
+                        </shared:SectionHeader>
+                        <shared:SectionHeader x:Name="MasksSection" Title="Masks" SectionId="inspector.video.masks" IsExpanded="False">
+                            <shared:SectionHeader.SectionContent>
+                                <StackPanel x:Name="MasksPanel" Spacing="{StaticResource AppTheme.Spacing.Sm}" />
                             </shared:SectionHeader.SectionContent>
                         </shared:SectionHeader>
                         <shared:SectionHeader x:Name="KeyframesSection" Title="Keyframes" SectionId="inspector.video.keyframes" IsExpanded="False">
@@ -894,7 +902,8 @@
 
                                         <Button x:Name="CropKfNextBtn" MinWidth="{StaticResource AppTheme.ComponentSize.CompactButtonHeight}" MinHeight="{StaticResource AppTheme.ComponentSize.KeyframeButtonSize}" Padding="{StaticResource AppTheme.Padding.Xxs}" Click="CropKfNext_Click" AutomationProperties.Name="Next crop keyframe" ToolTipService.ToolTip="Next crop keyframe" ><shared:FluentIcon Width="{StaticResource AppTheme.IconSize.Xs}" Height="{StaticResource AppTheme.IconSize.Xs}" Fill="{x:Bind CropKfNextBtn.Foreground, Mode=OneWay}" Icon="{x:Bind shared:Icons.ArrowNext}" /></Button>
                                         <TextBlock x:Name="CropKfStatus" VerticalAlignment="Center" FontSize="{StaticResource AppTheme.FontSize.Xs}" Foreground="{StaticResource AppTheme.Text.Tertiary}" Text="" TextTrimming="CharacterEllipsis" />
-                                    </StackPanel>                                    <TextBlock FontSize="{StaticResource AppTheme.FontSize.Xs}" Foreground="{StaticResource AppTheme.Text.Tertiary}" Text="Keyframe lanes" />
+                                    </StackPanel>
+                                    <TextBlock x:Name="KeyframeLanesTitle" FontSize="{StaticResource AppTheme.FontSize.Xs}" Foreground="{StaticResource AppTheme.Text.Tertiary}" Text="Keyframe lanes" />
                                     <Border
                                         x:Name="KeyframeLaneHost"
                                         Height="72"
@@ -914,6 +923,7 @@
                                             PointerCaptureLost="KeyframeLane_PointerCaptureLost" />
                                     </Border>
                                     <TextBlock
+                                        x:Name="KeyframeLanesHint"
                                         FontSize="{StaticResource AppTheme.FontSize.Xs}"
                                         Foreground="{StaticResource AppTheme.Text.Tertiary}"
                                         Text="Drag ◆ diamonds to retime keyframes (one undo on release)."
@@ -932,17 +942,17 @@
                                 <StackPanel Spacing="{StaticResource AppTheme.Spacing.Xxs}">
                                     <shared:EditorRow x:Name="GradeExposureRow" Label="Exposure">
                                         <shared:EditorRow.RowContent>
-                                            <shared:UnitNumberField x:Name="GradeExposureBox" />
+                                            <shared:UnitNumberField x:Name="GradeExposureBox" AutomationProperties.AutomationId="Inspector.GradeExposure" AutomationProperties.Name="Exposure" ToolTipService.ToolTip="Exposure, in EV" />
                                         </shared:EditorRow.RowContent>
                                     </shared:EditorRow>
                                     <shared:EditorRow x:Name="GradeContrastRow" Label="Contrast">
                                         <shared:EditorRow.RowContent>
-                                            <shared:UnitNumberField x:Name="GradeContrastBox" />
+                                            <shared:UnitNumberField x:Name="GradeContrastBox" AutomationProperties.AutomationId="Inspector.GradeContrast" AutomationProperties.Name="Contrast" ToolTipService.ToolTip="Contrast multiplier" />
                                         </shared:EditorRow.RowContent>
                                     </shared:EditorRow>
                                     <shared:EditorRow x:Name="GradeSaturationRow" Label="Saturation">
                                         <shared:EditorRow.RowContent>
-                                            <shared:UnitNumberField x:Name="GradeSaturationBox" />
+                                            <shared:UnitNumberField x:Name="GradeSaturationBox" AutomationProperties.AutomationId="Inspector.GradeSaturation" AutomationProperties.Name="Saturation" ToolTipService.ToolTip="Saturation multiplier" />
                                         </shared:EditorRow.RowContent>
                                     </shared:EditorRow>
                                 </StackPanel>
@@ -954,12 +964,12 @@
                                 <StackPanel Spacing="{StaticResource AppTheme.Spacing.Xxs}">
                                     <shared:EditorRow x:Name="GradeTemperatureRow" Label="Temperature">
                                         <shared:EditorRow.RowContent>
-                                            <shared:UnitNumberField x:Name="GradeTemperatureBox" />
+                                            <shared:UnitNumberField x:Name="GradeTemperatureBox" AutomationProperties.AutomationId="Inspector.GradeTemperature" AutomationProperties.Name="Temperature" ToolTipService.ToolTip="White balance temperature, in Kelvin" />
                                         </shared:EditorRow.RowContent>
                                     </shared:EditorRow>
                                     <shared:EditorRow x:Name="GradeTintRow" Label="Tint">
                                         <shared:EditorRow.RowContent>
-                                            <shared:UnitNumberField x:Name="GradeTintBox" />
+                                            <shared:UnitNumberField x:Name="GradeTintBox" AutomationProperties.AutomationId="Inspector.GradeTint" AutomationProperties.Name="Tint" ToolTipService.ToolTip="Green to magenta tint" />
                                         </shared:EditorRow.RowContent>
                                     </shared:EditorRow>
                                 </StackPanel>
@@ -971,22 +981,22 @@
                                 <StackPanel Spacing="{StaticResource AppTheme.Spacing.Xxs}">
                                     <shared:EditorRow x:Name="GradeHighlightsRow" Label="Highlights">
                                         <shared:EditorRow.RowContent>
-                                            <shared:UnitNumberField x:Name="GradeHighlightsBox" />
+                                            <shared:UnitNumberField x:Name="GradeHighlightsBox" AutomationProperties.AutomationId="Inspector.GradeHighlights" AutomationProperties.Name="Highlights" ToolTipService.ToolTip="Highlights adjustment" />
                                         </shared:EditorRow.RowContent>
                                     </shared:EditorRow>
                                     <shared:EditorRow x:Name="GradeShadowsRow" Label="Shadows">
                                         <shared:EditorRow.RowContent>
-                                            <shared:UnitNumberField x:Name="GradeShadowsBox" />
+                                            <shared:UnitNumberField x:Name="GradeShadowsBox" AutomationProperties.AutomationId="Inspector.GradeShadows" AutomationProperties.Name="Shadows" ToolTipService.ToolTip="Shadows adjustment" />
                                         </shared:EditorRow.RowContent>
                                     </shared:EditorRow>
                                     <shared:EditorRow x:Name="GradeBlacksRow" Label="Blacks">
                                         <shared:EditorRow.RowContent>
-                                            <shared:UnitNumberField x:Name="GradeBlacksBox" />
+                                            <shared:UnitNumberField x:Name="GradeBlacksBox" AutomationProperties.AutomationId="Inspector.GradeBlacks" AutomationProperties.Name="Blacks" ToolTipService.ToolTip="Blacks adjustment" />
                                         </shared:EditorRow.RowContent>
                                     </shared:EditorRow>
                                     <shared:EditorRow x:Name="GradeWhitesRow" Label="Whites">
                                         <shared:EditorRow.RowContent>
-                                            <shared:UnitNumberField x:Name="GradeWhitesBox" />
+                                            <shared:UnitNumberField x:Name="GradeWhitesBox" AutomationProperties.AutomationId="Inspector.GradeWhites" AutomationProperties.Name="Whites" ToolTipService.ToolTip="Whites adjustment" />
                                         </shared:EditorRow.RowContent>
                                     </shared:EditorRow>
                                 </StackPanel>
@@ -998,7 +1008,7 @@
                                 <StackPanel Spacing="{StaticResource AppTheme.Spacing.Xxs}">
                                     <shared:EditorRow x:Name="GradeVibranceRow" Label="Vibrance">
                                         <shared:EditorRow.RowContent>
-                                            <shared:UnitNumberField x:Name="GradeVibranceBox" />
+                                            <shared:UnitNumberField x:Name="GradeVibranceBox" AutomationProperties.AutomationId="Inspector.GradeVibrance" AutomationProperties.Name="Vibrance" ToolTipService.ToolTip="Vibrance adjustment" />
                                         </shared:EditorRow.RowContent>
                                     </shared:EditorRow>
                                 </StackPanel>
@@ -1020,7 +1030,7 @@
                                             </Border>
                                             <shared:EditorRow x:Name="GradeLiftMRow" Label="M" ShowLabel="False" HorizontalAlignment="Center">
                                                 <shared:EditorRow.RowContent>
-                                                    <shared:UnitNumberField x:Name="GradeLiftMBox" />
+                                                    <shared:UnitNumberField x:Name="GradeLiftMBox" AutomationProperties.AutomationId="Inspector.GradeLiftMaster" AutomationProperties.Name="Lift master" ToolTipService.ToolTip="Lift master luma" />
                                                 </shared:EditorRow.RowContent>
                                             </shared:EditorRow>
                                         </StackPanel>
@@ -1033,7 +1043,7 @@
                                             </Border>
                                             <shared:EditorRow x:Name="GradeGammaMRow" Label="M" ShowLabel="False" HorizontalAlignment="Center">
                                                 <shared:EditorRow.RowContent>
-                                                    <shared:UnitNumberField x:Name="GradeGammaMBox" />
+                                                    <shared:UnitNumberField x:Name="GradeGammaMBox" AutomationProperties.AutomationId="Inspector.GradeGammaMaster" AutomationProperties.Name="Gamma master" ToolTipService.ToolTip="Gamma master luma" />
                                                 </shared:EditorRow.RowContent>
                                             </shared:EditorRow>
                                         </StackPanel>
@@ -1046,7 +1056,7 @@
                                             </Border>
                                             <shared:EditorRow x:Name="GradeGainMRow" Label="M" ShowLabel="False" HorizontalAlignment="Center">
                                                 <shared:EditorRow.RowContent>
-                                                    <shared:UnitNumberField x:Name="GradeGainMBox" />
+                                                    <shared:UnitNumberField x:Name="GradeGainMBox" AutomationProperties.AutomationId="Inspector.GradeGainMaster" AutomationProperties.Name="Gain master" ToolTipService.ToolTip="Gain master luma" />
                                                 </shared:EditorRow.RowContent>
                                             </shared:EditorRow>
                                         </StackPanel>
@@ -1124,7 +1134,7 @@
                                     </StackPanel>
                                     <shared:EditorRow x:Name="GradeLutIntensityRow" Label="Intensity">
                                         <shared:EditorRow.RowContent>
-                                            <shared:UnitNumberField x:Name="GradeLutIntensityBox" />
+                                            <shared:UnitNumberField x:Name="GradeLutIntensityBox" AutomationProperties.AutomationId="Inspector.GradeLutIntensity" AutomationProperties.Name="LUT intensity" ToolTipService.ToolTip="LUT blend intensity" />
                                         </shared:EditorRow.RowContent>
                                     </shared:EditorRow>
                                     <TextBlock FontSize="{StaticResource AppTheme.FontSize.Xs}" Foreground="{StaticResource AppTheme.Text.Tertiary}" TextWrapping="WrapWholeWords"
@@ -1164,7 +1174,7 @@
                                 <StackPanel Spacing="{StaticResource AppTheme.Spacing.Xxs}">
                                     <shared:EditorRow x:Name="VolumeDbRow" Label="Volume">
                                         <shared:EditorRow.RowContent>
-                                            <shared:UnitNumberField x:Name="VolumeDbBox" AutomationProperties.AutomationId="Inspector.Volume" />
+                                            <shared:UnitNumberField x:Name="VolumeDbBox" AutomationProperties.AutomationId="Inspector.Volume" AutomationProperties.Name="Volume" ToolTipService.ToolTip="Clip audio level, in dB" />
                                         </shared:EditorRow.RowContent>
                                     </shared:EditorRow>
                                     <StackPanel Orientation="Horizontal" Spacing="{StaticResource AppTheme.Spacing.Xxs}">
@@ -1176,17 +1186,17 @@
                                     <TextBlock x:Name="VolumeLinearLabel" FontSize="{StaticResource AppTheme.FontSize.Xs}" Foreground="{StaticResource AppTheme.Text.Tertiary}" Text="Linear: 1.00" />
                                     <shared:EditorRow x:Name="FadeInRow" Label="Fade in">
                                         <shared:EditorRow.RowContent>
-                                            <shared:UnitNumberField x:Name="FadeInBox" />
+                                            <shared:UnitNumberField x:Name="FadeInBox" AutomationProperties.AutomationId="Inspector.FadeIn" AutomationProperties.Name="Audio fade in" ToolTipService.ToolTip="Audio fade in, in seconds" />
                                         </shared:EditorRow.RowContent>
                                     </shared:EditorRow>
                                     <shared:EditorRow x:Name="FadeOutRow" Label="Fade out">
                                         <shared:EditorRow.RowContent>
-                                            <shared:UnitNumberField x:Name="FadeOutBox" />
+                                            <shared:UnitNumberField x:Name="FadeOutBox" AutomationProperties.AutomationId="Inspector.FadeOut" AutomationProperties.Name="Audio fade out" ToolTipService.ToolTip="Audio fade out, in seconds" />
                                         </shared:EditorRow.RowContent>
                                     </shared:EditorRow>
                                     <shared:EditorRow x:Name="DenoiseRow" Label="Denoise">
                                         <shared:EditorRow.RowContent>
-                                            <ToggleSwitch x:Name="DenoiseSwitch" OffContent="Off" OnContent="On" Toggled="Denoise_Toggled" />
+                                            <ToggleSwitch x:Name="DenoiseSwitch" OffContent="Off" OnContent="On" Toggled="Denoise_Toggled" AutomationProperties.AutomationId="Inspector.Denoise" AutomationProperties.Name="Denoise" ToolTipService.ToolTip="Reduce background noise in playback and export" />
                                         </shared:EditorRow.RowContent>
                                     </shared:EditorRow>
                                     <TextBlock
@@ -1217,7 +1227,7 @@
                                     </shared:EditorRow>
                                     <!-- The TextStyle rows live in Shared/TextStyleRows.cs,
                                          used here and in the Captions Style section. -->
-                                    <shared:TextStyleRows x:Name="TextStyleRows" />
+                                    <shared:TextStyleRows x:Name="TextStyleRows" x:Load="False" />
                                 </StackPanel>
                             </shared:SectionHeader.SectionContent>
                         </shared:SectionHeader>
@@ -1246,7 +1256,7 @@
                                     </shared:EditorRow>
                                     <shared:EditorRow x:Name="TextAnimPerWordRow" Label="Per-word">
                                         <shared:EditorRow.RowContent>
-                                            <shared:UnitNumberField x:Name="TextAnimPerWordBox" />
+                                            <shared:UnitNumberField x:Name="TextAnimPerWordBox" AutomationProperties.AutomationId="Inspector.TextAnimPerWord" AutomationProperties.Name="Per-word duration" ToolTipService.ToolTip="Frames per word for word animation presets" />
                                         </shared:EditorRow.RowContent>
                                     </shared:EditorRow>
                                     <shared:EditorRow x:Name="TextHighlightRow" Label="Highlight" LabelHelp="Highlight color for per-word presets." Visibility="Collapsed">
@@ -1254,7 +1264,7 @@
                                             <shared:ColorWell x:Name="TextHighlightWell" Purpose="Highlight color" HorizontalAlignment="Left" />
                                         </shared:EditorRow.RowContent>
                                     </shared:EditorRow>
-                                    <shared:HighlightOptionsRows x:Name="TextHighlightOptions" Visibility="Collapsed" />
+                                    <shared:HighlightOptionsRows x:Name="TextHighlightOptions" x:Load="False" Visibility="Collapsed" />
                                     <TextBlock
                                         FontSize="{StaticResource AppTheme.FontSize.Xs}"
                                         Foreground="{StaticResource AppTheme.Text.Tertiary}"
@@ -1311,6 +1321,7 @@
                         </shared:SectionHeader>
                     </StackPanel>
                 </StackPanel>
+                </Grid>
 
                 <local:AiEditControl x:Name="AiEdit" Visibility="Collapsed" />
             </StackPanel>

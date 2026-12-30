@@ -72,7 +72,8 @@ internal static class DirectWriteTextRasterizer
         double boxHeightNorm,
         IReadOnlyList<TextWordRun>? wordRuns,
         TextHighlightOptions? highlight,
-        out TextRasterization result)
+        out TextRasterization result,
+        bool compact = false)
     {
         result = null!;
         if (!OperatingSystem.IsWindows())
@@ -82,7 +83,7 @@ internal static class DirectWriteTextRasterizer
         {
             result = RasterizeWindows(
                 text, style, canvasWidth, canvasHeight, layoutCenterX, layoutCenterY, boxWidthNorm, boxHeightNorm,
-                wordRuns, highlight);
+                wordRuns, highlight, compact);
             return true;
         }
         catch
@@ -174,7 +175,8 @@ internal static class DirectWriteTextRasterizer
         double boxWidthNorm,
         double boxHeightNorm,
         IReadOnlyList<TextWordRun>? wordRuns,
-        TextHighlightOptions? highlight)
+        TextHighlightOptions? highlight,
+        bool compact)
     {
         if (!EnsureFactories() || _d2d is null || _dwrite is null || _wic is null)
             throw new InvalidOperationException("DirectWrite is unavailable.");
@@ -350,6 +352,8 @@ internal static class DirectWriteTextRasterizer
 
             rt.EndDraw();
 
+            if (compact)
+                return CopyCenteredBgra(wicBitmap, canvasWidth, canvasHeight);
             var bgra = CopyStraightBgra(wicBitmap, canvasWidth, canvasHeight);
             return new TextRasterization(canvasWidth, canvasHeight, bgra);
         }
@@ -1017,40 +1021,47 @@ internal static class DirectWriteTextRasterizer
         var h = y1 - y0;
         if (w <= 0 || h <= 0) return;
 
-        var pixels = new byte[checked(w * h * 4)];
-        using (var surface = _wic!.CreateBitmap((uint)w, (uint)h, Vortice.WIC.PixelFormat.Format32bppPBGRA, BitmapCreateCacheOption.CacheOnLoad))
-        {
-            using (var off = _d2d!.CreateWicBitmapRenderTarget(surface, RenderProperties()))
-            {
-                off.TextAntialiasMode = Vortice.Direct2D1.TextAntialiasMode.Grayscale;
-                off.AntialiasMode = AntialiasMode.PerPrimitive;
-                off.BeginDraw();
-                off.Clear(new Color4(0, 0, 0, 0));
-                draw(off, Matrix3x2.CreateTranslation(-x0, -y0));
-                off.EndDraw();
-            }
-            surface.CopyPixels((uint)(w * 4), pixels);
-        }
-
-        TextBlur.BlurPremultiplied(pixels, w, h, sigma);
-
-        var handle = GCHandle.Alloc(pixels, GCHandleType.Pinned);
+        var pixels = System.Buffers.ArrayPool<byte>.Shared.Rent(checked(w * h * 4));
         try
         {
-            using var bitmap = ctx.Target.CreateBitmap(
-                new SizeI(w, h),
-                handle.AddrOfPinnedObject(),
-                (uint)(w * 4),
-                new BitmapProperties(new PixelFormat(Format.B8G8R8A8_UNorm, AlphaMode.Premultiplied), 96, 96));
-            var saved = ctx.Target.Transform;
-            ctx.Target.Transform = Matrix3x2.Identity;
-            ctx.Target.DrawBitmap(bitmap, new Rect(x0, y0, w, h), Math.Clamp(opacity, 0, 1),
-                Vortice.Direct2D1.BitmapInterpolationMode.NearestNeighbor, new Rect(0, 0, w, h));
-            ctx.Target.Transform = saved;
+            using (var surface = _wic!.CreateBitmap((uint)w, (uint)h, Vortice.WIC.PixelFormat.Format32bppPBGRA, BitmapCreateCacheOption.CacheOnLoad))
+            {
+                using (var off = _d2d!.CreateWicBitmapRenderTarget(surface, RenderProperties()))
+                {
+                    off.TextAntialiasMode = Vortice.Direct2D1.TextAntialiasMode.Grayscale;
+                    off.AntialiasMode = AntialiasMode.PerPrimitive;
+                    off.BeginDraw();
+                    off.Clear(new Color4(0, 0, 0, 0));
+                    draw(off, Matrix3x2.CreateTranslation(-x0, -y0));
+                    off.EndDraw();
+                }
+                surface.CopyPixels((uint)(w * 4), pixels);
+            }
+
+            TextBlur.BlurPremultiplied(pixels, w, h, sigma);
+
+            var handle = GCHandle.Alloc(pixels, GCHandleType.Pinned);
+            try
+            {
+                using var bitmap = ctx.Target.CreateBitmap(
+                    new SizeI(w, h),
+                    handle.AddrOfPinnedObject(),
+                    (uint)(w * 4),
+                    new BitmapProperties(new PixelFormat(Format.B8G8R8A8_UNorm, AlphaMode.Premultiplied), 96, 96));
+                var saved = ctx.Target.Transform;
+                ctx.Target.Transform = Matrix3x2.Identity;
+                ctx.Target.DrawBitmap(bitmap, new Rect(x0, y0, w, h), Math.Clamp(opacity, 0, 1),
+                    Vortice.Direct2D1.BitmapInterpolationMode.NearestNeighbor, new Rect(0, 0, w, h));
+                ctx.Target.Transform = saved;
+            }
+            finally
+            {
+                handle.Free();
+            }
         }
         finally
         {
-            handle.Free();
+            System.Buffers.ArrayPool<byte>.Shared.Return(pixels);
         }
     }
 
@@ -1261,18 +1272,37 @@ internal static class DirectWriteTextRasterizer
         var items = new List<WordItem>(runs.Count);
         foreach (var run in runs)
         {
-            if (run.Start < 0 || run.Length <= 0 || run.Start + run.Length > text.Length) continue;
+            var suffix = run.Suffix ?? "";
+            if (run.Start < 0 || run.Length < 0 || run.Start + run.Length > text.Length) continue;
+            if (run.Length == 0 && suffix.Length == 0) continue;
 
-            var boxes = layout.HitTestTextRange((uint)run.Start, (uint)run.Length, originX, originY);
-            if (boxes is null || boxes.Length == 0) continue;
-            var box = boxes[0];
-            if (box.Width <= 0 || box.Height <= 0) continue;
+            HitTestMetrics box;
+            if (run.Length > 0)
+            {
+                var boxes = layout.HitTestTextRange((uint)run.Start, (uint)run.Length, originX, originY);
+                if (boxes is null || boxes.Length == 0) continue;
+                box = boxes[0];
+                if (box.Width <= 0 || box.Height <= 0) continue;
+            }
+            else
+            {
+                // A suffix alone (the Typewriter caret before a word): the leading edge of the
+                // character at Start, or the trailing edge of the last one at the end of the text.
+                if (text.Length == 0) continue;
+                var atEnd = run.Start >= text.Length;
+                var anchor = layout.HitTestTextRange((uint)(atEnd ? text.Length - 1 : run.Start), 1, originX, originY);
+                if (anchor is null || anchor.Length == 0 || anchor[0].Height <= 0) continue;
+                box = anchor[0];
+                box.Left = atEnd ? box.Left + box.Width : box.Left;
+                box.Width = 0;
+            }
 
             // Size the layout to the word's own hit-test rect: with Leading alignment and no wrap,
-            // drawing at box.Left/box.Top reproduces the position the line layout chose.
-            var maxW = box.Width + fontPx;
+            // drawing at box.Left/box.Top reproduces the position the line layout chose. A suffix
+            // follows the run's last letter, over text that has not been revealed yet.
+            var maxW = box.Width + fontPx * (1 + suffix.Length);
             var maxH = box.Height + fontPx;
-            var wordLayout = _dwrite!.CreateTextLayout(text.Substring(run.Start, run.Length), wordFormat, maxW, maxH);
+            var wordLayout = _dwrite!.CreateTextLayout(text.Substring(run.Start, run.Length) + suffix, wordFormat, maxW, maxH);
 
             var ink = TryGetLayoutInkBounds(wordLayout, box.Left, box.Top, maxW, maxH, out var wordInk)
                 ? wordInk
@@ -1416,12 +1446,37 @@ internal static class DirectWriteTextRasterizer
             (float)Math.Clamp(c.B, 0, 1),
             (float)Math.Clamp(c.A, 0, 1));
 
+    // Keep the full DirectWrite layout and stroke geometry, but never materialize
+    // a managed video-sized bitmap for a few words changing opacity each frame.
+    [SupportedOSPlatform("windows")]
+    private static unsafe TextRasterization CopyCenteredBgra(IWICBitmap bitmap, int width, int height)
+    {
+        using var read = bitmap.Lock(BitmapLockFlags.Read);
+        var data = read.Data;
+        var stride = checked((int)data.Pitch);
+        var source = new ReadOnlySpan<byte>((void*)data.DataPointer, checked((height - 1) * stride + width * 4));
+        var (x, y, w, h) = TextRasterBounds.Centered(source, width, height, stride);
+        if (w == 0) return new TextRasterization(1, 1, new byte[4]);
+        var rowBytes = checked(w * 4);
+        var pixels = GC.AllocateUninitializedArray<byte>(checked(rowBytes * h));
+        for (var row = 0; row < h; row++)
+            source.Slice((y + row) * stride + x * 4, rowBytes).CopyTo(pixels.AsSpan(row * rowBytes));
+        Unpremultiply(pixels);
+        return new TextRasterization(w, h, pixels);
+    }
+
     [SupportedOSPlatform("windows")]
     private static byte[] CopyStraightBgra(IWICBitmap bitmap, int width, int height)
     {
         var stride = checked(width * 4);
         var pixels = new byte[checked(stride * height)];
         bitmap.CopyPixels((uint)stride, pixels);
+        Unpremultiply(pixels);
+        return pixels;
+    }
+
+    private static void Unpremultiply(byte[] pixels)
+    {
         for (var i = 0; i < pixels.Length; i += 4)
         {
             var a = pixels[i + 3];
@@ -1438,7 +1493,5 @@ internal static class DirectWriteTextRasterizer
             pixels[i + 1] = (byte)Math.Min(255, pixels[i + 1] * 255 / a);
             pixels[i + 2] = (byte)Math.Min(255, pixels[i + 2] * 255 / a);
         }
-
-        return pixels;
     }
 }

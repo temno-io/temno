@@ -194,14 +194,28 @@ public sealed class OnnxSiglipImageTowerTests : IDisposable
         Assert.Contains($"$revision = \"{SiglipModelStore.PinnedModelRevision}\"", ensureScript, StringComparison.Ordinal);
         Assert.Contains($"$pinnedBytes = {SiglipModelStore.PinnedModelBytes}", ensureScript, StringComparison.Ordinal);
         Assert.Contains($"$pinnedSha256 = \"{SiglipModelStore.PinnedModelSha256}\"", ensureScript, StringComparison.Ordinal);
+        Assert.Contains($"$textPinnedBytes = {SiglipModelStore.PinnedTextModelBytes}", ensureScript, StringComparison.Ordinal);
+        Assert.Contains($"$textPinnedSha256 = \"{SiglipModelStore.PinnedTextModelSha256}\"", ensureScript, StringComparison.Ordinal);
+        Assert.Contains($"$tokenizerPinnedBytes = {SiglipModelStore.PinnedTokenizerBytes}", ensureScript, StringComparison.Ordinal);
+        Assert.Contains($"$tokenizerPinnedSha256 = \"{SiglipModelStore.PinnedTokenizerSha256}\"", ensureScript, StringComparison.Ordinal);
 
         var payloadBytes = Regex.Match(appPayload, "\\$siglipModelBytes = (\\d+)").Groups[1].Value;
         var payloadSha = Regex.Match(appPayload, "\\$siglipModelSha256 = '([0-9A-F]{64})'").Groups[1].Value;
+        var payloadTextBytes = Regex.Match(appPayload, "\\$siglipTextModelBytes = (\\d+)").Groups[1].Value;
+        var payloadTextSha = Regex.Match(appPayload, "\\$siglipTextModelSha256 = '([0-9A-F]{64})'").Groups[1].Value;
+        var payloadTokBytes = Regex.Match(appPayload, "\\$siglipTokenizerBytes = (\\d+)").Groups[1].Value;
+        var payloadTokSha = Regex.Match(appPayload, "\\$siglipTokenizerSha256 = '([0-9A-F]{64})'").Groups[1].Value;
         Assert.Equal(SiglipModelStore.PinnedModelBytes.ToString(), payloadBytes);
         Assert.Equal(SiglipModelStore.PinnedModelSha256, payloadSha);
+        Assert.Equal(SiglipModelStore.PinnedTextModelBytes.ToString(), payloadTextBytes);
+        Assert.Equal(SiglipModelStore.PinnedTextModelSha256, payloadTextSha);
+        Assert.Equal(SiglipModelStore.PinnedTokenizerBytes.ToString(), payloadTokBytes);
+        Assert.Equal(SiglipModelStore.PinnedTokenizerSha256, payloadTokSha);
         Assert.Contains("Assert-TemnoSiglipModelFile", buildMsix, StringComparison.Ordinal);
         Assert.Contains("Assert-TemnoSiglipPackageEntry", buildMsix, StringComparison.Ordinal);
         Assert.Contains(SiglipModelStore.PinnedModelSha256, notices, StringComparison.Ordinal);
+        Assert.Contains(SiglipModelStore.PinnedTextModelSha256, notices, StringComparison.Ordinal);
+        Assert.Contains(SiglipModelStore.PinnedTokenizerSha256, notices, StringComparison.Ordinal);
         Assert.Contains("Apache License, Version 2.0", notices, StringComparison.Ordinal);
         if (File.Exists(allowlistPath))
         {

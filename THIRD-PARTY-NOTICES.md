@@ -335,20 +335,36 @@ Microsoft.ML.OnnxRuntime 1.30.0 — MIT, Copyright (c) Microsoft Corporation.
 Used for visual search and query-by-example visual moment detection. The duplicate Windows App SDK
 ONNX runtime is not shipped.
 
-## SigLIP 2 (vision-only image tower)
+## Silero VAD
+
+- `silero/silero_vad.onnx` — Silero VAD v6.3, MIT, Copyright (c) 2020-present Silero Team.
+  Unmodified model from https://github.com/snakers4/silero-vad/tree/63d4a2a7bfce8cd9bb39ed8fa0afcb5236d73e01.
+  SHA-256 `F6F4407B41E05E277E7F5CFD9B9AE957B1DFE763C6076A934734C0B448E09B31`.
+  The MIT license appears below.
+
+## SigLIP 2 (bundled vision tower, text tower, and SentencePiece tokenizer)
 
 - `siglip/siglip2-base-patch16-256.onnx` — Apache License, Version 2.0, Copyright Google LLC
   (Michael Tschannen et al., *SigLIP 2: Multilingual Vision-Language Encoders with Improved Semantic
   Understanding, Localization, and Dense Features*, arXiv:2502.14786, 2025).
   Upstream weights: https://huggingface.co/google/siglip2-base-patch16-256 (commit
   `3f9f96cb90da5dbc758b01813f2f6f1aee24c1ab`, `license: apache-2.0`).
-  4-bit weight-quantized ONNX vision-only image tower conversion (`onnx/vision_model_q4.onnx`)
+  4-bit weight-quantized ONNX vision image tower conversion (`onnx/vision_model_q4.onnx`)
   fetched from https://huggingface.co/onnx-community/siglip2-base-patch16-256-ONNX (commit
   `d1114256522a37ffa257a0a58017348ab0058db2`).
   Exact size: `63,451,786` bytes (`60.51 MiB` uncompressed; `~55.9 MiB` MSIX/Deflate payload delta).
   SHA-256: `712064DAE0CCE3FB4C94497C7DFD65D11F4AD34EADAFE09442208474068CF777`.
-  Licensed under the Apache License, Version 2.0 (see the Apache-2.0 license section below and
-  https://www.apache.org/licenses/LICENSE-2.0). No tokenizer or text encoder is bundled.
+- Bundled paired text search assets (shipped in `siglip/` alongside the vision tower in MSIX and
+  portable ZIP packages, with optional download fallback into `%LOCALAPPDATA%\Temno\siglip\` for
+  unbundled source builds; exact size and SHA-256 verified from the same Apache-2.0 commit
+  `d1114256522a37ffa257a0a58017348ab0058db2` of
+  https://huggingface.co/onnx-community/siglip2-base-patch16-256-ONNX):
+  - `siglip/siglip2-base-patch16-256-text.onnx` (`onnx/text_model_int8.onnx`), `283,438,275` bytes
+    (`270.31 MiB`), SHA-256 `6F59B39D880C413042314B79302B74D0DD93B273CAF8FBFDB1EB2DF61A7FEFD4`.
+  - `siglip/siglip2-tokenizer.model` (`tokenizer.model`), `4,241,003` bytes (`4.04 MiB`), SHA-256
+    `61A7B147390C64585D6C3543DD6FC636906C9AF3865A5548F27F31AEE1D4C8E2`.
+- All SigLIP 2 weights and tokenizer files are licensed under the Apache License, Version 2.0 (see
+  the Apache-2.0 license section below and https://www.apache.org/licenses/LICENSE-2.0).
 
 ## Audio and imaging
 
@@ -436,7 +452,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 ## Apache License, Version 2.0
 
-The Apache-2.0 components above (SigLIP 2 vision-only ONNX weights) are licensed under the
+The Apache-2.0 components above (SigLIP 2 ONNX weights and tokenizer) are licensed under the
 Apache License, Version 2.0 (January 2004, https://www.apache.org/licenses/LICENSE-2.0):
 
 ```text

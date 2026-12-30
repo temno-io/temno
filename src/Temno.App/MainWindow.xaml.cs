@@ -5,6 +5,7 @@ using Temno.App.Theme;
 using Temno.App.Views;
 using Temno.App.Views.Editor;
 using Temno.Core.Account;
+using Temno.Core.Ui;
 using Temno.Environments;
 using Windows.Graphics;
 
@@ -172,8 +173,7 @@ public sealed partial class MainWindow : Window
 
     /// <summary>
     /// A development build says so in the home window's name; names it as the Start menu does,
-    /// Temno-Dev. The editor's title is the project name, which EditorPage rewrites on every edit, so the Account
-    /// panel names the backend there.
+    /// Temno-Dev. Editor windows retain a "— Development" suffix through <see cref="SetEditorWindowTitle"/>.
     /// </summary>
     private static string HomeWindowTitle
         => HostedEndpoints.BuildEnvironment == TemnoEnvironment.Development ? "Temno-Dev" : "Temno";
@@ -186,6 +186,10 @@ public sealed partial class MainWindow : Window
     {
         AppTitleBar.Visibility = Visibility.Collapsed;
         SetTitleBar(editorTitleBar);
-        Title = windowTitle;
+        SetEditorWindowTitle(windowTitle);
     }
+
+    /// <summary>Sets the editor OS window title while preserving the Development suffix on non-production builds.</summary>
+    public void SetEditorWindowTitle(string? projectLabel)
+        => Title = EditorWindowTitle.Format(projectLabel, HostedEndpoints.BuildEnvironment);
 }

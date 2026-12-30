@@ -154,10 +154,19 @@ public sealed partial class InspectorControl : UserControl
     {
         InitializeComponent();
         AiEdit.MediaLibraryChanged += (_, _) => MediaLibraryChanged?.Invoke(this, EventArgs.Empty);
-        InitializeFieldSpecs();
-        WireFieldEvents();
         WireTransitionFields();
         WireProjectSettingsFields();
+        Unloaded += (_, _) => ClearMatte();
+    }
+
+    // Don't create and track every editor row on project open. Loading a
+    // selection is the first point at which these controls can be used.
+    private void EnsureClipFields()
+    {
+        if (ClipFieldRows is not null) return;
+        FindName(nameof(ClipFieldRows));
+        InitializeFieldSpecs();
+        WireFieldEvents();
         KeyframesSection.RegisterPropertyChangedCallback(SectionHeader.IsExpandedProperty, (_, _) =>
         {
             if (!IsKeyframesSectionVisible || string.IsNullOrEmpty(_clipId) || _clipIds.Count != 1) return;
@@ -167,7 +176,7 @@ public sealed partial class InspectorControl : UserControl
             KeyframeGraph?.SetPlayhead(_playheadFrame);
             KeyframeGraph?.Refresh();
         });
-                EffectCatalog.ItemsSource = EffectRegistry.CanonicalOrder
+        EffectCatalog.ItemsSource = EffectRegistry.CanonicalOrder
             .Where(id => EffectRegistry.GetDescriptor(id) is not null)
             .Select(id => new EffectCatalogItem(id, EffectRegistry.GetCategory(id), EffectRegistry.GetDisplayName(id)))
             .ToList();
@@ -175,6 +184,7 @@ public sealed partial class InspectorControl : UserControl
 
     public void Bind(ProjectSession? session)
     {
+        if (!ReferenceEquals(_session, session)) ClearMatte();
         CommitPendingNumericFields(raiseClipEdited: false);
         EndLiveEdit(commit: true);
         _recentAutoStamped = null;
@@ -254,6 +264,7 @@ public sealed partial class InspectorControl : UserControl
         EndLiveEdit(commit: true);
         if (item is null)
         {
+            if (MediaAssetPanel.Visibility == Visibility.Visible) ClearMatte();
             _mediaAssetId = null;
             _mediaAssetUsages = [];
             EndMediaAssetRename(commit: false);
@@ -284,6 +295,7 @@ public sealed partial class InspectorControl : UserControl
         MediaAssetPanel.Visibility = Visibility.Visible;
 
         _mediaAssetId = item.Id;
+        BindMatte(MediaMatteRows, item.Id, null);
         _mediaAssetUsages = item.Usages;
         EndMediaAssetRename(commit: false);
         EndMediaAssetAddTag(commit: false);
@@ -292,12 +304,14 @@ public sealed partial class InspectorControl : UserControl
         ToolTipService.SetToolTip(MediaAssetName, $"{item.Name}\nId {item.Id}");
         MediaAssetOfflineBadge.Visibility = item.IsOffline ? Visibility.Visible : Visibility.Collapsed;
 
+        MediaFileSection.Visibility = item.IsAdjustmentLayer ? Visibility.Collapsed : Visibility.Visible;
         var subtitleParts = new List<string> { MediaKindGroup.DisplayName(item.Kind) };
         if (!string.IsNullOrEmpty(item.ResolutionLabel))
             subtitleParts.Add(item.ResolutionLabel);
         if (item.DurationSeconds > 0 && item.DurationLabel != "—")
             subtitleParts.Add(item.DurationLabel);
-        MediaAssetSubtitle.Text = string.Join(" \u00b7 ", subtitleParts);
+        MediaAssetSubtitle.Text = item.IsAdjustmentLayer
+            ? "Drag above clips to adjust them together." : string.Join(" \u00b7 ", subtitleParts);
 
         MediaAssetKind.Text = MediaKindGroup.DisplayName(item.Kind);
         var hasDim = !string.IsNullOrEmpty(item.ResolutionLabel);
@@ -327,7 +341,7 @@ public sealed partial class InspectorControl : UserControl
             MediaAssetSourceText.Text = item.IsBlocked ? "External \u00b7 review required" : "Linked file";
         }
 
-        var fullPath = !string.IsNullOrEmpty(item.SourcePath) ? item.SourcePath : item.ReferencePath;
+        var fullPath = item.IsAdjustmentLayer ? null : !string.IsNullOrEmpty(item.SourcePath) ? item.SourcePath : item.ReferencePath;
         _mediaAssetPath = string.IsNullOrEmpty(fullPath) ? null : fullPath;
         var displayPath = string.IsNullOrEmpty(_mediaAssetPath)
             ? "—"
@@ -351,14 +365,16 @@ public sealed partial class InspectorControl : UserControl
         BuildMediaLabelSwatches(item.ColorLabel);
         BuildMediaTagChips(item.Tags);
         BuildMediaUsageList(item.Usages);
-        BindAiEdit(item.Id, item.Kind);
+        if (item.IsAdjustmentLayer) HideAiEdit();
+        else BindAiEdit(item.Id, item.Kind);
     }
 
     public void ShowClip(string? clipId)
     {
+        var selectionChanged = !string.Equals(_clipId, clipId, StringComparison.Ordinal);
         var committedPending = CommitPendingNumericFields(raiseClipEdited: false);
         EndLiveEdit(commit: true);
-        if (!string.Equals(_clipId, clipId, StringComparison.Ordinal))
+        if (selectionChanged)
             _recentAutoStamped = null;
         HideTransition();
         _clipId = clipId;
@@ -367,6 +383,7 @@ public sealed partial class InspectorControl : UserControl
         MultiSelectBanner.Visibility = Visibility.Collapsed;
         if (_session is null || string.IsNullOrEmpty(clipId))
         {
+            ClearMatte();
             _lastInspectedWasText = false;
             EmptyLabel.Visibility = Visibility.Collapsed;
             ProjectPanel.Visibility = Visibility.Visible;
@@ -381,6 +398,7 @@ public sealed partial class InspectorControl : UserControl
         var clip = FindClip(clipId);
         if (clip is null)
         {
+            ClearMatte();
             _lastInspectedWasText = false;
             EmptyLabel.Text = "The selected clip is no longer available.";
             EmptyLabel.Visibility = Visibility.Visible;
@@ -395,8 +413,10 @@ public sealed partial class InspectorControl : UserControl
         EmptyLabel.Visibility = Visibility.Collapsed;
         ProjectPanel.Visibility = Visibility.Collapsed;
         FieldsPanel.Visibility = Visibility.Visible;
+        if (selectionChanged && clip.IsAdjustmentLayer) _activeTab = InspectorClipTab.Adjust;
         FillClipFields(clip, multi: false);
-        BindAiEdit(clip.MediaRef, clip.MediaType.ToString());
+        if (clip.IsAdjustmentLayer) HideAiEdit();
+        else BindAiEdit(clip.MediaRef, clip.MediaType.ToString());
         if (committedPending)
             ClipEdited?.Invoke(this, EventArgs.Empty);
     }

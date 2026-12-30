@@ -1,5 +1,8 @@
 using System.Runtime.InteropServices;
-using ClipPlacement = Temno.Core.Editing.ClipPlacement;
+using LayoutKind = System.Runtime.InteropServices.LayoutKind;
+using Temno.Core.Editing;
+using Temno.Core.Models;
+using Temno.Media.Effects;
 using Temno.Media.Hardware;
 using Vortice.D3DCompiler;
 using Vortice.Direct3D;
@@ -40,6 +43,11 @@ public sealed class GpuCompositor : ICompositor, IDisposable
     private static readonly Lazy<byte[]> ClearBytecode = new(() =>
         Compiler.Compile(CompositeHlsl, "CSClear", "Composite.hlsl", "cs_5_0").ToArray());
 
+    private static readonly Lazy<byte[]> DissolveBytecode = new(() =>
+        Compiler.Compile(CompositeHlsl, "CSDissolve", "Composite.hlsl", "cs_5_0").ToArray());
+    private static readonly Lazy<byte[]> BgraBytecode = new(() =>
+        Compiler.Compile(CompositeHlsl, "CSBgra", "Composite.hlsl", "cs_5_0").ToArray());
+
     private readonly CpuCompositor _reference;
     private readonly HardwareCapabilities _caps;
     private readonly object _gate = new();
@@ -49,6 +57,16 @@ public sealed class GpuCompositor : ICompositor, IDisposable
     private ID3D11ComputeShader? _compositeShader;
     private ID3D11ComputeShader? _clearShader;
     private ID3D11Buffer? _constantBuffer;
+    private ID3D11ComputeShader? _dissolveShader;
+    private ID3D11ComputeShader? _bgraShader;
+    private ID3D11Buffer? _sideBuffer;
+    private ID3D11ShaderResourceView? _sideSrv;
+    private ID3D11ShaderResourceView? _canvasSrv;
+    private ID3D11UnorderedAccessView? _sideUav;
+    private GpuEffectsRenderer? _canvasGrade;
+    private byte[] _maskRow = [];
+    private byte[]? _dissolveTable;
+    private readonly List<AxisEntry> _tables = [];
 
     private ID3D11Buffer? _canvasBuffer;
     private ID3D11UnorderedAccessView? _canvasUav;
@@ -68,6 +86,13 @@ public sealed class GpuCompositor : ICompositor, IDisposable
     private string? _lastGpuError;
     private string? _adapterDescription;
     private bool _disposed;
+
+    /// <summary>
+    /// True when <paramref name="caps"/> satisfies the D3D11 compute feature level (<c>cs_5_0</c> /
+    /// Feature Level 11.0+) required by <see cref="GpuCompositor"/>.
+    /// </summary>
+    public static bool IsCapable(HardwareCapabilities? caps)
+        => caps is not null && caps.D3D11ComputeAvailable;
 
     public GpuCompositor(CpuCompositor? reference = null, HardwareCapabilities? caps = null)
     {
@@ -103,6 +128,13 @@ public sealed class GpuCompositor : ICompositor, IDisposable
     }
 
     public VideoFrame Render(IReadOnlyList<CompositorLayer> layers, int outputWidth, int outputHeight)
+        => RenderCore(layers, outputWidth, outputHeight, bgra: false);
+
+    /// <summary>For a BGRA monitor. A CPU fallback retains its normal, explicitly labelled RGBA format.</summary>
+    internal VideoFrame RenderBgra(IReadOnlyList<CompositorLayer> layers, int outputWidth, int outputHeight)
+        => RenderCore(layers, outputWidth, outputHeight, bgra: true);
+
+    private VideoFrame RenderCore(IReadOnlyList<CompositorLayer> layers, int outputWidth, int outputHeight, bool bgra)
     {
         ArgumentNullException.ThrowIfNull(layers);
         if (outputWidth <= 0) throw new ArgumentOutOfRangeException(nameof(outputWidth));
@@ -116,15 +148,24 @@ public sealed class GpuCompositor : ICompositor, IDisposable
         {
             lock (_gate)
             {
-                var frame = RenderGpu(layers, outputWidth, outputHeight);
-                CompositorDiagnostics.RecordFrame(CompositorPath.Gpu, _adapterDescription);
+                if (!_gpuReady) return RenderOnReference(layers, outputWidth, outputHeight, fallbackReason: null);
+                var lastAdjustment = layers.Count - 1;
+                while (lastAdjustment >= 0 && layers[lastAdjustment].Adjust is null) lastAdjustment--;
+                var cpuBase = false;
+                var frame = lastAdjustment < 0
+                    ? RenderGpu(layers, outputWidth, outputHeight, bgra)
+                    : RenderAdjustment(layers, lastAdjustment, outputWidth, outputHeight, bgra, out cpuBase);
+                CompositorDiagnostics.RecordFrame(CompositorPath.Gpu, cpuBase
+                    ? $"{_adapterDescription} · CPU reference below adjustment" : _adapterDescription);
                 return frame;
             }
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not Temno.Core.Editing.MaskRenderException)
         {
             // A device removed mid-export, a driver reset, an allocation refusal: the frame still has
-            // to be produced, and the reason still has to be visible. Do not swallow it.
+            // to be produced, and the reason still has to be visible. Do not swallow it. A mask that
+            // cannot be drawn is the frame's failure, not the device's: it propagates and the
+            // device stays up.
             var reason = ex.GetType().Name + ": " + ex.Message;
             _lastGpuError = reason;
             lock (_gate) InvalidateAfterFailure();
@@ -327,7 +368,189 @@ public sealed class GpuCompositor : ICompositor, IDisposable
     // GPU render
     // ---------------------------------------------------------------------------------------
 
-    private unsafe VideoFrame RenderGpu(IReadOnlyList<CompositorLayer> layers, int canvasW, int canvasH)
+    private VideoFrame RenderAdjustment(IReadOnlyList<CompositorLayer> layers, int index, int width, int height,
+        bool bgra, out bool cpuBase)
+    {
+        // Only an opaque axis-aligned Normal picture sampling the shared fixed-point grid
+        // is byte-exact before a grade. An LSB from a float blend can cross a threshold.
+        var adjustment = layers[index];
+        cpuBase = _reference.TransparentCanvas || index != 1 || layers[0].Adjust is not null ||
+            PlanLayer(layers[0], width, height) is not { BlendMode: CpuBlendModes.Kind.Normal,
+                Opacity: >= 1, HasRotation: false } plan ||
+            plan.DstW < layers[0].Frame.Width || plan.DstH < layers[0].Frame.Height ||
+            !CpuCompositor.IsOpaque(layers[0].Frame);
+        if (!cpuBase && TryDrawGrade(layers, index, width, height))
+            return FinishCanvas(width, height, bgra);
+
+        using var input = cpuBase
+            ? _reference.Render(layers.Take(index).ToArray(), width, height)
+            : RenderGpu([layers[0]], width, height);
+        using var adjusted = adjustment.Adjust!(input);
+        var normal = CpuBlendModes.IsNormal(adjustment.BlendMode);
+        var replacesBase = normal && adjustment.Opacity >= 1 && adjusted.Width == width &&
+            adjusted.Height == height && CpuCompositor.IsOpaque(adjusted);
+        if (replacesBase && index == layers.Count - 1)
+        {
+            if (string.Equals(adjusted.PixelFormat, bgra ? "bgra" : "rgba", StringComparison.OrdinalIgnoreCase))
+                return adjusted.Share();
+            if (bgra && string.Equals(adjusted.PixelFormat, "rgba", StringComparison.OrdinalIgnoreCase))
+            {
+                var output = OutputPool?.Rent(width, height, "bgra")
+                    ?? new VideoFrame(width, height, new byte[checked(width * height * 4)], "bgra");
+                PreviewPixels.CopyToBgra(adjusted, output.Data);
+                return output;
+            }
+        }
+        var pictures = new List<CompositorLayer>(layers.Count - index + 1);
+        if (!replacesBase) pictures.Add(new CompositorLayer(input, placementIsFinal: true));
+        if (replacesBase || !ReferenceEquals(input, adjusted) || !normal)
+            pictures.Add(adjustment.WithPicture(adjusted));
+        for (var i = index + 1; i < layers.Count; i++) pictures.Add(layers[i]);
+        return RenderGpu(pictures, width, height, bgra);
+    }
+
+    // A full-height rectangular reveal has identical coverage on every row only if
+    // both horizontal edges lie beyond the entire feather/expansion band. Evaluate one
+    // row with the CPU mask implementation; all other masks keep the general path.
+    private bool TryDrawGrade(IReadOnlyList<CompositorLayer> layers, int index, int width, int height)
+    {
+        var grade = layers[index];
+        if (grade.GpuEffects is not { } selected || grade.AdjustmentEffects is not { Count: > 0 } effects ||
+            grade.AdjustmentMasks is not [{ Enabled: true, Inverted: false, Opacity: 1,
+                Mode: Mask.ModeAdd, Shape: Mask.ShapeRectangle } mask] ||
+            !CpuBlendModes.IsNormal(grade.BlendMode) || grade.Opacity <= 0 ||
+            !GpuEffectsRenderer.CanAccelerate(effects) || MaskMath.AnyEffectMasked(effects) ||
+            effects.Any(e => e.Enabled && e.Type == "stylize.glow")) return false;
+
+        var geometry = mask.GeometryAt(grade.AdjustmentFrame);
+        var shortEdge = Math.Min(width, height);
+        var band = Math.Abs(mask.Expansion * shortEdge) + Math.Max(mask.Feather * shortEdge, 1) / 2 + 1;
+        var cy = geometry.CenterY * height;
+        if (geometry.Rotation != 0 || Math.Max(Math.Abs(.5 - cy), Math.Abs(height - .5 - cy))
+            > geometry.Height * height / 2 - band || !selected.IsGpuReady) return false;
+
+        var bytes = checked(width * 4);
+        if (_maskRow.Length < bytes) _maskRow = new byte[bytes];
+        _maskRow.AsSpan(0, bytes).Fill(255);
+        if (!MaskRasterizer.TryApplyBoxAlpha(_maskRow, grade.AdjustmentMasks, grade.AdjustmentFrame,
+                new MaskSpace(width, height, 0, 0, width, 1))) return false;
+
+        DrawLayers([layers[0]], width, height);
+        EnsureSide();
+        _canvasSrv ??= CreateStructuredSrv(_canvasBuffer!, _canvasPixels);
+        _sideUav ??= CreateStructuredUav(_sideBuffer!, _canvasPixels);
+        _canvasGrade ??= GpuEffectsRenderer.ForComposition(_device!, _context!, _caps);
+        if (!_canvasGrade.TryGradeCanvas(_canvasSrv, _sideUav, width, height, effects, grade.AdjustmentFrame))
+            return false;
+
+        CollectionsMarshal.SetCount(_tables, width);
+        var row = CollectionsMarshal.AsSpan(_tables);
+        for (var x = 0; x < width; x++) row[x] = new AxisEntry { X0 = _maskRow[4 * x + 3] };
+        UploadTables(row);
+        var context = _context!;
+        context.CSSetShaderResource(0, _sideSrv);
+        context.CSSetShaderResource(1, _tableSrv);
+        DispatchCanvas(_compositeShader!, width, height, new Constants
+        {
+            Cols = (uint)width, Rows = (uint)height, SrcW = (uint)width, SrcH = (uint)height,
+            UseTables = 3, Opacity = (float)Math.Clamp(grade.Opacity, 0, 1),
+            OpacityIsOne = grade.Opacity >= 1 ? 1u : 0u
+        });
+        context.CSSetShaderResource(0, null);
+        context.CSSetShaderResource(1, null);
+        if (index + 1 < layers.Count) DrawLayers(layers, width, height, index + 1);
+        return true;
+    }
+
+    private void EnsureSide()
+    {
+        if (_sideBuffer is not null) return;
+        _sideBuffer = _device!.CreateBuffer(new BufferDescription(
+            checked((uint)_canvasPixels * sizeof(uint)), BindFlags.ShaderResource | BindFlags.UnorderedAccess,
+            ResourceUsage.Default, CpuAccessFlags.None, ResourceOptionFlags.BufferStructured,
+            structureByteStride: sizeof(uint)));
+        _sideSrv = CreateStructuredSrv(_sideBuffer, _canvasPixels);
+    }
+
+    /// <summary>
+    /// Keep both independently flattened, opaque canvases on the device. The two sources
+    /// are borrowed, so a lost device or unavailable compute path can use the normal fallback.
+    /// </summary>
+    internal bool TryRenderDissolve(CompositorLayer outgoing, CompositorLayer incoming,
+        double progress, int width, int height, out VideoFrame? result)
+    {
+        result = null;
+        if (outgoing.Adjust is not null || incoming.Adjust is not null || !double.IsFinite(progress))
+            return false;
+        EnsureDevice();
+        lock (_gate)
+        {
+            if (!_gpuReady) return false;
+            try
+            {
+                DrawLayers([outgoing], width, height);
+                EnsureSide();
+                CopyCanvas(_sideBuffer!, checked(width * height));
+                DrawLayers([incoming], width, height);
+
+                _dissolveShader ??= _device!.CreateComputeShader(DissolveBytecode.Value.AsSpan());
+                _dissolveTable ??= new byte[TransitionRenderer.DissolveTableSize];
+                TransitionRenderer.FillDissolveTable(_dissolveTable, Math.Clamp(progress, 0, 1));
+                // The axis-table SRV already holds 16-byte entries. For this pass it holds
+                // sixteen exact CPU-rounded byte results per entry, indexed by (A << 8) | B.
+                UploadTables(MemoryMarshal.Cast<byte, AxisEntry>(_dissolveTable.AsSpan()));
+                _context!.CSSetShaderResource(0, _sideSrv);
+                _context.CSSetShaderResource(1, _tableSrv);
+                DispatchCanvas(_dissolveShader, width, height);
+                _context.CSSetShaderResource(0, null);
+                _context.CSSetShaderResource(1, null);
+                result = ReadCanvas(width, height, bgra: false);
+                CompositorDiagnostics.RecordFrame(CompositorPath.Gpu, _adapterDescription);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                result?.Dispose();
+                result = null;
+                _lastGpuError = ex.GetType().Name + ": " + ex.Message;
+                InvalidateAfterFailure();
+                CompositorDiagnostics.RecordFallback(_lastGpuError);
+                return false;
+            }
+        }
+    }
+
+    private void DispatchCanvas(ID3D11ComputeShader shader, int width, int height, Constants constants = default)
+    {
+        var context = _context!;
+        context.CSSetShader(shader);
+        context.CSSetUnorderedAccessView(0, _canvasUav);
+        context.CSSetConstantBuffer(0, _constantBuffer);
+        constants.CanvasW = (uint)width;
+        constants.CanvasH = (uint)height;
+        WriteConstants(constants);
+        context.Dispatch(((uint)width + 7) / 8, ((uint)height + 7) / 8, 1);
+        context.CSSetUnorderedAccessView(0, null);
+        context.CSSetShader(null);
+    }
+
+    private VideoFrame RenderGpu(IReadOnlyList<CompositorLayer> layers, int width, int height, bool bgra = false)
+    {
+        DrawLayers(layers, width, height);
+        return FinishCanvas(width, height, bgra);
+    }
+
+    private VideoFrame FinishCanvas(int width, int height, bool bgra)
+    {
+        if (bgra)
+        {
+            _bgraShader ??= _device!.CreateComputeShader(BgraBytecode.Value.AsSpan());
+            DispatchCanvas(_bgraShader, width, height);
+        }
+        return ReadCanvas(width, height, bgra);
+    }
+
+    private void DrawLayers(IReadOnlyList<CompositorLayer> layers, int canvasW, int canvasH, int first = 0)
     {
         var context = _context!;
         var pixels = checked(canvasW * canvasH);
@@ -335,15 +558,19 @@ public sealed class GpuCompositor : ICompositor, IDisposable
 
         // Opaque black base canvas, cleared on the device so a 4K frame costs a dispatch instead of
         // a 33 MB upload.
-        context.CSSetShader(_clearShader);
         context.CSSetUnorderedAccessView(0, _canvasUav);
         context.CSSetConstantBuffer(0, _constantBuffer);
-        WriteConstants(new Constants { CanvasW = (uint)canvasW, CanvasH = (uint)canvasH });
-        context.Dispatch(((uint)canvasW + 7) / 8, ((uint)canvasH + 7) / 8, 1);
+        if (first == 0)
+        {
+            context.CSSetShader(_clearShader);
+            WriteConstants(new Constants { CanvasW = (uint)canvasW, CanvasH = (uint)canvasH });
+            context.Dispatch(((uint)canvasW + 7) / 8, ((uint)canvasH + 7) / 8, 1);
+        }
 
         context.CSSetShader(_compositeShader);
-        foreach (var layer in layers)
+        for (var i = first; i < layers.Count; i++)
         {
+            var layer = layers[i];
             if (layer.Opacity <= 0) continue;
             var plan = PlanLayer(layer, canvasW, canvasH);
             if (plan is not { } p) continue;
@@ -356,21 +583,23 @@ public sealed class GpuCompositor : ICompositor, IDisposable
 
             var area = !p.OneToOne && (Minification.NeedsArea(src.Width, p.DstW, p.DstCx - p.DstW / 2)
                 || Minification.NeedsArea(src.Height, p.DstH, p.DstCy - p.DstH / 2));
+            // Serialized by _gate. Refill and upload only this layer's extent rather
+            // than allocating a large array on every 4K layer of every frame.
+            CollectionsMarshal.SetCount(_tables, p.HasRotation ? 1 : cols + rows);
             if (!p.HasRotation && area)
             {
-                var tables = new List<AxisEntry>(new AxisEntry[cols + rows]);
-                BuildAreaAxis(tables, 0, p.MinX, cols, p.DstCx, p.DstW, layer.Transform.FlipHorizontal, src.Width);
-                BuildAreaAxis(tables, cols, p.MinY, rows, p.DstCy, p.DstH, layer.Transform.FlipVertical, src.Height);
-                UploadTables(CollectionsMarshal.AsSpan(tables));
+                BuildAreaAxis(_tables, 0, p.MinX, cols, p.DstCx, p.DstW, layer.Transform.FlipHorizontal, src.Width);
+                BuildAreaAxis(_tables, cols, p.MinY, rows, p.DstCy, p.DstH, layer.Transform.FlipVertical, src.Height);
+                UploadTables(CollectionsMarshal.AsSpan(_tables));
             }
             else if (!p.HasRotation)
             {
-                var tables = new AxisEntry[cols + rows];
+                var tables = CollectionsMarshal.AsSpan(_tables);
                 BuildAxis(
-                    tables.AsSpan(0, cols), p.MinX, cols, p.DstCx, p.DstW,
+                    tables[..cols], p.MinX, cols, p.DstCx, p.DstW,
                     layer.Transform.FlipHorizontal, src.Width, p.OneToOne, p.SourceOffsetX);
                 BuildAxis(
-                    tables.AsSpan(cols, rows), p.MinY, rows, p.DstCy, p.DstH,
+                    tables[cols..], p.MinY, rows, p.DstCy, p.DstH,
                     layer.Transform.FlipVertical, src.Height, p.OneToOne, p.SourceOffsetY);
                 UploadTables(tables);
             }
@@ -420,14 +649,29 @@ public sealed class GpuCompositor : ICompositor, IDisposable
         context.CSSetShaderResource(1, null);
         context.CSSetUnorderedAccessView(0, null);
         context.CSSetShader(null);
+    }
 
-        // The frame still leaves the GPU into managed memory here; removing this readback
-        // (and the per-layer upload above it) belongs to zero-copy GPU transport.
-        var output = OutputPool?.Rent(canvasW, canvasH, "rgba")
-                     ?? new VideoFrame(canvasW, canvasH, new byte[pixels * 4], "rgba");
+    // Nested sequences and the main timeline alternate canvas sizes on every frame.
+    // Keep a high-water allocation and transfer only the region just painted.
+    private void CopyCanvas(ID3D11Buffer target, int pixels)
+    {
+        if (_canvasPixels == pixels)
+            _context!.CopyResource(target, _canvasBuffer!);
+        else
+            _context!.CopySubresourceRegion(target, 0, 0, 0, 0, _canvasBuffer!, 0,
+                new Vortice.Mathematics.Box(0, 0, 0, checked(pixels * sizeof(uint)), 1, 1));
+    }
+
+    private unsafe VideoFrame ReadCanvas(int canvasW, int canvasH, bool bgra)
+    {
+        var context = _context!;
+        var pixels = checked(canvasW * canvasH);
+        var format = bgra ? "bgra" : "rgba";
+        var output = OutputPool?.Rent(canvasW, canvasH, format)
+                     ?? new VideoFrame(canvasW, canvasH, new byte[pixels * 4], format);
         try
         {
-            context.CopyResource(_canvasStaging!, _canvasBuffer!);
+            CopyCanvas(_canvasStaging!, pixels);
             var mapped = context.Map(_canvasStaging!, 0, MapMode.Read, Vortice.Direct3D11.MapFlags.None);
             try
             {
@@ -530,7 +774,7 @@ public sealed class GpuCompositor : ICompositor, IDisposable
     /// </summary>
     private void EnsureCanvas(int pixels)
     {
-        if (_canvasBuffer is not null && _canvasPixels == pixels) return;
+        if (_canvasBuffer is not null && _canvasPixels >= pixels) return;
 
         DisposeCanvas();
 
@@ -546,12 +790,7 @@ public sealed class GpuCompositor : ICompositor, IDisposable
                 CpuAccessFlags.None,
                 ResourceOptionFlags.BufferStructured,
                 structureByteStride: sizeof(uint)));
-            uav = _device.CreateUnorderedAccessView(buffer, new UnorderedAccessViewDescription
-            {
-                Format = Format.Unknown,
-                ViewDimension = UnorderedAccessViewDimension.Buffer,
-                Buffer = new BufferUnorderedAccessView { FirstElement = 0, NumElements = (uint)pixels },
-            });
+            uav = CreateStructuredUav(buffer, pixels);
             staging = _device.CreateBuffer(new BufferDescription(
                 (uint)(pixels * sizeof(uint)),
                 BindFlags.None,
@@ -572,8 +811,20 @@ public sealed class GpuCompositor : ICompositor, IDisposable
         _canvasPixels = pixels;
     }
 
+    private ID3D11UnorderedAccessView CreateStructuredUav(ID3D11Buffer buffer, int pixels)
+        => _device!.CreateUnorderedAccessView(buffer, new UnorderedAccessViewDescription
+        {
+            Format = Format.Unknown,
+            ViewDimension = UnorderedAccessViewDimension.Buffer,
+            Buffer = new BufferUnorderedAccessView { FirstElement = 0, NumElements = (uint)pixels },
+        });
+
     private void DisposeCanvas()
     {
+        _canvasSrv?.Dispose(); _canvasSrv = null;
+        _sideUav?.Dispose(); _sideUav = null;
+        _sideSrv?.Dispose(); _sideSrv = null;
+        _sideBuffer?.Dispose(); _sideBuffer = null;
         _canvasStaging?.Dispose(); _canvasStaging = null;
         _canvasUav?.Dispose(); _canvasUav = null;
         _canvasBuffer?.Dispose(); _canvasBuffer = null;
@@ -590,7 +841,6 @@ public sealed class GpuCompositor : ICompositor, IDisposable
 
     private void EnsureDevice()
     {
-        if (_initAttempted) return;
         lock (_gate)
         {
             if (_initAttempted) return;
@@ -615,9 +865,10 @@ public sealed class GpuCompositor : ICompositor, IDisposable
                 return;
             }
 
-            if (!_caps.D3D11Available)
+            var forcedGpu = string.Equals(forced, "gpu", StringComparison.OrdinalIgnoreCase);
+            if (!IsCapable(_caps) || (!forcedGpu && _caps.D3D11IsSoftwareAdapter))
             {
-                _lastGpuError = _caps.D3D11Error ?? "D3D11 unavailable";
+                _lastGpuError = _caps.D3D11Error ?? _caps.DescribeUserUnavailableReason();
                 return;
             }
 
@@ -627,12 +878,18 @@ public sealed class GpuCompositor : ICompositor, IDisposable
                     null,
                     DriverType.Hardware,
                     DeviceCreationFlags.BgraSupport,
-                    [FeatureLevel.Level_11_0],
+                    [HardwareCapabilities.RequiredComputeFeatureLevel],
                     out _device,
                     out _context);
                 if (!hr.Success || _device is null || _context is null)
                 {
                     _lastGpuError = "D3D11CreateDevice failed: " + hr;
+                    return;
+                }
+                if (_device.FeatureLevel < HardwareCapabilities.RequiredComputeFeatureLevel)
+                {
+                    _lastGpuError = $"D3D11 feature level {HardwareCapabilities.FormatFeatureLevel(_device.FeatureLevel)} is below {HardwareCapabilities.FormatFeatureLevel(HardwareCapabilities.RequiredComputeFeatureLevel)} required for compute shaders";
+                    DisposeDevice();
                     return;
                 }
 
@@ -682,6 +939,7 @@ public sealed class GpuCompositor : ICompositor, IDisposable
     private void InvalidateAfterFailure()
     {
         if (_disposed) return;
+        _canvasGrade?.Dispose(); _canvasGrade = null;
 
         var deviceLost = false;
         try { deviceLost = _device is not null && _device.DeviceRemovedReason.Failure; }
@@ -706,6 +964,8 @@ public sealed class GpuCompositor : ICompositor, IDisposable
 
     private void DisposeDevice()
     {
+        _canvasGrade?.Dispose(); _canvasGrade = null;
+        _maskRow = [];
         DisposeCanvas();
         _sourceSrv?.Dispose(); _sourceSrv = null;
         _sourceBuffer?.Dispose(); _sourceBuffer = null;
@@ -716,6 +976,11 @@ public sealed class GpuCompositor : ICompositor, IDisposable
         _constantBuffer?.Dispose(); _constantBuffer = null;
         _compositeShader?.Dispose(); _compositeShader = null;
         _clearShader?.Dispose(); _clearShader = null;
+        _dissolveShader?.Dispose(); _dissolveShader = null;
+        _bgraShader?.Dispose(); _bgraShader = null;
+        _dissolveTable = null;
+        _tables.Clear();
+        _tables.TrimExcess();
         _context?.Dispose(); _context = null;
         _device?.Dispose(); _device = null;
         _gpuReady = false;
@@ -790,6 +1055,33 @@ void CSClear(uint3 id : SV_DispatchThreadID)
 {
     if (id.x >= CanvasW || id.y >= CanvasH) return;
     Canvas[id.y * CanvasW + id.x] = 0xFF000000;
+}
+
+uint DissolveChannel(uint a, uint b)
+{
+    uint k = ((a & 255u) << 8) | (b & 255u);
+    AxisEntry row = Tables[k >> 4];
+    uint word = uint4(row.X0, row.X1, row.W, row.Pad)[(k >> 2) & 3u];
+    return (word >> ((k & 3u) * 8u)) & 255u;
+}
+
+[numthreads(8, 8, 1)]
+void CSDissolve(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= CanvasW || id.y >= CanvasH) return;
+    uint idx = id.y * CanvasW + id.x;
+    uint a = Source[idx], b = Canvas[idx];
+    Canvas[idx] = DissolveChannel(a,b) | (DissolveChannel(a >> 8,b >> 8) << 8) |
+        (DissolveChannel(a >> 16,b >> 16) << 16) | 0xff000000u;
+}
+
+[numthreads(8, 8, 1)]
+void CSBgra(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= CanvasW || id.y >= CanvasH) return;
+    uint idx = id.y * CanvasW + id.x;
+    uint p = Canvas[idx];
+    Canvas[idx] = (p & 0xff00ff00u) | ((p & 255u) << 16) | ((p >> 16) & 255u);
 }
 
 // ReadRgba: the frame is packed little-endian, so byte 0 is Data[i], byte 3 is Data[i+3].
@@ -941,7 +1233,14 @@ void CSComposite(uint3 id : SV_DispatchThreadID)
     uint cy = MinY + id.y;
 
     int4 s;
-    if (UseTables == 2)
+    if (UseTables == 3)
+    {
+        // The grade shader preserved the opaque canvas's alpha. Replace it with the
+        // original mask byte before the same opacity and blend tail as any other layer.
+        s = ReadRgba(cx, cy);
+        s.w = Tables[cx].X0;
+    }
+    else if (UseTables == 2)
     {
         AxisEntry col = Tables[id.x];
         AxisEntry row = Tables[RowOffset + id.y];

@@ -107,6 +107,28 @@ public sealed class CaptionGeneratorTests : IDisposable
     }
 
     [Fact]
+    public async Task Generate_FilterPreservesOriginalFramesAndCachedWords_ForCloudCaptions()
+    {
+        var transcript = FakeTranscriptionProvider.MakeTranscript(
+            ["Um,", "I'm", "uh", "like", "hmm."], wordDurationSeconds: 0.2, gapSeconds: 0.1);
+        var provider = new FakeTranscriptionProvider(transcript, TranscriptionProvider.cloud);
+        var session = SessionWith(new Clip
+        {
+            Id = "c1", MediaRef = "M1", MediaType = ClipType.video, StartFrame = 30, DurationFrames = 120,
+        });
+        await CaptionGenerator.GenerateAsync(session, provider, new CaptionRequest { RemoveFillerWords = true });
+        var caption = Assert.Single(session.ActiveTimeline.Tracks[0].Clips);
+        Assert.Equal("I'm like", caption.TextContent);
+        // The words end at frame 63; the last caption is then held for the 15-frame maximum gap.
+        Assert.Equal((39, 78), (caption.StartFrame, caption.EndFrame));
+        Assert.Equal([("I'm", 0, 6), ("like", 18, 24)],
+            caption.WordTimings!.Select(w => (w.Text, w.StartFrame, w.EndFrame)));
+        Assert.True(TranscriptDiskCache.TryLoad(_mediaA, out var cached));
+        Assert.Equal(5, cached!.Words.Count);
+        Assert.Equal(5, transcript.Words.Count);
+    }
+
+    [Fact]
     public async Task Generate_PicksDominantSpeechTrack_AndSkipsSilentMedia()
     {
         // Track 0 clip: media A with 2 words; track 1 clip: media B with 6 words → B's track wins.
@@ -186,6 +208,8 @@ public sealed class CaptionGeneratorTests : IDisposable
         Directory.CreateDirectory(TranscriptDiskCache.RootDirectory);
         var legacy = Path.Combine(TranscriptDiskCache.RootDirectory, oldKey + ".json");
         File.WriteAllText(legacy, """{"text":"stale","words":[{"text":"stale","start":0,"end":1}]}""");
+        File.Copy(legacy, Path.Combine(TranscriptDiskCache.RootDirectory, oldKey + ".v2.json"));
+        Assert.Equal(oldKey + ".v3.json", Path.GetFileName(TranscriptDiskCache.PathForKey(oldKey)));
         Assert.False(TranscriptDiskCache.HasCached(_mediaA));
         Assert.False(TranscriptDiskCache.TryLoad(_mediaA, out _));
 
@@ -200,6 +224,48 @@ public sealed class CaptionGeneratorTests : IDisposable
         Assert.True(TranscriptDiskCache.HasCached(_mediaA));
         var index = await TranscriptIndexViewModel.LoadCachedAsync(session);
         Assert.Equal("aligned", Assert.Single(index.Words).Text);
+    }
+
+    [Fact]
+    public async Task Generate_ReusesSpeakerAttributedCloudCacheAcrossLocalTimingUpgrade()
+    {
+        var key = TranscriptDiskCache.KeyForPath(_mediaA);
+        Directory.CreateDirectory(TranscriptDiskCache.RootDirectory);
+        var prior = Path.Combine(TranscriptDiskCache.RootDirectory, key + ".v2.json");
+        File.WriteAllText(prior, """
+            {"text":"Saved","words":[{"text":"Saved","start":0,"end":0.4,"speaker":"unknown"}],
+             "segments":[{"text":"Saved","start":0,"end":0.4,"speaker":"unknown"}]}
+            """);
+        var session = SessionWith(new Clip
+        {
+            Id = "speech", MediaRef = "M1", MediaType = ClipType.video, DurationFrames = 60,
+        });
+        var cloud = new FakeTranscriptionProvider(provider: TranscriptionProvider.cloud);
+        await CaptionGenerator.GenerateAsync(session, cloud, new CaptionRequest());
+        Assert.Equal(0, cloud.TranscribeCallCount);
+        Assert.Equal("Saved", Assert.Single(session.ActiveTimeline.Tracks[0].Clips).TextContent);
+        Assert.True(TranscriptDiskCache.HasCached(_mediaA));
+        Assert.True(TranscriptDiskCache.Remove(_mediaA));
+        Assert.False(TranscriptDiskCache.TryLoad(_mediaA, out _));
+    }
+
+    [Fact]
+    public async Task Generate_EmptyPriorResultAllowsLocalRetryButDoesNotTriggerAnotherCloudCall()
+    {
+        var key = TranscriptDiskCache.KeyForPath(_mediaA);
+        Directory.CreateDirectory(TranscriptDiskCache.RootDirectory);
+        File.WriteAllText(Path.Combine(TranscriptDiskCache.RootDirectory, key + ".v2.json"),
+            """{"text":"","words":[],"segments":[]}""");
+        var session = SessionWith(new Clip
+        {
+            Id = "speech", MediaRef = "M1", MediaType = ClipType.video, DurationFrames = 60,
+        });
+        var cloud = new FakeTranscriptionProvider(provider: TranscriptionProvider.cloud);
+        var local = new FakeTranscriptionProvider();
+        Assert.Empty((await CaptionGenerator.GenerateAsync(session, cloud, new CaptionRequest())).CreatedClipIds);
+        Assert.Equal(0, cloud.TranscribeCallCount);
+        await CaptionGenerator.GenerateAsync(session, local, new CaptionRequest());
+        Assert.Equal(1, local.TranscribeCallCount);
     }
 
     [Fact]

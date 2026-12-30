@@ -370,7 +370,12 @@ public static class ProjectPackageOperations
     }
 
     public static long CalculateDirectorySizeBytes(string directoryPath, CancellationToken ct = default)
+        => MeasurePackage(directoryPath, out _, ct);
+
+    internal static long MeasurePackage(string directoryPath, out bool incomplete, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
+        incomplete = true;
         if (string.IsNullOrWhiteSpace(directoryPath) || !Directory.Exists(directoryPath))
             return 0;
 
@@ -384,6 +389,7 @@ public static class ProjectPackageOperations
             return 0;
         }
 
+        incomplete = false;
         long total = 0;
         var stack = new Stack<string>();
         stack.Push(directoryPath);
@@ -396,10 +402,11 @@ public static class ProjectPackageOperations
             IEnumerable<string> entries;
             try
             {
-                entries = Directory.EnumerateFileSystemEntries(current);
+                entries = Directory.GetFileSystemEntries(current);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
+                incomplete = true;
                 continue;
             }
 
@@ -419,7 +426,7 @@ public static class ProjectPackageOperations
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
-                    // Skip transient or inaccessible entries.
+                    incomplete = true;
                 }
             }
         }
@@ -427,17 +434,21 @@ public static class ProjectPackageOperations
         return total;
     }
 
-    public static string FormatByteSize(long bytes)
+    public static string FormatByteSize(long bytes) => FormatBytes(bytes, 1024d);
+
+    // Home uses decimal storage units so the displayed MB and GB agree with the byte counts.
+    public static string FormatStorageSize(long bytes) => FormatBytes(bytes, 1000d);
+
+    private static string FormatBytes(long bytes, double kb)
     {
         if (bytes < 0)
             return "—";
-        if (bytes < 1024)
+        if (bytes < kb)
             return $"{bytes.ToString(CultureInfo.InvariantCulture)} B";
 
-        const double kb = 1024d;
-        const double mb = kb * 1024d;
-        const double gb = mb * 1024d;
-        const double tb = gb * 1024d;
+        var mb = kb * kb;
+        var gb = mb * kb;
+        var tb = gb * kb;
 
         if (bytes < mb)
         {

@@ -31,6 +31,33 @@ namespace Temno.App.Controls;
 
 public sealed partial class PreviewHostControl : UserControl
 {
+    /// <summary>
+    /// Returns the active Source-monitor visual frame when a media asset tab is open and readable.
+    /// Returns <c>false</c> when the timeline (program) monitor is active so callers fall back to
+    /// the timeline playhead resolver.
+    /// </summary>
+    public bool TryGetActiveReferenceFrame(out ActivePreviewFrameReference? reference)
+    {
+        reference = null;
+        if (_tabs.IsTimeline || _session is null || _tabs.Active.MediaRef is not { Length: > 0 } mediaRef)
+            return false;
+
+        var type = _tabs.Active.MediaType ?? ClipType.video;
+        if (type is not (ClipType.video or ClipType.image))
+            return false;
+
+        var path = _session.Resolver.ResolvePath(mediaRef);
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+            return false;
+
+        var entry = _session.Resolver.Entry(mediaRef);
+        var name = string.IsNullOrWhiteSpace(entry?.Name) ? _tabs.Active.Title : entry!.Name;
+        var frame = Math.Max(0, PlayheadFrame);
+        var seconds = type == ClipType.image ? 0.0 : Math.Max(0, MonitorRate.SecondsForFrames(frame));
+        reference = new ActivePreviewFrameReference(mediaRef, name, path, seconds, frame, IsSourceMonitor: true);
+        return true;
+    }
+
     public void OpenSourceTab(string mediaRef, string name, ClipType type, double durationSeconds = 0, int sourceFrame = 0)
     {
         if (_session is null) return;
@@ -57,6 +84,9 @@ public sealed partial class PreviewHostControl : UserControl
     public void InvalidateRelinkedMedia(IReadOnlyCollection<string> mediaRefs)
     {
         if (mediaRefs.Count == 0) return;
+        if (IsPlaying) PauseTransport();
+        CancelAudio();
+        _audioBuffer = null;
         _provider?.Invalidate();
         _playbackFrames.Reset();
         _displayFrame = -1;
@@ -89,7 +119,7 @@ public sealed partial class PreviewHostControl : UserControl
 
     public void TogglePlay()
     {
-        if (_clock?.IsPlaying == true)
+        if (IsPlaying)
         {
             PauseTransport();
             return;
@@ -104,7 +134,7 @@ public sealed partial class PreviewHostControl : UserControl
     /// </summary>
     public void PlayIfStopped()
     {
-        if (_clock?.IsPlaying == true) return;
+        if (IsPlaying) return;
         if (!CanPlayActiveTab()) return;
         EnsureClock();
         _ = StartPlaybackAsync();
@@ -113,19 +143,19 @@ public sealed partial class PreviewHostControl : UserControl
     public void Step(int delta)
     {
         EnsureClock();
-        if (_clock!.IsPlaying) PauseTransport();
+        if (IsPlaying) PauseTransport();
         PlayheadFrame = Math.Max(0, PlayheadFrame + delta);
     }
 
     public void GoToStart()
     {
-        if (_clock?.IsPlaying == true) PauseTransport();
+        if (IsPlaying) PauseTransport();
         PlayheadFrame = 0;
     }
 
     public void GoToEnd()
     {
-        if (_clock?.IsPlaying == true) PauseTransport();
+        if (IsPlaying) PauseTransport();
         PlayheadFrame = Math.Max(0, MonitorDurationFrames - 1);
     }
 
@@ -146,8 +176,8 @@ public sealed partial class PreviewHostControl : UserControl
     {
         if (_scrubbing) return;
         _transportGeneration++;
-        _audioCts?.Cancel();
         _scrubbing = true;
+        _lastScrubRefreshTicks = 0;
         _resumeAfterScrub = IsPlaying;
         if (IsPlaying)
             PauseTransport();
@@ -159,8 +189,9 @@ public sealed partial class PreviewHostControl : UserControl
         if (!_scrubbing) return;
         var resume = _resumeAfterScrub;
         _scrubbing = false;
+        _pendingFrame = null;
         _resumeAfterScrub = false;
-        _audioPlayback.StopScrub();
+        CancelAudio();
         if (UsesNativeVideo)
             SeekNativeToMonitorFrame(PlayheadFrame);
         else
@@ -222,9 +253,8 @@ public sealed partial class PreviewHostControl : UserControl
         _decodeGeneration++;
         _decodeCts?.Cancel();
         CancelPrerolls();
-        _audioCts?.Cancel();
-        _audioPlayback.Clear();
-        _audioProgram = null;
+        CancelAudio();
+        _audioBuffer = null;
         _decodeBusy = false;
         _pendingFrame = null;
         _displayFrame = -1;
@@ -378,6 +408,9 @@ public sealed partial class PreviewHostControl : UserControl
 
     private static bool ClipNeedsSoftwareComposite(Clip clip, int frame)
     {
+        // Native playback would show a masked clip unmasked; masks always take the renderer.
+        if (MaskMath.ClipHasAnyMask(clip))
+            return true;
         if (clip.Effects is { Count: > 0 } effects
             && effects.Any(effect =>
                 !string.IsNullOrEmpty(effect.Type)
@@ -645,6 +678,11 @@ public sealed partial class PreviewHostControl : UserControl
             PlaybackTrace("fire", _clock?.CurrentFrame ?? -1);
         if (!UsesNativeVideo)
         {
+            if (!_reportedAudioGap && _audioPlayback.MissingFrames > 0)
+            {
+                _reportedAudioGap = true;
+                SetAudioStatus("Audio interrupted: decoding fell behind playback.");
+            }
             _clock?.Tick();
             return;
         }
@@ -712,8 +750,7 @@ public sealed partial class PreviewHostControl : UserControl
             var frame = MonitorDurationFrames;
             _clock?.SeekToFrame(Math.Max(0, frame - 1));
             _clock?.Pause();
-            if (_audioPlayback.IsReady)
-                _audioPlayback.PauseAtFrame(_clock?.CurrentFrame ?? 0);
+            CancelAudio();
         });
     }
 
@@ -727,8 +764,7 @@ public sealed partial class PreviewHostControl : UserControl
             _clock?.Pause();
             _pendingNativePlay = false;
             SetStatusText(ShortStatus(message));
-            if (_audioPlayback.IsReady)
-                _audioPlayback.PauseAtFrame(_clock?.CurrentFrame ?? 0);
+            CancelAudio();
             RequestFrame(_clock?.CurrentFrame ?? 0, force: true);
             UpdateLabels(_clock?.CurrentFrame ?? 0);
         });
@@ -769,8 +805,7 @@ public sealed partial class PreviewHostControl : UserControl
             var last = Math.Max(0, MonitorDurationFrames - 1);
             _clock.SeekToFrame(last);
             _clock.Pause();
-            if (_audioPlayback.IsReady)
-                _audioPlayback.PauseAtFrame(last);
+            CancelAudio();
             return;
         }
 

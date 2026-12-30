@@ -99,7 +99,7 @@
                             BorderThickness="0"
                             CornerRadius="{StaticResource AppTheme.CornerRadius.None}"
                             Tag="Preview">
-                            <controls:PreviewHostControl x:Name="Preview" PlayheadChanged="Preview_PlayheadChanged" ProjectSettingsChanged="Panel_SessionMutated" />
+                            <controls:PreviewHostControl x:Name="Preview" PlayheadChanged="Preview_PlayheadChanged" ProjectSettingsChanged="Panel_SessionMutated" MaskEditorChanged="Preview_MaskEditorChanged" />
                         </Border>
 
                         <controls:GridResizeThumb x:Name="InspectorSplitter" Grid.Column="3" MinSize="150" MaxSize="480" Invert="True" Orientation="Vertical" />
@@ -118,7 +118,7 @@
                             <controls:InspectorControl
                                 x:Name="Inspector"
                                 ClipEdited="Panel_SessionMutated"
-                                ClipPreviewing="Inspector_ClipPreviewing"
+                                ClipPreviewing="Inspector_ClipPreviewing" MaskEditRequested="Inspector_MaskEditRequested"
                                 MediaLibraryChanged="Panel_SessionMutated"
                                 ProjectSettingsChanged="Panel_SessionMutated"
                                 SeekPlayheadRequested="Panel_SeekPlayheadRequested" />

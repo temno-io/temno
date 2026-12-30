@@ -9,11 +9,12 @@ namespace Temno.Media.Audio;
 /// </summary>
 public sealed class FfmpegAudioSource : IAudioSource
 {
-    private readonly IMediaProbe _probe;
+    private static readonly AudioProbeCache SharedProbes = new(new FfmpegMediaProbe());
+    private readonly AudioProbeCache _probes;
 
     public FfmpegAudioSource(IMediaProbe? probe = null)
     {
-        _probe = probe ?? new FfmpegMediaProbe();
+        _probes = probe is null ? SharedProbes : new AudioProbeCache(probe);
     }
 
     public async Task<AudioBuffer> ReadAudioAsync(
@@ -54,7 +55,7 @@ public sealed class FfmpegAudioSource : IAudioSource
             throw new ArgumentOutOfRangeException(nameof(durationSeconds), "Duration cannot be negative.");
         }
 
-        var info = await _probe.ProbeAsync(path, cancellationToken).ConfigureAwait(false);
+        var info = await _probes.GetAsync(path, cancellationToken).ConfigureAwait(false);
         if (!info.HasAudio)
         {
             throw new InvalidOperationException("The media file does not contain an audio stream.");

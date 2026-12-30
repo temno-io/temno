@@ -29,6 +29,8 @@ public static partial class EditCommands
                 return EditResult.Fail($"Clip not found: {clipId}");
             if (ownerTrack!.Locked)
                 return EditResult.Fail(TrackLockedError);
+            if (clip.IsAdjustmentLayer && !string.Equals(property, "opacity", StringComparison.OrdinalIgnoreCase))
+                return EditResult.Fail("Only opacity keyframes apply to an adjustment layer.");
 
             if (keyframeRows == null || keyframeRows.Count == 0)
             {

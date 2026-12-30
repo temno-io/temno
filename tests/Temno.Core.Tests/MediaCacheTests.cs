@@ -942,6 +942,216 @@ public class MediaCacheTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task ProxyTranscoder_PreCancelledToken_ThrowsWithoutCreatingOutput()
+    {
+        var source = WriteSourceFile();
+        var output = Path.Combine(_tempRoot, "precancelled.mp4");
+        var transcoder = new ProxyTranscoder();
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            transcoder.TranscodeAsync(source, output, 240, cts.Token).WaitAsync(TimeSpan.FromSeconds(5)));
+
+        Assert.False(File.Exists(output));
+    }
+
+    [Fact]
+    public async Task ProxyCache_PreCancelledToken_ThrowsWithoutCreatingTempOrFinalFile()
+    {
+        var source = WriteSourceFile();
+        var cache = new ProxyCache(_paths);
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            cache.GetOrCreateAsync(source, 240, cts.Token).WaitAsync(TimeSpan.FromSeconds(5)));
+
+        AssertProxyDirectoryHasNoOutputs(_paths.ProxiesDirectory);
+    }
+
+    [Fact]
+    public async Task ProxyTranscoder_MidTranscodeCancellation_ReapsProcessAndReleasesOutputFile()
+    {
+        if (!IsFfmpegAvailable())
+        {
+            return;
+        }
+
+        string? video = null;
+        try
+        {
+            video = await GenerateTestVideoAsync(
+                durationSeconds: 40, width: 1920, height: 1080, preset: "ultrafast", crf: 28, filter: "testsrc2");
+            var output = Path.Combine(_tempRoot, "cancelled-direct.mp4");
+            var transcoder = new ProxyTranscoder();
+            using var cts = new CancellationTokenSource();
+
+            var transcodeTask = transcoder.TranscodeAsync(video, output, 1080, cts.Token);
+            await WaitForFileWithBytesAsync(output, TimeSpan.FromSeconds(15));
+            cts.Cancel();
+
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                transcodeTask.WaitAsync(TimeSpan.FromSeconds(15)));
+
+            // Single-attempt delete with no retries proves ffmpeg exited and released its handle before unwinding.
+            Assert.True(File.Exists(output));
+            File.Delete(output);
+            Assert.False(File.Exists(output));
+        }
+        finally
+        {
+            TryDeleteFile(video);
+        }
+    }
+
+    [Fact]
+    public async Task ProxyCache_MidTranscodeCancellation_RepeatedAndConcurrent_LeavesNoTempOrFinalFiles()
+    {
+        if (!IsFfmpegAvailable())
+        {
+            return;
+        }
+
+        string? video = null;
+        try
+        {
+            video = await GenerateTestVideoAsync(
+                durationSeconds: 40, width: 1920, height: 1080, preset: "ultrafast", crf: 28, filter: "testsrc2");
+            var cache = new ProxyCache(_paths);
+
+            for (var i = 0; i < 3; i++)
+            {
+                var height = 1080 + i * 2;
+                var tempPrefix = ProxyCache.KeyFor(video, height) + ".writing-";
+                using var cts = new CancellationTokenSource();
+                var task = cache.GetOrCreateAsync(video, height, cts.Token);
+                try
+                {
+                    await WaitForTempFileWithPrefixBytesAsync(
+                        _paths.ProxiesDirectory, tempPrefix, TimeSpan.FromSeconds(15), task);
+                }
+                finally
+                {
+                    cts.Cancel();
+                }
+
+                try
+                {
+                    await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                        task.WaitAsync(TimeSpan.FromSeconds(15)));
+                }
+                finally
+                {
+                    try { await task.WaitAsync(TimeSpan.FromSeconds(15)); } catch { }
+                }
+
+                AssertProxyDirectoryHasNoOutputs(_paths.ProxiesDirectory);
+            }
+
+            var workers = Enumerable.Range(0, 4).Select(k =>
+            {
+                var height = 1080 + k * 2;
+                var key = ProxyCache.KeyFor(video, height);
+                return (Height: height, TempPrefix: key + ".writing-", Cts: new CancellationTokenSource());
+            }).ToArray();
+
+            var transcodeTasks = new Task<string>[workers.Length];
+            var waitTasks = new Task[workers.Length];
+            try
+            {
+                // Start all four transcodes up front so they overlap in the same proxy cache directory.
+                for (var k = 0; k < workers.Length; k++)
+                {
+                    var worker = workers[k];
+                    transcodeTasks[k] = cache.GetOrCreateAsync(video, worker.Height, worker.Cts.Token);
+                }
+
+                // Cancel each operation once its own non-empty temp file appears, avoiding a shared all-4 barrier.
+                for (var k = 0; k < workers.Length; k++)
+                {
+                    var worker = workers[k];
+                    var transcodeTask = transcodeTasks[k];
+                    waitTasks[k] = Task.Run(async () =>
+                    {
+                        try
+                        {
+                            await WaitForTempFileWithPrefixBytesAsync(
+                                _paths.ProxiesDirectory,
+                                worker.TempPrefix,
+                                TimeSpan.FromSeconds(20),
+                                transcodeTask);
+                        }
+                        finally
+                        {
+                            worker.Cts.Cancel();
+                        }
+                    });
+                }
+
+                await Task.WhenAll(waitTasks).WaitAsync(TimeSpan.FromSeconds(25));
+
+                foreach (var task in transcodeTasks)
+                {
+                    await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                        task.WaitAsync(TimeSpan.FromSeconds(20)));
+                }
+
+                AssertProxyDirectoryHasNoOutputs(_paths.ProxiesDirectory);
+            }
+            finally
+            {
+                foreach (var worker in workers)
+                {
+                    try { worker.Cts.Cancel(); } catch { }
+                }
+
+                foreach (var waitTask in waitTasks)
+                {
+                    if (waitTask is null) continue;
+                    try { await waitTask.WaitAsync(TimeSpan.FromSeconds(25)); } catch { }
+                }
+
+                foreach (var task in transcodeTasks)
+                {
+                    if (task is null) continue;
+                    try { await task.WaitAsync(TimeSpan.FromSeconds(20)); } catch { }
+                }
+
+                foreach (var worker in workers)
+                {
+                    worker.Cts.Dispose();
+                }
+            }
+        }
+        finally
+        {
+            TryDeleteFile(video);
+        }
+    }
+
+    [Fact]
+    public async Task ProxyTranscoder_CorruptSource_ThrowsWithStderrAndLeavesNoTempFile()
+    {
+        if (!IsFfmpegAvailable())
+        {
+            return;
+        }
+
+        var corrupt = WriteSourceFile("corrupt.mp4", "definitely not a valid mp4 stream");
+        var cache = new ProxyCache(_paths);
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            cache.GetOrCreateAsync(corrupt, 240).WaitAsync(TimeSpan.FromSeconds(15)));
+
+        Assert.Contains("ffmpeg exited with code", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("Stderr:", ex.Message, StringComparison.Ordinal);
+        var stderrMarker = ex.Message.IndexOf("Stderr:", StringComparison.Ordinal);
+        Assert.False(string.IsNullOrWhiteSpace(ex.Message[(stderrMarker + "Stderr:".Length)..]));
+        AssertProxyDirectoryHasNoOutputs(_paths.ProxiesDirectory);
+    }
+
     // ---- helpers (same pattern as MediaProbeTests) ----
 
     private bool IsFfmpegAvailable()
@@ -971,11 +1181,19 @@ public class MediaCacheTests : IDisposable
         }
     }
 
-    private async Task<string> GenerateTestVideoAsync()
+    private async Task<string> GenerateTestVideoAsync(
+        int durationSeconds = 1,
+        int width = 1280,
+        int height = 720,
+        string? preset = null,
+        int? crf = null,
+        string filter = "testsrc")
     {
         var tempPath = Path.Combine(Path.GetTempPath(), $"temno_test_{Guid.NewGuid():N}.mp4");
         var ffmpegPath = FFmpegResolver.GetFFmpegPath();
-        var arguments = $"-y -f lavfi -i testsrc=duration=1:size=1280x720:rate=30 -c:v libx264 -pix_fmt yuv420p \"{tempPath}\"";
+        var presetArg = preset is null ? string.Empty : $" -preset {preset}";
+        var crfArg = crf is null ? string.Empty : $" -crf {crf.Value}";
+        var arguments = $"-y -f lavfi -i {filter}=duration={durationSeconds}:size={width}x{height}:rate=30 -c:v libx264{presetArg}{crfArg} -pix_fmt yuv420p \"{tempPath}\"";
 
         using var process = new Process();
         process.StartInfo.FileName = ffmpegPath;
@@ -996,6 +1214,92 @@ public class MediaCacheTests : IDisposable
         }
 
         return tempPath;
+    }
+
+    private static async Task WaitForFileWithBytesAsync(string path, TimeSpan timeout)
+    {
+        var sw = Stopwatch.StartNew();
+        while (sw.Elapsed < timeout)
+        {
+            if (File.Exists(path))
+            {
+                try
+                {
+                    if (new FileInfo(path).Length > 0)
+                    {
+                        return;
+                    }
+                }
+                catch (IOException)
+                {
+                }
+            }
+
+            await Task.Delay(5);
+        }
+
+        throw new TimeoutException($"Timed out waiting for '{path}' to appear and receive bytes.");
+    }
+
+    private static async Task WaitForTempFileWithPrefixBytesAsync(
+        string directory,
+        string fileNamePrefix,
+        TimeSpan timeout,
+        Task ownerTask)
+    {
+        var sw = Stopwatch.StartNew();
+        while (sw.Elapsed < timeout)
+        {
+            if (ownerTask.IsCompleted)
+            {
+                await ownerTask;
+                throw new InvalidOperationException(
+                    $"Transcode completed before a non-empty temp file matching '{fileNamePrefix}' appeared.");
+            }
+
+            if (Directory.Exists(directory))
+            {
+                foreach (var file in Directory.GetFiles(directory))
+                {
+                    if (!Path.GetFileName(file).StartsWith(fileNamePrefix, StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    try
+                    {
+                        if (new FileInfo(file).Length > 0)
+                        {
+                            return;
+                        }
+                    }
+                    catch (IOException)
+                    {
+                    }
+                }
+            }
+
+            await Task.Delay(5);
+        }
+
+        throw new TimeoutException(
+            $"Timed out waiting for a temporary proxy file starting with '{fileNamePrefix}' in '{directory}'.");
+    }
+
+    private static void AssertProxyDirectoryHasNoOutputs(string directory)
+    {
+        if (!Directory.Exists(directory))
+        {
+            return;
+        }
+
+        var files = Directory.GetFiles(directory);
+        var temps = files.Where(f => Path.GetFileName(f).Contains(".writing-", StringComparison.Ordinal)).ToArray();
+        var finals = files.Where(f =>
+            !Path.GetFileName(f).Contains(".writing-", StringComparison.Ordinal) &&
+            Path.GetExtension(f).Equals(".mp4", StringComparison.OrdinalIgnoreCase)).ToArray();
+        Assert.Empty(temps);
+        Assert.Empty(finals);
     }
 
     private static void TryDeleteFile(string? path)

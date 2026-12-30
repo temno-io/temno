@@ -128,15 +128,124 @@ public sealed class CaptionKaraokeTests
     }
 
     [Fact]
-    public void EntranceAndTypewriterPresetsProduceNoWordStates()
+    public void EntrancePresetsProduceNoWordStates()
     {
         Assert.Null(TextAnimator.Evaluate(null, Line, 5, 40, Timings()).Words);
         Assert.Null(TextAnimator.Evaluate(Anim("fadeIn"), Line, 5, 40, Timings()).Words);
-        Assert.Null(TextAnimator.Evaluate(Anim("typewriter"), Line, 5, 40, Timings()).Words);
-        Assert.Equal(
-            "hel",
-            TextAnimator.Evaluate(
-                new TextAnimation { Preset = "typewriter", PerWordFrames = 1 }, Line, 3, 40).VisibleText);
+    }
+
+    // ------------------------------------------------------------------ typewriter (Mac renderTypewriter)
+
+    private static string Typed(int rel, List<WordTiming>? timings, int duration = 40)
+        => Line[..TextAnimator.TypewriterReveal(Line, rel, duration, timings).VisibleLength];
+
+    [Theory]
+    [InlineData(0, "")]
+    [InlineData(3, "h")]                       // 3 of 9 steps through a five-letter word
+    [InlineData(9, "hello")]
+    [InlineData(10, "hello ")]                 // the next word's turn has come, none of it typed yet
+    [InlineData(15, "hello br")]
+    [InlineData(29, "hello brave new")]
+    [InlineData(32, "hello brave new wo")]
+    [InlineData(36, "hello brave new world")]  // the last word ends 4 frames early to hold the line
+    [InlineData(39, "hello brave new world")]
+    public void TypewriterFollowsTheWordTimings(int rel, string expected)
+        => Assert.Equal(expected, Typed(rel, Timings()));
+
+    [Fact]
+    public void TypewriterTypesEachWordAsItIsSpoken_NotAtAFixedRate()
+    {
+        // A slow first word and three quick ones: the old fixed rate of perWordFrames frames per
+        // character (6 by default) would still be on "hello" when this caption leaves the screen.
+        List<WordTiming> timings =
+        [
+            new() { Text = "hello", StartFrame = 0, EndFrame = 20 },
+            new() { Text = "brave", StartFrame = 20, EndFrame = 25 },
+            new() { Text = "new", StartFrame = 25, EndFrame = 28 },
+            new() { Text = "world", StartFrame = 28, EndFrame = 40 },
+        ];
+        Assert.Equal("he", Typed(9, timings));
+        Assert.Equal("hello brave", Typed(25, timings).TrimEnd());
+        Assert.Equal(Line, Typed(39, timings));
+        // perWordFrames plays no part.
+        var slow = new TextAnimation { Preset = "typewriter", PerWordFrames = 60 };
+        var state = TextAnimator.Evaluate(slow, Line, 39, 40, timings);
+        Assert.Equal(Line.Length, state.Words!.Max(w => w.Start + w.Length));
+    }
+
+    // The Mac types by Character. An emoji is two UTF-16 units and a family emoji many more, and a letter can
+    // carry its accent as a second unit: each appears whole or not at all.
+    [Theory]
+    [InlineData("\U0001F600")]
+    [InlineData("go \U0001F468\u200D\U0001F469\u200D\U0001F467 now")]
+    [InlineData("cafe\u0301 ole\u0301")]
+    public void TypewriterNeverShowsPartOfACharacter(string text)
+    {
+        var whole = System.Globalization.StringInfo.ParseCombiningCharacters(text).Append(text.Length).ToHashSet();
+        var lengths = new HashSet<int>();
+        for (var rel = 0; rel < 40; rel++)
+        {
+            var visible = TextAnimator.TypewriterReveal(text, rel, 40).VisibleLength;
+            Assert.Contains(visible, whole);
+            lengths.Add(visible);
+        }
+        Assert.Contains(text.Length, lengths);
+    }
+
+    [Fact]
+    public void TypewriterWithoutTimingsTypesAcrossTheWholeClip()
+    {
+        // Four words over 40 frames is the same even split as Timings().
+        for (var rel = 0; rel < 40; rel++)
+            Assert.Equal(Typed(rel, Timings()), Typed(rel, null));
+    }
+
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(14, true)]
+    [InlineData(15, false)]
+    [InlineData(29, false)]
+    [InlineData(30, true)]
+    [InlineData(45, false)]
+    [InlineData(58, false)]   // 58 / 15 is odd
+    [InlineData(60, false)]   // past the 18-frame hold after the last word
+    public void TypewriterCaretBlinksUntilShortlyAfterTheLastWord(int rel, bool caret)
+        => Assert.Equal(caret, TextAnimator.TypewriterReveal(Line, rel, 100, Timings()).Caret);
+
+    [Fact]
+    public void TypewriterDrawsTheTypedPartOfEachWordOnTheFullLine()
+    {
+        // The full line stays the rasterized string, so letters appear where the finished line
+        // has them; the typed part of each word is a run.
+        var state = TextAnimator.Evaluate(Anim("typewriter"), Line, 32, 40, Timings(), White);
+        Assert.Equal(Line, state.VisibleText);
+        Assert.Equal(["hello", "brave", "new", "wo"], state.Words!.Select(w => Line.Substring(w.Start, w.Length)).ToArray());
+        Assert.All(state.Words!, w => Assert.Equal((1.0, 1.0, 0.0), (w.Opacity, w.Scale, w.OffsetY)));
+        Assert.Equal(TextAnimator.TypewriterCaret, state.Words![^1].Suffix);   // frame 32: caret on
+        Assert.All(state.Words!.Take(3), w => Assert.Null(w.Suffix));
+
+        // Caret off: the same letters, no suffix.
+        var off = TextAnimator.Evaluate(Anim("typewriter"), Line, 15, 40, Timings(), White);
+        Assert.Equal(["hello", "br"], off.Words!.Select(w => Line.Substring(w.Start, w.Length)).ToArray());
+        Assert.All(off.Words!, w => Assert.Null(w.Suffix));
+    }
+
+    [Fact]
+    public void TypewriterCaretStandsAloneBeforeAWordIsTyped()
+    {
+        // Nothing typed yet: a caret at the start of the line.
+        var first = Assert.Single(TextAnimator.Evaluate(Anim("typewriter"), Line, 0, 40, Timings(), White).Words!);
+        Assert.Equal((0, 0, TextAnimator.TypewriterCaret), (first.Start, first.Length, first.Suffix));
+
+        // "hello" typed and the next word's turn just come: the caret waits at that word.
+        var waiting = TextAnimator.Evaluate(Anim("typewriter"), Line, 10, 40, Timings(), White).Words!;
+        Assert.Equal(2, waiting.Count);
+        Assert.Equal("hello", Line.Substring(waiting[0].Start, waiting[0].Length));
+        Assert.Equal((6, 0, TextAnimator.TypewriterCaret), (waiting[1].Start, waiting[1].Length, waiting[1].Suffix));
+
+        // Caret off with nothing typed: nothing to draw.
+        List<WordTiming> late = [new() { Text = "hello", StartFrame = 20, EndFrame = 30 }];
+        Assert.Empty(TextAnimator.Evaluate(Anim("typewriter"), "hello", 16, 40, late, White).Words!);
     }
 
     // ------------------------------------------------------------------ per-word states

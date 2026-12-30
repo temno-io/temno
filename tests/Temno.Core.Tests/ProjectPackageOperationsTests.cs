@@ -1,3 +1,5 @@
+using Temno.Core.IO;
+using Temno.Core.Models;
 using Temno.Core.Project;
 using Xunit;
 
@@ -34,6 +36,105 @@ public sealed class ProjectPackageOperationsTests : IDisposable
         if (payloadBytes > 0)
             File.WriteAllBytes(Path.Combine(pkg, ProjectConstants.MediaDirectoryName, "clip.bin"), new byte[payloadBytes]);
         return pkg;
+    }
+
+    private static void SaveLinks(string package, params string[] files)
+    {
+        var manifest = new MediaManifest
+        {
+            Entries = files.Select((path, i) => new MediaManifestEntry
+            {
+                Id = $"source-{i}",
+                Source = MediaSource.External(path),
+            }).ToList(),
+        };
+        File.WriteAllBytes(Path.Combine(package, ProjectConstants.ManifestFilename), manifest.Encode());
+    }
+
+    [Fact]
+    public void Storage_CountsLinkedFilesOnce_AndRecyclesOnlyThePackage()
+    {
+        var package = CreatePackage("Film.temno");
+        var source = Path.Combine(_root, "take.mov");
+        File.WriteAllBytes(source, new byte[8192]);
+        var inside = Path.Combine(package, ProjectConstants.MediaDirectoryName, "clip.bin");
+        SaveLinks(package, source, Path.Combine(_root, ".", "take.mov"), source, inside);
+        ExternalMediaGrants.Add(package, [ExternalMediaAccess.CreateGrant(source)!, ExternalMediaAccess.CreateGrant(inside)!]);
+        var embedded = ProjectPackageOperations.CalculateDirectorySizeBytes(package);
+
+        var size = ProjectStorage.Measure(package).Size;
+
+        Assert.Equal(new ProjectSize(embedded, 8192, false), size);
+        Assert.Equal(embedded + 8192, size.TotalBytes);
+        var deletion = ProjectPackageOperations.DeleteToRecycleBin(package, p => Directory.Delete(p, true));
+        Assert.Equal(embedded, deletion.FreedBytes);
+        Assert.True(File.Exists(source));
+    }
+
+    [Fact]
+    public void Storage_UnapprovedMissingAndChangedLinks_ArePartialAndDoNotChangeGrants()
+    {
+        var package = CreatePackage("Unavailable.temno");
+        var paths = new[] { "ok.wav", "unapproved.wav", "changed.wav", "missing.wav", "pending.wav" }
+            .Select(name => Path.Combine(_root, name)).ToArray();
+        foreach (var path in paths.Where(p => p != paths[3]))
+            File.WriteAllBytes(path, new byte[1200]);
+        SaveLinks(package, paths);
+        ExternalMediaGrants.Add(package, [
+            ExternalMediaAccess.CreateGrant(paths[0])!,
+            new ExternalMediaGrant(paths[2], paths[0]),
+            new ExternalMediaGrant(paths[3], paths[3]),
+            new ExternalMediaGrant(paths[4], ""),
+        ]);
+        var grants = ExternalMediaGrants.For(package);
+        var size = ProjectStorage.Measure(package).Size;
+        Assert.Equal(1200, size.LinkedBytes);
+        Assert.True(size.IsIncomplete);
+        Assert.StartsWith("≥ ", size.Label);
+        Assert.Contains("unavailable", size.Details);
+        Assert.Equal(grants, ExternalMediaGrants.For(package));
+    }
+
+    [Fact]
+    public void Storage_SharedSourcesAreCountedOnceAcrossProjectsAndFilteredSelections()
+    {
+        var first = CreatePackage("One.temno");
+        var second = CreatePackage("Two.temno");
+        var source = Path.Combine(_root, "shared.wav");
+        File.WriteAllBytes(source, new byte[5000]);
+        var insideSecond = Path.Combine(second, ProjectConstants.MediaDirectoryName, "clip.bin");
+        SaveLinks(first, source, insideSecond);
+        SaveLinks(second, source);
+        ExternalMediaGrants.Add(first, [ExternalMediaAccess.CreateGrant(source)!, ExternalMediaAccess.CreateGrant(insideSecond)!]);
+        ExternalMediaGrants.Add(second, [ExternalMediaAccess.CreateGrant(source)!]);
+        var a = ProjectStorage.Measure(first);
+        var b = ProjectStorage.Measure(second);
+        Assert.Equal(5256, a.Size.LinkedBytes);
+        Assert.Equal(5000, b.Size.LinkedBytes);
+        Assert.Null(ProjectStorage.CombinedSize([null]));
+        Assert.Equal(a.Size, ProjectStorage.CombinedSize([null, a]));
+        Assert.Equal(new ProjectSize(a.Size.PackageBytes + b.Size.PackageBytes, 5000, false),
+            ProjectStorage.CombinedSize([a, b, a]));
+    }
+
+    [Fact]
+    public void Storage_NoManifestCountsPackage_BadManifestIsPartial_AndCancellationPropagates()
+    {
+        var package = CreatePackage("Local.temno");
+        var bytes = ProjectPackageOperations.CalculateDirectorySizeBytes(package);
+        Assert.Equal(new ProjectSize(bytes, 0, false), ProjectStorage.Measure(package).Size);
+        File.WriteAllText(Path.Combine(package, ProjectConstants.ManifestFilename), "{");
+        Assert.Equal(new ProjectSize(bytes + 1, 0, true), ProjectStorage.Measure(package).Size);
+        Assert.Throws<OperationCanceledException>(() => ProjectStorage.Measure(package, new CancellationToken(true)));
+    }
+
+    [Fact]
+    public void Storage_UsesDecimalUnitsForTheCompleteProjectAndBreakdown()
+    {
+        var size = new ProjectSize(43_095_757, 30_572_109_143, false);
+        Assert.Equal("30.62 GB", size.Label);
+        Assert.Contains("43.1 MB", size.Details);
+        Assert.Contains("30.57 GB", size.Details);
     }
 
     [Fact]

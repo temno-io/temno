@@ -183,8 +183,9 @@ $whisperModelInfo = Assert-TemnoWhisperModelFile -Path $whisperModelPath
 Write-Host "Whisper model verified: $($whisperModelInfo.Bytes) bytes, SHA-256 $($whisperModelInfo.Sha256)" -ForegroundColor DarkGray
 
 & (Join-Path $PSScriptRoot 'ensure-siglip-model.ps1')
+& (Join-Path $PSScriptRoot 'ensure-silero-vad-model.ps1')
 $siglipModelInfo = Assert-TemnoSiglipModelFile -Path $siglipModelPath
-Write-Host "SigLIP 2 model verified: $($siglipModelInfo.Bytes) bytes, SHA-256 $($siglipModelInfo.Sha256)" -ForegroundColor DarkGray
+Write-Host "SigLIP 2 models verified: vision $($siglipModelInfo.Bytes) B, text $($siglipModelInfo.TextBytes) B, tokenizer $($siglipModelInfo.TokenizerBytes) B" -ForegroundColor DarkGray
 
 # The MSIX's ffmpeg/ comes from the NuGet package Temno.FFmpeg.Runtime.win-x64, which the app's build checks file by
 # file. ensure-ffmpeg.ps1 runs the same files and returns the manifest the finished package must match:
@@ -286,6 +287,7 @@ $verifyPackageScript = Join-Path $PSScriptRoot 'verify-msix-package.ps1'
 
 $packagedWhisperInfo = Assert-TemnoWhisperPackageEntry -PackagePath $package.FullName
 $packagedSiglipInfo = Assert-TemnoSiglipPackageEntry -PackagePath $package.FullName
+$packagedSileroInfo = Assert-TemnoSileroPackageEntry -PackagePath $package.FullName
 Assert-TemnoFfmpegPackage -PackagePath $package.FullName -Pin $ffmpegPin
 Assert-TemnoPackageRootNotices -PackagePath $package.FullName -RepoRoot $repoRoot -FfmpegNoticesPath $ffmpegNotices
 $packagedVcRuntime = Assert-TemnoVcRuntimePackaged -PackagePath $package.FullName -ExpectedHashes $vcRuntime.Files
@@ -345,6 +347,12 @@ $result = [pscustomobject]@{
     WhisperModelSha256 = $packagedWhisperInfo.Sha256
     SiglipModelBytes = $packagedSiglipInfo.Bytes
     SiglipModelSha256 = $packagedSiglipInfo.Sha256
+    SiglipTextModelBytes = $packagedSiglipInfo.TextBytes
+    SiglipTextModelSha256 = $packagedSiglipInfo.TextSha256
+    SiglipTokenizerBytes = $packagedSiglipInfo.TokenizerBytes
+    SiglipTokenizerSha256 = $packagedSiglipInfo.TokenizerSha256
+    SileroModelBytes = $packagedSileroInfo.Bytes
+    SileroModelSha256 = $packagedSileroInfo.Sha256
     FfmpegVersion = $ffmpegPin.Version
     FfmpegSourceCommit = $ffmpegPin.SourceCommit
     FfmpegSourceSha256 = $ffmpegPin.SourceSha256

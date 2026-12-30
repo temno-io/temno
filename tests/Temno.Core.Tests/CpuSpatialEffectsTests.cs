@@ -95,9 +95,14 @@ public sealed class CpuSpatialEffectsTests
         var fadeEnd = TextAnimator.Evaluate(new TextAnimation { Preset = "fadeIn" }, "Hi", rel: 30, clipDurationFrames: 30);
         Assert.Equal(1, fadeEnd.Opacity, 3);
 
+        // One word and no timings: it types across the clip and finishes at frame 28 of 40,
+        // leaving the full word on screen for the hold.
+        Assert.Equal(2, TextAnimator.TypewriterReveal("ABCD", rel: 14, clipDurationFrames: 40).VisibleLength);
+        Assert.Equal(4, TextAnimator.TypewriterReveal("ABCD", rel: 28, clipDurationFrames: 40).VisibleLength);
         var tw = TextAnimator.Evaluate(
             new TextAnimation { Preset = "typewriter", PerWordFrames = 2 },
-            "ABCD", rel: 4, clipDurationFrames: 40);
-        Assert.Equal("AB", tw.VisibleText);
+            "ABCD", rel: 14, clipDurationFrames: 40);
+        Assert.Equal("ABCD", tw.VisibleText);
+        Assert.Equal((0, 2), (tw.Words![0].Start, tw.Words![0].Length));
     }
 }

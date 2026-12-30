@@ -23,20 +23,25 @@ public sealed class CpuEffectsRenderer : IFrameEffectsRenderer
     public FrameBufferPool? OutputPool { get; set; }
 
     public VideoFrame Apply(VideoFrame source, IReadOnlyList<Effect>? effects, int clipRelativeFrame)
-        => ApplyCore(source, effects, clipRelativeFrame, OutputPool);
+        => ApplyCore(source, effects, clipRelativeFrame, OutputPool, maskSpace: null);
+
+    public VideoFrame Apply(VideoFrame source, IReadOnlyList<Effect>? effects, int clipRelativeFrame, MaskSpace maskSpace)
+        => ApplyCore(source, effects, clipRelativeFrame, OutputPool, maskSpace);
 
     internal VideoFrame Apply(
         VideoFrame source,
         IReadOnlyList<Effect>? effects,
         int clipRelativeFrame,
-        FrameBufferPool? outputPool)
-        => ApplyCore(source, effects, clipRelativeFrame, outputPool);
+        FrameBufferPool? outputPool,
+        MaskSpace? maskSpace = null)
+        => ApplyCore(source, effects, clipRelativeFrame, outputPool, maskSpace);
 
     private static VideoFrame ApplyCore(
         VideoFrame source,
         IReadOnlyList<Effect>? effects,
         int clipRelativeFrame,
-        FrameBufferPool? outputPool)
+        FrameBufferPool? outputPool,
+        MaskSpace? maskSpace)
     {
         ArgumentNullException.ThrowIfNull(source);
         if (clipRelativeFrame < 0)
@@ -63,6 +68,13 @@ public sealed class CpuEffectsRenderer : IFrameEffectsRenderer
 
         var w = source.Width;
         var h = source.Height;
+        var space = maskSpace ?? MaskSpace.Whole(w, h);
+        if (space.Width != w || space.Height != h)
+            throw new MaskRenderException($"mask window {space.Width}x{space.Height} does not match the {w}x{h} frame");
+
+        if (MaskMath.AnyEffectMasked(effects))
+            return ApplyMaskedStack(source, effects, clipRelativeFrame, outputPool, space, isRgba);
+
         var redIndex = isRgba ? 0 : 2;
         var blueIndex = isRgba ? 2 : 0;
 
@@ -96,58 +108,7 @@ public sealed class CpuEffectsRenderer : IFrameEffectsRenderer
                     colorRun.Clear();
                 }
 
-                switch (effect.Type)
-                {
-                    case "blur.gaussian":
-                        CpuSpatialEffects.GaussianBlur(output, w, h, redIndex, blueIndex,
-                            ResolveParameter(effect, "radius", clipRelativeFrame));
-                        break;
-                    case "blur.sharpen":
-                        CpuSpatialEffects.Sharpen(output, w, h, redIndex, blueIndex,
-                            ResolveParameter(effect, "amount", clipRelativeFrame));
-                        break;
-                    case "blur.noiseReduction":
-                        CpuSpatialEffects.NoiseReduction(output, w, h, redIndex, blueIndex,
-                            ResolveParameter(effect, "amount", clipRelativeFrame));
-                        break;
-                    case "blur.motion":
-                        CpuSpatialEffects.MotionBlur(output, w, h, redIndex, blueIndex,
-                            ResolveParameter(effect, "radius", clipRelativeFrame),
-                            ResolveParameter(effect, "angle", clipRelativeFrame));
-                        break;
-                    case "stylize.grain":
-                        CpuSpatialEffects.Grain(output, w, h, redIndex, blueIndex,
-                            ResolveParameter(effect, "amount", clipRelativeFrame),
-                            ResolveParameter(effect, "size", clipRelativeFrame),
-                            clipRelativeFrame);
-                        break;
-                    case "stylize.vignette":
-                        CpuSpatialEffects.Vignette(output, w, h, redIndex, blueIndex,
-                            ResolveParameter(effect, "amount", clipRelativeFrame),
-                            ResolveParameter(effect, "midpoint", clipRelativeFrame),
-                            ResolveParameter(effect, "roundness", clipRelativeFrame),
-                            ResolveParameter(effect, "feather", clipRelativeFrame));
-                        break;
-                    case "stylize.glow":
-                        CpuSpatialEffects.Glow(output, w, h, redIndex, blueIndex,
-                            ResolveParameter(effect, "intensity", clipRelativeFrame),
-                            ResolveParameter(effect, "radius", clipRelativeFrame),
-                            ResolveParameter(effect, "threshold", clipRelativeFrame),
-                            ResolveParameter(effect, "warmth", clipRelativeFrame));
-                        break;
-                    case "detail.clarity":
-                        CpuSpatialEffects.Clarity(output, w, h, redIndex, blueIndex,
-                            ResolveParameter(effect, "clarity", clipRelativeFrame),
-                            ResolveParameter(effect, "dehaze", clipRelativeFrame));
-                        break;
-                    case "key.chroma":
-                        CpuSpatialEffects.ChromaKey(output, w, h, redIndex, blueIndex,
-                            ResolveParameter(effect, "keyHue", clipRelativeFrame),
-                            ResolveParameter(effect, "tolerance", clipRelativeFrame),
-                            ResolveParameter(effect, "softness", clipRelativeFrame),
-                            ResolveParameter(effect, "spill", clipRelativeFrame));
-                        break;
-                }
+                ApplySpatialEffect(effect, output, w, h, redIndex, blueIndex, clipRelativeFrame, space);
             }
 
             if (colorRun is { Count: > 0 })
@@ -159,6 +120,216 @@ public sealed class CpuEffectsRenderer : IFrameEffectsRenderer
         {
             outputFrame.Dispose();
             throw;
+        }
+    }
+
+    private static void ApplySpatialEffect(
+        Effect effect, byte[] output, int w, int h, int redIndex, int blueIndex, int clipRelativeFrame, MaskSpace space)
+    {
+        switch (effect.Type)
+        {
+            case "blur.gaussian":
+                CpuSpatialEffects.GaussianBlur(output, w, h, redIndex, blueIndex,
+                    ResolveParameter(effect, "radius", clipRelativeFrame));
+                break;
+            case "blur.sharpen":
+                CpuSpatialEffects.Sharpen(output, w, h, redIndex, blueIndex,
+                    ResolveParameter(effect, "amount", clipRelativeFrame));
+                break;
+            case "blur.noiseReduction":
+                CpuSpatialEffects.NoiseReduction(output, w, h, redIndex, blueIndex,
+                    ResolveParameter(effect, "amount", clipRelativeFrame));
+                break;
+            case "blur.motion":
+                CpuSpatialEffects.MotionBlur(output, w, h, redIndex, blueIndex,
+                    ResolveParameter(effect, "radius", clipRelativeFrame),
+                    ResolveParameter(effect, "angle", clipRelativeFrame));
+                break;
+            case "blur.mosaic":
+                CpuSpatialEffects.Mosaic(output, w, h,
+                    ResolveParameter(effect, "size", clipRelativeFrame), space);
+                break;
+            case "stylize.grain":
+                CpuSpatialEffects.Grain(output, w, h, redIndex, blueIndex,
+                    ResolveParameter(effect, "amount", clipRelativeFrame),
+                    ResolveParameter(effect, "size", clipRelativeFrame),
+                    clipRelativeFrame);
+                break;
+            case "stylize.vignette":
+                CpuSpatialEffects.Vignette(output, w, h, redIndex, blueIndex,
+                    ResolveParameter(effect, "amount", clipRelativeFrame),
+                    ResolveParameter(effect, "midpoint", clipRelativeFrame),
+                    ResolveParameter(effect, "roundness", clipRelativeFrame),
+                    ResolveParameter(effect, "feather", clipRelativeFrame));
+                break;
+            case "stylize.glow":
+                CpuSpatialEffects.Glow(output, w, h, redIndex, blueIndex,
+                    ResolveParameter(effect, "intensity", clipRelativeFrame),
+                    ResolveParameter(effect, "radius", clipRelativeFrame),
+                    ResolveParameter(effect, "threshold", clipRelativeFrame),
+                    ResolveParameter(effect, "warmth", clipRelativeFrame));
+                break;
+            case "detail.clarity":
+                CpuSpatialEffects.Clarity(output, w, h, redIndex, blueIndex,
+                    ResolveParameter(effect, "clarity", clipRelativeFrame),
+                    ResolveParameter(effect, "dehaze", clipRelativeFrame));
+                break;
+            case "key.chroma":
+                CpuSpatialEffects.ChromaKey(output, w, h, redIndex, blueIndex,
+                    ResolveParameter(effect, "keyHue", clipRelativeFrame),
+                    ResolveParameter(effect, "tolerance", clipRelativeFrame),
+                    ResolveParameter(effect, "softness", clipRelativeFrame),
+                    ResolveParameter(effect, "spill", clipRelativeFrame));
+                break;
+        }
+    }
+
+    /// <summary>
+    /// A stack with at least one masked effect. Effects run in order; a masked effect blends its
+    /// output with its input by its mask's coverage. Where no effect mask covers a pixel, the pixel
+    /// is copied from the stack rendered without the masked effects, so it is byte-identical to the
+    /// render with those effects off even when unmasked colour effects on both sides of a masked one
+    /// would otherwise round once more than the fused single pass.
+    /// </summary>
+    private static VideoFrame ApplyMaskedStack(
+        VideoFrame source,
+        IReadOnlyList<Effect> effects,
+        int clipRelativeFrame,
+        FrameBufferPool? outputPool,
+        MaskSpace space,
+        bool isRgba)
+    {
+        var w = source.Width;
+        var h = source.Height;
+        var requiredLength = checked(w * h * 4);
+        var redIndex = isRgba ? 0 : 2;
+        var blueIndex = isRgba ? 2 : 0;
+
+        // Rasterise every mask before touching pixels: an invalid mask fails the frame up front.
+        var coverages = new Dictionary<Effect, byte[]>(ReferenceEqualityComparer.Instance);
+        var union = new byte[w * h];
+        var unmasked = new List<Effect>(effects.Count);
+        foreach (var effect in effects)
+        {
+            if (!effect.Enabled) continue;
+            if (!MaskMath.HasActive(effect.Masks))
+            {
+                unmasked.Add(effect);
+                continue;
+            }
+
+            var coverage = MaskRasterizer.CoverageBytes(effect.Masks, clipRelativeFrame, space)!;
+            if (coverage.Length != union.Length)
+                throw new MaskRenderException("effect mask coverage does not match the frame");
+            coverages[effect] = coverage;
+            for (var i = 0; i < union.Length; i++)
+            {
+                if (coverage[i] > union[i]) union[i] = coverage[i];
+            }
+        }
+
+        var outputFrame = outputPool?.Rent(w, h, source.PixelFormat)
+            ?? new VideoFrame(w, h, new byte[requiredLength], source.PixelFormat);
+        VideoFrame? outside = null;
+        byte[]? before = null;
+        try
+        {
+            var output = outputFrame.Data;
+            Buffer.BlockCopy(source.Data, 0, output, 0, requiredLength);
+            List<ColorOperation>? colorRun = null;
+
+            foreach (var effect in effects)
+            {
+                if (!effect.Enabled) continue;
+                var masked = coverages.TryGetValue(effect, out var coverage);
+                if (!masked && IsColorEffectType(effect.Type))
+                {
+                    if (TryResolveColorOperation(effect, clipRelativeFrame, out var op))
+                    {
+                        colorRun ??= new List<ColorOperation>(effects.Count);
+                        colorRun.Add(op);
+                    }
+                    continue;
+                }
+
+                if (colorRun is { Count: > 0 })
+                {
+                    ApplyColorRunInPlace(output, requiredLength, redIndex, blueIndex, colorRun);
+                    colorRun.Clear();
+                }
+
+                if (!masked)
+                {
+                    ApplySpatialEffect(effect, output, w, h, redIndex, blueIndex, clipRelativeFrame, space);
+                    continue;
+                }
+
+                before ??= new byte[requiredLength];
+                Buffer.BlockCopy(output, 0, before, 0, requiredLength);
+                if (IsColorEffectType(effect.Type))
+                {
+                    if (TryResolveColorOperation(effect, clipRelativeFrame, out var single))
+                        ApplyColorRunInPlace(output, requiredLength, redIndex, blueIndex, [single]);
+                }
+                else
+                {
+                    ApplySpatialEffect(effect, output, w, h, redIndex, blueIndex, clipRelativeFrame, space);
+                }
+                BlendByCoverage(output, before, coverage!);
+            }
+
+            if (colorRun is { Count: > 0 })
+                ApplyColorRunInPlace(output, requiredLength, redIndex, blueIndex, colorRun);
+
+            outside = ApplyCore(source, unmasked, clipRelativeFrame, outputPool: null, space);
+            var outsideData = outside.Data;
+            for (var i = 0; i < union.Length; i++)
+            {
+                if (union[i] != 0) continue;
+                var o = i * 4;
+                output[o] = outsideData[o];
+                output[o + 1] = outsideData[o + 1];
+                output[o + 2] = outsideData[o + 2];
+                output[o + 3] = outsideData[o + 3];
+            }
+
+            return outputFrame;
+        }
+        catch
+        {
+            outputFrame.Dispose();
+            throw;
+        }
+        finally
+        {
+            if (outside is not null && !ReferenceEquals(outside, source))
+                outside.Dispose();
+        }
+    }
+
+    /// <summary><c>output = before + (output − before) · coverage / 255</c>, exact at 0 and 255.</summary>
+    internal static void BlendByCoverage(byte[] output, byte[] before, byte[] coverage)
+    {
+        for (var i = 0; i < coverage.Length; i++)
+        {
+            var m = coverage[i];
+            var o = i * 4;
+            if (m == 255) continue;
+            if (m == 0)
+            {
+                output[o] = before[o];
+                output[o + 1] = before[o + 1];
+                output[o + 2] = before[o + 2];
+                output[o + 3] = before[o + 3];
+                continue;
+            }
+
+            for (var c = 0; c < 4; c++)
+            {
+                var b = before[o + c];
+                var v = (output[o + c] - b) * m;
+                output[o + c] = (byte)(b + (v >= 0 ? (v + 127) / 255 : (v - 127) / 255));
+            }
         }
     }
 

@@ -51,6 +51,40 @@ public static class EffectStackCommands
         return EditResult.Success();
     }
 
+    /// <summary>
+    /// What a grade control does when it reaches identity (a straight curve, a cleared LUT): it removes the effect,
+    /// unless the effect carries masks. A masked effect stays, reset to identity with its id and masks,
+    /// so an edit back away from identity stays inside its masks instead of re-adding it over the whole picture.
+    /// Without undo; the caller owns the gesture. <paramref name="changed"/> is false when nothing moved.
+    /// </summary>
+    public static EditResult ClearEffectInPlace(ProjectSession session, string clipId, string effectId, out bool changed)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        changed = false;
+        var effectResult = FindEffect(session, clipId, effectId, out var clip, out var effect, out _);
+        if (!effectResult.Ok) return effectResult;
+        if (effect!.Masks is not { Count: > 0 })
+        {
+            changed = true;
+            return RemoveEffectInPlace(session, clipId, effectId);
+        }
+
+        var identity = IdentityParams(effect.Type);
+        if (SameParams(effect.Params, identity)) return EditResult.Success();
+        effect.Params = identity;
+        session.MarkDirty();
+        changed = true;
+        return EditResult.Success();
+    }
+
+    /// <summary>An effect's identity parameters: the catalog defaults, and no curve, LUT or other string value.</summary>
+    public static Dictionary<string, EffectParam> IdentityParams(string type)
+        => EffectRegistry.GetDescriptor(type)?.MakeEffect().Params ?? new Dictionary<string, EffectParam>();
+
+    private static bool SameParams(Dictionary<string, EffectParam> a, Dictionary<string, EffectParam> b)
+        => a.Count == b.Count && a.All(kv => b.TryGetValue(kv.Key, out var other)
+            && other.Value == kv.Value.Value && other.String == kv.Value.String && kv.Value.Track is null);
+
     public static EditResult SetEffectEnabled(ProjectSession session, string clipId, string effectId, bool enabled)
     {
         ArgumentNullException.ThrowIfNull(session);
@@ -165,7 +199,9 @@ public static class EffectStackCommands
         var stack = clip!.Effects ?? [];
         var existing = stack.FirstOrDefault(effect => effect.Type == type);
 
-        if (identity)
+        // A masked effect stays at identity: removing it would drop its masks, and a scrub that carries
+        // on past identity would add it back over the whole picture.
+        if (identity && existing?.Masks is not { Count: > 0 })
         {
             if (existing is null)
                 return EditResult.Success();
@@ -176,6 +212,7 @@ public static class EffectStackCommands
             return EditResult.Success();
         }
 
+        var added = existing is null;
         if (existing is null)
         {
             existing = descriptor.MakeEffect();
@@ -189,7 +226,15 @@ public static class EffectStackCommands
 
         var apply = ApplyEffectNumericParams(session, clipId, existing.Id, values);
         if (apply.Ok)
+        {
             changed = true;
+        }
+        else if (added)
+        {
+            // The values were refused: take back the effect this call put on the stack for them.
+            stack.Remove(existing);
+            clip.Effects = stack.Count == 0 ? null : stack;
+        }
         return apply;
     }
 

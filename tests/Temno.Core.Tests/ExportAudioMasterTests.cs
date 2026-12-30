@@ -193,6 +193,59 @@ public sealed partial class ExportAudioTests
     }
 
     [Fact]
+    public async Task InfeasibleTarget_StopsAfterFourEncodesBeforePictureAndPreservesDestination()
+    {
+        if (!IsFfmpegAvailable()) return;
+        var dir = CreateTempDirectory();
+        try
+        {
+            var wav = Path.Combine(dir, "impulses.wav");
+            await RunFfmpegAsync($"-f lavfi -i \"aevalsrc=0.7*lt(mod(n\\,4800)\\,5):s=48000:d=2\" -ac 2 \"{wav}\"");
+            var file = Path.Combine(dir, "old.mp4");
+            File.WriteAllText(file, "prior file");
+            var settings = new ExportAudioSettings { TargetLufs = -5, BitrateKbps = 320 };
+            var attempts = new List<ExportAudioMeasurement>();
+            var raw = Path.Combine(dir, "impulses.f32");
+            await RunFfmpegAsync($"-i \"{wav}\" -f f32le \"{raw}\"");
+            var mix = File.ReadAllBytes(raw);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => ExportAudioMaster.EncodeAsync(
+                FFmpegResolver.GetFFmpegPath(), settings, Path.Combine(dir, "master.mov"),
+                (stream, token) => stream.WriteAsync(mix, token).AsTask(), default, attempts.Add));
+            Assert.Equal(4, attempts.Count);
+            Assert.All(attempts, m => Assert.True(m.IntegratedLufs < -5.5));
+
+            using var exporter = ExporterFor(wav);
+            var frames = 0;
+            exporter.Progress += (_, _) => frames++;
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                exporter.ExportAsync(AudioTimeline(0, 40), new ExportPreset("impulses") { Audio = settings }, file));
+            Assert.Contains("LUFS", error.Message);
+            Assert.Contains("dBTP", error.Message);
+            Assert.NotNull(exporter.LastAudioMeasurement);
+            Assert.Equal(0, frames);
+            Assert.Equal("prior file", File.ReadAllText(file));
+        }
+        finally { TryDelete(dir); }
+    }
+
+    [Fact]
+    public async Task SilentMaster_HasNoInventedLoudnessOrPeaks()
+    {
+        if (!IsFfmpegAvailable()) return;
+        var dir = CreateTempDirectory();
+        try
+        {
+            var zero = new byte[48000 * 2 * sizeof(float)];
+            var measured = await ExportAudioMaster.EncodeAsync(FFmpegResolver.GetFFmpegPath(),
+                new() { TargetLufs = -14, BitrateKbps = 320 }, Path.Combine(dir, "silence.mov"),
+                (stream, token) => stream.WriteAsync(zero, token).AsTask(), default);
+            Assert.Null(measured.IntegratedLufs);
+            Assert.Null(measured.TruePeakDbtp);
+        }
+        finally { TryDelete(dir); }
+    }
+
+    [Fact]
     public async Task Master_CancelledPipeReportsCancellation()
     {
         if (!IsFfmpegAvailable()) return;

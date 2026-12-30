@@ -7,8 +7,10 @@ using Temno.App.ViewModels;
 using Temno.App.Views.Editor;
 using Temno.Core.Editing;
 using Temno.Core.IO;
+using Temno.Core.Models;
 using Temno.Core.Session;
 using Temno.Core.Ui;
+using Temno.Media.Search;
 
 namespace Temno.App.Controls.MediaPanel;
 
@@ -29,7 +31,12 @@ public sealed partial class MediaRailControl : UserControl, IEditorPanelSurface
     public event EventHandler? RestoreKeyboardFocusIfTypingRequested;
     public event EventHandler? ShowMediaPanelRequested;
     public event EventHandler<MediaEntryItem>? OpenSourceTabRequested;
+    public event EventHandler<MediaSourceSeekRequest>? OpenSourceAtSecondsRequested;
     public event EventHandler<MediaEntryItem>? InsertAtPlayheadRequested;
+    public event EventHandler<MediaSegmentInsertRequest>? InsertSegmentAtPlayheadRequested;
+    public event EventHandler? OpenSearchSettingsRequested;
+    public event EventHandler<EditorCommand>? EditorCommandRequested;
+    public event EventHandler<int>? SplitAtFrameRequested;
     public event EventHandler? OpenPropertiesRequested;
     public event EventHandler<MediaClipUsage>? RevealClipInTimelineRequested;
     public event EventHandler<string>? OrganizeWithAgentRequested;
@@ -63,7 +70,11 @@ public sealed partial class MediaRailControl : UserControl, IEditorPanelSurface
         MediaLibrary.RestoreKeyboardFocusIfTypingRequested += (_, _) => RestoreKeyboardFocusIfTypingRequested?.Invoke(this, EventArgs.Empty);
         MediaLibrary.ToggleGenerationRequested += (_, _) => GenerationPanel.Toggle();
         MediaLibrary.OpenSourceTabRequested += (_, item) => OpenSourceTabRequested?.Invoke(this, item);
+        MediaLibrary.OpenSourceAtSecondsRequested += (_, req) => OpenSourceAtSecondsRequested?.Invoke(this, req);
         MediaLibrary.InsertAtPlayheadRequested += (_, item) => InsertAtPlayheadRequested?.Invoke(this, item);
+        MediaLibrary.InsertSegmentAtPlayheadRequested += (_, req) => InsertSegmentAtPlayheadRequested?.Invoke(this, req);
+        MediaLibrary.FindSimilarFramesRequested += (_, _) => EditorCommandRequested?.Invoke(this, EditorCommand.FindSimilarFrames);
+        MediaLibrary.OpenSearchSettingsRequested += (_, _) => OpenSearchSettingsRequested?.Invoke(this, EventArgs.Empty);
         MediaLibrary.OpenPropertiesRequested += (_, _) => OpenPropertiesRequested?.Invoke(this, EventArgs.Empty);
         MediaLibrary.RevealClipInTimelineRequested += (_, usage) => RevealClipInTimelineRequested?.Invoke(this, usage);
         MediaLibrary.OrganizeWithAgentRequested += (_, prompt) => OrganizeWithAgentRequested?.Invoke(this, prompt);
@@ -182,6 +193,12 @@ public sealed partial class MediaRailControl : UserControl, IEditorPanelSurface
     public void ClearMediaSelectionForTimeline()
         => MediaLibrary.ClearSelectionForTimeline();
 
+    public void SetBackgroundIndexingStatus(LibraryIndexingSnapshot snapshot)
+        => MediaLibrary.SetBackgroundIndexingStatus(snapshot);
+
+    public bool TryJumpAdjacentMarker(bool forward, out Marker? landed)
+        => TranscriptIndex.TryJumpAdjacentMarker(forward, out landed);
+
     public void ShowOfflineMedia()
     {
         SetActiveTab("Media");
@@ -277,4 +294,13 @@ public sealed partial class MediaRailControl : UserControl, IEditorPanelSurface
 
     private void TranscriptIndex_OpenCaptionsRequested(object? sender, EventArgs e)
         => SetActiveTab("Captions");
+
+    private void TranscriptIndex_DetectCommandRequested(object? sender, EditorCommand command)
+        => EditorCommandRequested?.Invoke(this, command);
+
+    private void TranscriptIndex_SplitAtFrameRequested(object? sender, int frame)
+        => SplitAtFrameRequested?.Invoke(this, frame);
+
+    private void TranscriptIndex_AskAgentRequested(object? sender, string prompt)
+        => OrganizeWithAgentRequested?.Invoke(this, prompt);
 }

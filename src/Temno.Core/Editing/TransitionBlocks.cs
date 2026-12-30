@@ -152,9 +152,10 @@ public static class TransitionBlocks
 
     public static bool SupportsCut(ClipType type) => type is ClipType.video or ClipType.image;
 
-    internal static bool SupportsCut(ClipType track, ClipType a, ClipType b)
-        => track == ClipType.audio ? a == ClipType.audio && b == ClipType.audio
-            : track == ClipType.video && SupportsCut(a) && SupportsCut(b);
+    internal static bool SupportsCut(ClipType track, Clip a, Clip b)
+        => track == ClipType.audio ? a.MediaType == ClipType.audio && b.MediaType == ClipType.audio
+            : track == ClipType.video && !a.IsAdjustmentLayer && !b.IsAdjustmentLayer
+                && SupportsCut(a.MediaType) && SupportsCut(b.MediaType);
 
     public static IReadOnlyList<TransitionBlock> ForTimeline(Timeline timeline)
         => ForTimeline(new TransitionIndex(timeline));
@@ -470,7 +471,7 @@ public static class TransitionBlocks
     private static Clip? CutNeighbour(Track track, List<Clip> ordered, int index, bool before, ProjectSession? session)
     {
         var clip = ordered[index];
-        bool Pair(Clip a, Clip b) => SupportsCut(track.Type, a.MediaType, b.MediaType)
+        bool Pair(Clip a, Clip b) => SupportsCut(track.Type, a, b)
             && (track.Type != ClipType.audio || AudioHandleLimit(a, b, TailHandle(session, a)) >= MinCutFrames);
         if (before)
         {

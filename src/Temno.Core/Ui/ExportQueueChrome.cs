@@ -8,6 +8,20 @@ namespace Temno.Core.Ui;
 /// </summary>
 public static class ExportQueueChrome
 {
+    /// <summary>Keep raw encoder diagnostics on the job, outside the editor chrome.</summary>
+    public static string? FailureMessage(string? error, bool videoSaved)
+    {
+        if (error is null || !error.StartsWith("FFmpeg export audio failed (", StringComparison.Ordinal))
+            return error;
+
+        var reason = error.Contains("Permission denied", StringComparison.OrdinalIgnoreCase)
+            ? "Temno couldn’t access an audio or output file. Close any app using it and check folder permissions."
+            : error.Contains("No space left", StringComparison.OrdinalIgnoreCase)
+                ? "Free some disk space to finish the audio export."
+                : "Temno couldn’t finish the audio. Check the audio settings and output folder.";
+        return videoSaved ? reason + " Choose Retry audio to reuse the saved video." : reason;
+    }
+
     /// <summary>A cancel action needs a target; an empty queue disables the button.</summary>
     public static bool CanCancel(int pendingCount) => pendingCount > 0;
 

@@ -38,6 +38,64 @@ public sealed class WhisperIntegrationTests
             "unexpected transcript: " + result.Text);
     }
 
+    private sealed class GameFixtureFactAttribute : FactAttribute
+    {
+        public GameFixtureFactAttribute()
+        {
+            if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("TEMNO_WHISPER_GAME_FIXTURE")))
+                Skip = "Set TEMNO_WHISPER_GAME_FIXTURE to the 35-second gameplay recording and TEMNO_SILERO_VAD_MODEL to the pinned model.";
+        }
+    }
+
+    [GameFixtureFact]
+    public async Task ContinuousBackgroundAudio_PreservesGapsAndSpeechAtTheEnd()
+    {
+        var path = Path.GetFullPath(Environment.GetEnvironmentVariable("TEMNO_WHISPER_GAME_FIXTURE")!);
+        using var detector = SileroVoiceActivityDetector.Open();
+        Assert.NotNull(detector);
+        var buffer = await new FfmpegAudioSource().ReadAudioAsync(path, 16000, 1);
+        Assert.Empty(SilenceDetector.AnalyzeSamples(buffer.Samples));
+        var scores = detector.Probabilities(buffer.Samples, CancellationToken.None);
+        Assert.Equal((buffer.Samples.Length + 511) / 512, scores.Length);
+        var islands = SileroVoiceActivityDetector.Islands(scores, buffer.Samples.Length);
+        Assert.Contains(islands, s => s.Start > 29 * 16000 && s.End > 30 * 16000);
+        Assert.DoesNotContain(islands, s => s.Start < 10 * 16000 && s.End > 5 * 16000);
+
+        var provider = new WhisperNetTranscriptionProvider();
+        var source = await provider.TranscribeAsync(path, "en");
+        Assert.Contains(source.Words, w => w.Start is > 10.6 and < 11.4);
+        Assert.Contains(source.Words, w => w.Start is > 24.5 and < 25.1);
+        Assert.Contains(source.Words, w => w.Start > 34);
+        Assert.All(source.Words, w =>
+            Assert.InRange(w.End!.Value - w.Start!.Value, double.Epsilon, WhisperTranscriptMapper.MaxWordSeconds + 1e-9));
+        var session = ProjectSession.CreateNew(fps: 60, width: 1920, height: 1080);
+        session.Manifest.Entries.Add(new MediaManifestEntry
+        {
+            Id = "game", Name = "game", HasAudio = true, Type = ClipType.video,
+            Source = MediaSource.External(path), Duration = 35.05,
+        });
+        session.ActiveTimeline.Tracks[0].Clips.Add(new Clip
+        {
+            Id = "source", MediaRef = "game", MediaType = ClipType.video, DurationFrames = 2103,
+        });
+        TranscriptDiskCache.Store(path, source);
+        var generated = await CaptionGenerator.GenerateAsync(session, provider,
+            new CaptionRequest { MaxWords = 4, MaximumGapSeconds = 0.1 });
+        Assert.NotEmpty(generated.CreatedClipIds);
+        var clips = session.ActiveTimeline.Tracks[0].Clips;
+        Assert.Contains(clips, c => c.StartFrame > 3 * 60 && c.EndFrame <= 4.4 * 60);
+        Assert.DoesNotContain(clips, c => c.StartFrame < 10.6 * 60 && c.EndFrame > 4.4 * 60);
+        Assert.Contains(clips, c => c.StartFrame > 33 * 60 && c.EndFrame > 34.5 * 60);
+        Assert.Equal(source.Words.Select(w => w.Text), clips.SelectMany(c => c.WordTimings!).Select(w => w.Text));
+        foreach (var clip in clips)
+        {
+            var words = clip.WordTimings!;
+            Assert.InRange(words.Count, 1, 4);
+            for (var i = 1; i < words.Count; i++)
+                Assert.True(words[i].StartFrame - words[i - 1].EndFrame <= 36);
+        }
+    }
+
     // The pause fixture is opt-in so the recording can stay with its owner.
     private sealed class PauseFixtureFactAttribute : FactAttribute
     {

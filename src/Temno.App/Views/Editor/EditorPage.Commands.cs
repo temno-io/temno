@@ -63,15 +63,13 @@ public sealed partial class EditorPage
                 StatusText.Text = Timeline.TrySelectForwardFromCurrentSelection(TimelineControl.SelectForwardScope.AllTracks) ? "Select forward · all tracks" : "Select a clip first";
                 break;
             case EditorCommand.SplitAtPlayhead: FlushAllPendingEdits(); if (Timeline.TrySplitAtPlayhead()) RefreshAfterEdit(); break;
-            case EditorCommand.AddMarker: FlushAllPendingEdits(); AddMarkerAtPlayhead(); break;
-            case EditorCommand.MarkIn: FlushAllPendingEdits(); ApplyMark(isIn: true); break;
-            case EditorCommand.MarkOut: FlushAllPendingEdits(); ApplyMark(isIn: false); break;
+            case EditorCommand.NextMarker: JumpAdjacentMarker(forward: true); break;
+            case EditorCommand.PreviousMarker: JumpAdjacentMarker(forward: false); break;
             case EditorCommand.MarkClip: FlushAllPendingEdits(); MarkClipSelection(); break;
-            case EditorCommand.ClearInMark: FlushAllPendingEdits(); ClearTimelineMarks(clearIn: true, clearOut: false); break;
-            case EditorCommand.ClearOutMark: FlushAllPendingEdits(); ClearTimelineMarks(clearIn: false, clearOut: true); break;
-            case EditorCommand.ClearMarks: FlushAllPendingEdits(); ClearTimelineMarks(clearIn: true, clearOut: true); break;
-            case EditorCommand.GoToInMark: GoToTimelineMark(isIn: true); break;
-            case EditorCommand.GoToOutMark: GoToTimelineMark(isIn: false); break;
+            case EditorCommand.AddMarker or EditorCommand.SplitAtShotCuts or EditorCommand.MarkIn or EditorCommand.MarkOut
+                or EditorCommand.ClearInMark or EditorCommand.ClearOutMark or EditorCommand.ClearMarks
+                or EditorCommand.GoToInMark or EditorCommand.GoToOutMark:
+                RunMarkerOrMarkCommand(command); break;
             case EditorCommand.TrimStartToPlayhead:
                 FlushAllPendingEdits();
                 if (Timeline.TryTrimStartToPlayhead()) RefreshAfterEdit();
@@ -94,6 +92,7 @@ public sealed partial class EditorPage
             case EditorCommand.AddVideoTrack: FlushAllPendingEdits(); Timeline.TryAddTrack(ClipType.video); break;
             case EditorCommand.AddAudioTrack: FlushAllPendingEdits(); Timeline.TryAddTrack(ClipType.audio); break;
             case EditorCommand.AddTextAtPlayhead: FlushAllPendingEdits(); AddTextAtPlayhead(); break;
+            case EditorCommand.AddAdjustmentLayer: FlushAllPendingEdits(); Timeline.AddAdjustmentLayerAtPlayhead(); break;
             case EditorCommand.AddDefaultTransition: FlushAllPendingEdits(); Timeline.TryAddDefaultTransition(out var added); StatusText.Text = added; break;
 
             case EditorCommand.ToolSelect: SetToolMode(EditorToolMode.Select); break;
@@ -124,10 +123,10 @@ public sealed partial class EditorPage
             case EditorCommand.Tutorial: _ = EditorDialogs.ShowTutorialAsync(XamlRoot); break;
             case EditorCommand.Shortcuts: _ = EditorDialogs.ShowShortcutsAsync(XamlRoot); break;
             case EditorCommand.McpInstructions: _ = EditorDialogs.ShowMcpInstructionsAsync(XamlRoot); break;
-            case EditorCommand.CheckUpdates: _ = CheckForUpdatesAsync(); break;
+            case EditorCommand.CheckUpdates: _ = EditorDialogs.CheckForUpdatesAsync(XamlRoot); break;
             case EditorCommand.About: _ = EditorDialogs.ShowAboutAsync(XamlRoot); break;
             case EditorCommand.Feedback: _ = EditorDialogs.ShowFeedbackAsync(XamlRoot); break;
-            default: _ = Controls.MediaPanel.MomentDetectionUi.TryExecuteTimelineCommandAsync(command, XamlRoot, DispatcherQueue, AppSession.Current.Session, Timeline.PlayheadFrame, FlushAllPendingEdits, TitleBar.SetMomentDetectionProgress, msg => StatusText.Text = msg, RefreshAfterEdit, (t, m) => EditorDialogs.ShowSimpleAsync(XamlRoot, t, m)); break;
+            default: _ = Controls.MediaPanel.MomentDetectionUi.TryExecuteTimelineCommandAsync(command, XamlRoot, DispatcherQueue, AppSession.Current.Session, Timeline.PlayheadFrame, FlushAllPendingEdits, TitleBar.SetMomentDetectionProgress, msg => StatusText.Text = msg, RefreshAfterEdit, (t, m) => EditorDialogs.ShowSimpleAsync(XamlRoot, t, m), Preview.TryGetActiveReferenceFrame(out var previewRef) ? previewRef : null); break;
         }
     }
 
@@ -158,19 +157,29 @@ public sealed partial class EditorPage
         finally { EditorEditContext.Current.RippleDelete = prev; }
     }
 
-    private void AddMarkerAtPlayhead()
+    private void RunMarkerOrMarkCommand(EditorCommand command)
     {
         if (AppSession.Current.Session is not { } session) return;
-        var (ok, status) = EditorTimelineOperations.AddMarkerAtPlayhead(session, Timeline.PlayheadFrame);
-        if (ok) RefreshAfterEdit();
+        if (command is not (EditorCommand.GoToInMark or EditorCommand.GoToOutMark)) FlushAllPendingEdits();
+        if (!EditorTimelineOperations.TryExecuteMarkerOrMarkCommand(command, session, Timeline.PlayheadFrame, out var mutated, out var seek, out var status)) return;
+        if (mutated) RefreshAfterEdit();
+        if (seek is int frame) { SeekPlayhead(frame); Timeline.EnsurePlayheadVisible(); }
         StatusText.Text = status;
     }
 
-    private void ApplyMark(bool isIn)
+    private void JumpAdjacentMarker(bool forward)
     {
         if (AppSession.Current.Session is not { } session) return;
-        var (ok, status) = EditorTimelineOperations.SetMarkAtPlayhead(session, Timeline.PlayheadFrame, isIn);
-        if (ok) RefreshAfterEdit();
+        if (MediaRail.TryJumpAdjacentMarker(forward, out var marker)) Timeline.EnsurePlayheadVisible();
+        StatusText.Text = EditorTimelineOperations.FormatMarkerJumpStatus(session.ActiveTimeline, marker, forward);
+    }
+
+    private void SplitAllClipsAtFrame(int frame)
+    {
+        if (AppSession.Current.Session is not { } session) return;
+        FlushAllPendingEdits();
+        var (ok, status) = EditorTimelineOperations.SplitClipsAtMarkerFrame(session, frame);
+        if (ok) { RefreshAfterEdit(); SeekPlayhead(frame); Timeline.EnsurePlayheadVisible(); }
         StatusText.Text = status;
     }
 
@@ -180,22 +189,6 @@ public sealed partial class EditorPage
         if (!Timeline.TryMarkClipSelection()) { StatusText.Text = "Mark Clip: select a clip or place the playhead over one"; return; }
         RefreshAfterEdit();
         if (EditorTimelineOperations.FormatMarkedRangeStatus(session.ActiveTimeline) is { } msg) StatusText.Text = msg;
-    }
-
-    private void ClearTimelineMarks(bool clearIn, bool clearOut)
-    {
-        if (AppSession.Current.Session is not { } session) return;
-        var (ok, status) = EditorTimelineOperations.ClearTimelineMarks(session, clearIn, clearOut);
-        if (ok) RefreshAfterEdit();
-        StatusText.Text = status;
-    }
-
-    private void GoToTimelineMark(bool isIn)
-    {
-        if (AppSession.Current.Session is not { } session) return;
-        var (frame, status) = EditorTimelineOperations.ResolveGoToMark(session.ActiveTimeline, isIn);
-        if (frame is int f) { SeekPlayhead(f); Timeline.EnsurePlayheadVisible(); }
-        StatusText.Text = status;
     }
 
     private void AddTextAtPlayhead()
@@ -271,22 +264,9 @@ public sealed partial class EditorPage
         catch (Exception ex) { StatusText.Text = "Save As failed: " + ex.Message; }
     }
 
-    private Task ShowExportDialogAsync(bool initialStillFrame = false)
-        => _exports.ShowExportDialogAsync(
-            XamlRoot, DispatcherQueue, AppSession.Current.Session, _vm.ProjectName,
-            Timeline.PlayheadFrame,
-            () => MediaRail.ReviewExternalMediaAsync(),
-            (mediaRef, name) => MediaRail.RelinkMediaAsync(mediaRef, name),
-            initialStillFrame);
-
-    private async Task CheckForUpdatesAsync()
-    {
-        UpdateCheckResult result;
-        try { result = await AppUpdateService.Current.CheckAsync(force: true); }
-        catch (Exception ex) { await EditorDialogs.ShowSimpleAsync(XamlRoot, "Check for Updates", ex.Message); return; }
-        if (result.Kind == UpdateCheckKind.UpdateAvailable) await AppUpdateService.Current.PromptInstallAsync(XamlRoot);
-        else await EditorDialogs.ShowSimpleAsync(XamlRoot, "Check for Updates", AppUpdateService.FormatStatus(result));
-    }
+    private Task ShowExportDialogAsync(bool initialStillFrame) => _exports.ShowExportDialogAsync(
+        XamlRoot, DispatcherQueue, AppSession.Current.Session, _vm.ProjectName, Timeline.PlayheadFrame,
+        MediaRail.ReviewExternalMediaAsync, MediaRail.RelinkMediaAsync, initialStillFrame);
 
     private void Timeline_ContextActionRequested(object? sender, string action)
     {
@@ -306,30 +286,11 @@ public sealed partial class EditorPage
     {
         if (AppSession.Current.Session is not { } session) return;
         FlushAllPendingEdits();
-        var (handled, bindNeeded, status) = EditorTimelineOperations.TryApplySyncTimelineTabAction(session, e.Action, e.TimelineId);
-        if (handled)
-        {
-            if (bindNeeded) BindSession();
-            if (status is not null) StatusText.Text = status;
-            return;
-        }
-        if (e.TimelineId is not { } id || session.ProjectFile.Timelines.FirstOrDefault(t => t.Id == id) is not { } target) return;
-        if (e.Action == TimelineTabAction.Rename)
-        {
-            if (await EditorDialogs.PromptRenameTimelineAsync(XamlRoot, target.Name) is not { } nextName) return;
-            var renamed = TimelineCommands.RenameTimeline(session, id, nextName);
-            if (!renamed.Ok) { StatusText.Text = renamed.Error ?? "Rename failed"; return; }
-            RefreshAfterEdit();
-        }
-        else if (e.Action == TimelineTabAction.Delete)
-        {
-            if (session.ProjectFile.Timelines.Count <= 1) { StatusText.Text = "Cannot delete the only timeline"; return; }
-            if (!await EditorDialogs.ConfirmDeleteTimelineAsync(XamlRoot, target.Name)) return;
-            var deleted = TimelineCommands.DeleteTimeline(session, id);
-            if (!deleted.Ok) { StatusText.Text = deleted.Error ?? "Delete failed"; return; }
-            BindSession();
-            StatusText.Text = "Deleted timeline · " + target.Name;
-        }
+        var (bindNeeded, refreshNeeded, status) = await EditorTimelineOperations.ApplyTimelineTabActionAsync(
+            session, e, name => EditorDialogs.PromptRenameTimelineAsync(XamlRoot, name), name => EditorDialogs.ConfirmDeleteTimelineAsync(XamlRoot, name));
+        if (bindNeeded) BindSession();
+        else if (refreshNeeded) RefreshAfterEdit();
+        if (status is not null) StatusText.Text = status;
     }
 
     private void RootGrid_CharacterReceived(UIElement sender, CharacterReceivedRoutedEventArgs e)

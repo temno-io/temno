@@ -39,8 +39,9 @@ public sealed partial class InspectorControl : UserControl
         {
             if (existing is not null)
             {
-                var remove = EffectStackCommands.RemoveEffectInPlace(_session, clipId, existing.Id);
-                return remove.Ok;
+                // A masked LUT stays with no LUT loaded rather than losing its masks.
+                var clear = EffectStackCommands.ClearEffectInPlace(_session, clipId, existing.Id, out var cleared);
+                return clear.Ok && cleared;
             }
             return false;
         }
@@ -191,30 +192,39 @@ public sealed partial class InspectorControl : UserControl
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
+        var effectDisplayName = descriptor is null ? effect.Type : EffectRegistry.GetDisplayName(effect.Type);
         var enabled = new CheckBox
         {
             Content = descriptor is null
                 ? effect.Type
-                : $"{EffectRegistry.GetCategory(effect.Type)} · {EffectRegistry.GetDisplayName(effect.Type)}",
+                : $"{EffectRegistry.GetCategory(effect.Type)} · {effectDisplayName}",
             IsChecked = effect.Enabled,
             Tag = new EffectIdTag(effect.Id),
             VerticalAlignment = VerticalAlignment.Center,
         };
+        AutomationProperties.SetName(enabled, $"Toggle {effectDisplayName}");
+        ToolTipService.SetToolTip(enabled, $"Enable or disable {effectDisplayName}");
         enabled.Checked += EffectEnabled_Changed;
         enabled.Unchecked += EffectEnabled_Changed;
         header.Children.Add(enabled);
 
         var up = CreateEffectButton("↑", new EffectMoveTag(effect.Id, index - 1), MoveEffect_Click);
         up.IsEnabled = index > 0;
+        AutomationProperties.SetName(up, $"Move {effectDisplayName} up");
+        ToolTipService.SetToolTip(up, $"Move {effectDisplayName} up");
         Grid.SetColumn(up, 1);
         header.Children.Add(up);
 
         var down = CreateEffectButton("↓", new EffectMoveTag(effect.Id, index + 1), MoveEffect_Click);
         down.IsEnabled = index < count - 1;
+        AutomationProperties.SetName(down, $"Move {effectDisplayName} down");
+        ToolTipService.SetToolTip(down, $"Move {effectDisplayName} down");
         Grid.SetColumn(down, 2);
         header.Children.Add(down);
 
         var remove = CreateEffectButton("Remove", new EffectIdTag(effect.Id), RemoveEffect_Click);
+        AutomationProperties.SetName(remove, $"Remove {effectDisplayName}");
+        ToolTipService.SetToolTip(remove, $"Remove {effectDisplayName}");
         Grid.SetColumn(remove, 3);
         header.Children.Add(remove);
         content.Children.Add(header);
@@ -237,6 +247,10 @@ public sealed partial class InspectorControl : UserControl
                 var value = effect.Params.TryGetValue(spec.Key, out var param)
                     ? param.Value ?? spec.DefaultValue
                     : spec.DefaultValue;
+                var paramLabel = EffectParameterLabels.Format(spec.Key);
+                var sliderName = EffectParameterLabels.SliderAccessibleName(effectDisplayName, spec.Key);
+                var fieldName = EffectParameterLabels.FieldAccessibleName(effectDisplayName, spec.Key);
+                var paramTooltip = EffectParameterLabels.SliderTooltip(effectDisplayName, spec.Key, spec.Min, spec.Max);
                 var slider = new Slider
                 {
                     Minimum = spec.Min,
@@ -245,6 +259,9 @@ public sealed partial class InspectorControl : UserControl
                     LargeChange = Math.Max(ParameterSmallChange(spec) * 5, (spec.Max - spec.Min) / 10),
                     Value = value,
                 };
+                AutomationProperties.SetAutomationId(slider, $"Inspector.Effect.{index}.{spec.Key}.Slider");
+                AutomationProperties.SetName(slider, sliderName);
+                ToolTipService.SetToolTip(slider, paramTooltip);
                 var step = ParameterSmallChange(spec);
                 var parameterField = new UnitNumberField
                 {
@@ -258,6 +275,9 @@ public sealed partial class InspectorControl : UserControl
                     },
                     Value = value,
                 };
+                AutomationProperties.SetAutomationId(parameterField, $"Inspector.Effect.{index}.{spec.Key}.Value");
+                AutomationProperties.SetName(parameterField, fieldName);
+                ToolTipService.SetToolTip(parameterField, paramTooltip);
                 var pair = new EffectParameterInputPair(effect.Id, spec.Key, slider, parameterField);
                 slider.Tag = pair;
                 parameterField.Tag = pair;
@@ -278,7 +298,16 @@ public sealed partial class InspectorControl : UserControl
                 parameterGrid.Children.Add(slider);
                 Grid.SetColumn(parameterField, 1);
                 parameterGrid.Children.Add(parameterField);
-                content.Children.Add(parameterGrid);
+
+                var paramRow = new StackPanel { Spacing = AppTheme.Spacing.None };
+                paramRow.Children.Add(new TextBlock
+                {
+                    Text = paramLabel,
+                    FontSize = AppTheme.FontSize.Xs,
+                    Foreground = AppTheme.Text.TertiaryBrush,
+                });
+                paramRow.Children.Add(parameterGrid);
+                content.Children.Add(paramRow);
             }
         }
 

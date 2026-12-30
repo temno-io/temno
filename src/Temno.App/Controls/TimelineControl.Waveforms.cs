@@ -32,115 +32,109 @@ namespace Temno.App.Controls;
 
 public sealed partial class TimelineControl : UserControl
 {
-    /// <summary>Settled waveform state per mediaRef. Active requests live in _waveformInflight.</summary>
-    private enum WaveformStatus { Ready, NoAudio, Error, Offline }
+    private enum WaveformStatus { Active, NoAudio, Error, Offline }
 
-    /// <summary>
-    /// A settled waveform outcome. <see cref="WaveformEntry.Source"/> is the file identity
-    /// the outcome was produced from: Ready redraws revalidate it on a bounded cadence, and
-    /// NoAudio/Error stand until it changes, so failures neither spin per redraw nor stick forever.
-    /// <see cref="WaveformEntry.LastCheckedUtc"/> drives both cadences (Ready revalidation, Offline re-resolve).
-    /// </summary>
-    private sealed record WaveformEntry(WaveformStatus Status, WaveformEnvelope? Envelope, string Detail, WaveformFileIdentity Source, DateTime LastCheckedUtc)
+    private sealed class WaveformEntry(WaveformFileIdentity source)
     {
-        public static WaveformEntry ReadyOf(WaveformEnvelope envelope, WaveformFileIdentity identity)
-            => new(WaveformStatus.Ready, envelope, "", identity, DateTime.UtcNow);
+        public WaveformFileIdentity Source { get; } = source;
+        public DateTime LastCheckedUtc { get; set; } = DateTime.UtcNow;
+        public WaveformStatus Status { get; set; } = source == WaveformFileIdentity.Missing
+            ? WaveformStatus.Offline : WaveformStatus.Active;
+        public string Detail { get; set; } = "";
+        public Dictionary<long, (WaveformEnvelope Envelope, long Revision)> Tiles { get; } = [];
+        public WaveformEnvelope? Lookup(long index) => Tiles.GetValueOrDefault(index).Envelope;
 
-        public static WaveformEntry FailedOf(WaveformStatus status, WaveformFileIdentity identity, string detail)
-            => new(status, null, detail, identity, DateTime.UtcNow);
+        public long RevisionFor(WaveformTileSpan span)
+        {
+            // A new tile for another cut of this recording doesn't invalidate this geometry.
+            long revision = 0;
+            foreach (var (index, tile) in Tiles)
+                if (index >= span.First && index <= span.Last)
+                    revision = Math.Max(revision, tile.Revision);
+            return revision;
+        }
     }
 
-    private void AddClipWaveform(Clip clip, double fps, double vx, double cy, double vw, double ch)
+    private readonly List<(double X, double Y)> _waveformOutline = [];
+
+    private double RasterScale()
+        => XamlRoot?.RasterizationScale is double scale && double.IsFinite(scale) && scale > 0 ? scale : 1.0;
+
+    private (bool Bars, bool Note) DrawClipWaveform(
+        ClipVisual visual, Clip clip, double fps, double cx, double cw, double vx, double cy, double vw, double ch, double opacity, bool firstAudio)
     {
-        // Every visible column maps its timeline interval to source seconds and
-        // aggregates the envelope over that interval. Scroll, zoom, trim and speed all flow
-        // through WaveformSampler's canonical clip timing — no whole-file envelope stretch.
-        if (vw < 4) return;
-        var entry = GetValidWaveformEntry(clip);
-        if (entry?.Envelope is not null)
+        if (vw < 4) return (false, false);
+        var entry = GetWaveformEntry(clip.MediaRef);
+        var drawn = false;
+        if (entry.Status == WaveformStatus.Active)
         {
-            var rasterScale = XamlRoot?.RasterizationScale ?? 1.0;
-            if (!double.IsFinite(rasterScale) || rasterScale <= 0) rasterScale = 1.0;
-            var midY = cy + ch / 2;
-            var halfH = Math.Max(1, ch / 2 - AppTheme.Spacing.Xs);
-            var cols = Math.Clamp((int)Math.Ceiling(vw / AppTheme.Waveform.BarPitch), 2, WaveformColumnsMax);
-            var columnPeaks = WaveformSampler.SampleVisibleColumns(
-                clip, fps, entry.Envelope, _pixelsPerFrame, vx, vx + vw, cols);
-            var geometry = new PathGeometry();
-            for (var i = 0; i < cols; i++)
+            var visible = WaveformBars.Covering(cw, vx - cx, vx + vw - cx, AppTheme.Waveform.BarPitch, 0);
+            if (WaveformSampler.VisibleTiles(clip, fps, _pixelsPerFrame, visible) is not { } span)
+                return (false, false);
+            _waveformViews[clip.Id] = (entry, span, clip.MediaRef, firstAudio);
+            var revision = entry.RevisionFor(span);
+            if (revision != 0)
             {
-                var rawX = LocalX(vx + (i + 0.5) * (vw / cols));
-                var x = (Math.Floor(rawX * rasterScale) + 0.5) / rasterScale;
-                var h = columnPeaks[i] * halfH;
-                if (h <= 0) continue;
-                var bar = new PathFigure
+                var rasterScale = RasterScale();
+                var wave = visual.ShowWave();
+                var key = new WaveformKey(
+                    revision, clip.TrimStartFrame, clip.DurationFrames, clip.Speed, fps, _pixelsPerFrame, ch, rasterScale);
+                if (wave.Key != key || !wave.Bars.Covers(cw, vx - cx, vx + vw - cx))
                 {
-                    StartPoint = new Point(x, midY - h),
-                    IsClosed = false,
-                    IsFilled = false,
-                };
-                bar.Segments.Add(new LineSegment { Point = new Point(x, midY + h) });
-                geometry.Figures.Add(bar);
+                    var bars = _isZooming || IsLiveTrim ? visible :
+                        WaveformBars.Covering(cw, vx - cx, vx + vw - cx, AppTheme.Waveform.BarPitch);
+                    var peaks = WaveformSampler.SampleTiledBars(clip, fps, entry.Lookup, _pixelsPerFrame, bars);
+                    bars.TraceOutline(
+                        peaks, ch, Math.Max(1, ch / 2 - AppTheme.Spacing.Xs), AppTheme.Waveform.StrokeWidth, rasterScale, _waveformOutline);
+                    wave.SetOutline(key, bars, _waveformOutline);
+                    wave.PartialPeaks = Array.Exists(peaks, float.IsNaN) ? peaks : null;
+                }
+
+                // Keep the loading note within the largest pending interval so it can't cover ready peaks.
+                var gap = WaveformSampler.LargestPendingRun(wave.PartialPeaks, wave.Bars, visible);
+                if (gap.Count < visible.Count)
+                {
+                    var clipLeft = Math.Floor(LocalX(cx) * rasterScale + 0.5) / rasterScale;
+                    wave.MoveBars(clipLeft + wave.Bars.Origin(rasterScale), cy);
+                    wave.MoveCentre(LocalX(vx), LocalX(vx + vw), cy + ch / 2);
+                    wave.Fade(opacity);
+                    drawn = true;
+                    if (gap.Count == 0) return (true, false);
+                    var right = Math.Min(vx + vw, cx + gap.End);
+                    vx = Math.Max(vx, cx + gap.Start);
+                    vw = right - vx;
+                }
             }
-            AddLaneChild(new Line
-            {
-                X1 = LocalX(vx), X2 = LocalX(vx + vw), Y1 = midY, Y2 = midY,
-                Stroke = AppTheme.Text.MutedBrush,
-                StrokeThickness = AppTheme.BorderWidth.Hairline,
-                IsHitTestVisible = false,
-            });
-            AddLaneChild(new Microsoft.UI.Xaml.Shapes.Path
-            {
-                Data = geometry,
-                Stroke = AppTheme.Text.SecondaryBrush,
-                StrokeThickness = AppTheme.Waveform.StrokeWidth,
-                StrokeStartLineCap = PenLineCap.Flat,
-                StrokeEndLineCap = PenLineCap.Flat,
-                UseLayoutRounding = true,
-                IsHitTestVisible = false,
-            });
-            return;
         }
 
-        EnsureClipVisual(clip);
-        var settled = _waveformCache.TryGetValue(clip.MediaRef, out var fresh) ? fresh : null;
-        if (vw >= WaveformStateMinWidth)
-            AddWaveformStateLabel(vx, cy, vw, ch, settled);
+        if (vw < WaveformStateMinWidth) return (drawn, false);
+        DrawWaveformNote(visual, vx, cy, vw, ch, opacity, entry);
+        return (drawn, true);
     }
 
-    /// <summary>
-    /// Returns the drawable Ready entry, or null. A Ready envelope whose revalidation
-    /// cadence has elapsed is re-statted; a changed, relinked or deleted source drops the entry
-    /// so this redraw regenerates or shows the honest offline state instead of stale peaks.
-    /// </summary>
-    private WaveformEntry? GetValidWaveformEntry(Clip clip)
+    private WaveformEntry GetWaveformEntry(string mediaRef)
     {
-        if (!_waveformCache.TryGetValue(clip.MediaRef, out var entry) || entry.Envelope is null)
-            return null;
-        if (DateTime.UtcNow - entry.LastCheckedUtc < WaveformRevalidateInterval)
-            return entry;
-        var path = ResolveWaveformPath(clip.MediaRef);
-        if (path is not null && entry.Source.Matches(path))
+        var now = DateTime.UtcNow;
+        if (_waveformCache.TryGetValue(mediaRef, out var existing) && now - existing.LastCheckedUtc < WaveformRevalidateInterval)
+            return existing;
+
+        var path = _session?.Resolver.ResolvePath(mediaRef);
+        var source = path is null ? WaveformFileIdentity.Missing : WaveformFileIdentity.Capture(path);
+        if (existing is not null && existing.Source == source)
         {
-            var refreshed = entry with { LastCheckedUtc = DateTime.UtcNow };
-            _waveformCache[clip.MediaRef] = refreshed;
-            return refreshed;
+            existing.LastCheckedUtc = now;
+            return existing;
         }
-        _waveformCache.Remove(clip.MediaRef);
-        return null;
-    }
 
-    /// <summary>Resolves an existing source file for a mediaRef, or null when offline.</summary>
-    private string? ResolveWaveformPath(string mediaRef)
-    {
-        if (_session is null || string.IsNullOrEmpty(mediaRef)) return null;
-        var manifestEntry = _session.Manifest.Entries.FirstOrDefault(e => e.Id == mediaRef);
-        var path = manifestEntry is null ? null : _session.Resolver.ResolvePath(manifestEntry);
-        return path is not null && File.Exists(path) ? path : null;
+        // Two manifest entries can refer to the same recording.
+        var shared = source == WaveformFileIdentity.Missing ? null :
+            _waveformCache.Values.FirstOrDefault(e => e.Source == source);
+        return _waveformCache[mediaRef] = shared ?? new WaveformEntry(source);
     }
 
     /// <summary>Honest loading / offline / no-audio / error text; token type, colour and spacing only.</summary>
-    private void AddWaveformStateLabel(double vx, double cy, double vw, double ch, WaveformEntry? entry)
+    private void DrawWaveformNote(
+        ClipVisual visual, double vx, double cy, double vw, double ch, double opacity, WaveformEntry? entry)
     {
         var (text, brush) = entry?.Status switch
         {
@@ -149,69 +143,15 @@ public sealed partial class TimelineControl : UserControl
             WaveformStatus.Offline => ("Media offline", AppTheme.Text.MutedBrush),
             _ => ("Loading waveform\u2026", AppTheme.Text.TertiaryBrush),
         };
-        var label = new TextBlock
-        {
-            Text = text,
-            FontSize = AppTheme.FontSize.Xs,
-            Foreground = brush,
-            IsHitTestVisible = false,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            MaxWidth = Math.Max(2, vw - AppTheme.Spacing.MdLg),
-        };
         var tip = entry?.Status is WaveformStatus.Error or WaveformStatus.Offline
             && !string.IsNullOrEmpty(entry.Detail)
             ? entry.Detail
             : text;
-        ToolTipService.SetToolTip(label, tip);
-        Canvas.SetLeft(label, LocalX(vx) + AppTheme.Spacing.Sm);
-        Canvas.SetTop(label, cy + ch / 2 - AppTheme.Spacing.SmMd);
-        AddLaneChild(label);
-    }
-
-    private void EnsureClipVisual(Clip clip)
-    {
-        if (_session is null || string.IsNullOrEmpty(clip.MediaRef)) return;
-        // Video and image visuals are the filmstrip's job; it asks per cell.
-        if (clip.MediaType != ClipType.audio) return;
-
-        if (_waveformCache.TryGetValue(clip.MediaRef, out var settled))
-        {
-            if (settled.Status == WaveformStatus.Ready) return;
-            if (settled.Status == WaveformStatus.Offline)
-            {
-                // Bounded offline polling: recover when the file returns, no redraw storm.
-                if (DateTime.UtcNow - settled.LastCheckedUtc < WaveformRevalidateInterval) return;
-                _waveformCache.Remove(clip.MediaRef);
-            }
-            else
-            {
-                // A failed entry stands until the source file's identity changes (or the
-                // file disappears, which becomes Offline-tracked below): the recovery path
-                // for errors without a retry-per-redraw ffmpeg storm.
-                if (!WaveformSourceChanged(clip.MediaRef)) return;
-                _waveformCache.Remove(clip.MediaRef);
-            }
-        }
-        if (_waveformInflight.ContainsKey(clip.MediaRef)) return; // already requested
-
-        var path = ResolveWaveformPath(clip.MediaRef);
-        if (path is null)
-        {
-            _waveformCache[clip.MediaRef] = WaveformEntry.FailedOf(
-                WaveformStatus.Offline, WaveformFileIdentity.Missing, "Source media is offline.");
-            return;
-        }
-
-        GenerateWaveformAsync(clip.MediaRef, path, _waveformGeneration);
-    }
-
-    /// <summary>True when the source behind a settled entry changed or disappeared.</summary>
-    private bool WaveformSourceChanged(string mediaRef)
-    {
-        if (!_waveformCache.TryGetValue(mediaRef, out var settled)) return true;
-        var path = ResolveWaveformPath(mediaRef);
-        if (path is null) return true;
-        return !settled.Source.Matches(path);
+        var note = visual.ShowWaveNote();
+        note.SetNote(text, brush, tip);
+        note.LimitWidth(Math.Max(2, vw - AppTheme.Spacing.MdLg));
+        note.Place(LocalX(vx) + AppTheme.Spacing.Sm, cy + ch / 2 - AppTheme.Spacing.SmMd);
+        note.Fade(opacity);
     }
 
     /// <summary>Clears cached waveforms and filmstrip cells for relinked media refs so timeline visuals refresh immediately.</summary>
@@ -220,15 +160,11 @@ public sealed partial class TimelineControl : UserControl
         var ids = new HashSet<string>(mediaRefs.Where(id => !string.IsNullOrEmpty(id)), StringComparer.Ordinal);
         if (ids.Count == 0) return;
 
-        foreach (var id in ids)
-        {
-            _waveformCache.Remove(id);
-            if (_waveformInflight.Remove(id, out var cts))
-            {
-                try { cts.Cancel(); } catch { }
-                cts.Dispose();
-            }
-        }
+        foreach (var id in ids) _waveformCache.Remove(id);
+        foreach (var (key, view) in _waveformViews)
+            if (ids.Contains(view.MediaRef)) _waveformViews.Remove(key);
+        SettleWaveformViews();
+        RequestVisualRedraw();
 
         foreach (var key in _stripCache.Keys.Where(k => ids.Contains(k.MediaRef)).ToList())
             _stripCache.Remove(key);
@@ -238,87 +174,105 @@ public sealed partial class TimelineControl : UserControl
 
     private void CancelWaveformRequests()
     {
+        _waveformViews.Clear();
         foreach (var cts in _waveformInflight.Values)
-        {
-            try
-            {
-                cts.Cancel();
-            }
-            catch
-            {
-            }
-            cts.Dispose();
-        }
+            cts.Cancel();
         _waveformInflight.Clear();
+        foreach (var entry in _waveformCache.Values)
+            entry.Tiles.Clear();
     }
 
-    private static bool IsNoAudioFailure(InvalidOperationException ex)
-        => ex.Message.Contains("does not contain an audio stream", StringComparison.Ordinal);
-
-    private async void GenerateWaveformAsync(string mediaRef, string path, long generation)
+    private bool NeedsWaveformTile(WaveformEntry entry, long index)
     {
-        // Single-flight per mediaRef: a redraw storm must not spawn duplicate decoders.
-        if (_waveformInflight.ContainsKey(mediaRef)) return;
-        var startIdentity = WaveformFileIdentity.Capture(path);
-        var cts = new CancellationTokenSource();
-        _waveformInflight[mediaRef] = cts;
+        foreach (var view in _waveformViews.Values)
+            if (view.Entry == entry && index >= view.Span.First && index <= view.Span.Last) return true;
+        return false;
+    }
+
+    private void SettleWaveformViews()
+    {
+        // Retain peaks only for the current viewport. Nearby views can page them back from disk.
+        foreach (var (key, cts) in _waveformInflight)
+        {
+            if (NeedsWaveformTile(key.Entry, key.Index)) continue;
+            _waveformInflight.Remove(key);
+            cts.Cancel();
+        }
+        foreach (var entry in _waveformCache.Values)
+        {
+            if (entry.Tiles.Count == 0) continue;
+            foreach (var index in entry.Tiles.Keys)
+                if (!NeedsWaveformTile(entry, index))
+                    entry.Tiles.Remove(index);
+        }
+        ScheduleWaveformTiles();
+    }
+
+    private void ScheduleWaveformTiles()
+    {
+        // Re-evaluate against the live playhead after each completion. Don't queue a recording's
+        // worth of work ahead of the user's next seek, even when zoomed out to the entire clip.
+        while (_waveformInflight.Count < WaveformTileCache.WorkerCount)
+        {
+            var best = double.PositiveInfinity;
+            var bestIsFirstAudio = false;
+            WaveformEntry? next = null;
+            long tile = 0;
+            foreach (var (entry, span, _, firstAudio) in _waveformViews.Values)
+            {
+                if (entry.Status != WaveformStatus.Active || (bestIsFirstAudio && !firstAudio)) continue;
+                var nearest = span.Nearest(_playheadFrame);
+                Find(nearest, 1);
+                Find(nearest - 1, -1);
+
+                void Find(long first, int step)
+                {
+                    for (var i = first; i >= span.First && i <= span.Last; i += step)
+                    {
+                        var distance = span.Distance(i, _playheadFrame);
+                        if (firstAudio == bestIsFirstAudio && distance >= best) break;
+                        if (entry.Tiles.ContainsKey(i) || _waveformInflight.ContainsKey((entry, i))) continue;
+                        (best, next, tile, bestIsFirstAudio) = (distance, entry, i, firstAudio);
+                        break;
+                    }
+                }
+            }
+            if (next is null) return;
+            var cts = new CancellationTokenSource();
+            _waveformInflight.Add((next, tile), cts);
+            _ = GenerateWaveformAsync(next, tile, _waveformGeneration, cts);
+        }
+    }
+
+    private async Task GenerateWaveformAsync(WaveformEntry entry, long index, long generation, CancellationTokenSource cts)
+    {
+        bool Current() => generation == _waveformGeneration && !cts.IsCancellationRequested
+            && _waveformInflight.GetValueOrDefault((entry, index)) == cts;
+
         try
         {
-            var cache = new WaveformDiskCache();
-            WaveformEnvelope? envelope;
-            if (cache.TryLoad(path, WaveformEnvelope.DefaultPeaksPerSecond, out var cached)
-                && cached is not null
-                && startIdentity.Matches(path))
-            {
-                envelope = cached;
-            }
-            else
-            {
-                envelope = await new WaveformExtractor()
-                    .ExtractEnvelopeAsync(path, WaveformEnvelope.DefaultPeaksPerSecond, cts.Token)
-                    .ConfigureAwait(true);
-                if (!startIdentity.Matches(path))
-                {
-                    // The file changed mid-decode: this envelope mixes two sources. Never
-                    // cache it; stamp the start identity so the next redraw retries against
-                    // the new file instead of sticking or spinning.
-                    if (generation != _waveformGeneration) return;
-                    _waveformCache[mediaRef] = WaveformEntry.FailedOf(
-                        WaveformStatus.Error, startIdentity, "Source changed during decode.");
-                    RequestVisualRedraw();
-                    return;
-                }
-                cache.Save(path, envelope);
-            }
-            // A completion after Bind/unload switched generations must never overwrite the new cache/UI.
-            if (generation != _waveformGeneration) return;
-            _waveformCache[mediaRef] = WaveformEntry.ReadyOf(envelope, startIdentity);
+            var envelope = await WaveformTileCache.Shared.ReadAsync(entry.Source, index, cts.Token).ConfigureAwait(true);
+            if (!Current()) return;
+            entry.Tiles[index] = (envelope, ++_waveformRevision);
+            entry.LastCheckedUtc = DateTime.MinValue;
             RequestVisualRedraw();
         }
-        catch (OperationCanceledException)
-        {
-            // Bind/unload cancelled us: leave no settled state behind.
-        }
-        catch (InvalidOperationException ex) when (IsNoAudioFailure(ex))
-        {
-            if (generation != _waveformGeneration) return;
-            _waveformCache[mediaRef] = WaveformEntry.FailedOf(WaveformStatus.NoAudio, startIdentity, ex.Message);
-            RequestVisualRedraw();
-        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested) { }
         catch (Exception ex)
         {
-            if (generation != _waveformGeneration) return;
-            _waveformCache[mediaRef] = WaveformEntry.FailedOf(WaveformStatus.Error, startIdentity, ex.Message);
+            if (!Current()) return;
+            entry.LastCheckedUtc = DateTime.MinValue;
+            entry.Status = ex is InvalidOperationException && ex.Message.Contains("does not contain an audio stream", StringComparison.Ordinal)
+                ? WaveformStatus.NoAudio : WaveformStatus.Error;
+            entry.Detail = ex.Message;
             RequestVisualRedraw();
         }
         finally
         {
-            // Remove only our own request: Bind may already have started this mediaRef's
-            // next-generation request, which must survive our completion. Only our own CTS
-            // is disposed here, never the new generation's.
-            if (_waveformInflight.TryGetValue(mediaRef, out var current) && ReferenceEquals(current, cts))
-                _waveformInflight.Remove(mediaRef);
+            var current = Current();
+            if (current) _waveformInflight.Remove((entry, index));
             cts.Dispose();
+            if (current) ScheduleWaveformTiles();
         }
     }
 
@@ -343,36 +297,43 @@ public sealed partial class TimelineControl : UserControl
         var canceled = false;
         try
         {
-            var pixels = await Task.Run(async () =>
+            // Jobs can wait behind hundreds of cells queued before Play. Check
+            // again when a slot opens, on the thread that owns the bitmap cache.
+            await _stripGate.WaitAsync(token).ConfigureAwait(true);
+            try
             {
                 token.ThrowIfCancellationRequested();
-                string thumbPath;
-                await _stripGate.WaitAsync(token).ConfigureAwait(false);
-                try
+                if (_isPlaying && _stripCache.Keys.Any(k => k.MediaRef == mediaRef))
+                {
+                    // The nearest cached picture keeps the strip populated.
+                    // The normal pause redraw will request the exact sample.
+                    _preferCachedStrip = true;
+                    _stripRequested.Remove(key);
+                    canceled = true;
+                    return;
+                }
+                var pixels = await Task.Run(async () =>
                 {
                     token.ThrowIfCancellationRequested();
                     var spT0 = System.Diagnostics.Stopwatch.GetTimestamp(); // Trim probe (TEMNO_TIMELINE_TRACE)
                     var thumbTask = _thumbnailCache.GetOrCreateAsync(path, seconds, 80, token);
                     TimelineTrace.Mark("sp", System.Diagnostics.Stopwatch.GetTimestamp() - spT0, Environment.CurrentManagedThreadId);
-                    thumbPath = await thumbTask.ConfigureAwait(false);
-                }
-                finally
+                    var thumbPath = await thumbTask.ConfigureAwait(false);
+                    token.ThrowIfCancellationRequested();
+                    return await DecodeStripCellAsync(thumbPath).ConfigureAwait(false);
+                }, token).ConfigureAwait(true);
+
+                if (generation != _stripGeneration || token.IsCancellationRequested)
                 {
-                    _stripGate.Release();
+                    canceled = true;
+                    return;
                 }
-                token.ThrowIfCancellationRequested();
-                return await DecodeStripCellAsync(thumbPath).ConfigureAwait(false);
-            }, token).ConfigureAwait(true);
 
-            if (generation != _stripGeneration || token.IsCancellationRequested)
-            {
-                canceled = true;
-                return;
+                TimelineTrace.Mark("sd", (long)Math.Round(seconds * 1000));
+                if (pixels is not null && _session?.Resolver.ResolvePath(mediaRef) == path)
+                    _stripCache[key] = ToStripBitmap(pixels);
             }
-
-            TimelineTrace.Mark("sd", (long)Math.Round(seconds * 1000));
-            if (pixels is not null)
-                _stripCache[key] = ToStripBitmap(pixels);
+            finally { _stripGate.Release(); }
         }
         catch (OperationCanceledException)
         {
@@ -461,7 +422,8 @@ public sealed partial class TimelineControl : UserControl
 
     private void RequestVisualRedraw()
     {
-        // Coalesce several completing generations into one redraw.
+        // A stream of tile completions must not restart the timer and starve the first peaks.
+        if (_redrawTimer?.IsRunning == true) return;
         _redrawTimer ??= DispatcherQueue.CreateTimer();
         _redrawTimer.Interval = TimeSpan.FromMilliseconds(120);
         _redrawTimer.IsRepeating = false;

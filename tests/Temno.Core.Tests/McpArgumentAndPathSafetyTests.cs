@@ -72,7 +72,7 @@ public sealed class McpArgumentAndPathSafetyTests : IDisposable
     [Fact]
     public void UnknownKeys_AreRejectedOnEveryTool_AndLoggedWithoutValues()
     {
-        Assert.Equal(94, McpToolRegistry.Tools.Count);
+        Assert.Equal(96, McpToolRegistry.Tools.Count);
         var lines = new List<string>();
         void OnLine(string line) => lines.Add(line);
         McpCategoryLog.LineWritten += OnLine;
@@ -1121,6 +1121,10 @@ public sealed class McpArgumentAndPathSafetyTests : IDisposable
     {
         var info = typeof(ToolExecutor).GetMethod(method,
             System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+        // A trailing optional parameter the caller leaves out takes its default.
+        var missing = info.GetParameters().Length - args.Length;
+        if (missing > 0)
+            args = [.. args, .. Enumerable.Repeat<object?>(Type.Missing, missing)];
         try
         {
             await (Task)info.Invoke(null, args)!;
@@ -1189,6 +1193,57 @@ public sealed class McpArgumentAndPathSafetyTests : IDisposable
         var mediaError = await InvokeUntrustedUploadMethod("UploadMediaAssetsAsync", session, null,
             new List<(string Role, string MediaRef, ClipType Type)> { ("video", "TL-LINKED", ClipType.video) }, "untrusted-test", CancellationToken.None);
         Assert.Contains("now leads somewhere other", Assert.IsType<InvalidOperationException>(mediaError).Message, StringComparison.Ordinal);
+
+        // A trimmed range and a rendered span are still that file's picture leaving the machine: the cut is never
+        // made from a redirected file, and a span over a blocked clip is never rendered into an upload.
+        var cuts = 0;
+        var client = new RecordingGenerationClient();
+        ToolExecutor.SourceRangeExportOverride = (_, _, output, _) =>
+        {
+            cuts++;
+            File.WriteAllText(output, "a cut that must never be made");
+            return Task.CompletedTask;
+        };
+        ToolExecutor.GenerationServiceOverride = new Temno.Generation.GenerationService(client);
+        try
+        {
+            async Task<string> FailureOf(string tool, JsonObject args)
+            {
+                var before = session.Manifest.Entries.Select(e => e.Id).ToHashSet();
+                var started = ToolExecutor.Execute(tool, args);
+                Assert.False(started.IsError, Text(started));
+                var placeholder = session.Manifest.Entries.Single(e => !before.Contains(e.Id));
+                for (var i = 0; i < 1500 && placeholder.GenerationStatus?.StartsWith("failed", StringComparison.Ordinal) != true; i++)
+                    await Task.Delay(20);
+                return placeholder.GenerationStatus ?? "";
+            }
+
+            // C-LINKED shows one of its source's two seconds, so it is a trimmed clip.
+            var trimmed = await FailureOf("generate_video", new JsonObject
+            {
+                ["prompt"] = "x", ["model"] = "edit", ["sourceVideoMediaRef"] = "TL-LINKED", ["sourceClipId"] = "C-LINKED",
+            });
+            Assert.Contains("now leads somewhere other", trimmed, StringComparison.Ordinal);
+
+            var upscale = ToolExecutor.Execute("upscale_media", new JsonObject { ["mediaRef"] = "TL-BLOCKED", ["sourceClipId"] = "C-BLOCKED" });
+            Assert.True(upscale.IsError);
+            Assert.Contains("has not allowed", Text(upscale), StringComparison.Ordinal);
+
+            var span = await FailureOf("generate_audio", new JsonObject
+            {
+                ["prompt"] = "x", ["model"] = "score", ["videoSourceStartFrame"] = 0, ["videoSourceEndFrame"] = 30,
+            });
+            Assert.StartsWith("failed", span, StringComparison.Ordinal);
+
+            Assert.Equal(0, cuts);
+            Assert.Equal(0, client.Calls);
+        }
+        finally
+        {
+            ToolExecutor.SourceRangeExportOverride = null;
+            ToolExecutor.GenerationServiceOverride = null;
+            ToolExecutor.ResetGenerationService();
+        }
 
         // The editor now lists the redirected file for review.
         var row = Assert.Single(session.ExternalMedia.Blocked(session.Manifest), b => b.MediaRef == "TL-LINKED");

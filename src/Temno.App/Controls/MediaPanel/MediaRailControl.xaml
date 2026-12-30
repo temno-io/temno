@@ -194,8 +194,11 @@
             shared:Motion.Fade="{StaticResource AppTheme.Anim.Transition}">
             <controls:TranscriptIndexControl
                 x:Name="TranscriptIndex"
+                AskAgentRequested="TranscriptIndex_AskAgentRequested"
+                DetectCommandRequested="TranscriptIndex_DetectCommandRequested"
                 OpenCaptionsRequested="TranscriptIndex_OpenCaptionsRequested"
                 SeekRequested="TranscriptIndex_SeekRequested"
+                SplitAtFrameRequested="TranscriptIndex_SplitAtFrameRequested"
                 TimelineEdited="TranscriptIndex_TimelineEdited" />
         </Grid>
 

@@ -20,6 +20,8 @@ public sealed class WhisperMappedSegment
 
 public static class WhisperTranscriptMapper
 {
+    internal const double MaxWordSeconds = 1.2;
+
     public static TranscriptionResult FromSegments(
         IEnumerable<WhisperMappedSegment> segments,
         string? language)
@@ -48,7 +50,7 @@ public static class WhisperTranscriptMapper
             previousEnd = end;
 
             var text = TranscriptionSpecials.StripSpecialTokens(segment.Text);
-            var words = WordsFromTokens(segment.Tokens, start, end, pauses, ref pauseIndex);
+            var words = WordsFromTokens(segment.Tokens, start, end, pauses);
             if (words.Count == 0)
                 words = InterpolateWords(text, start, end);
 
@@ -57,11 +59,25 @@ public static class WhisperTranscriptMapper
             var first = result.Words.Count;
             foreach (var word in words)
             {
-                var mid = (word.Start!.Value + word.End!.Value) / 2;
+                var onset = word.Start!.Value;
+                var finish = word.End!.Value;
+                while (pauseIndex < pauses.Count && pauses[pauseIndex].End <= onset)
+                    pauseIndex++;
+                if (pauseIndex < pauses.Count)
+                {
+                    var pause = pauses[pauseIndex];
+                    if (onset < pause.Start)
+                        finish = Math.Min(finish, pause.Start);
+                    else
+                        onset = pause.End;
+                }
+                finish = Math.Min(finish, onset + MaxWordSeconds);
+                if (finish <= onset) continue;
+                var mid = (onset + finish) / 2;
                 if (mid < keepStart || mid >= keepEnd)
                     continue;
-                word.Start = offset + Math.Max(keepStart, word.Start.Value);
-                word.End = offset + Math.Min(keepEnd, word.End.Value);
+                word.Start = offset + Math.Max(keepStart, onset);
+                word.End = offset + Math.Min(keepEnd, finish);
                 result.Words.Add(word);
             }
             var count = result.Words.Count - first;
@@ -83,7 +99,7 @@ public static class WhisperTranscriptMapper
 
     private static List<TranscriptionWord> WordsFromTokens(
         IReadOnlyList<WhisperMappedToken> tokens, double segmentStart, double segmentEnd,
-        IReadOnlyList<SilenceRange> pauses, ref int pauseIndex)
+        IReadOnlyList<SilenceRange> pauses)
     {
         var grouped = new List<WhisperMappedToken>();
         foreach (var token in tokens)
@@ -105,7 +121,7 @@ public static class WhisperTranscriptMapper
                 {
                     Text = word.Text + piece,
                     End = token.End > word.End || !double.IsFinite(word.End) ? token.End : word.End,
-                    DtwTime = word.DtwTime ?? anchor,
+                    DtwTime = SelectAnchor(word.DtwTime, anchor, pauses),
                 };
             }
         }
@@ -141,26 +157,27 @@ public static class WhisperTranscriptMapper
         {
             var word = grouped[i];
             var start = starts[i];
-            var next = starts[i + 1];
-            var end = next;
-            if (word.DtwTime is null && double.IsFinite(word.End) && word.End > start)
-                end = Math.Min(next, word.End);
-            if (word.DtwTime.HasValue)
-            {
-                while (pauseIndex < pauses.Count && pauses[pauseIndex].End <= start)
-                    pauseIndex++;
-                if (pauseIndex < pauses.Count)
-                {
-                    var pause = pauses[pauseIndex];
-                    if (start < pause.Start)
-                        end = Math.Min(end, pause.Start);
-                    else if (end > pause.End)
-                        start = pause.End;
-                }
-            }
+            var end = starts[i + 1];
+            // Decoder times can precede the acoustic onset. Only a forward bound is usable.
+            if (double.IsFinite(word.End) && word.End > start)
+                end = Math.Min(end, word.End);
             words.Add(new TranscriptionWord { Text = word.Text, Start = start, End = end });
         }
         return words;
+    }
+
+    private static double? SelectAnchor(double? first, double? next, IReadOnlyList<SilenceRange> pauses)
+    {
+        if (first is null) return next;
+        if (next is null || next <= first) return first;
+        // A contraction can begin in decoder dead air several seconds before its suffix.
+        // Keep the normal first phoneme unless a later lexical peak resolves that conflict.
+        if (pauses.Any(p => next >= p.Start && next < p.End)) return first;
+        if (next - first > MaxWordSeconds) return next;
+        foreach (var pause in pauses)
+            if (first >= pause.Start && first < pause.End && next >= pause.End)
+                return pause.End;
+        return first;
     }
 
     private static List<TranscriptionWord> InterpolateWords(string text, double start, double end)

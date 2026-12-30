@@ -1337,6 +1337,10 @@ public sealed class MultiTimelineKeyframeAndToolbarTests
         Assert.False(wide4.OverflowSecondaryTools);
         Assert.False(wide4.ShowAllTimelinesButton);
         Assert.True(wide4.HideZoomReadout);
+        Assert.True(wide4.CompactZoomSlider);
+        Assert.True(wide4.MaxTabsScrollWidth + TimelineToolbarLayout.TabChromeWidth
+            + TimelineToolbarLayout.CoreToolsWidth + TimelineToolbarLayout.SecondaryToolsWidth
+            + TimelineToolbarLayout.ZoomBaseCompactWidth <= 1222);
 
         // Same 4 tabs on a 957 DIP compact window (1462px @ 150% DPI): collapsing secondary tools
         // keeps all 4 tabs completely unclipped without scrolling!

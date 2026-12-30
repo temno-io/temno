@@ -72,6 +72,13 @@ public sealed partial class GenerationComposer : UserControl
     private string? _activitySignature;
     private bool _messageIsError;
     private TextBlock? _cancelNote;
+    private Border? _chrome;
+    private ScrollViewer? _bodyScroll;
+    private StackPanel? _footer;
+    private FrameworkElement? _hostPane;
+    private FrameworkElement? _siblingBar;
+    private FrameworkElement? _libraryPane;
+    private FrameworkElement? _libraryChrome;
 
     public event EventHandler? Submitted;
 
@@ -98,10 +105,15 @@ public sealed partial class GenerationComposer : UserControl
             UpdateCreditDisplay();
             if (_activityOpen) BuildActivity();
         };
-        Loaded += (_, _) => AccountSessionService.Current.Changed += AccountChanged;
+        Loaded += (_, _) =>
+        {
+            AccountSessionService.Current.Changed += AccountChanged;
+            AttachHostSizing();
+        };
         Unloaded += (_, _) =>
         {
             AccountSessionService.Current.Changed -= AccountChanged;
+            DetachHostSizing();
             _debounce.Stop();
             _statusTimer.Stop();
             CancelInFlightQuote();
@@ -231,16 +243,131 @@ public sealed partial class GenerationComposer : UserControl
         _message.Foreground = AppTheme.Text.SecondaryBrush;
         _message.TextWrapping = TextWrapping.WrapWholeWords;
         _message.Visibility = Visibility.Collapsed;
+        AutomationProperties.SetAutomationId(_message, "GenerationComposerMessage");
         AutomationProperties.SetLiveSetting(_message, AutomationLiveSetting.Polite);
-        _root.Children.Add(_message);
         ConfigureButton(_retry, "Retry loading models", "Retry loading generation models");
         _retry.Visibility = Visibility.Collapsed;
         _retry.Click += async (_, _) => await LoadCatalogAsync();
-        _root.Children.Add(_retry);
-        Content = new Border { Background = AppTheme.Background.SurfaceBrush, BorderBrush = AppTheme.Border.PrimaryBrush,
-            BorderThickness = new Thickness(0, AppTheme.BorderWidth.Thin, 0, 0), Padding = AppTheme.Padding.SmMd,
-            Child = new ScrollViewer { Content = _root, MaxHeight = AppTheme.GenerationPanel.MaxHeight,
-                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto } };
+
+        _footer = new StackPanel
+        {
+            Spacing = AppTheme.Spacing.Xs,
+            Margin = AppTheme.Padding.TopXs,
+            Visibility = Visibility.Collapsed,
+            Children = { _message, _retry },
+        };
+        _bodyScroll = new ScrollViewer
+        {
+            Content = _root,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+        };
+        var layout = new Grid();
+        layout.RowDefinitions.Add(new() { Height = new GridLength(1, GridUnitType.Star) });
+        layout.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        layout.Children.Add(_bodyScroll);
+        Grid.SetRow(_footer, 1);
+        layout.Children.Add(_footer);
+
+        _chrome = new Border
+        {
+            Background = AppTheme.Background.SurfaceBrush,
+            BorderBrush = AppTheme.Border.PrimaryBrush,
+            BorderThickness = new Thickness(0, AppTheme.BorderWidth.Thin, 0, 0),
+            Padding = AppTheme.Padding.SmMd,
+            MaxHeight = AppTheme.GenerationPanel.MaxHeight,
+            Child = layout,
+        };
+        Content = _chrome;
+    }
+
+    private void AttachHostSizing()
+    {
+        DetachHostSizing();
+        if (VisualTreeHelper.GetParent(this) is Panel stack)
+        {
+            foreach (var child in stack.Children)
+            {
+                if (!ReferenceEquals(child, this) && child is FrameworkElement sibling)
+                {
+                    _siblingBar = sibling;
+                    _siblingBar.SizeChanged += HostLayout_SizeChanged;
+                    break;
+                }
+            }
+            if (VisualTreeHelper.GetParent(stack) is Grid pane)
+            {
+                _hostPane = pane;
+                _hostPane.SizeChanged += HostLayout_SizeChanged;
+                foreach (var child in pane.Children)
+                {
+                    if (!ReferenceEquals(child, stack) && child is FrameworkElement library)
+                    {
+                        _libraryPane = library;
+                        if (library is UserControl { Content: Grid libraryGrid })
+                        {
+                            foreach (var rowChild in libraryGrid.Children)
+                            {
+                                if (rowChild is FrameworkElement fe && Grid.GetRow(fe) == 0)
+                                {
+                                    _libraryChrome = fe;
+                                    _libraryChrome.SizeChanged += HostLayout_SizeChanged;
+                                    break;
+                                }
+                            }
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+        UpdateResponsiveMaxHeight();
+    }
+
+    private void DetachHostSizing()
+    {
+        if (_hostPane is not null) _hostPane.SizeChanged -= HostLayout_SizeChanged;
+        if (_siblingBar is not null) _siblingBar.SizeChanged -= HostLayout_SizeChanged;
+        if (_libraryChrome is not null) _libraryChrome.SizeChanged -= HostLayout_SizeChanged;
+        _hostPane = null;
+        _siblingBar = null;
+        _libraryPane = null;
+        _libraryChrome = null;
+    }
+
+    private void HostLayout_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateResponsiveMaxHeight();
+
+    private void UpdateResponsiveMaxHeight()
+    {
+        if (_chrome is null) return;
+        if (_hostPane is null || _hostPane.ActualHeight <= 0)
+        {
+            _chrome.MaxHeight = AppTheme.GenerationPanel.MaxHeight;
+            return;
+        }
+        var siblingHeight = _siblingBar is { Visibility: Visibility.Visible } ? _siblingBar.ActualHeight : 0;
+        var reservedLibraryHeight = MeasureLibraryChromeHeight(_libraryPane);
+        _chrome.MaxHeight = GenerationComposerLayout.ComputeMaxHeight(
+            _hostPane.ActualHeight,
+            siblingHeight,
+            reservedLibraryHeight,
+            AppTheme.GenerationPanel.MaxHeight);
+    }
+
+    private static double MeasureLibraryChromeHeight(FrameworkElement? library)
+    {
+        if (library is UserControl { Content: Grid grid })
+        {
+            var sum = 0d;
+            foreach (var child in grid.Children)
+            {
+                if (child is FrameworkElement fe && fe.Visibility == Visibility.Visible && Grid.GetRow(fe) < 2)
+                    sum += fe.ActualHeight > 0 ? fe.ActualHeight : fe.DesiredSize.Height;
+            }
+            if (sum > 0)
+                return sum;
+        }
+        return 148;
     }
 
     private void ArrangeHeader()
@@ -281,6 +408,8 @@ public sealed partial class GenerationComposer : UserControl
     {
         SyncProject(AppSession.Current.Session);
         Visibility = Visibility.Visible;
+        UpdateResponsiveMaxHeight();
+        DispatcherQueue.TryEnqueue(UpdateResponsiveMaxHeight);
         _statusTimer.Start();
         if (request is not null && _busy && !_loading)
         {
@@ -343,6 +472,7 @@ public sealed partial class GenerationComposer : UserControl
         SetButtonText(_models, "Loading models…");
         Message("Loading available models…");
         _retry.Visibility = Visibility.Collapsed;
+        UpdateFooterVisibility();
         try
         {
             await AccountSessionService.Current.RefreshBalanceAsync();
@@ -375,6 +505,7 @@ public sealed partial class GenerationComposer : UserControl
             Message(ex.Message, true);
             SetButtonText(_models, "Models unavailable");
             _retry.Visibility = Visibility.Visible;
+            UpdateFooterVisibility();
         }
         finally
         {
@@ -603,6 +734,15 @@ public sealed partial class GenerationComposer : UserControl
         _message.Text = message ?? "";
         _message.Foreground = error ? AppTheme.Status.ErrorBrush : AppTheme.Text.SecondaryBrush;
         _message.Visibility = string.IsNullOrWhiteSpace(message) ? Visibility.Collapsed : Visibility.Visible;
+        UpdateFooterVisibility();
+    }
+
+    private void UpdateFooterVisibility()
+    {
+        if (_footer is null) return;
+        _footer.Visibility = _message.Visibility == Visibility.Visible || _retry.Visibility == Visibility.Visible
+            ? Visibility.Visible
+            : Visibility.Collapsed;
     }
 
     private void ClearStaleQuoteMessage()

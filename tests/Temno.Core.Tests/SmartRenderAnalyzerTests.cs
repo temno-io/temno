@@ -13,6 +13,81 @@ namespace Temno.Core.Tests;
 
 public sealed class SmartRenderAnalyzerTests
 {
+    [Theory]
+    [InlineData(1)]
+    [InlineData(0)]
+    public async Task AdjustmentLayer_BlocksOnlyItsSpanEvenWhenTransparent(double opacity)
+    {
+        var (timeline, tempDir, file) = CreateSingleClipTimeline(durationFrames: 90);
+        try
+        {
+            var layer = new Clip
+            {
+                MediaType = ClipType.image, SourceClipType = ClipType.image, MediaRef = Clip.AdjustmentMediaRef,
+                StartFrame = 30, DurationFrames = 30, Opacity = opacity,
+            };
+            timeline.Tracks.Insert(0, new Track { Clips = [layer] });
+            var analyzer = new SmartRenderAnalyzer(new FakeVideoStreamProbe(CreateMatchingStreamInfo()), CreateResolver(("clip1", file)));
+            var plan = await analyzer.AnalyzeAsync(timeline, VideoCodec.H264, 1920, 1080, 90);
+            AssertTiling(plan, 90);
+            Assert.Equal(
+                [(SmartRenderSegmentKind.Copy, 0, 30), (SmartRenderSegmentKind.Encode, 30, 30), (SmartRenderSegmentKind.Copy, 60, 30)],
+                plan.Segments.Select(s => (s.Kind, s.StartFrame, s.FrameCount)).ToArray());
+            layer.Enabled = false;
+            Assert.Equal(90, (await analyzer.AnalyzeAsync(timeline, VideoCodec.H264, 1920, 1080, 90)).CopiedFrames);
+        }
+        finally { FfmpegFixture.DeleteTempDirectory(tempDir); }
+    }
+
+    [Theory]
+    [InlineData("clip")]
+    [InlineData("effect")]
+    [InlineData("disabled clip mask")]
+    [InlineData("disabled effect")]
+    public async Task MaskedClip_IsNeverStreamCopied(string where)
+    {
+        var (timeline, tempDir, file) = CreateSingleClipTimeline(durationFrames: 30);
+        try
+        {
+            var track = timeline.Tracks[0];
+            Clip Piece(int start) => new()
+            {
+                Id = $"piece{start}", MediaRef = "clip1", MediaType = ClipType.video, SourceClipType = ClipType.video,
+                StartFrame = start, DurationFrames = 30, TrimStartFrame = start,
+            };
+            var masked = Piece(30);
+            track.Clips.Add(masked);
+            track.Clips.Add(Piece(60));
+            var mask = new Mask { Shape = Mask.ShapeRectangle, Geometry = new MaskGeometry { CenterX = 0.2, CenterY = 0.1, Width = 0.3, Height = 0.1 } };
+            switch (where)
+            {
+                case "clip":
+                    masked.Masks = [mask];
+                    break;
+                case "disabled clip mask":
+                    mask.Enabled = false;
+                    masked.Masks = [mask];
+                    break;
+                case "effect":
+                case "disabled effect":
+                    masked.Effects = [new Effect { Type = "blur.mosaic", Enabled = where == "effect", Masks = [mask] }];
+                    break;
+            }
+
+            var analyzer = new SmartRenderAnalyzer(new FakeVideoStreamProbe(CreateMatchingStreamInfo()), CreateResolver(("clip1", file)));
+            var plan = await analyzer.AnalyzeAsync(timeline, VideoCodec.H264, 1920, 1080, 90);
+            AssertTiling(plan, 90);
+            Assert.Equal(
+                [(SmartRenderSegmentKind.Copy, 0, 30), (SmartRenderSegmentKind.Encode, 30, 30), (SmartRenderSegmentKind.Copy, 60, 30)],
+                plan.Segments.Select(s => (s.Kind, s.StartFrame, s.FrameCount)).ToArray());
+
+            masked.Masks = null;
+            masked.Effects = null;
+            Assert.Equal(90, (await analyzer.AnalyzeAsync(timeline, VideoCodec.H264, 1920, 1080, 90)).CopiedFrames);
+        }
+        finally { FfmpegFixture.DeleteTempDirectory(tempDir); }
+    }
+
     private static VideoStreamInfo CreateMatchingStreamInfo(
         string codecName = "h264",
         int width = 1920,

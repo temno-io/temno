@@ -18,7 +18,7 @@ public sealed class CompositorLayer
         string? blendMode = null,
         bool placementIsFinal = false)
     {
-        Frame = frame ?? throw new ArgumentNullException(nameof(frame));
+        Source = frame ?? throw new ArgumentNullException(nameof(frame));
         TrackIndex = trackIndex;
         Opacity = opacity;
         Transform = transform ?? new Transform();
@@ -26,8 +26,31 @@ public sealed class CompositorLayer
         PlacementIsFinal = placementIsFinal;
     }
 
-    /// <summary>Straight-alpha source frame ("bgra" canonical, "rgba" accepted).</summary>
-    public VideoFrame Frame { get; }
+    internal CompositorLayer(int trackIndex, double opacity, string? blendMode, Func<VideoFrame, VideoFrame> adjust)
+    {
+        TrackIndex = trackIndex;
+        Opacity = opacity;
+        BlendMode = blendMode;
+        Transform = new Transform();
+        PlacementIsFinal = true;
+        Adjust = adjust;
+    }
+
+    // Only an adjustment defers its input until the lower tracks have been composited.
+    internal Func<VideoFrame, VideoFrame>? Adjust { get; }
+    internal VideoFrame? Source { get; }
+
+    // Optional original inputs for an exact GPU adjustment. Adjust remains the fallback.
+    internal Effects.GpuEffectsRenderer? GpuEffects { get; init; }
+    internal IReadOnlyList<Effect>? AdjustmentEffects { get; init; }
+    internal IReadOnlyList<Mask>? AdjustmentMasks { get; init; }
+    internal int AdjustmentFrame { get; init; }
+
+    /// <summary>Straight-alpha source frame for a resolved picture.</summary>
+    public VideoFrame Frame => Source ?? throw new InvalidOperationException("An adjustment needs the composite below it.");
+
+    internal CompositorLayer WithPicture(VideoFrame picture)
+        => new(picture, TrackIndex, Opacity, blendMode: BlendMode, placementIsFinal: true);
 
     /// <summary>
     /// Mirrors Timeline.Tracks order: index 0 is the TOPMOST track (Mac:

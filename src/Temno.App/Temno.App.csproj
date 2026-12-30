@@ -12,19 +12,25 @@
     <AssemblyTitle>Temno</AssemblyTitle>
     <Company>Temno</Company>
     <Authors>Temno</Authors>
-    <Version>0.1.0.4</Version>
-    <FileVersion>0.1.0.4</FileVersion>
-    <InformationalVersion>0.1.0.4-windows</InformationalVersion>
+    <Version>0.1.0.5</Version>
+    <FileVersion>0.1.0.5</FileVersion>
+    <InformationalVersion>0.1.0.5-windows</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <!-- Restore refuses a package whose bytes differ from packages.lock.json. -->
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <WhisperModelPath>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\..\tools\whisper\ggml-base.en.bin'))</WhisperModelPath>
     <SiglipModelPath>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\..\tools\siglip\siglip2-base-patch16-256.onnx'))</SiglipModelPath>
+    <SiglipTextModelPath>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\..\tools\siglip\siglip2-base-patch16-256-text.onnx'))</SiglipTextModelPath>
+    <SiglipTokenizerPath>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\..\tools\siglip\siglip2-tokenizer.model'))</SiglipTokenizerPath>
+    <SileroModelPath>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\..\tools\silero\silero_vad.onnx'))</SileroModelPath>
     <VcRuntimeDir>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\..\tools\vcruntime'))</VcRuntimeDir>
     <Platforms>x86;x64;ARM64</Platforms>
     <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-$([System.Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString().ToLowerInvariant())</RuntimeIdentifier>
     <PublishProfile Condition="Exists('Properties\PublishProfiles\win-$(Platform).pubxml')">win-$(Platform).pubxml</PublishProfile>
     <UseWinUI>true</UseWinUI>
+    <!-- Bound parallel collection in the editor. WinUI reference tracking can
+         suspend presentation for several frames with a single workstation heap. -->
+    <ServerGarbageCollection>true</ServerGarbageCollection>
     <WinUISDKReferences>false</WinUISDKReferences>
     <EnableMsixTooling>true</EnableMsixTooling>
     <!-- Unpackaged for local dev / agent smoke runs; installer can switch to MSIX. -->
@@ -39,6 +45,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <RuntimeHostConfigurationOption Include="System.GC.HeapCount" Value="4" />
     <Content Include="Assets\SplashScreen.scale-200.png" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="Assets\LockScreenLogo.scale-200.png" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="Assets\Square150x150Logo.scale-200.png" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
@@ -149,11 +156,34 @@
            Text="MSIX packaging requires the app-local VC++ runtime. Run scripts\build-msix.ps1, which copies it first." />
   </Target>
 
+  <ItemGroup Condition="Exists('$(SileroModelPath)')">
+    <Content Include="$(SileroModelPath)" Link="silero\silero_vad.onnx"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="RequireSileroModelForMsix" BeforeTargets="PrepareForBuild" Condition="'$(WindowsPackageType)' == 'MSIX'">
+    <Error Condition="!Exists('$(SileroModelPath)')"
+           Text="MSIX packaging requires silero_vad.onnx. Run scripts\ensure-silero-vad-model.ps1 first." />
+  </Target>
+
   <ItemGroup Condition="Exists('$(SiglipModelPath)')">
-    <!-- Keep this Link aligned with SiglipModelStore.BundledFolderName/DefaultFileName and
-         app-payload.ps1's siglipPackageEntry; the finished-package hash gate enforces the payload. -->
+    <!-- Keep these Links aligned with SiglipModelStore.BundledFolderName/Default*FileName and
+         app-payload.ps1's siglip*PackageEntry; the finished-package hash gate enforces the payload. -->
     <Content Include="$(SiglipModelPath)"
              Link="siglip\siglip2-base-patch16-256.onnx"
+             CopyToOutputDirectory="PreserveNewest"
+             CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup Condition="Exists('$(SiglipTextModelPath)')">
+    <Content Include="$(SiglipTextModelPath)"
+             Link="siglip\siglip2-base-patch16-256-text.onnx"
+             CopyToOutputDirectory="PreserveNewest"
+             CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup Condition="Exists('$(SiglipTokenizerPath)')">
+    <Content Include="$(SiglipTokenizerPath)"
+             Link="siglip\siglip2-tokenizer.model"
              CopyToOutputDirectory="PreserveNewest"
              CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
@@ -163,6 +193,10 @@
           Condition="'$(WindowsPackageType)' == 'MSIX'">
     <Error Condition="!Exists('$(SiglipModelPath)')"
            Text="MSIX packaging requires siglip2-base-patch16-256.onnx. Run scripts\ensure-siglip-model.ps1 first." />
+    <Error Condition="!Exists('$(SiglipTextModelPath)')"
+           Text="MSIX packaging requires siglip2-base-patch16-256-text.onnx. Run scripts\ensure-siglip-model.ps1 first." />
+    <Error Condition="!Exists('$(SiglipTokenizerPath)')"
+           Text="MSIX packaging requires siglip2-tokenizer.model. Run scripts\ensure-siglip-model.ps1 first." />
   </Target>
 
   <PropertyGroup Condition="'$(DisableHasPackageAndPublishMenuAddedByProject)'!='true' and '$(EnableMsixTooling)'=='true'">

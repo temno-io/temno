@@ -208,7 +208,7 @@ public sealed partial class HomePage : Page
         // 1. Load thumbnails through an in-memory buffer so WinUI never holds file handles on packages.
         var thumbTask = LoadThumbnailsAsync(items, ct);
 
-        // 2. Compute disk sizes off the UI thread and update cards/list/totals progressively.
+        // 2. Update cards progressively. Merge shared sources once, after the final size arrives.
         var sizeTask = Task.Run(() =>
         {
             foreach (var item in items)
@@ -218,7 +218,7 @@ public sealed partial class HomePage : Page
                 if (!item.IsAccessible)
                     continue;
 
-                var bytes = ProjectPackageOperations.CalculateDirectorySizeBytes(item.Path, ct);
+                var storage = ProjectStorage.Measure(item.Path, ct);
                 if (ct.IsCancellationRequested)
                     return;
 
@@ -226,21 +226,21 @@ public sealed partial class HomePage : Page
                 {
                     if (ct.IsCancellationRequested)
                         return;
-                    item.SetSizeBytes(bytes);
-                    UpdateTotalSizeHeader();
-                    if (_selectedPaths.Contains(item.Path))
-                        UpdateSelectionChrome();
+                    item.SetStorage(storage);
                 });
             }
 
-            if (!ct.IsCancellationRequested && _sortBy == HomeProjectSort.Size)
+            DispatcherQueue.TryEnqueue(() =>
             {
-                DispatcherQueue.TryEnqueue(() =>
+                if (ct.IsCancellationRequested) return;
+                if (_sortBy == HomeProjectSort.Size)
+                    ApplyFilterAndSort();
+                else
                 {
-                    if (!ct.IsCancellationRequested && _sortBy == HomeProjectSort.Size)
-                        ApplyFilterAndSort();
-                });
-            }
+                    UpdateTotalSizeHeader();
+                    UpdateSelectionChrome();
+                }
+            });
         }, ct);
 
         // 3. Scan Documents\Temno\Projects for previously unlisted packages (e.g., from older Remove from list).
@@ -342,16 +342,15 @@ public sealed partial class HomePage : Page
         if (TotalSizeText is null)
             return;
 
-        var accessible = _shownProjects.Where(p => p.IsAccessible).ToList();
-        var sized = accessible.Where(p => p.SizeBytes.HasValue).ToList();
-        if (_shownProjects.Count == 0 || sized.Count == 0)
+        if (_shownProjects.Any(p => p.IsAccessible && p.Storage is null)
+            || ProjectStorage.CombinedSize(_shownProjects.Select(p => p.Storage)) is not { } total)
         {
             TotalSizeText.Visibility = Visibility.Collapsed;
             return;
         }
 
-        var total = sized.Sum(p => p.SizeBytes!.Value);
-        TotalSizeText.Text = ProjectPackageOperations.FormatByteSize(total);
+        TotalSizeText.Text = total.Label;
+        ToolTipService.SetToolTip(TotalSizeText, total.Details);
         TotalSizeText.Visibility = Visibility.Visible;
     }
 
@@ -390,16 +389,15 @@ public sealed partial class HomePage : Page
 
         var selectedItems = GetSelectedProjects();
         var selectedCount = selectedItems.Count;
-        var sizedBytes = selectedItems.Where(i => i.IsAccessible && i.SizeBytes.HasValue).Sum(i => i.SizeBytes!.Value);
-        var hasAccessible = selectedItems.Any(i => i.IsAccessible);
 
         if (selectedCount == 0)
         {
             SelectionSummaryText.Text = "Select projects to manage";
         }
-        else if (hasAccessible && sizedBytes > 0)
+        else if (!selectedItems.Any(i => i.IsAccessible && i.Storage is null)
+                 && ProjectStorage.CombinedSize(selectedItems.Select(i => i.Storage)) is { } total)
         {
-            SelectionSummaryText.Text = $"{selectedCount} selected · {ProjectPackageOperations.FormatByteSize(sizedBytes)}";
+            SelectionSummaryText.Text = $"{selectedCount} selected · {total.Label}";
         }
         else
         {
@@ -440,7 +438,7 @@ public sealed partial class HomePage : Page
             var bytes = _unlistedProjects.Sum(u => u.SizeBytes);
             var noun = _unlistedProjects.Count == 1 ? "unlisted project" : "unlisted projects";
             UnlistedProjectsText.Text =
-                $"Found {_unlistedProjects.Count} {noun} ({ProjectPackageOperations.FormatByteSize(bytes)}) in your Projects folder.";
+                $"Found {_unlistedProjects.Count} {noun} ({ProjectPackageOperations.FormatStorageSize(bytes)}) in your Projects folder.";
         }
     }
 

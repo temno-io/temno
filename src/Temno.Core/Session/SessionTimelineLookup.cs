@@ -20,9 +20,7 @@ namespace Temno.Core.Session;
 /// enumerates <em>once</em> under the gate into an immutable map, and reuses it until
 /// <see cref="ProjectSession.Revision"/> moves. Revision is bumped by every content mutation
 /// whatever the caller, and by undo, redo and rollback, which replace <c>ProjectFile</c>
-/// wholesale — so the map cannot outlive the object graph it came from. That is a statement about
-/// <em>freshness</em> only: those three do not themselves take the gate (see
-/// <c>docs/WORK_LEDGER.md</c> §4a.4), they just cannot leave a stale map behind.</para>
+/// wholesale. These restores hold the same gate during the swap and the revision bump.</para>
 /// <para>Freshness is not traded away: the revision is read <em>before</em> the snapshot, so the map
 /// is always at least as new as the revision it is filed under. A snapshot served on a revision
 /// match therefore holds the current list; the worst case is one redundant rebuild.</para>

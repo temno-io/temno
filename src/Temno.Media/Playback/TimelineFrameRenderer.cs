@@ -1,4 +1,4 @@
-﻿using System.Text.Json;
+using System.Text.Json;
 using Temno.Core.Captions;
 using Temno.Core.Editing;
 using Temno.Core.IO;
@@ -38,6 +38,10 @@ public sealed class TimelineFrameRenderer : IDisposable
     private readonly IFrameEffectsRenderer _effectsRenderer;
     private readonly ITextRasterizer _textRasterizer;
     private readonly Func<string, Timeline?>? _timelineLookup;
+    internal bool PreferBgra { get; set; }
+    internal FrameBufferPool? ScratchPool { get; init; }
+    internal volatile MattePreview? MatteOverride;
+    private readonly MaskedStillCache _maskedStills = new();
     private const int MaxCachedTextRasters = 16;
     private readonly object _textCacheGate = new();
     private readonly Dictionary<TextRasterKey, LinkedListNode<(TextRasterKey Key, CachedTextRaster Value)>> _textCache = new();
@@ -84,13 +88,18 @@ public sealed class TimelineFrameRenderer : IDisposable
         CancellationToken cancellationToken = default)
         => RenderAsync(timeline, frame, outputWidth, outputHeight, depth: 0, cancellationToken);
 
+    internal Task<VideoFrame?> RenderPreviewAsync(Timeline timeline, int frame, int width, int height,
+        Action? layersReady, CancellationToken token, bool seek)
+        => RenderAsync(timeline, frame, width, height, 0, token, layersReady, seek);
+
     private async Task<VideoFrame?> RenderAsync(
         Timeline timeline,
         int frame,
         int outputWidth,
         int outputHeight,
         int depth,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Action? layersReady = null, bool seek = false)
     {
         ArgumentNullException.ThrowIfNull(timeline);
         if (outputWidth <= 0) throw new ArgumentOutOfRangeException(nameof(outputWidth));
@@ -101,9 +110,27 @@ public sealed class TimelineFrameRenderer : IDisposable
         var layers = new List<CompositorLayer>();
         try
         {
-            await BuildMediaLayersAsync(timeline, frame, outputWidth, outputHeight, layers, depth, cancellationToken)
+            await BuildMediaLayersAsync(timeline, frame, outputWidth, outputHeight, layers, depth, cancellationToken, seek)
                 .ConfigureAwait(false);
             AppendTextLayers(timeline, frame, outputWidth, outputHeight, layers);
+            // A direct caller may still own this completed, old-size render after
+            // a resolution switch. Only the playback producer abandons its queue.
+            if (layersReady is not null)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                layersReady();
+            }
+
+            if (layers.Exists(layer => layer.Adjust is not null))
+            {
+                // Text and transitions arrive after media. Preserve their existing paint order
+                // within each group so grading a flattened picture cannot rearrange its contents.
+                var cuts = layers.Where(layer => layer.Adjust is not null).Select(layer => layer.TrackIndex).ToArray();
+                layers = layers.OrderByDescending(layer => cuts.Count(index => index < layer.TrackIndex))
+                    .ThenByDescending(layer => layer.Adjust is not null).ToList();
+                var firstPicture = layers.FindIndex(layer => layer.Source is not null);
+                layers.RemoveRange(0, firstPicture < 0 ? layers.Count : firstPicture);
+            }
 
             if (layers.Count == 0)
             {
@@ -117,19 +144,23 @@ public sealed class TimelineFrameRenderer : IDisposable
             // One opaque layer filling the canvas at 1:1 composites to a byte-for-byte copy of
             // itself. Handing the decoded frame straight back skips a full-frame read-modify-write
             // (13.7 ms per 1080p frame) to produce bytes we already have.
-            if (IsFullFrameOpaquePassthrough(layers, outputWidth, outputHeight))
+            if (IsFullFrameOpaquePassthrough(layers, outputWidth, outputHeight, PreferBgra && depth == 0))
             {
                 var passthrough = layers[0].Frame;
                 layers.Clear();   // ownership moves to the caller; do not dispose it below
+                if (depth == 0)
+                    CompositorDiagnostics.RecordPassthrough();
                 return passthrough;
             }
 
-            return _compositor.Render(layers, outputWidth, outputHeight);
+            return PreferBgra && depth == 0 && _compositor is GpuCompositor gpu
+                ? gpu.RenderBgra(layers, outputWidth, outputHeight)
+                : _compositor.Render(layers, outputWidth, outputHeight);
         }
         finally
         {
             foreach (var layer in layers)
-                layer.Frame.Dispose();
+                layer.Source?.Dispose();
         }
     }
 
@@ -139,7 +170,7 @@ public sealed class TimelineFrameRenderer : IDisposable
     /// the canvas pixel format. Verified byte-for-byte against <see cref="CpuCompositor"/>.
     /// </summary>
     private static bool IsFullFrameOpaquePassthrough(
-        List<CompositorLayer> layers, int outputWidth, int outputHeight)
+        List<CompositorLayer> layers, int outputWidth, int outputHeight, bool allowBgra)
     {
         if (layers.Count != 1) return false;
 
@@ -155,19 +186,9 @@ public sealed class TimelineFrameRenderer : IDisposable
 
         var frame = layer.Frame;
         if (frame.Width != outputWidth || frame.Height != outputHeight) return false;
-        // The compositor's canvas is RGBA; a BGRA source would need its channels swapped.
-        if (!string.Equals(frame.PixelFormat, "rgba", StringComparison.OrdinalIgnoreCase)) return false;
-
-        var required = checked(frame.Width * frame.Height * 4);
-        if (frame.Data.Length < required) return false;
-
-        // Any translucency and the layer would blend against the opaque black canvas instead.
-        for (var i = 3; i < required; i += 4)
-        {
-            if (frame.Data[i] != 255) return false;
-        }
-
-        return true;
+        if (frame.BorrowedStill || !(string.Equals(frame.PixelFormat, "rgba", StringComparison.OrdinalIgnoreCase)
+            || allowBgra && string.Equals(frame.PixelFormat, "bgra", StringComparison.OrdinalIgnoreCase))) return false;
+        return frame.Data.Length >= checked(frame.Width * frame.Height * 4) && CpuCompositor.IsOpaque(frame);
     }
 
     private async Task BuildMediaLayersAsync(
@@ -177,7 +198,7 @@ public sealed class TimelineFrameRenderer : IDisposable
         int outputHeight,
         List<CompositorLayer> layers,
         int depth,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, bool seek)
     {
         var activeTransitions = ActiveTransitions(timeline, frame);
         var skipClipIds = new HashSet<string>(StringComparer.Ordinal);
@@ -200,8 +221,31 @@ public sealed class TimelineFrameRenderer : IDisposable
         {
             for (var i = 0; i < resolved.Count; i++)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 var layer = resolved[i];
                 if (skipClipIds.Contains(layer.ClipId)) continue;
+
+                if (layer.IsAdjustmentLayer)
+                {
+                    // An adjustment may be skipped here or pruned later with nothing beneath it, before any
+                    // mask is rasterised: a bad mask still fails the frame.
+                    MaskRasterizer.ValidateActive(layer.Masks, layer.ClipRelativeFrame);
+                    foreach (var effect in layer.Effects ?? [])
+                    {
+                        if (effect.Enabled) MaskRasterizer.ValidateActive(effect.Masks, layer.ClipRelativeFrame);
+                    }
+                    if (CpuEffectsRenderer.HasEnabledEffect(layer.Effects) || !CpuBlendModes.IsNormal(layer.BlendMode))
+                        slots[i] = new CompositorLayer(layer.TrackOrderIndex, layer.Opacity, layer.BlendMode,
+                            canvas => MaskedPicture.Render(_effectsRenderer, canvas, layer.Effects, layer.Masks,
+                                layer.ClipRelativeFrame, MaskSpace.Whole(canvas.Width, canvas.Height)))
+                        {
+                            GpuEffects = _effectsRenderer as GpuEffectsRenderer,
+                            AdjustmentEffects = layer.Effects,
+                            AdjustmentMasks = layer.Masks,
+                            AdjustmentFrame = layer.ClipRelativeFrame
+                        };
+                    continue;
+                }
 
                 // Nested sequence — mediaRef is a timeline id.
                 if (layer.MediaType == ClipType.sequence)
@@ -229,7 +273,7 @@ public sealed class TimelineFrameRenderer : IDisposable
                 // backwards) disposes and restarts an ffmpeg pipe before the frame source first awaits,
                 // and the preview calls this on the UI thread: 30 to 110 ms stalls per backward scrub step.
                 var (path, seconds) = (layer.MediaPath, layer.SourceSeconds);
-                pending.Add((i, layer, Task.Run(() => _frameSource.GetFrameAsync(path, seconds, cancellationToken), cancellationToken)));
+                pending.Add((i, layer, Task.Run(() => DecodeAsync(layer.MediaType, path, seconds, cancellationToken, seek), cancellationToken)));
             }
 
             // Pass 2, in resolve order: effects and skip reporting read exactly as before.
@@ -247,14 +291,19 @@ public sealed class TimelineFrameRenderer : IDisposable
                     continue;
                 }
 
+                if (ScratchPool is not null && layer.MediaType == ClipType.video &&
+                    TryMaskedRegion(decoded, layer, outputWidth, outputHeight, ScratchPool) is { } region)
+                {
+                    decoded.Dispose();
+                    slots[slot] = region;
+                    continue;
+                }
+
+                if (layer.MediaType == ClipType.image && MatteOverride is { } color && ScratchPool is { } pool)
+                    decoded = color.Substitute(decoded, layer.MediaRef, layer.ClipId, pool);
                 if (CropToVisible(decoded, layer.Crop, layer.Transform, outputWidth, outputHeight) is not { } visible)
                     continue;
-                // Alpha is preserved through color ops; chroma key may reduce it.
-                var effected = _effectsRenderer.Apply(visible.Frame, layer.Effects, layer.ClipRelativeFrame);
-                // An identity stack hands the decoded frame straight back; only release the
-                // decode when the renderer produced a separate buffer.
-                if (!ReferenceEquals(effected, visible.Frame))
-                    visible.Frame.Dispose();
+                var effected = ApplyPicture(visible.Frame, layer.Effects, layer.Masks, layer.ClipRelativeFrame, visible.Space);
                 slots[slot] = new CompositorLayer(
                     effected,
                     layer.TrackOrderIndex,
@@ -264,17 +313,19 @@ public sealed class TimelineFrameRenderer : IDisposable
                     visible.Final);
             }
         }
-        catch
+        catch (Exception failure)
         {
-            // Pass 1 threw (a nested render faulted): pass 2 never runs, so observe the
-            // started decodes here rather than dropping them as unobserved task exceptions.
+            // A nested render or an earlier decode failed. Observe every sibling before
+            // propagating cancellation, including tasks that lost the race to disposal.
             foreach (var (_, _, decode) in pending)
             {
                 try { (await decode.ConfigureAwait(false)).Dispose(); }
                 catch { /* the original throw carries the frame's failure */ }
             }
             foreach (var slot in slots)
-                slot?.Frame.Dispose();
+                slot?.Source?.Dispose();
+            if (failure is ObjectDisposedException)
+                cancellationToken.ThrowIfCancellationRequested();
             throw;
         }
 
@@ -288,39 +339,128 @@ public sealed class TimelineFrameRenderer : IDisposable
         {
             cancellationToken.ThrowIfCancellationRequested();
             var progress = TransitionProgress(rt, frame);
-            var outLayer = await DecodeClipAsLayerAsync(
-                    timeline, rt.ClipA, frame, rt.TrackIndex, outputWidth, outputHeight, depth, cancellationToken)
-                .ConfigureAwait(false);
-            var inLayer = await DecodeClipAsLayerAsync(
-                    timeline, rt.ClipB, frame, rt.TrackIndex, outputWidth, outputHeight, depth, cancellationToken)
-                .ConfigureAwait(false);
-            if (outLayer is null && inLayer is null) continue;
-
-            // Flatten each side to full-frame layers for TransitionRenderer.
-            var sideA = FlattenSide(outLayer, outputWidth, outputHeight);
-            var sideB = FlattenSide(inLayer, outputWidth, outputHeight);
-            if (sideA is null && sideB is null) continue;
-
-            var aFrame = sideA ?? new VideoFrame(outputWidth, outputHeight, OpaqueBlack(outputWidth, outputHeight), "rgba");
-            var bFrame = sideB ?? new VideoFrame(outputWidth, outputHeight, OpaqueBlack(outputWidth, outputHeight), "rgba");
+            CompositorLayer? outgoing = null, incoming = null;
             try
             {
-                var blended = TransitionRenderer.Render(
-                    new CompositorLayer(aFrame, rt.TrackIndex),
-                    new CompositorLayer(bFrame, rt.TrackIndex),
-                    rt.Transition.Type,
-                    progress);
-                layers.Add(new CompositorLayer(
-                    blended,
-                    rt.TrackIndex,
-                    opacity: 1,
-                    transform: new Transform { CenterX = 0.5, CenterY = 0.5, Width = 1, Height = 1 }));
+                var dissolve = rt.Transition.Type == TransitionType.CrossDissolve;
+                var first = DecodeClipAsLayerAsync(timeline, rt.ClipA, frame, rt.TrackIndex, outputWidth, outputHeight,
+                    depth, cancellationToken, seek, dissolve ? rt.ClipB.Id : null);
+                // Export rents A before B so the lead-in reader stays on A and B is the
+                // most recent reader when the transition ends. Preview schedules both at once.
+                if (_frameSource is SequentialFrameSource)
+                {
+                    var second = DecodeClipAsLayerAsync(timeline, rt.ClipB, frame, rt.TrackIndex, outputWidth, outputHeight, depth, cancellationToken, seek);
+                    try { await Task.WhenAll(first, second).ConfigureAwait(false); }
+                    finally
+                    {
+                        if (first.IsCompletedSuccessfully) outgoing = first.Result;
+                        if (second.IsCompletedSuccessfully) incoming = second.Result;
+                    }
+                }
+                else
+                {
+                    outgoing = await first.ConfigureAwait(false);
+                    incoming = await DecodeClipAsLayerAsync(timeline, rt.ClipB, frame, rt.TrackIndex,
+                        outputWidth, outputHeight, depth, cancellationToken, seek, dissolve ? rt.ClipA.Id : null).ConfigureAwait(false);
+                }
+                if (outgoing is null && incoming is null) continue;
+                cancellationToken.ThrowIfCancellationRequested();
+                VideoFrame blended;
+                if (outgoing is not null && incoming is not null && rt.Transition.Type == TransitionType.CrossDissolve &&
+                    _compositor is GpuCompositor gpu && _frameSource is SequentialFrameSource &&
+                    gpu.TryRenderDissolve(outgoing, incoming, progress, outputWidth, outputHeight, out var fused))
+                {
+                    blended = fused!;
+                }
+                else
+                {
+                    using var a = FlattenSide(outgoing, outputWidth, outputHeight);
+                    using var b = FlattenSide(incoming, outputWidth, outputHeight);
+                    blended = TransitionRenderer.Render(new CompositorLayer(a, rt.TrackIndex),
+                        new CompositorLayer(b, rt.TrackIndex), rt.Transition.Type, progress, ScratchPool);
+                }
+                layers.Add(new CompositorLayer(blended, rt.TrackIndex));
             }
             finally
             {
-                aFrame.Dispose();
-                bFrame.Dispose();
+                outgoing?.Source?.Dispose();
+                incoming?.Source?.Dispose();
             }
+        }
+    }
+
+
+    // Avoid copying and uploading the fully transparent outer columns of a moving panel.
+    // Work in the full picture's space and keep a guard band wider than the sampling footprint.
+    internal static CompositorLayer? TryMaskedRegion(VideoFrame picture, ResolvedFrameClip layer,
+        int canvasWidth, int canvasHeight, FrameBufferPool pool)
+    {
+        if (layer.Crop is { IsIdentity: false } || layer.Transform.Rotation != 0 ||
+            layer.Masks is not [{ Enabled: true, Shape: Mask.ShapeRectangle, Mode: Mask.ModeAdd,
+                Inverted: false, Opacity: 1 } mask] || CpuEffectsRenderer.HasEnabledEffect(layer.Effects)) return null;
+        MaskRasterizer.ValidateActive(layer.Masks, layer.ClipRelativeFrame);
+        var g = mask.GeometryAt(layer.ClipRelativeFrame);
+        if (g.Rotation != 0 || g.Width >= 0.7) return null;
+
+        var w = picture.Width;
+        var h = picture.Height;
+        var fitted = ClipPlacement.FitInBox(layer.Transform, w, h, canvasWidth, canvasHeight);
+        var shownWidth = fitted.Width * canvasWidth;
+        if (shownWidth < w / 4d || shownWidth < 1) return null;
+        var edge = Math.Min(w, h);
+        var extra = Math.Abs(mask.Expansion * edge) + Math.Max(mask.Feather * edge, 1) / 2 + 8;
+        // Quantize allocation size, never the boundary of the mask.
+        var extent = Math.Ceiling((w * g.Width + 2 * extra) / 256) * 256;
+        if (!(extent > 0 && extent < w * .8)) return null;
+        var width = (int)extent;
+        var left = (int)Math.Clamp(Math.Floor(g.CenterX * w - width / 2d), 0, w - width);
+        var crop = new Crop { Left = left / (double)w, Right = (w - left - width) / (double)w };
+        var region = ClipPlacement.VisibleRegion(fitted, w, h, crop, canvasWidth, canvasHeight);
+        if (region is null) return null;
+        var output = pool.Rent(width, h, picture.PixelFormat);
+        try
+        {
+            for (int y = 0; y < h; y++)
+                Buffer.BlockCopy(picture.Data, (y * w + left) * 4, output.Data, y * width * 4, width * 4);
+            var space = new MaskSpace(w, h, left, 0, width, h);
+            if (MaskRasterizer.TryApplyBoxAlpha(output.Data, layer.Masks, layer.ClipRelativeFrame, space))
+                return new CompositorLayer(output, layer.TrackOrderIndex, layer.Opacity, region.Placement, layer.BlendMode, true);
+        }
+        catch
+        {
+            output.Dispose();
+            throw;
+        }
+        output.Dispose();
+        return null;
+    }
+
+    private async Task<VideoFrame> DecodeAsync(ClipType type, string path, double seconds, CancellationToken token, bool seek)
+    {
+        if (seek && type == ClipType.video && _frameSource is SequentialFrameSource videoSource)
+            return await videoSource.GetSeekFrameAsync(path, seconds, token).ConfigureAwait(false);
+        if (type != ClipType.image || _frameSource is not SequentialFrameSource source)
+            return await _frameSource.GetFrameAsync(path, seconds, token).ConfigureAwait(false);
+        var still = await source.ShareStillFrameAsync(path, token).ConfigureAwait(false);
+        still.BorrowedStill = true;
+        return still;
+    }
+
+    // Consume the owned input even if rasterization or a GPU operation fails.
+    private VideoFrame ApplyPicture(VideoFrame input, IReadOnlyList<Effect>? effects, IReadOnlyList<Mask>? masks,
+        int relativeFrame, MaskSpace space)
+    {
+        VideoFrame? output = null;
+        try
+        {
+            output = input.BorrowedStill && MaskMath.HasActive(masks) && !CpuEffectsRenderer.HasEnabledEffect(effects)
+                ? _maskedStills.Render(_effectsRenderer, input, masks!, relativeFrame, space)
+                : MaskedPicture.Render(_effectsRenderer, input, effects, masks, relativeFrame, space);
+            return output;
+        }
+        finally
+        {
+            if (!ReferenceEquals(input, output)) input.Dispose();
         }
     }
 
@@ -342,9 +482,7 @@ public sealed class TimelineFrameRenderer : IDisposable
         if (nestedRendered is null) return null;
         if (CropToVisible(nestedRendered, layer.Crop, layer.Transform, timeline.Width, timeline.Height) is not { } visible)
             return null;
-        var nestedFx = _effectsRenderer.Apply(visible.Frame, layer.Effects, layer.ClipRelativeFrame);
-        if (!ReferenceEquals(nestedFx, visible.Frame))
-            visible.Frame.Dispose();
+        var nestedFx = ApplyPicture(visible.Frame, layer.Effects, layer.Masks, layer.ClipRelativeFrame, visible.Space);
         return new CompositorLayer(
             nestedFx,
             layer.TrackOrderIndex,
@@ -363,7 +501,8 @@ public sealed class TimelineFrameRenderer : IDisposable
         if (lottieFrame is null) return null;
         if (CropToVisible(lottieFrame, layer.Crop, layer.Transform, outputWidth, outputHeight) is not { } visible)
             return null;
-        var lottieFx = _effectsRenderer.Apply(visible.Frame, layer.Effects, layer.ClipRelativeFrame);
+        var lottieFx = MaskedPicture.Render(
+            _effectsRenderer, visible.Frame, layer.Effects, layer.Masks, layer.ClipRelativeFrame, visible.Space);
         if (!ReferenceEquals(lottieFx, visible.Frame))
             visible.Frame.Dispose();
         return new CompositorLayer(
@@ -390,6 +529,10 @@ public sealed class TimelineFrameRenderer : IDisposable
                 if (clip.MediaType != ClipType.text && string.IsNullOrEmpty(clip.TextContent)) continue;
                 var text = clip.TextContent ?? "";
                 if (text.Length == 0) continue;
+                // Text takes no masks, on the clip or on its effects; a package that gives it some must not
+                // draw it unmasked.
+                if (MaskMath.HasActive(clip.Masks) || MaskMath.AnyEffectMasked(clip.Effects))
+                    throw new MaskRenderException($"Clip {clip.Id}: masks on text clips are not supported.");
 
                 var opacity = clip.OpacityAt(frame);
                 if (opacity <= 0) continue;
@@ -499,20 +642,33 @@ public sealed class TimelineFrameRenderer : IDisposable
         // Rasterize centered in the output canvas, then let the compositor place, scale,
         // rotate, and flip around the text block's own center (supports off-canvas movement,
         // rotation, flips, crop, and keyframed position/scale/rotation).
-        var raster = _textRasterizer is CpuTextRasterizer cpu
-            ? cpu.Rasterize(
-                visible, style, outputWidth, outputHeight,
-                layoutCenterX: 0.5, layoutCenterY: 0.5,
-                boxWidthNorm, boxHeightNorm,
-                wordRuns,
-                highlight)
-            : _textRasterizer.Rasterize(visible, style, outputWidth, outputHeight);
-
         CachedTextRaster result;
-        if (!crop.IsIdentity && !ApplyTextCropInPlace(raster.Bgra, raster.Width, raster.Height, crop))
-            result = CachedTextRaster.Empty;
+        if (ScratchPool is not null && crop.IsIdentity && _textRasterizer is CpuTextRasterizer &&
+            DirectWriteTextRasterizer.TryRasterize(visible, style, outputWidth, outputHeight, 0.5, 0.5,
+                boxWidthNorm, boxHeightNorm, CpuTextRasterizer.NormalizeRuns(wordRuns, visible.Length),
+                highlight, out var tight, compact: true))
+        {
+            result = tight.Width == 1 && tight.Height == 1 && tight.Bgra[3] == 0
+                ? CachedTextRaster.Empty
+                : new CachedTextRaster(tight.Width, tight.Height, tight.Bgra,
+                    (double)tight.Width / outputWidth, (double)tight.Height / outputHeight);
+        }
         else
-            result = CropTextCenterSymmetric(raster.Bgra, raster.Width, raster.Height);
+        {
+            var raster = _textRasterizer is CpuTextRasterizer cpu
+                ? cpu.Rasterize(
+                    visible, style, outputWidth, outputHeight,
+                    layoutCenterX: 0.5, layoutCenterY: 0.5,
+                    boxWidthNorm, boxHeightNorm,
+                    wordRuns,
+                    highlight)
+                : _textRasterizer.Rasterize(visible, style, outputWidth, outputHeight);
+
+            if (!crop.IsIdentity && !ApplyTextCropInPlace(raster.Bgra, raster.Width, raster.Height, crop))
+                result = CachedTextRaster.Empty;
+            else
+                result = CropTextCenterSymmetric(raster.Bgra, raster.Width, raster.Height);
+        }
 
         lock (_textCacheGate)
         {
@@ -549,37 +705,11 @@ public sealed class TimelineFrameRenderer : IDisposable
         if (width <= 0 || height <= 0 || bgra.Length < (long)width * height * 4)
             return CachedTextRaster.Empty;
 
-        var minX = width;
-        var minY = height;
-        var maxX = -1;
-        var maxY = -1;
-        for (var y = 0; y < height; y++)
-        {
-            var row = y * width * 4;
-            for (var x = 0; x < width; x++)
-            {
-                if (bgra[row + x * 4 + 3] == 0) continue;
-                if (x < minX) minX = x;
-                if (x > maxX) maxX = x;
-                if (y < minY) minY = y;
-                if (y > maxY) maxY = y;
-            }
-        }
-        if (maxX < minX || maxY < minY)
-            return CachedTextRaster.Empty;
-
-        // 2 px transparent guard border keeps bilinear edge-clamping (where Floor(-0.25) clamps
-        // y0=0 with y1=1 and fy=0.75) strictly inside transparent pixels, matching the full canvas.
-        var halfW = (int)Math.Ceiling(Math.Max(width / 2.0 - minX, (maxX + 1) - width / 2.0)) + 2;
-        var halfH = (int)Math.Ceiling(Math.Max(height / 2.0 - minY, (maxY + 1) - height / 2.0)) + 2;
-        var subW = Math.Min(width, Math.Max(2, halfW * 2 + (width & 1)));
-        var subH = Math.Min(height, Math.Max(2, halfH * 2 + (height & 1)));
-
-        if (subW >= width && subH >= height)
+        var (x0, y0, subW, subH) = TextRasterBounds.Centered(bgra, width, height, width * 4);
+        if (subW == 0) return CachedTextRaster.Empty;
+        if (subW == width && subH == height)
             return new CachedTextRaster(width, height, bgra, 1.0, 1.0);
 
-        var x0 = (width - subW) / 2;
-        var y0 = (height - subH) / 2;
         var tight = new byte[checked(subW * subH * 4)];
         var rowBytes = subW * 4;
         var srcStride = width * 4;
@@ -623,6 +753,8 @@ public sealed class TimelineFrameRenderer : IDisposable
                         .Append(Math.Round(bg.B, 3)).Append(',')
                         .Append(Math.Round(bg.A, 3));
                 }
+                if (r.Suffix is { Length: > 0 } suffix)
+                    sb.Append('+').Append(suffix);
                 sb.Append(';');
             }
             runsSig = sb.ToString();
@@ -719,7 +851,7 @@ public sealed class TimelineFrameRenderer : IDisposable
         if (state.Words is not { Count: > 0 } words) return null;
         var runs = new List<TextWordRun>(words.Count);
         foreach (var w in words)
-            runs.Add(new TextWordRun(w.Start, w.Length, w.Opacity, w.Scale, w.OffsetY, w.Color, w.Background));
+            runs.Add(new TextWordRun(w.Start, w.Length, w.Opacity, w.Scale, w.OffsetY, w.Color, w.Background, w.Suffix));
         return runs;
     }
 
@@ -732,7 +864,8 @@ public sealed class TimelineFrameRenderer : IDisposable
     }
 
     private async Task<CompositorLayer?> DecodeClipAsLayerAsync(
-        Timeline timeline, Clip clip, int frame, int trackIndex, int outputWidth, int outputHeight, int depth, CancellationToken cancellationToken)
+        Timeline timeline, Clip clip, int frame, int trackIndex, int outputWidth, int outputHeight, int depth, CancellationToken cancellationToken, bool seek,
+        string? oppositeId = null)
     {
         if (!clip.Enabled) return null;
         if (clip.MediaType is ClipType.text or ClipType.audio) return null;
@@ -755,9 +888,8 @@ public sealed class TimelineFrameRenderer : IDisposable
             if (CropToVisible(rendered, clip.CropAt(opacityFrame), clip.TransformAt(opacityFrame), timeline.Width, timeline.Height)
                 is not { } visibleNested)
                 return null;
-            var effected = _effectsRenderer.Apply(visibleNested.Frame, clip.Effects, Math.Max(0, opacityFrame - clip.StartFrame));
-            if (!ReferenceEquals(effected, visibleNested.Frame))
-                visibleNested.Frame.Dispose();
+            var effected = ApplyPicture(visibleNested.Frame, clip.Effects, clip.Masks,
+                Math.Max(0, opacityFrame - clip.StartFrame), visibleNested.Space);
             return new CompositorLayer(
                 effected, trackIndex, opacity, visibleNested.Placement, clip.BlendMode, visibleNested.Final);
         }
@@ -788,16 +920,20 @@ public sealed class TimelineFrameRenderer : IDisposable
             {
                 // On the pool, like the layer decodes above: inside a transition nothing may
                 // have awaited yet, so a decoder restart here would still run on the preview's UI thread.
-                decoded = await Task.Run(() => _frameSource.GetFrameAsync(path!, sourceSeconds, cancellationToken), cancellationToken)
+                decoded = await Task.Run(() => oppositeId is not null && clip.MediaType == ClipType.video &&
+                    _frameSource is Export.ExportFrameSource export
+                        ? export.GetFrameAsync(path!, sourceSeconds, clip.Id, oppositeId, cancellationToken)
+                        : DecodeAsync(clip.MediaType, path!, sourceSeconds, cancellationToken, seek), cancellationToken)
                     .ConfigureAwait(false);
             }
 
+            if (clip.MediaType == ClipType.image && MatteOverride is { } color && ScratchPool is { } pool)
+                decoded = color.Substitute(decoded, clip.MediaRef, clip.Id, pool);
             if (CropToVisible(decoded, clip.CropAt(opacityFrame), clip.TransformAt(opacityFrame), timeline.Width, timeline.Height)
                 is not { } visible)
                 return null;
-            var effected = _effectsRenderer.Apply(visible.Frame, clip.Effects, Math.Max(0, opacityFrame - clip.StartFrame));
-            if (!ReferenceEquals(effected, visible.Frame))
-                visible.Frame.Dispose();
+            var effected = ApplyPicture(visible.Frame, clip.Effects, clip.Masks,
+                Math.Max(0, opacityFrame - clip.StartFrame), visible.Space);
             return new CompositorLayer(
                 effected,
                 trackIndex,
@@ -819,6 +955,7 @@ public sealed class TimelineFrameRenderer : IDisposable
     /// </summary>
     public void Dispose()
     {
+        _maskedStills.Dispose();
         ClearTextCache();
         // The compositor belongs in here for the same reason the effects renderer does —
         // GpuCompositor owns an ID3D11Device. Leaving it out leaked one device per renderer, which
@@ -854,12 +991,14 @@ public sealed class TimelineFrameRenderer : IDisposable
     /// pass through untouched. Takes ownership of <paramref name="picture"/>: a crop that leaves
     /// nothing visible releases it and returns null.
     /// </summary>
-    private static (VideoFrame Frame, Transform Placement, bool Final)? CropToVisible(
+    private (VideoFrame Frame, Transform Placement, bool Final, MaskSpace Space)? CropToVisible(
         VideoFrame picture, Crop? crop, Transform transform, int canvasWidth, int canvasHeight)
     {
-        if (crop is null || crop.IsIdentity) return (picture, transform, false);
+        // Masks are drawn on the whole picture; Space says where the kept region sits inside it.
+        var whole = MaskSpace.Whole(picture.Width, picture.Height);
+        if (crop is null || crop.IsIdentity) return (picture, transform, false, whole);
         if (picture.Data.Length < (long)picture.Width * picture.Height * 4)
-            return (picture, transform, false);
+            return (picture, transform, false, whole);
 
         var placed = ClipPlacement.FitInBox(transform, picture.Width, picture.Height, canvasWidth, canvasHeight);
         var region = ClipPlacement.VisibleRegion(placed, picture.Width, picture.Height, crop, canvasWidth, canvasHeight);
@@ -871,13 +1010,15 @@ public sealed class TimelineFrameRenderer : IDisposable
 
         var rowBytes = region.Width * 4;
         var stride = picture.Width * 4;
-        var data = new byte[region.Height * rowBytes];
+        var cropped = ScratchPool?.Rent(region.Width, region.Height, picture.PixelFormat)
+            ?? new VideoFrame(region.Width, region.Height, new byte[region.Height * rowBytes], picture.PixelFormat);
+        var data = cropped.Data;
         for (var y = 0; y < region.Height; y++)
             Buffer.BlockCopy(picture.Data, (region.Y + y) * stride + region.X * 4, data, y * rowBytes, rowBytes);
-        var cropped = new VideoFrame(region.Width, region.Height, data, picture.PixelFormat);
+        var space = new MaskSpace(picture.Width, picture.Height, region.X, region.Y, region.Width, region.Height);
         picture.Dispose();
         // The region's placement already holds the fit; the compositor must not fit it again.
-        return (cropped, region.Placement, true);
+        return (cropped, region.Placement, true, space);
     }
 
     private async Task<VideoFrame?> TryDecodeLottieOrPlaceholderAsync(
@@ -957,17 +1098,11 @@ public sealed class TimelineFrameRenderer : IDisposable
         return new VideoFrame(width, height, data, "rgba");
     }
 
-    private VideoFrame? FlattenSide(CompositorLayer? layer, int width, int height)
+    private VideoFrame FlattenSide(CompositorLayer? layer, int width, int height)
     {
-        if (layer is null) return null;
-        try
-        {
-            return _compositor.Render([layer], width, height);
-        }
-        finally
-        {
-            layer.Frame.Dispose();
-        }
+        if (layer is null) return new VideoFrame(width, height, OpaqueBlack(width, height), "rgba");
+        if (IsFullFrameOpaquePassthrough([layer], width, height, allowBgra: false)) return layer.Frame.Share();
+        return _compositor.Render([layer], width, height);
     }
 
     /// <summary>
@@ -1001,7 +1136,7 @@ public sealed class TimelineFrameRenderer : IDisposable
 
     private static bool IsPictureClip(Clip clip)
     {
-        if (clip.MediaType is ClipType.audio) return false;
+        if (clip.MediaType is ClipType.audio || clip.IsAdjustmentLayer) return false;
         if (clip.MediaType is ClipType.text)
             return !string.IsNullOrEmpty(clip.TextContent);
         return clip.MediaType is ClipType.video or ClipType.image or ClipType.sequence or ClipType.lottie;

@@ -9,12 +9,11 @@ namespace Temno.Media.Compositing;
 /// through here.
 /// <para>
 /// <b>This deliberately takes no <see cref="HardwareAccelerationMode"/>.</b> That enum is the
-/// <i>encoder</i> preference, and preview and export do not agree on it: preview is built with the
-/// default <c>PreferHardware</c> (<c>PreviewHostControl</c> passes no mode) while export passes the
-/// user's saved "Prefer hardware encoding" setting. Keying the compositor on it would mean that
-/// turning off hardware <i>encoding</i> silently put preview and export on <i>different
-/// compositors</i> — precisely the divergence R1 exists to prevent. Compositing is not encoding, so
-/// it gets one process-wide answer that every call site receives.
+/// <i>encoder</i> preference, and preview and export do not agree on it: preview resolves
+/// process-wide while export passes the user's saved "Prefer hardware encoding" setting. Keying
+/// the compositor on it would mean that turning off hardware <i>encoding</i> silently put preview
+/// and export on <i>different compositors</i> — precisely the divergence R1 exists to prevent.
+/// Compositing is not encoding, so it gets one process-wide answer that every call site receives.
 /// </para>
 /// </summary>
 public static class CompositorFactory
@@ -22,32 +21,19 @@ public static class CompositorFactory
     /// <summary>Overrides the choice without a rebuild: <c>gpu</c> or <c>cpu</c>.</summary>
     public const string OverrideVariable = "TEMNO_COMPOSITOR";
 
-    /// <summary>
-    /// Whether the GPU compositor is taken when D3D11 is present and no override says otherwise.
-    /// <para>
-    /// Set by the performance threshold before the shader was written: the GPU path
-    /// defaults on only because it beats the fixed-point CPU path by at least 1.5x on the 4K to 1080p
-    /// fixture, measured same-box (1.9x-2.6x there and 6.5x on the 4K 1:1 case).
-    /// </para>
-    /// </summary>
-    public const bool GpuIsDefault = true;
+    private readonly record struct Selection(bool UseGpu, string Description);
 
     /// <summary>
-    /// The compositor every render path in the product uses. <see cref="GpuCompositor"/> when it is
-    /// enabled and the capability probe finds a device, otherwise the reference path — and
-    /// <see cref="GpuCompositor"/> itself still falls back per frame if the device fails later.
+    /// The compositor every render path in the product uses. <see cref="GpuCompositor"/> when the
+    /// runtime capability check confirms a compute-capable hardware D3D11 adapter (or an explicit
+    /// <c>TEMNO_COMPOSITOR=gpu</c> override finds a compute-capable device), otherwise the
+    /// reference path — and <see cref="GpuCompositor"/> itself still falls back per frame if the
+    /// device fails later.
     /// </summary>
     public static ICompositor Create()
-    {
-        if (!UseGpu())
-            return new ReportedReferenceCompositor(DescribeSelection());
-
-        var caps = HardwareCapabilities.Probe();
-        if (!caps.D3D11Available)
-            return new ReportedReferenceCompositor(DescribeSelection());
-
-        return new GpuCompositor(new CpuCompositor(), caps);
-    }
+        => CreateForCapabilities(
+            HardwareCapabilities.Probe(),
+            Environment.GetEnvironmentVariable(OverrideVariable));
 
     /// <summary>
     /// Transparent-canvas compositor for caption preview overlays and preset gallery tiles
@@ -66,24 +52,80 @@ public static class CompositorFactory
         if (string.Equals(forced, "cpu", StringComparison.OrdinalIgnoreCase))
             return $"CPU reference — forced by {OverrideVariable}=cpu";
 
-        if (!UseGpu())
-            return $"CPU reference — GPU compositing is off in this build; set {OverrideVariable}=gpu to use it";
-
-        var caps = HardwareCapabilities.Probe();
-        if (!caps.D3D11Available)
-            return "CPU reference — no D3D11 device" +
-                   (caps.D3D11Error is { Length: > 0 } e ? $" ({e})" : "");
-
-        return "GPU (D3D11)" +
-               (caps.D3D11AdapterDescription is { Length: > 0 } a ? $" — {a}" : "");
+        return Select(HardwareCapabilities.Probe(), forced).Description;
     }
 
-    private static bool UseGpu()
+    /// <summary>
+    /// Non-blocking cache lookup for UI surfaces: returns true when the selection can be answered
+    /// immediately without triggering a D3D11 or FFmpeg probe.
+    /// </summary>
+    public static bool TryDescribeSelectionCached(out string description)
     {
         var forced = Environment.GetEnvironmentVariable(OverrideVariable);
-        if (string.Equals(forced, "cpu", StringComparison.OrdinalIgnoreCase)) return false;
-        if (string.Equals(forced, "gpu", StringComparison.OrdinalIgnoreCase)) return true;
-        return GpuIsDefault;
+        if (string.Equals(forced, "cpu", StringComparison.OrdinalIgnoreCase))
+        {
+            description = $"CPU reference — forced by {OverrideVariable}=cpu";
+            return true;
+        }
+
+        if (HardwareCapabilities.TryGetCached(out var cached) && cached is not null)
+        {
+            description = Select(cached, forced).Description;
+            return true;
+        }
+
+        description = "";
+        return false;
+    }
+
+    /// <summary>
+    /// Async version of <see cref="DescribeSelection"/> so UI surfaces such as Settings never block
+    /// the dispatcher thread on first open while probing D3D11 or FFmpeg encoders.
+    /// </summary>
+    public static async Task<string> DescribeSelectionAsync()
+    {
+        var forced = Environment.GetEnvironmentVariable(OverrideVariable);
+        if (string.Equals(forced, "cpu", StringComparison.OrdinalIgnoreCase))
+            return $"CPU reference — forced by {OverrideVariable}=cpu";
+
+        var caps = await HardwareCapabilities.ProbeAsync().ConfigureAwait(false);
+        return Select(caps, forced).Description;
+    }
+
+    internal static ICompositor CreateForCapabilities(HardwareCapabilities caps, string? forcedOverride = null)
+    {
+        var selection = Select(caps, forcedOverride);
+        return selection.UseGpu
+            ? new GpuCompositor(new CpuCompositor(), caps)
+            : new ReportedReferenceCompositor(selection.Description);
+    }
+
+    internal static string DescribeSelection(HardwareCapabilities caps, string? forcedOverride = null)
+        => Select(caps, forcedOverride).Description;
+
+    private static Selection Select(HardwareCapabilities caps, string? forced)
+    {
+        if (string.Equals(forced, "cpu", StringComparison.OrdinalIgnoreCase))
+            return new Selection(false, $"CPU reference — forced by {OverrideVariable}=cpu");
+
+        var forcedGpu = string.Equals(forced, "gpu", StringComparison.OrdinalIgnoreCase);
+        var gpuAvailable = forcedGpu
+            ? GpuCompositor.IsCapable(caps)
+            : caps.CanGpuComposite && GpuCompositor.IsCapable(caps);
+
+        if (!gpuAvailable)
+        {
+            var reason = caps.DescribeUserUnavailableReason();
+            return new Selection(
+                false,
+                string.IsNullOrEmpty(reason)
+                    ? "CPU reference — Direct3D 11 hardware device unavailable"
+                    : $"CPU reference — {reason}");
+        }
+
+        return new Selection(
+            true,
+            "GPU (D3D11)" + (caps.D3D11AdapterDescription is { Length: > 0 } a ? $" — {a}" : ""));
     }
 
     /// <summary>

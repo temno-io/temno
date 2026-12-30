@@ -35,6 +35,33 @@ public class PlaybackClockTests
     }
 
     [Fact]
+    public void LateDispatchKeepsTheDeviceOriginUntilPaused()
+    {
+        var (clock, time) = MakeClock(60, 1200);
+        clock.SeekToFrame(600);
+        var observed = new List<int>();
+        clock.FrameChanged += observed.Add;
+        time.Advance(3.159);
+        clock.PlayAt(3);
+        Assert.Equal(610, Assert.Single(observed));
+        time.Advance(.841);
+        Assert.Equal(660, clock.Tick());
+        clock.Pause();
+        time.Advance(2);
+        clock.Play();
+        Assert.Equal(660, clock.Tick());
+    }
+
+    [Fact]
+    public void FutureDeviceOriginCannotMoveThePlayheadBackwards()
+    {
+        var (clock, time) = MakeClock();
+        clock.SeekToFrame(90);
+        clock.PlayAt(time.ElapsedSeconds + 2);
+        Assert.Equal(90, clock.CurrentFrame);
+    }
+
+    [Fact]
     public void Pause_Freezes_Frame()
     {
         var (clock, time) = MakeClock();

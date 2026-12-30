@@ -60,8 +60,11 @@ public sealed class CpuTextRasterizer : ITextRasterizer
         if (DirectWriteTextRasterizer.TryRasterize(
                 text, style, canvasWidth, canvasHeight, layoutCenterX, layoutCenterY, boxWidthNorm, boxHeightNorm, wordRuns, highlight, out var dwrite))
             return dwrite;
+        // GDI draws one string and knows nothing of runs. A plain reveal (the Typewriter) is given
+        // the part typed so far; any other per-word preset gets the whole line, as before.
         if (GdiTextRasterizer.TryRasterize(
-                text, style, canvasWidth, canvasHeight, layoutCenterX, layoutCenterY, boxWidthNorm, boxHeightNorm, out var gdi))
+                PlainRevealText(text, wordRuns) ?? text, style, canvasWidth, canvasHeight,
+                layoutCenterX, layoutCenterY, boxWidthNorm, boxHeightNorm, out var gdi))
             return gdi;
 
         var bgra = new byte[checked(canvasWidth * canvasHeight * 4)]; // transparent
@@ -175,7 +178,7 @@ public sealed class CpuTextRasterizer : ITextRasterizer
     }
 
     /// <summary>Drops empty or out-of-range runs so downstream paths can assume each is drawable.</summary>
-    private static IReadOnlyList<TextWordRun>? NormalizeRuns(
+    internal static IReadOnlyList<TextWordRun>? NormalizeRuns(
         IReadOnlyList<TextWordRun>? runs, int textLength)
     {
         if (runs is null || runs.Count == 0) return null;
@@ -184,10 +187,33 @@ public sealed class CpuTextRasterizer : ITextRasterizer
         {
             var start = Math.Clamp(run.Start, 0, Math.Max(0, textLength));
             var length = Math.Clamp(run.Length, 0, Math.Max(0, textLength - start));
-            if (length <= 0 || run.Opacity <= 0) continue;
-            kept.Add(run with { Start = start, Length = length });
+            if (run.Opacity <= 0) continue;
+            if (length <= 0 && string.IsNullOrEmpty(run.Suffix)) continue;
+            kept.Add(run with { Start = start, Length = Math.Max(0, length) });
         }
         return kept.Count == 0 ? null : kept;
+    }
+
+    /// <summary>
+    /// The text up to the end of the last run, with that run's suffix, when every run is drawn plain
+    /// (full opacity, no scale, offset or block). Null when the runs carry per-word animation.
+    /// </summary>
+    internal static string? PlainRevealText(string text, IReadOnlyList<TextWordRun>? runs)
+    {
+        if (runs is null || runs.Count == 0) return null;
+        var end = 0;
+        string? suffix = null;
+        foreach (var run in runs)
+        {
+            if (run.Opacity < 1 || run.Scale != 1 || run.OffsetY != 0 || run.Background is not null)
+                return null;
+            if (run.Start + run.Length >= end)
+            {
+                end = run.Start + run.Length;
+                suffix = run.Suffix;
+            }
+        }
+        return text[..Math.Min(end, text.Length)] + suffix;
     }
 
     /// <summary>Indexes runs by whitespace-token position, which survives WrapLines' space collapsing.</summary>
@@ -242,8 +268,10 @@ public sealed class CpuTextRasterizer : ITextRasterizer
                         (int)Math.Ceiling(penX + wordWidth + padX), (int)Math.Ceiling(y + lineHeight + padY),
                         bg, premultiply: true);
                 }
+                // A run shorter than its word is the Typewriter part-way through it.
+                var drawn = word[..Math.Min(word.Length, run.Length)] + run.Suffix;
                 DrawLineText(
-                    bgra, canvasWidth, canvasHeight, word, penX, y, scale, charWidth,
+                    bgra, canvasWidth, canvasHeight, drawn, penX, y, scale, charWidth,
                     Faded(run.Color, run.Opacity), outline: false, bold: style.IsBold);
             }
             penX += wordWidth + charWidth; // advance past the word and its trailing space
@@ -261,19 +289,8 @@ public sealed class CpuTextRasterizer : ITextRasterizer
     /// <summary>Parse clip.TextStyle JSON or default style.</summary>
     public static TextStyle StyleFromClip(Clip clip)
     {
-        if (clip.TextStyle is { } el)
-        {
-            try
-            {
-                var s = JsonSerializer.Deserialize<TextStyle>(el.GetRawText(), JsonOptions.ForProject);
-                if (s is not null) return s;
-            }
-            catch
-            {
-                // fall through
-            }
-        }
-        return new TextStyle();
+        // The same read the edit path uses, so what is drawn is what an edit would keep.
+        return clip.TextStyle is { } el ? ProjectJson.ReadTolerant<TextStyle>(el) : new TextStyle();
     }
 
     private static List<string> WrapLines(string text, int canvasWidth, int charWidth, double maxWidthRatio)

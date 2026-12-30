@@ -309,10 +309,79 @@
                 Foreground="{StaticResource AppTheme.Text.Primary}"
                 Text="Search" />
             <TextBlock
+                x:Name="SearchSummaryText"
                 FontSize="{StaticResource AppTheme.FontSize.SmMd}"
                 Foreground="{StaticResource AppTheme.Text.Tertiary}"
                 Text="Find clips by what&#x2019;s said in them and by color and light, such as &#x201C;sunset&#x201D;, &#x201C;snow&#x201D; or &#x201C;night&#x201D;. Speech is searchable once a clip has a transcript. Search runs on this PC."
                 TextWrapping="WrapWholeWords" />
+            <Grid ColumnSpacing="{StaticResource AppTheme.Spacing.Md}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Spacing="{StaticResource AppTheme.Spacing.Xxs}">
+                    <TextBlock
+                        FontSize="{StaticResource AppTheme.FontSize.Md}"
+                        Foreground="{StaticResource AppTheme.Text.Secondary}"
+                        Text="Visual search model" />
+                    <TextBlock
+                        x:Name="VisualSearchModelStatusText"
+                        FontSize="{StaticResource AppTheme.FontSize.SmMd}"
+                        Foreground="{StaticResource AppTheme.Text.Tertiary}"
+                        TextWrapping="WrapWholeWords"
+                        AutomationProperties.AutomationId="VisualSearchModelStatus" />
+                </StackPanel>
+                <Button
+                    x:Name="VisualSearchModelButton"
+                    Grid.Column="1"
+                    VerticalAlignment="Center"
+                    Click="VisualSearchModel_Click"
+                    Content="Download"
+                    FontSize="{StaticResource AppTheme.FontSize.SmMd}"
+                    AutomationProperties.Name="Visual search model action"
+                    ToolTipService.ToolTip="Download or remove the visual search model on this PC" />
+            </Grid>
+            <ProgressBar
+                x:Name="VisualSearchDownloadBar"
+                Minimum="0"
+                Maximum="100"
+                Visibility="Collapsed"
+                AutomationProperties.Name="Visual search model download progress" />
+            <TextBlock
+                x:Name="VisualSearchModelMessageText"
+                FontSize="{StaticResource AppTheme.FontSize.SmMd}"
+                Foreground="{StaticResource AppTheme.Text.Secondary}"
+                TextWrapping="WrapWholeWords"
+                Visibility="Collapsed"
+                AutomationProperties.AutomationId="VisualSearchModelMessage" />
+            <Grid ColumnSpacing="{StaticResource AppTheme.Spacing.Md}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Spacing="{StaticResource AppTheme.Spacing.Xxs}">
+                    <TextBlock
+                        FontSize="{StaticResource AppTheme.FontSize.Md}"
+                        Foreground="{StaticResource AppTheme.Text.Secondary}"
+                        Text="Index media in the background" />
+                    <TextBlock
+                        FontSize="{StaticResource AppTheme.FontSize.SmMd}"
+                        Foreground="{StaticResource AppTheme.Text.Tertiary}"
+                        Text="Prepares clips for visual search while playback and export are idle."
+                        TextWrapping="WrapWholeWords" />
+                </StackPanel>
+                <ToggleSwitch
+                    x:Name="BackgroundIndexingSwitch"
+                    Grid.Column="1"
+                    VerticalAlignment="Center"
+                    AutomationProperties.Name="Index media in the background"
+                    OffContent="Off"
+                    OnContent="On"
+                    ToolTipService.ToolTip="Automatically index clips for visual search when playback and export are idle" />
+            </Grid>
+            <Border
+                Height="{StaticResource AppTheme.Spacing.Hairline}"
+                Background="{StaticResource AppTheme.Border.Divider}" />
             <Grid ColumnSpacing="{StaticResource AppTheme.Spacing.Md}">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
@@ -386,7 +455,7 @@
             <TextBlock
                 FontSize="{StaticResource AppTheme.FontSize.SmMd}"
                 Foreground="{StaticResource AppTheme.Text.Tertiary}"
-                Text="Uses a supported hardware encoder when available."
+                Text="Applies to video encoding only. Compositing and color effects always match between preview and export."
                 TextWrapping="WrapWholeWords" />
             <TextBlock
                 FontSize="{StaticResource AppTheme.FontSize.Lg}"
@@ -395,11 +464,13 @@
                 Text="Compositing" />
             <TextBlock
                 x:Name="CompositorStatusText"
+                AutomationProperties.AutomationId="Settings.CompositorStatus"
                 FontSize="{StaticResource AppTheme.FontSize.SmMd}"
                 Foreground="{StaticResource AppTheme.Text.Secondary}"
                 TextWrapping="WrapWholeWords" />
             <TextBlock
                 x:Name="CompositorActivityText"
+                AutomationProperties.AutomationId="Settings.CompositorActivity"
                 FontSize="{StaticResource AppTheme.FontSize.SmMd}"
                 Foreground="{StaticResource AppTheme.Text.Tertiary}"
                 TextWrapping="WrapWholeWords" />
@@ -410,11 +481,13 @@
                 Text="Frame transport" />
             <TextBlock
                 x:Name="TransportStatusText"
+                AutomationProperties.AutomationId="Settings.TransportStatus"
                 FontSize="{StaticResource AppTheme.FontSize.SmMd}"
                 Foreground="{StaticResource AppTheme.Text.Secondary}"
                 TextWrapping="WrapWholeWords" />
             <TextBlock
                 x:Name="TransportActivityText"
+                AutomationProperties.AutomationId="Settings.TransportActivity"
                 FontSize="{StaticResource AppTheme.FontSize.SmMd}"
                 Foreground="{StaticResource AppTheme.Text.Tertiary}"
                 TextWrapping="WrapWholeWords" />

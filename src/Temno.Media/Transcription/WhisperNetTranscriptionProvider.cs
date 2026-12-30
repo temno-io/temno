@@ -91,6 +91,7 @@ public sealed class WhisperNetTranscriptionProvider : ITranscriptionProvider
             }
 
             var result = new TranscriptionResult { Language = language ?? whisperLang };
+            using var vad = SileroVoiceActivityDetector.Open();
             for (double start = 0; start < duration; start += WindowSeconds - OverlapSeconds)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -120,42 +121,30 @@ public sealed class WhisperNetTranscriptionProvider : ITranscriptionProvider
                 if (buffer.Samples.Length < SampleRate / 20)
                     continue;
 
-                using var processor = factory.CreateBuilder()
-                    .WithLanguage(whisperLang)
-                    .WithTokenTimestamps()
-                    .Build();
-
-                var mapped = new List<WhisperMappedSegment>();
-                await foreach (var segment in processor.ProcessAsync(buffer.Samples, cancellationToken)
-                    .ConfigureAwait(false))
-                {
-                    var tokens = new List<WhisperMappedToken>();
-                    foreach (var token in segment.Tokens)
-                    {
-                        var t0 = WhisperTranscriptMapper.CentisecondsToSeconds(token.Start);
-                        var t1 = WhisperTranscriptMapper.CentisecondsToSeconds(token.End);
-                        tokens.Add(new WhisperMappedToken(token.Text ?? "", t0, t1)
-                        {
-                            DtwTime = token.DtwTimestamp >= 0
-                                ? WhisperTranscriptMapper.CentisecondsToSeconds(token.DtwTimestamp) : null,
-                        });
-                    }
-
-                    mapped.Add(new WhisperMappedSegment
-                    {
-                        Text = segment.Text ?? "",
-                        Start = segment.Start.TotalSeconds,
-                        End = segment.End.TotalSeconds,
-                        Tokens = tokens,
-                    });
-                }
-                var pauses = SilenceDetector.AnalyzeSamples(buffer.Samples, buffer.SampleRate,
-                    new SilenceDetectionOptions { SpeechPaddingSeconds = 0 });
                 var last = duration - start <= WindowSeconds;
                 var keepEnd = Math.Min((double)buffer.SampleFrameCount / buffer.SampleRate,
                     last ? length : length - OverlapSeconds / 2);
-                WhisperTranscriptMapper.AppendWindow(result, mapped, pauses, start,
-                    start == 0 ? 0 : OverlapSeconds / 2, keepEnd);
+                var keepStart = start == 0 ? 0 : OverlapSeconds / 2;
+                var samples = buffer.Samples;
+                var speech = vad is null ? null : SileroVoiceActivityDetector.Islands(
+                    vad.Probabilities(samples, cancellationToken), samples.Length);
+                var pauses = speech is null
+                    ? SilenceDetector.AnalyzeSamples(samples, SampleRate, new SilenceDetectionOptions { SpeechPaddingSeconds = 0 })
+                    : SileroVoiceActivityDetector.Pauses(speech, samples.Length);
+                IEnumerable<SileroVoiceActivityDetector.Chunk> chunks = speech is null
+                    ? [new(0, samples.Length, 0, samples.Length)]
+                    : SileroVoiceActivityDetector.Chunks(speech, samples.Length);
+                foreach (var chunk in chunks)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var from = Math.Max(keepStart, (double)chunk.KeepFrom / SampleRate);
+                    var to = Math.Min(keepEnd, (double)chunk.KeepTo / SampleRate);
+                    if (to <= from) continue;
+                    var audio = samples.AsMemory(chunk.From, chunk.To - chunk.From);
+                    var mapped = await DecodeAsync(factory, whisperLang, audio, (double)chunk.From / SampleRate,
+                        cancellationToken).ConfigureAwait(false);
+                    WhisperTranscriptMapper.AppendWindow(result, mapped, pauses, start, from, to);
+                }
                 if (last) break;
             }
 
@@ -166,6 +155,40 @@ public sealed class WhisperNetTranscriptionProvider : ITranscriptionProvider
         {
             RunGate.Release();
         }
+    }
+
+    private static async Task<List<WhisperMappedSegment>> DecodeAsync(
+        WhisperFactory factory, string language, ReadOnlyMemory<float> audio, double origin, CancellationToken ct)
+    {
+        // whisper.cpp can skip very short inputs. Zero padding supplies context, never extra source time.
+        if (audio.Length < SampleRate)
+        {
+            var padded = new float[SampleRate];
+            audio.CopyTo(padded);
+            audio = padded;
+        }
+        using var processor = factory.CreateBuilder().WithLanguage(language).WithTokenTimestamps().Build();
+        var mapped = new List<WhisperMappedSegment>();
+        double Time(long tick) => origin + WhisperTranscriptMapper.CentisecondsToSeconds(tick);
+        await foreach (var segment in processor.ProcessAsync(audio, ct).ConfigureAwait(false))
+        {
+            var tokens = new List<WhisperMappedToken>();
+            foreach (var token in segment.Tokens)
+            {
+                tokens.Add(new WhisperMappedToken(token.Text ?? "", Time(token.Start), Time(token.End))
+                {
+                    DtwTime = token.DtwTimestamp >= 0 ? Time(token.DtwTimestamp) : null,
+                });
+            }
+            mapped.Add(new WhisperMappedSegment
+            {
+                Text = segment.Text ?? "",
+                Start = origin + segment.Start.TotalSeconds,
+                End = origin + segment.End.TotalSeconds,
+                Tokens = tokens,
+            });
+        }
+        return mapped;
     }
 
     public static string ResolveLanguage(string? hint)

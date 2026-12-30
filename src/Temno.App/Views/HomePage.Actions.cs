@@ -285,7 +285,7 @@ public sealed partial class HomePage
         var toUnlistMissing = items.Where(i => !i.IsAccessible).ToList();
 
         var summaries = items
-            .Select(i => new DeleteTargetSummary(i.Name, i.Path, i.IsAccessible, i.SizeBytes))
+            .Select(i => new DeleteTargetSummary(i.Name, i.Path, i.IsAccessible, i.Storage?.Size.PackageBytes))
             .ToList();
 
         if (!await ProjectManagerDialogs.ShowDeleteConfirmationAsync(XamlRoot, summaries))

@@ -504,6 +504,7 @@ public sealed class HostedAgentConversation
             turnId = turn.Id;
             TryRecordTurn(hosted.IdempotencyKey, turn.Id);
             Update(persist, () => hosted.TurnId = turn.Id.ToString("D"));
+            progress?.Report(new() { Pending = true });
         }
 
         // A crash can occur after the side effect but before its result checkpoint.
@@ -857,10 +858,10 @@ public sealed class HostedAgentConversation
             throw new HostedApiException(HostedApiErrors.Describe(null, "hold_unsupported", null), null, "hold_unsupported");
     }
 
-    private static string TerminalStatus(string status, HostedChatMetadata hosted)
+    public static string TerminalStatus(string status, HostedChatMetadata hosted)
     {
         var charged = hosted.LastChargeCredits is { } charge
-            ? charge > 0 ? $" Final charge {charge} credits." + Returned(hosted.HoldCredits, charge) : " No credits charged."
+            ? (charge > 0 ? $" Final charge {charge} credits." : " No credits charged.") + Returned(hosted.HoldCredits, charge)
             : " Final charge is pending.";
         if (hosted.LastError == "worker_lost" && hosted.LastChargeCredits == 0)
             return "The service restarted before this reply finished. No credits charged. You can retry; only the new reply will be charged."

@@ -19,7 +19,11 @@ public readonly record struct ResolvedFrameClip(
     string? BlendMode,
     IReadOnlyList<Effect>? Effects,
     int ClipRelativeFrame,
-    Crop? Crop = null);
+    Crop? Crop = null,
+    IReadOnlyList<Mask>? Masks = null)
+{
+    public bool IsAdjustmentLayer => MediaType == ClipType.image && Clip.IsAdjustmentReference(MediaRef);
+}
 
 /// <summary>
 /// Mac: Preview/CompositionBuilder.swift (layer selection), Models/Timeline.swift (clip retime math).
@@ -61,7 +65,7 @@ public static class TimelineFrameResolver
                 ClipId: clip.Id,
                 MediaRef: clip.MediaRef,
                 MediaType: clip.MediaType,
-                MediaPath: mediaResolver?.ResolvePath(clip.MediaRef),
+                MediaPath: clip.IsAdjustmentLayer ? null : mediaResolver?.ResolvePath(clip.MediaRef),
                 SourceSeconds: sourceSeconds,
                 TrackOrderIndex: trackIndex,
                 Opacity: opacity,
@@ -69,7 +73,8 @@ public static class TimelineFrameResolver
                 BlendMode: clip.BlendMode,
                 Effects: clip.Effects,
                 ClipRelativeFrame: frame - clip.StartFrame,
-                Crop: clip.CropAt(frame)));
+                Crop: clip.CropAt(frame),
+                Masks: clip.Masks));
         }
 
         return layers;

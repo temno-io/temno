@@ -157,8 +157,9 @@ public sealed partial class InspectorControl : UserControl
         {
             if (existing is not null)
             {
-                var remove = EffectStackCommands.RemoveEffectInPlace(_session, clipId, existing.Id);
-                return remove.Ok;
+                // A masked curve stays at identity rather than losing its masks.
+                var clear = EffectStackCommands.ClearEffectInPlace(_session, clipId, existing.Id, out var cleared);
+                return clear.Ok && cleared;
             }
             return false;
         }

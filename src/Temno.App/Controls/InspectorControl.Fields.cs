@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
@@ -83,6 +84,61 @@ public sealed partial class InspectorControl : UserControl
         VideoFadeInBox.Spec = FadeSpec;
         VideoFadeOutBox.Spec = FadeSpec;
         TextAnimPerWordBox.Spec = PerWordSpec;
+    }
+
+    private void EnsureTextRows()
+    {
+        if (TextStyleRows is not null) return;
+        var styleRows = (TextStyleRows)FindName(nameof(TextStyleRows));
+        FindName(nameof(TextHighlightOptions));
+        // Live text/style/animation/colour edits preview immediately inside one ClipLiveEdit gesture
+        // and commit as one undo step when the gesture ends; discrete edits commit at once.
+        styleRows.StyleChanged += (_, e) =>
+        {
+            if (_suppress) return;
+            if (e.IsLiveNumeric)
+                ApplyLiveTextPatch(includeContent: false, includeAnimation: false);
+            else
+                CommitTextPatch(includeContent: false, includeAnimation: false);
+        };
+        styleRows.StyleCommitRequested += (_, _) =>
+        {
+            if (_suppress) return;
+            EndLiveEdit(commit: true);
+        };
+        styleRows.StyleCancelRequested += (_, _) =>
+        {
+            if (_suppress) return;
+            CancelLiveEdit();
+        };
+        TextHighlightWell.ColorChanged += (_, _) =>
+        {
+            if (_suppress) return;
+            ApplyLiveTextPatch(includeContent: false, includeAnimation: true);
+        };
+        TextHighlightWell.CommitRequested += (_, _) =>
+        {
+            if (_suppress) return;
+            EndLiveEdit(commit: true);
+        };
+        TextHighlightOptions.Changed += (_, live) =>
+        {
+            if (_suppress) return;
+            if (live)
+                ApplyLiveTextPatch(includeContent: false, includeAnimation: true);
+            else
+                CommitTextPatch(includeContent: false, includeAnimation: true);
+        };
+        TextHighlightOptions.CommitRequested += (_, _) =>
+        {
+            if (_suppress) return;
+            EndLiveEdit(commit: true);
+        };
+        TextHighlightOptions.CancelRequested += (_, _) =>
+        {
+            if (_suppress) return;
+            CancelLiveEdit();
+        };
     }
 
     private void WireFieldEvents()
@@ -268,54 +324,6 @@ public sealed partial class InspectorControl : UserControl
         GradeGainMRow.ResetRequested += (_, _) => { GradeGainMBox.ResetToDefault(); EndLiveEdit(commit: true); };
         GradeLutIntensityRow.ResetRequested += (_, _) => { GradeLutIntensityBox.ResetToDefault(); EndLiveEdit(commit: true); };
         TextContentRow.ResetRequested += (_, _) => { TextContentBox.Text = ""; CommitTextPatch(includeContent: true, includeAnimation: false); };
-        // Live text/style/animation/colour edits preview immediately inside one ClipLiveEdit gesture
-        // and commit as one undo step when the gesture ends; discrete edits commit at once.
-        TextStyleRows.StyleChanged += (_, e) =>
-        {
-            if (_suppress) return;
-            if (e.IsLiveNumeric)
-                ApplyLiveTextPatch(includeContent: false, includeAnimation: false);
-            else
-                CommitTextPatch(includeContent: false, includeAnimation: false);
-        };
-        TextStyleRows.StyleCommitRequested += (_, _) =>
-        {
-            if (_suppress) return;
-            EndLiveEdit(commit: true);
-        };
-        TextStyleRows.StyleCancelRequested += (_, _) =>
-        {
-            if (_suppress) return;
-            CancelLiveEdit();
-        };
-        TextHighlightWell.ColorChanged += (_, _) =>
-        {
-            if (_suppress) return;
-            ApplyLiveTextPatch(includeContent: false, includeAnimation: true);
-        };
-        TextHighlightWell.CommitRequested += (_, _) =>
-        {
-            if (_suppress) return;
-            EndLiveEdit(commit: true);
-        };
-        TextHighlightOptions.Changed += (_, live) =>
-        {
-            if (_suppress) return;
-            if (live)
-                ApplyLiveTextPatch(includeContent: false, includeAnimation: true);
-            else
-                CommitTextPatch(includeContent: false, includeAnimation: true);
-        };
-        TextHighlightOptions.CommitRequested += (_, _) =>
-        {
-            if (_suppress) return;
-            EndLiveEdit(commit: true);
-        };
-        TextHighlightOptions.CancelRequested += (_, _) =>
-        {
-            if (_suppress) return;
-            CancelLiveEdit();
-        };
         void BindCanReset(UnitNumberField field, EditorRow row)
         {
             void Refresh() => row.CanReset = field.DiffersFromDefault;
@@ -378,12 +386,17 @@ public sealed partial class InspectorControl : UserControl
         BlendModeBox.SelectedIndex = 0;
     }
 
+    private sealed record DefaultTooltipHolder(object? ToolTip);
+
+    private static readonly ConditionalWeakTable<UnitNumberField, DefaultTooltipHolder> DefaultFieldTooltips = new();
+
     private static void BindNumeric(
         UnitNumberField field,
         double focused,
         IReadOnlyList<ClipModel> clips,
         Func<ClipModel, double> extract)
     {
+        var defaultTip = DefaultFieldTooltips.GetValue(field, static f => new DefaultTooltipHolder(ToolTipService.GetToolTip(f)));
         var values = new double[clips.Count];
         for (var i = 0; i < clips.Count; i++)
             values[i] = extract(clips[i]);
@@ -391,7 +404,7 @@ public sealed partial class InspectorControl : UserControl
         field.Value = focused;
         ToolTipService.SetToolTip(field, field.IsMixed
             ? "Values differ across the selection. Type a value to apply it to all."
-            : null);
+            : defaultTip.ToolTip);
     }
 
     // Live numeric edit ---
@@ -775,9 +788,15 @@ public sealed partial class InspectorControl : UserControl
 
         // Levels target the linked audio partner; a duration change reaches both halves.
         var levelsEdit = source == FadeInBox || source == FadeOutBox;
-        var targets = _pairAudioId is { } audioId
+        IReadOnlyList<string> targets = _pairAudioId is { } audioId
             ? (levelsEdit ? new List<string> { audioId } : duration is not null ? new List<string> { _clipId!, audioId } : _clipIds)
             : _clipIds;
+        if (speed is not null)
+        {
+            targets = InspectorRetimingPolicy.ResolveSpeedTargets(targets, FindClip);
+            if (targets.Count == 0)
+                return false;
+        }
         EditCommands.ApplyClipPropertiesInPlace(
             _session,
             targets,

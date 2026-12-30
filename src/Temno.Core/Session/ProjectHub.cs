@@ -33,6 +33,31 @@ public static class ProjectHub
         }
     }
 
+    /// <summary>
+    /// True while the calling thread is inside <see cref="RunSerialized{T}(Func{T})"/> or
+    /// <see cref="RunUnderGate{T}(Func{T})"/>. Work that waits with the gate free and then takes it from
+    /// another thread asks this first: started by a thread that holds the gate and blocks until the
+    /// work is done, it could never finish.
+    /// </summary>
+    public static bool HoldsGate => System.Threading.Monitor.IsEntered(ExecutionGate);
+
+    /// <summary>
+    /// True when a dispatcher is set and the calling thread is the one it runs on: in the app, the window's UI
+    /// thread. Work that blocks its caller while another thread hands something to
+    /// <see cref="RunSerialized{T}(Func{T})"/> must not be started here: the hand-over would wait for this thread,
+    /// and this thread for the work.
+    /// </summary>
+    public static bool OnDispatcherThread
+    {
+        get
+        {
+            IProjectSessionDispatcher? dispatcher;
+            lock (ExecutionGate)
+                dispatcher = _dispatcher;
+            return dispatcher is { HasThreadAccess: true };
+        }
+    }
+
     public static void ConfigureDispatcher(IProjectSessionDispatcher? dispatcher)
     {
         lock (ExecutionGate)
@@ -95,6 +120,14 @@ public static class ProjectHub
         ArgumentNullException.ThrowIfNull(operation);
         lock (ExecutionGate)
             return operation();
+    }
+
+    /// <summary>Action counterpart to <see cref="RunUnderGate{T}(Func{T})"/>. Never dispatches.</summary>
+    public static void RunUnderGate(Action operation)
+    {
+        ArgumentNullException.ThrowIfNull(operation);
+        lock (ExecutionGate)
+            operation();
     }
 
     public static string ResolvePath(string path)

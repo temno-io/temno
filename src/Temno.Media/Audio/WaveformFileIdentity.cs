@@ -35,8 +35,14 @@ public readonly record struct WaveformFileIdentity(string FullPath, long Length,
             && live.MtimeTicks == MtimeTicks;
     }
 
-    private static bool PathEquals(string a, string b)
-        => OperatingSystem.IsWindows()
-            ? string.Equals(a, b, StringComparison.OrdinalIgnoreCase)
-            : string.Equals(a, b, StringComparison.Ordinal);
+    private static StringComparer Paths => OperatingSystem.IsWindows()
+        ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+
+    private static bool PathEquals(string a, string b) => Paths.Equals(a, b);
+
+    public bool Equals(WaveformFileIdentity other)
+        => Length == other.Length && MtimeTicks == other.MtimeTicks && Paths.Equals(FullPath, other.FullPath);
+
+    public override int GetHashCode()
+        => HashCode.Combine(Paths.GetHashCode(FullPath ?? ""), Length, MtimeTicks);
 }

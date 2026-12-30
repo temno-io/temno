@@ -3,8 +3,12 @@ name: CI
 on:
   push:
     branches: [main]
-    tags: ['v*']
   workflow_dispatch:
+    inputs:
+      rebuild_ffmpeg:
+        description: 'Rebuild FFmpeg (win-x64 & linux-x64) from source and compare against pinned hashes'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -27,11 +31,11 @@ jobs:
           ./gitleaks git --config .gitleaks.toml --ignore-gitleaks-allow --max-archive-depth 3 --redact --verbose --exit-code 1 .
 
   # Normal pushes restore Temno.FFmpeg.Runtime.win-x64 from nuget.org and check its hashes against
-  # scripts/ffmpeg/Temno.FFmpeg.targets. Rebuilding FFmpeg from source runs when scripts/ffmpeg/ changes,
-  # on release tags (v*), or via manual workflow_dispatch (.github/workflows/ffmpeg.yml).
+  # scripts/ffmpeg/Temno.FFmpeg.targets. Rebuilding FFmpeg from source runs automatically when
+  # scripts/ffmpeg/ changes (.github/workflows/ffmpeg.yml), or on demand via workflow_dispatch.
   ffmpeg-from-source:
-    name: Rebuild FFmpeg from source (release tags)
-    if: startsWith(github.ref, 'refs/tags/v')
+    name: Rebuild FFmpeg from source
+    if: github.event_name == 'workflow_dispatch' && inputs.rebuild_ffmpeg == true
     uses: ./.github/workflows/ffmpeg.yml
 
   build:

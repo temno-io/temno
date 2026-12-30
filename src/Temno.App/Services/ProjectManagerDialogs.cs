@@ -70,7 +70,7 @@ public static class ProjectManagerDialogs
 
         body.Children.Add(new TextBlock
         {
-            Text = leadText,
+            Text = accessible.Count == 0 ? leadText : leadText + " Linked files outside the project folders stay in place.",
             FontSize = AppTheme.FontSize.MdLg,
             Foreground = AppTheme.Text.PrimaryBrush,
             TextWrapping = TextWrapping.WrapWholeWords,
@@ -95,7 +95,7 @@ public static class ProjectManagerDialogs
                 Text = !target.IsAccessible
                     ? "Missing"
                     : target.SizeBytes is { } b
-                        ? ProjectPackageOperations.FormatByteSize(b)
+                        ? ProjectPackageOperations.FormatStorageSize(b)
                         : "Calculating…",
                 FontSize = AppTheme.FontSize.SmMd,
                 Foreground = AppTheme.Text.TertiaryBrush,
@@ -130,7 +130,7 @@ public static class ProjectManagerDialogs
             totalRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             totalRow.Children.Add(new TextBlock
             {
-                Text = "Total size",
+                Text = "Project files to move",
                 FontSize = AppTheme.FontSize.SmMd,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = AppTheme.Text.SecondaryBrush,
@@ -140,8 +140,8 @@ public static class ProjectManagerDialogs
                 Text = hasUnknownSize && knownBytes == 0
                     ? "Calculating…"
                     : hasUnknownSize
-                        ? $"At least {ProjectPackageOperations.FormatByteSize(knownBytes)}"
-                        : ProjectPackageOperations.FormatByteSize(knownBytes),
+                        ? $"At least {ProjectPackageOperations.FormatStorageSize(knownBytes)}"
+                        : ProjectPackageOperations.FormatStorageSize(knownBytes),
                 FontSize = AppTheme.FontSize.SmMd,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = AppTheme.Text.PrimaryBrush,
@@ -342,7 +342,7 @@ public static class ProjectManagerDialogs
         var totalBytes = discovered.Sum(d => d.SizeBytes);
         panel.Children.Add(new TextBlock
         {
-            Text = $"Found {discovered.Count} unlisted {(discovered.Count == 1 ? "project" : "projects")} ({ProjectPackageOperations.FormatByteSize(totalBytes)}) in your Projects folder. Add them back to Home or move them to the Recycle Bin.",
+            Text = $"Found {discovered.Count} unlisted {(discovered.Count == 1 ? "project" : "projects")} ({ProjectPackageOperations.FormatStorageSize(totalBytes)}) in your Projects folder. Add them back to Home or move them to the Recycle Bin.",
             FontSize = AppTheme.FontSize.Md,
             Foreground = AppTheme.Text.SecondaryBrush,
             TextWrapping = TextWrapping.WrapWholeWords,
@@ -378,7 +378,7 @@ public static class ProjectManagerDialogs
             var bytes = chosen.Sum(d => d.SizeBytes);
             summaryText.Text = chosen.Count == 0
                 ? "None selected"
-                : $"{chosen.Count} selected · {ProjectPackageOperations.FormatByteSize(bytes)}";
+                : $"{chosen.Count} selected · {ProjectPackageOperations.FormatStorageSize(bytes)}";
 
             dialog.IsPrimaryButtonEnabled = chosen.Count > 0;
             dialog.IsSecondaryButtonEnabled = chosen.Count > 0;
@@ -454,7 +454,7 @@ public static class ProjectManagerDialogs
 
             var sizeText = new TextBlock
             {
-                Text = ProjectPackageOperations.FormatByteSize(item.SizeBytes),
+                Text = ProjectPackageOperations.FormatStorageSize(item.SizeBytes),
                 VerticalAlignment = VerticalAlignment.Center,
                 FontSize = AppTheme.FontSize.SmMd,
                 Foreground = AppTheme.Text.SecondaryBrush,

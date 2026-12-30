@@ -269,6 +269,16 @@
                         <shared:FluentIcon Width="{StaticResource AppTheme.IconSize.Xs}" Height="{StaticResource AppTheme.IconSize.Xs}" Fill="{StaticResource AppTheme.Text.Primary}" Icon="{x:Bind shared:Icons.Text}" />
                     </Button>
                     <Button
+                        x:Name="ToolAddAdjustment"
+                        MinWidth="{StaticResource AppTheme.ComponentSize.ChromeButtonWidth}"
+                        Padding="{StaticResource AppTheme.Padding.SmXs}"
+                        Click="AddAdjustment_Click"
+                        AutomationProperties.Name="Add adjustment layer"
+                        AutomationProperties.AutomationId="TimelineAddAdjustmentButton"
+                        ToolTipService.ToolTip="Add an adjustment layer over the marked range or from the playhead">
+                        <shared:FluentIcon Width="{StaticResource AppTheme.IconSize.Xs}" Height="{StaticResource AppTheme.IconSize.Xs}" Fill="{StaticResource AppTheme.Text.Primary}" Icon="{x:Bind shared:Icons.LayerDiagonal}" />
+                    </Button>
+                    <Button
                         x:Name="ToolOverflowButton"
                         Click="ToolOverflow_Click"
                         Visibility="Collapsed"

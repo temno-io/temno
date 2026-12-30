@@ -14,7 +14,7 @@ public readonly record struct DeleteFoldersOutcome(
     int TimelinesReparented);
 
 /// <summary>Mac: EditorViewModel+Folders.swift and EditorViewModel+Matte.swift.</summary>
-public static class MediaLibraryCommands
+public static partial class MediaLibraryCommands
 {
     public const int MaxInlineBase64Length = 15 * 1024 * 1024;
 
@@ -26,6 +26,126 @@ public static class MediaLibraryCommands
         ".json", ".lottie",
         ".srt", ".vtt",
     ]);
+
+    public static EditResult CreateAdjustmentAsset(ProjectSession session, string? folderId, out MediaManifestEntry? entry)
+    {
+        entry = null;
+        if (!FolderExistsOrRoot(session.Manifest, folderId))
+            return EditResult.Fail("The destination folder no longer exists.");
+
+        var names = session.Manifest.Entries.Where(e => e.FolderId == folderId)
+            .Select(e => e.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var name = ClipPresentation.AdjustmentTitle;
+        for (var i = 2; names.Contains(name); i++) name = $"{ClipPresentation.AdjustmentTitle} {i}";
+
+        // Older readers see a transparent still. The adjustment uses the canvas, never its pixels.
+        return AddPackageOwnedFile(session, SolidMattePng.Transparent(), "png", ClipType.image, name,
+            folderId, out entry, "adjustment", (asset, _) =>
+            {
+                asset.Id = Clip.AdjustmentAssetPrefix + asset.Id;
+                asset.HasAudio = false;
+            });
+    }
+
+    private static int AdjustmentEnd(Timeline timeline, int start)
+        => timeline.TotalFrames > start ? timeline.TotalFrames
+            : (int)Math.Min(int.MaxValue, (long)start + Math.Round(timeline.Rate.FramesForSeconds(5)));
+
+    public static EditResult AddAdjustmentLayerAtPlayhead(ProjectSession session, int playhead, out Clip? created)
+    {
+        var timeline = session.ActiveTimeline;
+        // Either mark can stand alone. Follow the editor's open-ended In/Out convention.
+        var start = timeline.HasMarks ? timeline.InFrame ?? 0 : playhead;
+        var end = timeline.OutFrame ?? AdjustmentEnd(timeline, start);
+        return AddAdjustmentLayer(session, start, end, null, out created);
+    }
+
+    public static EditResult AddAdjustmentLayerHere(ProjectSession session, int frame, out Clip? created)
+        => AddAdjustmentLayer(session, frame, AdjustmentEnd(session.ActiveTimeline, frame), null, out created);
+
+    public static EditResult AddAdjustmentOverSelection(ProjectSession session, IReadOnlySet<string> selection, out Clip? created)
+    {
+        created = null;
+        var tracks = session.ActiveTimeline.Tracks;
+        var above = tracks.Count;
+        int start = int.MaxValue, end = 0;
+        for (var i = 0; i < tracks.Count; i++)
+        {
+            if (tracks[i].Type != ClipType.video) continue;
+            foreach (var clip in tracks[i].Clips)
+            {
+                if (!selection.Contains(clip.Id)) continue;
+                above = Math.Min(above, i);
+                start = Math.Min(start, clip.StartFrame);
+                end = Math.Max(end, clip.EndFrame);
+            }
+        }
+        if (start < 0 || end <= start) return EditResult.Fail("Select one or more picture clips.");
+        return PlaceAdjustment(session, Clip.AdjustmentMediaRef, start, end, above, newTrack: true, out created);
+    }
+
+    public readonly record struct AdjustmentDrop(int TrackIndex, bool NewTrack, int StartFrame, int EndFrame);
+
+    public static AdjustmentDrop? PlanAdjustmentDrop(Timeline timeline, int frame, int? trackIndex)
+    {
+        if (frame < 0 || frame == int.MaxValue) return null;
+        var end = (int)Math.Min(int.MaxValue, (long)frame + Math.Round(timeline.Rate.FramesForSeconds(5)));
+        if (timeline.TotalFrames > frame) end = Math.Min(end, timeline.TotalFrames);
+        if (trackIndex is not int index) return new(0, true, frame, end);
+        if (index < 0 || index >= timeline.Tracks.Count) return null;
+        var track = timeline.Tracks[index];
+        if (track.Type != ClipType.video || track.Locked || track.Hidden) return null;
+        // Dropping a look on footage must never overwrite the very footage it should grade.
+        var occupied = track.Clips.Any(c => c.StartFrame < end && frame < c.EndFrame);
+        return new(index, occupied, frame, end);
+    }
+
+    public static EditResult PlaceAdjustmentAsset(ProjectSession session, string mediaRef, int frame, int? trackIndex, out Clip? created)
+    {
+        created = null;
+        if (!Clip.IsAdjustmentReference(mediaRef) || !session.Manifest.Entries.Any(e => e.Id == mediaRef && e.Type == ClipType.image))
+            return EditResult.Fail("The adjustment layer is no longer in the library.");
+        if (PlanAdjustmentDrop(session.ActiveTimeline, frame, trackIndex) is not { } drop)
+            return EditResult.Fail("Drop the adjustment layer on a visible, unlocked video track.");
+        return PlaceAdjustment(session, mediaRef, frame, drop.EndFrame, drop.TrackIndex, drop.NewTrack, out created);
+    }
+
+    public static EditResult AddAdjustmentLayer(
+        ProjectSession session, int startFrame, int endFrame, int? trackIndex, out Clip? created)
+    {
+        created = null;
+        if (startFrame < 0 || endFrame <= startFrame)
+            return EditResult.Fail("An adjustment needs 0 <= startFrame < endFrame.");
+
+        if (trackIndex is int index)
+        {
+            var tracks = session.ActiveTimeline.Tracks;
+            if (index < 0 || index >= tracks.Count || tracks[index].Type != ClipType.video)
+                return EditResult.Fail("Choose a video track for the adjustment layer.");
+            if (tracks[index].Clips.Any(c => c.StartFrame < endFrame && startFrame < c.EndFrame))
+                return EditResult.Fail("The adjustment layer would overlap a clip on this track.");
+        }
+        return PlaceAdjustment(session, Clip.AdjustmentMediaRef, startFrame, endFrame, trackIndex ?? 0, trackIndex is null, out created);
+    }
+
+    private static EditResult PlaceAdjustment(ProjectSession session, string mediaRef, int start, int end,
+        int trackIndex, bool newTrack, out Clip? created)
+    {
+        var clip = new Clip
+        {
+            MediaRef = mediaRef,
+            MediaType = ClipType.image,
+            SourceClipType = ClipType.image,
+            StartFrame = start,
+            DurationFrames = end - start,
+        };
+        var result = newTrack
+            ? EditCommands.AddMediaToNewTrack(session, ClipType.video, trackIndex, clip, false, out _, out _)
+            : EditCommands.AddClip(session, trackIndex, clip);
+        created = null;
+        if (result.Ok) created = clip;
+        return result;
+    }
 
     public static EditResult CreateFolder(ProjectSession session, string name, string? parentFolderId, out string? folderId)
     {
@@ -1270,13 +1390,22 @@ internal static class SolidMattePng
 {
     private static readonly byte[] Signature = [137, 80, 78, 71, 13, 10, 26, 10];
 
-    public static bool TryCreate(string? hex, (int Width, int Height) size, out byte[] png)
+    public static bool TryCreate(string? hex, (int Width, int Height) size, out byte[] png, byte[]? alphaMask = null)
     {
         png = [];
         if (!TryParseColor(hex, out var color)) return false;
+        png = Encode(size, color, 255, alphaMask);
+        return true;
+    }
+
+    public static byte[] Transparent() => Encode((2, 2), default, 0);
+
+    private static byte[] Encode((int Width, int Height) size, (byte R, byte G, byte B) color, byte alpha, byte[]? alphaMask = null)
+    {
         using var output = new MemoryStream();
         output.Write(Signature);
         Span<byte> header = stackalloc byte[13];
+        header.Clear();
         WriteUInt32(header, 0, (uint)size.Width);
         WriteUInt32(header, 4, (uint)size.Height);
         header[8] = 8;
@@ -1292,14 +1421,18 @@ internal static class SolidMattePng
                 row[1 + x * 4] = color.R;
                 row[2 + x * 4] = color.G;
                 row[3 + x * 4] = color.B;
-                row[4 + x * 4] = 255;
+                row[4 + x * 4] = alpha;
             }
-            for (var y = 0; y < size.Height; y++) zlib.Write(row);
+            for (var y = 0; y < size.Height; y++)
+            {
+                if (alphaMask is not null)
+                    for (var x = 0; x < size.Width; x++) row[4 + x * 4] = alphaMask[y * size.Width + x];
+                zlib.Write(row);
+            }
         }
         WriteChunk(output, "IDAT", compressed.ToArray());
         WriteChunk(output, "IEND", []);
-        png = output.ToArray();
-        return true;
+        return output.ToArray();
     }
 
     private static bool TryParseColor(string? hex, out (byte R, byte G, byte B) color)

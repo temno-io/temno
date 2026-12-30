@@ -40,6 +40,14 @@ public sealed partial class SettingsControl : UserControl
     private string _hostedChoice = "";
     private string _hostedEffort = "";
     private IReadOnlyList<HostedAgentProfile>? _hostedModels;
+    private CancellationTokenSource? _searchModelDownloadCts;
+    private CancellationTokenSource? _diagnosticsProbeCts;
+    private Microsoft.UI.Dispatching.DispatcherQueue? _diagnosticsDispatcher;
+    private int _diagnosticsSubscribed;
+    private int _diagnosticsRefreshPending;
+
+    /// <summary>Raised when visual search model assets or index cache change so open editors can re-sync background indexing.</summary>
+    public static event EventHandler? SearchSettingsChanged;
 
     /// <summary>The pane to show first; the chat gate passes "agent". opens Account.</summary>
     public string InitialTab { get; set; } = "account";
@@ -50,11 +58,34 @@ public sealed partial class SettingsControl : UserControl
         InitializeComponent();
         Loaded += (_, _) =>
         {
+            _diagnosticsDispatcher = DispatcherQueue;
             _loading = true;
             LoadFromDisk();
+            SubscribeDiagnostics();
             ShowTab(InitialTab);
             _loading = false;
             _ = LoadHostedModelsAsync();
+            _ = LoadCompositorSelectionAsync();
+        };
+        Unloaded += (_, _) =>
+        {
+            // WinUI 3 ContentDialog fires a transient Unloaded on its content shortly after Loaded
+            // while the dialog is still open (IsLoaded remains true). Only tear down subscriptions
+            // and cancel background work once the control has genuinely left the visual tree.
+            if (IsLoaded)
+                return;
+
+            UnsubscribeDiagnostics();
+            if (_diagnosticsProbeCts is { } probeCts)
+            {
+                _diagnosticsProbeCts = null;
+                try { probeCts.Cancel(); } catch (ObjectDisposedException) { }
+                probeCts.Dispose();
+            }
+            if (_searchModelDownloadCts is { } cts)
+            {
+                try { cts.Cancel(); } catch (ObjectDisposedException) { }
+            }
         };
     }
 
@@ -91,7 +122,9 @@ public sealed partial class SettingsControl : UserControl
         _telemetryEnabled = draft.TelemetryEnabled;
         _searchPreferOnnx = draft.PreferOnnx;
         _searchOnnxModelPath = draft.OnnxModelPath;
+        BackgroundIndexingSwitch.IsOn = draft.BackgroundIndexingEnabled;
         SearchIndexStatusText.Visibility = Visibility.Collapsed;
+        VisualSearchModelMessageText.Visibility = Visibility.Collapsed;
         RefreshSearchIndex();
         UpdateFeedUrlBox.Text = draft.UpdateFeedUrl;
         // Production reads its compiled feed (download.temno.io), so the field is a development tool.
@@ -127,16 +160,15 @@ public sealed partial class SettingsControl : UserControl
             : "Generation is unavailable until a BYOK endpoint URL or a signed-in hosted gateway is configured.";
         ApplyUpdateResult(AppUpdateService.Current.LastResult);
         CacheStatusText.Text = "";
-        // Which compositor ran must be answerable without reading a log file.
-        // DescribeSelection answers before the first frame; Summary answers after it, and says so
-        // when a fallback happened, so a machine quietly running the slow path is visible here.
-        CompositorStatusText.Text = CompositorFactory.DescribeSelection();
-        CompositorActivityText.Text = CompositorDiagnostics.Summary;
-        // same shape and same reason one row down: the two transports differ by 4.5x on a
-        // 4K export, so a machine that quietly reverted to the standard pipe is a machine whose
-        // export is four times slower with nothing on screen to say why.
-        TransportStatusText.Text = ExportTransportDiagnostics.DescribeSelection();
-        TransportActivityText.Text = ExportTransportDiagnostics.Summary;
+        // Never block the UI dispatcher on first open with a synchronous D3D11 + ffmpeg probe:
+        // render immediately from cache if warm, otherwise show a non-blocking status while
+        // LoadCompositorSelectionAsync completes in the background.
+        if (CompositorFactory.TryDescribeSelectionCached(out var cachedCompositor))
+            SetDiagnosticsText(CompositorStatusText, cachedCompositor);
+        else
+            SetDiagnosticsText(CompositorStatusText, "Checking graphics hardware\u2026");
+
+        RefreshDiagnosticsActivity();
         CopyStatus.Visibility = Visibility.Collapsed;
         // The dev-certificate command and its password are a development-build affordance.
         // A production build exposes nothing certificate-related.
@@ -152,6 +184,118 @@ public sealed partial class SettingsControl : UserControl
             return;
         _hostedModels = models;
         RenderDefaultModel();
+    }
+
+    private async Task LoadCompositorSelectionAsync()
+    {
+        if (CompositorFactory.TryDescribeSelectionCached(out var cached))
+        {
+            if (IsLoaded)
+                SetDiagnosticsText(CompositorStatusText, cached);
+            return;
+        }
+
+        if (_diagnosticsProbeCts is { } previous)
+        {
+            try { previous.Cancel(); } catch (ObjectDisposedException) { }
+            previous.Dispose();
+        }
+
+        var dispatcher = _diagnosticsDispatcher ?? DispatcherQueue;
+        var cts = new CancellationTokenSource();
+        _diagnosticsProbeCts = cts;
+        string description;
+        try
+        {
+            description = await CompositorFactory.DescribeSelectionAsync().ConfigureAwait(false);
+        }
+        catch
+        {
+            description = "CPU reference — Direct3D 11 hardware device unavailable";
+        }
+
+        // Always marshal explicitly via DispatcherQueue rather than relying on
+        // SynchronizationContext.Current across WinRT ContentDialog Loaded callbacks.
+        void ApplyResult()
+        {
+            var current = ReferenceEquals(_diagnosticsProbeCts, cts);
+            var canceled = false;
+            try { canceled = cts.IsCancellationRequested; } catch (ObjectDisposedException) { canceled = true; }
+            if (current)
+            {
+                _diagnosticsProbeCts = null;
+                cts.Dispose();
+            }
+            if (!IsLoaded || canceled || !current)
+                return;
+            SetDiagnosticsText(CompositorStatusText, description);
+            RefreshDiagnosticsActivity();
+        }
+
+        if (dispatcher is not null && !dispatcher.TryEnqueue(ApplyResult))
+        {
+            if (ReferenceEquals(_diagnosticsProbeCts, cts))
+            {
+                _diagnosticsProbeCts = null;
+                cts.Dispose();
+            }
+        }
+    }
+
+    private void SubscribeDiagnostics()
+    {
+        if (Interlocked.Exchange(ref _diagnosticsSubscribed, 1) != 0) return;
+        CompositorDiagnostics.ActivityChanged += OnDiagnosticsActivityChanged;
+        CompositorDiagnostics.Transition += OnDiagnosticsTransition;
+        ExportTransportDiagnostics.ActivityChanged += OnDiagnosticsActivityChanged;
+        ExportTransportDiagnostics.Transition += OnDiagnosticsTransition;
+    }
+
+    private void UnsubscribeDiagnostics()
+    {
+        if (Interlocked.Exchange(ref _diagnosticsSubscribed, 0) == 0) return;
+        CompositorDiagnostics.ActivityChanged -= OnDiagnosticsActivityChanged;
+        CompositorDiagnostics.Transition -= OnDiagnosticsTransition;
+        ExportTransportDiagnostics.ActivityChanged -= OnDiagnosticsActivityChanged;
+        ExportTransportDiagnostics.Transition -= OnDiagnosticsTransition;
+        Interlocked.Exchange(ref _diagnosticsRefreshPending, 0);
+    }
+
+    private void OnDiagnosticsActivityChanged() => ScheduleDiagnosticsRefresh();
+
+    private void OnDiagnosticsTransition(string _) => ScheduleDiagnosticsRefresh();
+
+    private void ScheduleDiagnosticsRefresh()
+    {
+        if (Volatile.Read(ref _diagnosticsSubscribed) == 0) return;
+        var dispatcher = _diagnosticsDispatcher;
+        if (dispatcher is null) return;
+        if (Interlocked.Exchange(ref _diagnosticsRefreshPending, 1) != 0)
+            return;
+        if (!dispatcher.TryEnqueue(ApplyDiagnosticsRefresh))
+            Interlocked.Exchange(ref _diagnosticsRefreshPending, 0);
+    }
+
+    private void ApplyDiagnosticsRefresh()
+    {
+        Interlocked.Exchange(ref _diagnosticsRefreshPending, 0);
+        if (!IsLoaded) return;
+        RefreshDiagnosticsActivity();
+    }
+
+    private void RefreshDiagnosticsActivity()
+    {
+        if (CompositorFactory.TryDescribeSelectionCached(out var cached))
+            SetDiagnosticsText(CompositorStatusText, cached);
+        SetDiagnosticsText(CompositorActivityText, CompositorDiagnostics.Summary);
+        SetDiagnosticsText(TransportStatusText, ExportTransportDiagnostics.DescribeSelection());
+        SetDiagnosticsText(TransportActivityText, ExportTransportDiagnostics.Summary);
+    }
+
+    private static void SetDiagnosticsText(TextBlock target, string text)
+    {
+        target.Text = text;
+        AutomationProperties.SetName(target, text);
     }
 
     // The default model's ID: the one new projects start on with nothing chosen, from the loaded catalog or, before it
@@ -401,6 +545,7 @@ public sealed partial class SettingsControl : UserControl
         TelemetryEnabled = _telemetryEnabled,
         PreferOnnx = _searchPreferOnnx,
         OnnxModelPath = _searchOnnxModelPath,
+        BackgroundIndexingEnabled = BackgroundIndexingSwitch.IsOn,
         UpdateFeedUrl = UpdateFeedUrlBox.Text ?? "",
         PreferHardwareEncode = PreferHardwareEncodeSwitch.IsOn,
         AgentPreferByok = PreferByokSwitch.IsOn,
@@ -438,6 +583,8 @@ public sealed partial class SettingsControl : UserControl
         if (_tab == "search")
             RefreshSearchIndex();
         StyleTab(TabExport, "export");
+        if (_tab == "export")
+            RefreshDiagnosticsActivity();
         StyleTab(TabPrivacy, "privacy");
         if (_tab == "privacy")
             EmailUpdatesSection.Refresh();
@@ -573,12 +720,135 @@ public sealed partial class SettingsControl : UserControl
 
     private void RefreshSearchIndex()
     {
+        var textReady = SiglipModelStore.IsTextSearchReady;
+        var downloadedBytes = SiglipModelStore.MeasureDownloadedTextAssetsBytes();
+
+        SearchSummaryText.Text = textReady
+            ? "Find clips by what\u2019s said in them or by describing any scene, object, or action. Speech is searchable once a clip has a transcript. Search runs on this PC."
+            : "Find clips by what\u2019s said in them and by color and light, such as \u201Csunset\u201D, \u201Csnow\u201D or \u201Cnight\u201D. Download the visual search model below to search by any phrase, object, or scene. Search runs on this PC.";
+
+        if (_searchModelDownloadCts is null)
+        {
+            VisualSearchDownloadBar.Visibility = Visibility.Collapsed;
+            if (textReady && downloadedBytes > 0 && !File.Exists(SiglipModelStore.BundledTextModelPath))
+            {
+                VisualSearchModelStatusText.Text = $"Ready \u00b7 uses {VisualSearchCache.FormatSize(downloadedBytes)} on this PC.";
+                VisualSearchModelButton.Visibility = Visibility.Visible;
+                VisualSearchModelButton.Content = "Remove model";
+                VisualSearchModelButton.IsEnabled = true;
+                AutomationProperties.SetName(VisualSearchModelButton, "Remove visual search model");
+                ToolTipService.SetToolTip(VisualSearchModelButton, "Deletes the downloaded visual search model from this PC. Basic color and light search still works.");
+            }
+            else if (textReady)
+            {
+                VisualSearchModelStatusText.Text = "Included with Temno \u00b7 ready on this PC.";
+                VisualSearchModelButton.Visibility = Visibility.Collapsed;
+                VisualSearchModelButton.IsEnabled = false;
+                AutomationProperties.SetName(VisualSearchModelButton, "Visual search model included and ready");
+                ToolTipService.SetToolTip(VisualSearchModelButton, "Visual search model is included with Temno on this PC.");
+            }
+            else
+            {
+                VisualSearchModelStatusText.Text = $"Not downloaded \u00b7 ~{VisualSearchCache.FormatSize(SiglipModelStore.PinnedTextDownloadTotalBytes)}. Enables searching clips by any phrase on this PC.";
+                VisualSearchModelButton.Visibility = Visibility.Visible;
+                VisualSearchModelButton.Content = "Download";
+                VisualSearchModelButton.IsEnabled = true;
+                AutomationProperties.SetName(VisualSearchModelButton, "Download visual search model");
+                ToolTipService.SetToolTip(VisualSearchModelButton, "Downloads the visual search model to this PC so you can search footage by any phrase.");
+            }
+            AutomationProperties.SetName(VisualSearchModelStatusText, VisualSearchModelStatusText.Text);
+        }
+
         var bytes = new VisualSearchCache().MeasureBytes();
         SearchIndexSizeText.Text = bytes > 0
             ? $"Uses {VisualSearchCache.FormatSize(bytes)} on this PC."
-            : "Empty. It builds the first time you search in the Media panel.";
+            : "Empty. It builds as clips are indexed or the first time you search in the Media panel.";
         AutomationProperties.SetName(SearchIndexSizeText, SearchIndexSizeText.Text);
         ClearSearchIndexButton.IsEnabled = bytes > 0;
+    }
+
+    private async void VisualSearchModel_Click(object sender, RoutedEventArgs e)
+    {
+        if (_searchModelDownloadCts is { } activeCts)
+        {
+            try { activeCts.Cancel(); } catch (ObjectDisposedException) { }
+            VisualSearchModelButton.IsEnabled = false;
+            VisualSearchModelStatusText.Text = "Cancelling download\u2026";
+            return;
+        }
+
+        if (SiglipModelStore.IsTextSearchReady && SiglipModelStore.MeasureDownloadedTextAssetsBytes() > 0)
+        {
+            VisualSearchModelButton.IsEnabled = false;
+            var (bytesFreed, filesSkipped) = await Task.Run(() =>
+            {
+                Temno.Mcp.ToolExecutor.ResetVisualSearchService();
+                return SiglipModelStore.RemoveDownloadedTextAssets();
+            }).ConfigureAwait(true);
+            var message = filesSkipped > 0
+                ? "Could not remove all files while search was busy. Try again in a moment."
+                : bytesFreed > 0
+                    ? $"Removed {VisualSearchCache.FormatSize(bytesFreed)}. Basic color and light search still works."
+                    : "Visual search model removed.";
+            ShowVisualSearchMessage(message, isError: filesSkipped > 0);
+            RefreshSearchIndex();
+            SearchSettingsChanged?.Invoke(null, EventArgs.Empty);
+            return;
+        }
+
+        var cts = new CancellationTokenSource();
+        _searchModelDownloadCts = cts;
+        VisualSearchModelMessageText.Visibility = Visibility.Collapsed;
+        VisualSearchDownloadBar.IsIndeterminate = false;
+        VisualSearchDownloadBar.Value = 0;
+        VisualSearchDownloadBar.Visibility = Visibility.Visible;
+        VisualSearchModelButton.Content = "Cancel";
+        VisualSearchModelButton.IsEnabled = true;
+        AutomationProperties.SetName(VisualSearchModelButton, "Cancel visual search model download");
+        VisualSearchModelStatusText.Text = "Starting download\u2026";
+
+        var progress = new Progress<SiglipDownloadProgress>(p =>
+        {
+            if (!ReferenceEquals(_searchModelDownloadCts, cts))
+                return;
+            var pct = Math.Clamp(p.Fraction * 100.0, 0, 100);
+            VisualSearchDownloadBar.Value = pct;
+            VisualSearchModelStatusText.Text =
+                $"{p.Stage} {pct:0}% ({VisualSearchCache.FormatSize(p.BytesDownloaded)} / {VisualSearchCache.FormatSize(p.TotalBytes)})";
+            AutomationProperties.SetName(VisualSearchModelStatusText, VisualSearchModelStatusText.Text);
+        });
+
+        try
+        {
+            var downloader = new SiglipTextModelDownloader();
+            await downloader.DownloadPinnedAsync(progress: progress, cancellationToken: cts.Token).ConfigureAwait(true);
+            await Task.Run(Temno.Mcp.ToolExecutor.ResetVisualSearchService).ConfigureAwait(true);
+            ShowVisualSearchMessage("Visual search model ready. Free-text visual search is enabled on this PC.", isError: false);
+            SearchSettingsChanged?.Invoke(null, EventArgs.Empty);
+        }
+        catch (OperationCanceledException)
+        {
+            ShowVisualSearchMessage("Download cancelled. You can download it again any time.", isError: false);
+        }
+        catch (Exception ex)
+        {
+            ShowVisualSearchMessage("Could not download the visual search model: " + ex.Message, isError: true);
+        }
+        finally
+        {
+            if (ReferenceEquals(_searchModelDownloadCts, cts))
+                _searchModelDownloadCts = null;
+            cts.Dispose();
+            RefreshSearchIndex();
+        }
+    }
+
+    private void ShowVisualSearchMessage(string text, bool isError)
+    {
+        VisualSearchModelMessageText.Text = text;
+        VisualSearchModelMessageText.Foreground = isError ? AppTheme.Status.ErrorBrush : AppTheme.Text.SecondaryBrush;
+        AutomationProperties.SetName(VisualSearchModelMessageText, text);
+        VisualSearchModelMessageText.Visibility = Visibility.Visible;
     }
 
     private void ClearSearchIndex_Click(object sender, RoutedEventArgs e)
@@ -599,6 +869,7 @@ public sealed partial class SettingsControl : UserControl
         AutomationProperties.SetName(SearchIndexStatusText, text);
         SearchIndexStatusText.Visibility = Visibility.Visible;
         RefreshSearchIndex();
+        SearchSettingsChanged?.Invoke(null, EventArgs.Empty);
     }
 
     private void CopyDevCert_Click(object sender, RoutedEventArgs e)

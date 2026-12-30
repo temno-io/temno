@@ -26,6 +26,8 @@ public enum ExportDialogAction
     ExportFcpXml,
     ExportXmeml,
     ExportTemnoPackage,
+    RetryAudio,
+    DiscardRecovery,
 }
 
 public sealed record ExportDialogResult(
@@ -37,7 +39,9 @@ public sealed record ExportDialogResult(
     StillImageFormat StillFormat = StillImageFormat.Png,
     int StillFrame = 0,
     int? StillWidth = null,
-    int? StillHeight = null);
+    int? StillHeight = null,
+    string? RecoveryId = null,
+    ExportAudioSettings? RetrySettings = null);
 
 /// <summary>
 /// Export modal sheet: video (full or In-to-Out range, queued), still frame (PNG / JPEG via export path),
@@ -308,12 +312,14 @@ public static class ExportDialog
             row.Children.Add(value);
             return row;
         }
-        var panel = new StackPanel
+        var body = new StackPanel
         {
             Spacing = AppTheme.Spacing.Md,
             Width = Math.Min(AppTheme.ComponentSize.ExportContentMaxWidth,
                 Math.Max(AppTheme.ComponentSize.DialogMinContentWidth, xamlRoot.Size.Width - AppTheme.ComponentSize.DialogHorizontalInset)),
         };
+        var panel = new StackPanel { Spacing = AppTheme.Spacing.Md };
+        body.Children.Add(panel);
         var summaryText = new TextBlock
         {
             Foreground = AppTheme.Text.SecondaryBrush,
@@ -409,6 +415,7 @@ public static class ExportDialog
         };
         AutomationProperties.SetName(customTarget, "Custom loudness target");
         var limiter = new CheckBox { Content = "Limit to −1 dBTP", IsChecked = true };
+        AutomationProperties.SetName(limiter, "Limit to −1 dBTP");
         ToolTipService.SetToolTip(limiter, "Hold the encoded audio at or below −1 dBTP.");
         ToolTipService.SetToolTip(customTarget, "Integrated loudness for the whole export, in LUFS.");
         var audioPanel = new StackPanel { Spacing = AppTheme.Spacing.Md };
@@ -432,12 +439,44 @@ public static class ExportDialog
         };
         AutomationProperties.SetName(audioSection, "Audio settings");
         ToolTipService.SetToolTip(audioSection, "Choose the audio format, loudness target and true-peak limit.");
-        panel.Children.Add(audioSection);
+        ExportAudioSettings ReadAudio()
+        {
+            if (target.SelectedIndex == 4) customTarget.CommitPendingEdit();
+            return new ExportAudioSettings
+            {
+                Codec = audioCodec.SelectedIndex == 1 ? "pcm_s24le" : "aac",
+                BitrateKbps = bitrates[audioBitrate.SelectedIndex],
+                SampleRate = audioRate.SelectedIndex == 0 ? 48000 : 44100,
+                Channels = audioChannels.SelectedIndex == 0 ? 2 : 1,
+                Limiter = limiter.IsChecked == true,
+                TargetLufs = target.SelectedIndex switch { 1 => -14, 2 => -16, 3 => -23, 4 => customTarget.Value, _ => null },
+            };
+        }
+        void SetAudio(ExportAudioSettings settings)
+        {
+            audioCodec.SelectedIndex = settings.Codec == "pcm_s24le" ? 1 : 0;
+            audioChannels.SelectedIndex = settings.Channels == 1 ? 1 : 0;
+            audioBitrate.SelectedIndex = Math.Clamp(Array.IndexOf(bitrates, settings.BitrateKbps), 0,
+                settings.Channels == 1 ? bitrates.Length - 2 : bitrates.Length - 1);
+            audioRate.SelectedIndex = settings.SampleRate == 48000 ? 0 : 1;
+            limiter.IsChecked = settings.Limiter;
+            target.SelectedIndex = settings.TargetLufs switch { null => 0, -14 => 1, -16 => 2, -23 => 3, _ => 4 };
+            customTarget.Value = settings.TargetLufs ?? -14;
+        }
+
+        ExportJob? retryJob = null;
+        var retrySummary = new TextBlock
+        {
+            TextWrapping = TextWrapping.Wrap, Foreground = AppTheme.Text.SecondaryBrush,
+            FontSize = AppTheme.FontSize.SmMd, Visibility = Visibility.Collapsed,
+        };
+        body.Children.Add(retrySummary);
+        body.Children.Add(audioSection);
         string VideoExtension() => audioCodec.SelectedIndex == 1 || codecBox.SelectedIndex is 2 or 3 ? ".mov" : ".mp4";
         audioCodec.SelectionChanged += (_, _) =>
         {
             bitrateRow.Visibility = audioCodec.SelectedIndex == 0 ? Visibility.Visible : Visibility.Collapsed;
-            if (formatBox.SelectedIndex == 0)
+            if (retryJob is null && formatBox.SelectedIndex == 0)
                 fileNameBox.Text = Path.ChangeExtension(fileNameBox.Text, VideoExtension());
         };
         var destination = new StackPanel { Spacing = AppTheme.Spacing.Md, Margin = AppTheme.Padding.TopSmMd };
@@ -458,8 +497,8 @@ public static class ExportDialog
             catch (Exception ex) { validation.Message = ex.Message; validation.IsOpen = true; }
         };
         destination.Children.Add(browse);
-        panel.Children.Add(destination);
-        panel.Children.Add(validation);
+        body.Children.Add(destination);
+        body.Children.Add(validation);
         var queueHeading = new TextBlock
         {
             Text = "Export queue",
@@ -468,10 +507,24 @@ public static class ExportDialog
         };
         var queueList = new ExportQueueView();
         var queueScroller = new ScrollViewer { Content = queueList, MaxHeight = AppTheme.ComponentSize.ExportQueueMaxHeight };
-        void RefreshQueueText() => queueList.Refresh(ToolExecutor.ExportQueue.Jobs);
+        var queuePanel = new StackPanel { Spacing = AppTheme.Spacing.Md };
+        queuePanel.Children.Add(queueHeading);
+        queuePanel.Children.Add(queueScroller);
+        body.Children.Add(queuePanel);
+        var hasRecovery = false;
+        void RefreshQueueText()
+        {
+            var jobs = ToolExecutor.ExportQueue.Jobs;
+            queueList.Refresh(jobs, timeline.Id);
+            hasRecovery = jobs.Any(j => j.Recovery is not null);
+            queueScroller.MaxHeight = hasRecovery
+                ? AppTheme.ComponentSize.DialogMinContentHeight : AppTheme.ComponentSize.ExportQueueMaxHeight;
+            if (hasRecovery == (body.Children.IndexOf(queuePanel) == 0)) return;
+            body.Children.Remove(queuePanel);
+            if (hasRecovery) body.Children.Insert(0, queuePanel);
+            else body.Children.Add(queuePanel);
+        }
         RefreshQueueText();
-        panel.Children.Add(queueHeading);
-        panel.Children.Add(queueScroller);
 
         ExportResolution ResolutionAt(int index) => index switch
         {
@@ -553,7 +606,7 @@ public static class ExportDialog
             rangeRow.Visibility = codecRow.Visibility = resolutionRow.Visibility = fpsRow.Visibility = hardwareRow.Visibility = audioSection.Visibility = videoVis;
             stillFrameRow.Visibility = stillFormatRow.Visibility = stillSizeRow.Visibility = stillVis;
             destination.Visibility = (isVideo || isStill) ? Visibility.Visible : Visibility.Collapsed;
-            queueHeading.Visibility = queueScroller.Visibility = isStill ? Visibility.Collapsed : Visibility.Visible;
+            queuePanel.Visibility = isStill ? Visibility.Collapsed : Visibility.Visible;
 
             if (!isVideo)
                 qualityRow.Visibility = proresProfileRow.Visibility = advancedSection.Visibility = customWidthRow.Visibility = customHeightRow.Visibility = upscaleRow.Visibility = customFpsRow.Visibility = Visibility.Collapsed;
@@ -593,15 +646,37 @@ public static class ExportDialog
         // cancel every Waiting job while promising the active one.
         var dialog = AppDialog.Create(xamlRoot);
         dialog.Title = initialStillFrame ? "Export Frame" : "Export";
-        dialog.Content = new ScrollViewer
+        var viewer = new ScrollViewer
         {
-            Content = panel,
+            Content = body,
             MaxHeight = Math.Max(AppTheme.ComponentSize.DialogMinContentHeight, xamlRoot.Size.Height - AppTheme.ComponentSize.DialogVerticalInset),
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
         };
+        dialog.Content = viewer;
         string? outputPath = null;
+        ExportDialogResult? recoveryAction = null;
         dialog.PrimaryButtonClick += (_, args) =>
         {
+            if (retryJob is not null)
+            {
+                try
+                {
+                    if (ExportQueueView.RetryUnavailable(retryJob, timeline.Id) is { } reason)
+                        throw new InvalidOperationException(reason);
+                    var audio = ReadAudio();
+                    audio.Validate(retryJob.OutputPath);
+                    recoveryAction = new ExportDialogResult(ExportDialogAction.RetryAudio, OutputPath: retryJob.OutputPath,
+                        RecoveryId: retryJob.Id, RetrySettings: audio);
+                }
+                catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+                {
+                    validation.Message = ex.Message;
+                    validation.IsOpen = true;
+                    validation.StartBringIntoView();
+                    args.Cancel = true;
+                }
+                return;
+            }
             if (formatBox.SelectedIndex is not (0 or 1)) return;
             var name = fileNameBox.Text.Trim();
             var directory = folderBox.Text.Trim();
@@ -718,9 +793,19 @@ public static class ExportDialog
         };
         dialog.PrimaryButtonText = cta;
         dialog.CloseButtonText = "Close";
-        dialog.DefaultButton = ContentDialogButton.Primary;
         void RefreshCancelButton()
         {
+            var freshVideo = hasRecovery && retryJob is null && formatBox.SelectedIndex == 0;
+            dialog.DefaultButton = freshVideo ? ContentDialogButton.None : ContentDialogButton.Primary;
+            if (retryJob is not null)
+            {
+                dialog.Title = "Retry audio";
+                dialog.PrimaryButtonText = "Retry audio";
+                dialog.IsPrimaryButtonEnabled = true;
+                dialog.SecondaryButtonText = "Back";
+                dialog.IsSecondaryButtonEnabled = true;
+                return;
+            }
             var pending = ToolExecutor.ExportQueue.Jobs.Count(j => j.State.IsPending());
             if (formatBox.SelectedIndex == 1)
             {
@@ -731,13 +816,60 @@ public static class ExportDialog
             else
             {
                 dialog.Title = "Export";
-                dialog.PrimaryButtonText = pending > 0 ? "Add to queue"
+                dialog.PrimaryButtonText = freshVideo ? "New video export" : pending > 0 ? "Add to queue"
                     : ToolExecutor.ExportQueue.Jobs.Count > 0 ? "Export again" : "Export";
                 dialog.IsPrimaryButtonEnabled = formatBox.SelectedIndex != 0 || timeline.TotalFrames > 0;
             }
             dialog.SecondaryButtonText = ExportQueueChrome.CancelButtonLabel(pending);
             dialog.IsSecondaryButtonEnabled = ExportQueueChrome.CanCancel(pending);
         }
+        // Keep the draft export intact while editing a failed job. In retry mode the
+        // output path and picture are fixed, and no video preferences are written.
+        (ExportAudioSettings Audio, int Target, double Custom, bool Expanded) draft = (new ExportAudioSettings(), 0, -14, false);
+        queueList.RetryAudio += job =>
+        {
+            if (job.Recovery is not { } saved || ExportQueueView.RetryUnavailable(job, timeline.Id) is not null)
+            {
+                RefreshQueueText();
+                return;
+            }
+            draft = (ReadAudio(), target.SelectedIndex, customTarget.Value, audioSection.IsExpanded);
+            retryJob = job;
+            SetAudio(saved.Audio);
+            retrySummary.Text = $"Reuse the saved video for {saved.TimelineName}. Only audio will be processed.\n{job.OutputPath}";
+            retrySummary.Visibility = Visibility.Visible;
+            validation.IsOpen = false;
+            panel.Visibility = destination.Visibility = queuePanel.Visibility = Visibility.Collapsed;
+            audioSection.Visibility = Visibility.Visible;
+            audioSection.IsExpanded = true;
+            RefreshCancelButton();
+            viewer.ChangeView(null, 0, null, true);
+            audioCodec.Focus(FocusState.Programmatic);
+        };
+        dialog.SecondaryButtonClick += (_, args) =>
+        {
+            if (retryJob is null) return;
+            args.Cancel = true;
+            SetAudio(draft.Audio);
+            target.SelectedIndex = draft.Target;
+            customTarget.Value = draft.Custom;
+            audioSection.IsExpanded = draft.Expanded;
+            var previousId = retryJob.Id;
+            retryJob = null;
+            retrySummary.Visibility = Visibility.Collapsed;
+            validation.IsOpen = false;
+            panel.Visibility = Visibility.Visible;
+            SyncFormatUi();
+            RefreshCancelButton();
+            viewer.ChangeView(null, 0, null, true);
+            if (!queueList.FocusRetry(previousId)) formatBox.Focus(FocusState.Programmatic);
+        };
+        queueList.DiscardRecovery += job =>
+        {
+            if (job.State.IsPending() || job.Recovery is null) return;
+            recoveryAction = new ExportDialogResult(ExportDialogAction.DiscardRecovery, OutputPath: job.OutputPath, RecoveryId: job.Id);
+            dialog.Hide();
+        };
         RefreshCancelButton();
         formatBox.SelectionChanged += (_, _) => RefreshCancelButton();
         void OnQueueJobChanged(ExportJob _) => dispatcherQueue.TryEnqueue(() =>
@@ -750,6 +882,7 @@ public static class ExportDialog
         try
         {
             var result = await dialog.ShowAsync();
+            if (recoveryAction is not null) return recoveryAction;
             if (result == ContentDialogResult.Secondary)
                 return new ExportDialogResult(ExportDialogAction.CancelPendingJobs);
             if (result != ContentDialogResult.Primary)
@@ -818,15 +951,7 @@ public static class ExportDialog
             var preset = new ExportPreset("Export", codec, resolution, bitrateMbps: targetBitrateMbps,
                 quality: quality, proresProfile: proresProfile)
             {
-                Audio = new ExportAudioSettings
-                {
-                    Codec = audioCodec.SelectedIndex == 1 ? "pcm_s24le" : "aac",
-                    BitrateKbps = bitrates[audioBitrate.SelectedIndex],
-                    SampleRate = audioRate.SelectedIndex == 0 ? 48000 : 44100,
-                    Channels = audioChannels.SelectedIndex == 0 ? 2 : 1,
-                    Limiter = limiter.IsChecked == true,
-                    TargetLufs = target.SelectedIndex switch { 1 => -14, 2 => -16, 3 => -23, 4 => customTarget.Value, _ => null },
-                },
+                Audio = ReadAudio(),
             };
             if (resBox.SelectedIndex == 5)
             {

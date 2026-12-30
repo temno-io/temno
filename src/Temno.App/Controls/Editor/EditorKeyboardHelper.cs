@@ -99,7 +99,9 @@ public static class EditorKeyboardHelper
             case VirtualKey.X when !ctrl && shift && markFocus: command = EditorCommand.ClearMarks; return true;
             case VirtualKey.B when timelineFocus: command = EditorCommand.SplitAtPlayhead; return true;
             case VirtualKey.E when shift && !ctrl && timelineFocus: command = EditorCommand.ToggleClipEnabled; return true;
-            case VirtualKey.M when !ctrl && timelineFocus: command = EditorCommand.AddMarker; return true;
+            case VirtualKey.M when !ctrl && !shift && timelineFocus: command = EditorCommand.AddMarker; return true;
+            case VirtualKey.M when !ctrl && shift: command = EditorCommand.NextMarker; return true;
+            case VirtualKey.M when ctrl && shift: command = EditorCommand.PreviousMarker; return true;
             case VirtualKey.C when !ctrl: command = EditorCommand.ToolBlade; return true;
             case VirtualKey.Q when timelineFocus: command = EditorCommand.TrimStartToPlayhead; return true;
             case VirtualKey.W when timelineFocus: command = EditorCommand.TrimEndToPlayhead; return true;

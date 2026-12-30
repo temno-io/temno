@@ -4,23 +4,31 @@ using Microsoft.ML.OnnxRuntime.Tensors;
 namespace Temno.Media.Search;
 
 /// <summary>
-/// Loads and runs a SigLIP 2 ONNX vision-only image tower via ONNX Runtime.
+/// Loads and runs a SigLIP 2 ONNX vision image tower via ONNX Runtime, and optionally the paired
+/// SigLIP 2 text tower + SentencePiece BPE tokenizer for on-device text-to-frame semantic search.
 /// Inspects input/output tensor metadata dynamically (e.g. <c>pixel_values</c> [N,3,256,256]
-/// normalized to [-1,1] NCHW -> <c>pooler_output</c>/<c>image_embeds</c> [N,768] L2-normalized).
-/// Text encoding stays unimplemented (returns <see langword="null"/>) because ships
-/// the Apache-2.0 image tower for query-by-example visual matching without a tokenizer.
+/// normalized to [-1,1] NCHW -> <c>pooler_output</c>/<c>image_embeds</c> [N,768] L2-normalized;
+/// <c>input_ids</c> [1,64] int64 -> <c>pooler_output</c>/<c>text_embeds</c> [1,768] L2-normalized).
 /// CoreML <c>.mlpackage</c> paths are always rejected.
 /// </summary>
 public sealed class OnnxSiglipEmbedder : ISemanticVisualEmbedder, IDisposable
 {
     public const string ExpectedFileName = SiglipModelStore.DefaultFileName;
     private const int MaxBatchSize = 8;
+    private const int MaxTextEmbeddingCacheEntries = 64;
 
     private readonly object _sessionGate = new();
+    private readonly object _textSessionGate = new();
     private InferenceSession? _session;
+    private InferenceSession? _textSession;
+    private readonly SentencePieceBpeTokenizer? _tokenizer;
+    private readonly Dictionary<string, float[]> _textCache = new(StringComparer.Ordinal);
+    private readonly Queue<string> _textCacheOrder = new();
     private readonly bool _supportsDynamicBatch;
     private readonly bool _outputIsSequence3D;
     private readonly string? _patchOutputName;
+    private readonly bool _textInputIsInt32;
+    private readonly bool _textOutputIsSequence3D;
     private bool _disposed;
 
     private OnnxSiglipEmbedder(
@@ -34,20 +42,35 @@ public sealed class OnnxSiglipEmbedder : ISemanticVisualEmbedder, IDisposable
         string executionProvider = "none",
         bool supportsDynamicBatch = false,
         bool outputIsSequence3D = false,
-        string? patchOutputName = null)
+        string? patchOutputName = null,
+        InferenceSession? textSession = null,
+        SentencePieceBpeTokenizer? tokenizer = null,
+        string textInputName = "",
+        string textOutputName = "",
+        int contextLength = SentencePieceBpeTokenizer.DefaultContextLength,
+        bool textInputIsInt32 = false,
+        bool textOutputIsSequence3D = false)
     {
         Status = status;
         Message = message;
         _session = session;
+        _textSession = textSession;
+        _tokenizer = tokenizer;
         InputName = inputName;
         OutputName = outputName;
+        TextInputName = textInputName;
+        TextOutputName = textOutputName;
+        ContextLength = contextLength;
         InputImageSize = inputImageSize;
         EmbeddingDim = embeddingDim;
         ExecutionProvider = executionProvider;
         _supportsDynamicBatch = supportsDynamicBatch;
         _outputIsSequence3D = outputIsSequence3D;
         _patchOutputName = patchOutputName;
+        _textInputIsInt32 = textInputIsInt32;
+        _textOutputIsSequence3D = textOutputIsSequence3D;
         EncodesPixels = status == SemanticEmbedderStatus.Ready && session is not null;
+        SupportsTextEncoding = EncodesPixels && textSession is not null && tokenizer is not null;
         Mode = EncodesPixels ? SemanticSearchMode.Model : SemanticSearchMode.Unavailable;
     }
 
@@ -57,15 +80,22 @@ public sealed class OnnxSiglipEmbedder : ISemanticVisualEmbedder, IDisposable
     public SemanticSearchMode Mode { get; }
     public string? Message { get; }
     public bool EncodesPixels { get; }
-    public bool SupportsTextEncoding => false;
+    public bool SupportsTextEncoding { get; }
     public string InputName { get; }
     public string OutputName { get; }
+    public string TextInputName { get; }
+    public string TextOutputName { get; }
+    public int ContextLength { get; }
     public int InputImageSize { get; }
     public string ExecutionProvider { get; }
     internal bool SupportsDenseSpatialFeatures => EncodesPixels && !string.IsNullOrEmpty(_patchOutputName);
 
     public static OnnxSiglipEmbedder Load(string path)
+        => Load(path, textModelPath: null, tokenizerPath: null);
+
+    public static OnnxSiglipEmbedder Load(string visionPath, string? textModelPath, string? tokenizerPath)
     {
+        var path = visionPath;
         if (string.IsNullOrWhiteSpace(path))
         {
             return new OnnxSiglipEmbedder(
@@ -130,9 +160,81 @@ public sealed class OnnxSiglipEmbedder : ISemanticVisualEmbedder, IDisposable
                 $"Opened {Path.GetFileName(trimmed)} as ONNX, but it does not match a SigLIP image tower: {contractError}");
         }
 
+        if (string.IsNullOrWhiteSpace(textModelPath) && string.IsNullOrWhiteSpace(tokenizerPath))
+        {
+            return new OnnxSiglipEmbedder(
+                SemanticEmbedderStatus.Ready,
+                $"SigLIP2 ONNX image tower ready ({Path.GetFileName(trimmed)}, {providerName}, {imageSize}x{imageSize} -> {embeddingDim}-d); text queries are not yet supported (image-tower-only).",
+                session,
+                inputName,
+                outputName,
+                imageSize,
+                embeddingDim,
+                providerName,
+                dynamicBatch,
+                outputIsSequence3D,
+                patchOutputName);
+        }
+
+        var trimmedText = textModelPath?.Trim() ?? "";
+        var trimmedTok = tokenizerPath?.Trim() ?? "";
+        if (SiglipModelStore.IsCoreMlPackage(trimmedText) || SiglipModelStore.IsCoreMlPackage(trimmedTok))
+        {
+            session.Dispose();
+            return new OnnxSiglipEmbedder(
+                SemanticEmbedderStatus.NotInstalled,
+                "CoreML text/tokenizer packages cannot be loaded as ONNX. Use the pinned SigLIP 2 ONNX text model and tokenizer.model.");
+        }
+
+        if (!File.Exists(trimmedText) || !SiglipModelStore.IsOnnxFile(trimmedText))
+        {
+            session.Dispose();
+            return new OnnxSiglipEmbedder(
+                SemanticEmbedderStatus.Failed,
+                $"SigLIP 2 text ONNX model not found or invalid at '{trimmedText}'.");
+        }
+
+        if (!SentencePieceBpeTokenizer.TryLoad(trimmedTok, out var tokenizer, out var tokError) || tokenizer is null)
+        {
+            session.Dispose();
+            return new OnnxSiglipEmbedder(
+                SemanticEmbedderStatus.Failed,
+                $"Could not load SigLIP 2 tokenizer '{trimmedTok}': {tokError}");
+        }
+
+        InferenceSession? textSession = null;
+        try
+        {
+            (textSession, _) = CreateSessionWithCpuFallback(trimmedText);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            session.Dispose();
+            return new OnnxSiglipEmbedder(
+                SemanticEmbedderStatus.Failed,
+                $"Could not open SigLIP 2 text ONNX '{trimmedText}': {ex.Message}");
+        }
+
+        if (!TryInspectTextContract(
+                textSession,
+                embeddingDim,
+                out var textInputName,
+                out var textOutputName,
+                out var contextLength,
+                out var textInputIsInt32,
+                out var textOutputIsSequence3D,
+                out var textContractError))
+        {
+            textSession.Dispose();
+            session.Dispose();
+            return new OnnxSiglipEmbedder(
+                SemanticEmbedderStatus.Failed,
+                $"Opened {Path.GetFileName(trimmedText)} as ONNX, but it does not match a SigLIP text tower: {textContractError}");
+        }
+
         return new OnnxSiglipEmbedder(
             SemanticEmbedderStatus.Ready,
-            $"SigLIP2 ONNX image tower ready ({Path.GetFileName(trimmed)}, {providerName}, {imageSize}x{imageSize} -> {embeddingDim}-d); text queries are not yet supported (image-tower-only).",
+            $"SigLIP2 ONNX vision+text ready ({Path.GetFileName(trimmed)} + {Path.GetFileName(trimmedText)}, {providerName}, {imageSize}x{imageSize} / ctx {contextLength} -> {embeddingDim}-d).",
             session,
             inputName,
             outputName,
@@ -141,10 +243,135 @@ public sealed class OnnxSiglipEmbedder : ISemanticVisualEmbedder, IDisposable
             providerName,
             dynamicBatch,
             outputIsSequence3D,
-            patchOutputName);
+            patchOutputName,
+            textSession,
+            tokenizer,
+            textInputName,
+            textOutputName,
+            contextLength,
+            textInputIsInt32,
+            textOutputIsSequence3D);
     }
 
-    public float[]? EncodeText(string text) => null;
+    public float[]? EncodeText(string text)
+    {
+        if (!SupportsTextEncoding || _tokenizer is null || string.IsNullOrWhiteSpace(text))
+            return null;
+
+        var cacheKey = text.Trim().ToLowerInvariant();
+        if (cacheKey.Length == 0)
+            return null;
+
+        lock (_textSessionGate)
+        {
+            if (_disposed || _textSession is null)
+                return null;
+
+            if (_textCache.TryGetValue(cacheKey, out var cached))
+                return cached;
+
+            var tokenIds = _tokenizer.Encode(cacheKey, ContextLength, lowercase: false);
+            NamedOnnxValue inputValue;
+            if (_textInputIsInt32)
+            {
+                var ids32 = new int[tokenIds.Length];
+                for (var i = 0; i < tokenIds.Length; i++)
+                    ids32[i] = (int)tokenIds[i];
+                inputValue = NamedOnnxValue.CreateFromTensor(
+                    TextInputName,
+                    new DenseTensor<int>(ids32, [1, tokenIds.Length]));
+            }
+            else
+            {
+                inputValue = NamedOnnxValue.CreateFromTensor(
+                    TextInputName,
+                    new DenseTensor<long>(tokenIds, [1, tokenIds.Length]));
+            }
+
+            try
+            {
+                using var outputs = _textSession.Run([inputValue], [TextOutputName]);
+                var outputVal = outputs.FirstOrDefault(v => string.Equals(v.Name, TextOutputName, StringComparison.Ordinal))
+                    ?? outputs.FirstOrDefault();
+                if (outputVal is null)
+                    return null;
+
+                var vec = ExtractNormalizedEmbeddings(outputVal.AsTensor<float>(), 1, _textOutputIsSequence3D)[0];
+                if (vec is null)
+                    return null;
+
+                if (_textCache.Count >= MaxTextEmbeddingCacheEntries && _textCacheOrder.TryDequeue(out var oldest))
+                    _textCache.Remove(oldest);
+                _textCache[cacheKey] = vec;
+                _textCacheOrder.Enqueue(cacheKey);
+                return vec;
+            }
+            catch (OnnxRuntimeException)
+            {
+                return null;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Encodes a user search query using a normalized ensemble of the cleaned raw query and
+    /// SigLIP 2's zero-shot prompt template (<c>"This is a photo of {query}."</c>), matching
+    /// how SigLIP 2 was trained while preserving literal and domain-specific terms.
+    /// </summary>
+    public float[]? EncodeSearchQuery(string query)
+    {
+        if (!SupportsTextEncoding || string.IsNullOrWhiteSpace(query))
+            return null;
+
+        var clean = NormalizeSearchPhrase(query);
+        if (clean.Length == 0)
+            return null;
+
+        var rawVec = EncodeText(clean);
+        if (rawVec is null)
+            return null;
+
+        if (clean.StartsWith("this is a photo", StringComparison.OrdinalIgnoreCase)
+            || clean.StartsWith("a photo of ", StringComparison.OrdinalIgnoreCase)
+            || clean.StartsWith("an image of ", StringComparison.OrdinalIgnoreCase))
+        {
+            return rawVec;
+        }
+
+        var promptVec = EncodeText($"This is a photo of {clean}.");
+        if (promptVec is null || promptVec.Length != rawVec.Length)
+            return rawVec;
+
+        var blended = new float[rawVec.Length];
+        for (var i = 0; i < rawVec.Length; i++)
+            blended[i] = 0.5f * rawVec[i] + 0.5f * promptVec[i];
+        return TryL2Normalize(blended, out var unit) ? unit : rawVec;
+    }
+
+    private static string NormalizeSearchPhrase(string query)
+    {
+        var replaced = query.Replace("&", " and ", StringComparison.Ordinal).Trim();
+        if (replaced.Length == 0) return string.Empty;
+        var sb = new System.Text.StringBuilder(replaced.Length);
+        var lastWasSpace = false;
+        foreach (var ch in replaced)
+        {
+            if (char.IsWhiteSpace(ch))
+            {
+                if (!lastWasSpace)
+                {
+                    sb.Append(' ');
+                    lastWasSpace = true;
+                }
+            }
+            else
+            {
+                sb.Append(ch);
+                lastWasSpace = false;
+            }
+        }
+        return sb.ToString().Trim();
+    }
 
     public float[]? EncodeSignature(VisualSignature signature) => null;
 
@@ -164,6 +391,65 @@ public sealed class OnnxSiglipEmbedder : ISemanticVisualEmbedder, IDisposable
         }
 
         return RunBatch(nchw, batchCount: 1)[0];
+    }
+
+    /// <summary>
+    /// Encodes <paramref name="frame"/> globally plus four overlapping 60% spatial tiles
+    /// (top-left, top-right, bottom-left, bottom-right) in a single batched ONNX forward pass,
+    /// returning compact int8 Base64 tile vectors so localized foreground objects in widescreen
+    /// footage are not crushed by 16:9-to-256x256 downscaling.
+    /// </summary>
+    public (float[]? Global, List<string>? TileEmbeddingsBase64) EncodeFrameWithTiles(VideoFrame frame)
+    {
+        if (frame is null || !EncodesPixels)
+            return (null, null);
+
+        if (frame.Width < 160 || frame.Height < 160)
+            return (EncodeFrame(frame), null);
+
+        VideoFrame? tl = null;
+        VideoFrame? tr = null;
+        VideoFrame? bl = null;
+        VideoFrame? br = null;
+        try
+        {
+            tl = CropSubFrame(frame, 0.0, 0.0, 0.6, 0.6);
+            tr = CropSubFrame(frame, 0.4, 0.0, 0.6, 0.6);
+            bl = CropSubFrame(frame, 0.0, 0.4, 0.6, 0.6);
+            br = CropSubFrame(frame, 0.4, 0.4, 0.6, 0.6);
+
+            var batch = EncodeFrames([frame, tl, tr, bl, br]);
+            var global = batch.Length > 0 ? batch[0] : null;
+            if (global is null)
+                return (null, null);
+
+            var tiles = new List<string>(4);
+            for (var i = 1; i < batch.Length; i++)
+            {
+                if (batch[i] is { Length: > 0 } tileVec)
+                    tiles.Add(VisualIndexedFrame.EncodeUnitInt8Base64(tileVec));
+            }
+            return (global, tiles.Count > 0 ? tiles : null);
+        }
+        finally
+        {
+            tl?.Dispose();
+            tr?.Dispose();
+            bl?.Dispose();
+            br?.Dispose();
+        }
+    }
+
+    private static VideoFrame CropSubFrame(VideoFrame frame, double xFrac, double yFrac, double wFrac, double hFrac)
+    {
+        var x0 = Math.Clamp((int)Math.Round(frame.Width * xFrac), 0, frame.Width - 1);
+        var y0 = Math.Clamp((int)Math.Round(frame.Height * yFrac), 0, frame.Height - 1);
+        var cw = Math.Clamp((int)Math.Round(frame.Width * wFrac), 1, frame.Width - x0);
+        var ch = Math.Clamp((int)Math.Round(frame.Height * hFrac), 1, frame.Height - y0);
+        var data = new byte[checked(cw * ch * 4)];
+        for (var y = 0; y < ch; y++)
+            Buffer.BlockCopy(frame.Data, ((y0 + y) * frame.Width + x0) * 4, data, y * cw * 4, cw * 4);
+        return new VideoFrame(cw, ch, data, frame.PixelFormat);
     }
 
     /// <summary>
@@ -278,10 +564,17 @@ public sealed class OnnxSiglipEmbedder : ISemanticVisualEmbedder, IDisposable
     {
         lock (_sessionGate)
         {
-            if (_disposed) return;
-            _disposed = true;
-            _session?.Dispose();
-            _session = null;
+            lock (_textSessionGate)
+            {
+                if (_disposed) return;
+                _disposed = true;
+                _session?.Dispose();
+                _session = null;
+                _textSession?.Dispose();
+                _textSession = null;
+                _textCache.Clear();
+                _textCacheOrder.Clear();
+            }
         }
     }
 
@@ -792,6 +1085,101 @@ public sealed class OnnxSiglipEmbedder : ISemanticVisualEmbedder, IDisposable
         }
 
         return true;
+    }
+
+    private static bool TryInspectTextContract(
+        InferenceSession session,
+        int expectedEmbeddingDim,
+        out string inputName,
+        out string outputName,
+        out int contextLength,
+        out bool inputIsInt32,
+        out bool outputIsSequence3D,
+        out string error)
+    {
+        inputName = "";
+        outputName = "";
+        contextLength = SentencePieceBpeTokenizer.DefaultContextLength;
+        inputIsInt32 = false;
+        outputIsSequence3D = false;
+        error = "";
+
+        KeyValuePair<string, NodeMetadata>? chosenInput = null;
+        foreach (var kvp in session.InputMetadata)
+        {
+            var meta = kvp.Value;
+            if (!meta.IsTensor || meta.Dimensions.Length != 2)
+                continue;
+            if (meta.ElementType != typeof(long) && meta.ElementType != typeof(int))
+                continue;
+            var nameLooksLikeIds = kvp.Key.Contains("input_ids", StringComparison.OrdinalIgnoreCase)
+                || kvp.Key.Contains("token", StringComparison.OrdinalIgnoreCase);
+            if (chosenInput is null || nameLooksLikeIds)
+            {
+                chosenInput = kvp;
+                if (nameLooksLikeIds)
+                    break;
+            }
+        }
+
+        if (chosenInput is null)
+        {
+            error = "expected a 2-D int64/int32 input tensor (e.g. input_ids [N,64]).";
+            return false;
+        }
+
+        var inMeta = chosenInput.Value.Value;
+        inputName = chosenInput.Value.Key;
+        inputIsInt32 = inMeta.ElementType == typeof(int);
+        var seqDim = inMeta.Dimensions[1];
+        contextLength = seqDim > 0 ? seqDim : SentencePieceBpeTokenizer.DefaultContextLength;
+
+        KeyValuePair<string, NodeMetadata>? chosenOutput = null;
+        var chosenPriority = int.MaxValue;
+        foreach (var kvp in session.OutputMetadata)
+        {
+            var meta = kvp.Value;
+            if (!meta.IsTensor || meta.ElementType != typeof(float))
+                continue;
+            if (meta.Dimensions.Length is not (2 or 3))
+                continue;
+
+            var priority = TextOutputPriority(kvp.Key, meta.Dimensions.Length);
+            if (priority < chosenPriority)
+            {
+                chosenPriority = priority;
+                chosenOutput = kvp;
+            }
+        }
+
+        if (chosenOutput is null)
+        {
+            error = "expected a 2-D or 3-D float32 embedding output tensor (e.g. pooler_output or text_embeds).";
+            return false;
+        }
+
+        var outDims = chosenOutput.Value.Value.Dimensions;
+        outputName = chosenOutput.Value.Key;
+        outputIsSequence3D = outDims.Length == 3;
+        var rawDim = outDims[^1];
+        if (rawDim > 0 && expectedEmbeddingDim > 0 && rawDim != expectedEmbeddingDim)
+        {
+            error = $"text embedding dim {rawDim} does not match vision embedding dim {expectedEmbeddingDim}.";
+            return false;
+        }
+
+        return true;
+    }
+
+    private static int TextOutputPriority(string name, int rank)
+    {
+        if (name.Equals("pooler_output", StringComparison.OrdinalIgnoreCase)) return 0;
+        if (name.Equals("text_embeds", StringComparison.OrdinalIgnoreCase)) return 1;
+        if (name.Equals("text_embeddings", StringComparison.OrdinalIgnoreCase)) return 2;
+        if (rank == 2 && (name.Contains("pooler", StringComparison.OrdinalIgnoreCase)
+            || name.Contains("embed", StringComparison.OrdinalIgnoreCase))) return 3;
+        if (rank == 2) return 4;
+        return 5;
     }
 
     private static int OutputPriority(string name, int rank)

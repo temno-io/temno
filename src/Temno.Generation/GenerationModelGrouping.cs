@@ -194,7 +194,7 @@ public static class GenerationModelGrouping
             "nano banana" or "veo" or "gemini" or "gemini omni" or "lyria" or "google" => "google",
             "grok" or "grok imagine" => "x-ai",
             "mai image" or "microsoft" => "microsoft",
-            "muse image" or "meta" => "meta",
+            "muse image" or "muse video" or "meta" => "meta",
             "krea" => "krea",
             "ideogram" => "ideogram",
             "seedream" or "seedance" or "seed" or "bytedance" or "seedvr" => "bytedance",

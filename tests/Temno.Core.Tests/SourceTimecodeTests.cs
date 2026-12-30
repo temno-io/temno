@@ -12,13 +12,44 @@ public sealed class SourceTimecodeTests
     [InlineData("00:00:10:00", 30, 300, false)]
     [InlineData("01:00:00:00", 24, 86400, false)]
     [InlineData("00:00:01;15", 30, 45, true)]
+    [InlineData("00;01;00;02", 30, 1800, true)]
+    [InlineData("00:10:00;00", 30, 17982, true)]
+    [InlineData("01:00:00;00", 30, 107892, true)]
+    [InlineData("01:00:00;00", 60, 215784, true)]
+    [InlineData("00:01:00;04", 60, 3600, true)]
     public void TryParseSmpte_ParsesComponents(string text, int quanta, int expectedFrame, bool drop)
     {
         Assert.True(SourceTimecode.TryParseSmpte(text, quanta, out var tc));
         Assert.Equal(expectedFrame, tc.Frame);
         Assert.Equal(quanta, tc.Quanta);
         Assert.Equal(drop, tc.DropFrame);
-        Assert.Equal(expectedFrame / (double)quanta, tc.Seconds, 6);
+        Assert.Equal(expectedFrame * (drop ? 1.001 : 1) / quanta, tc.Seconds, 6);
+        Assert.Equal(drop ? text.Replace(':', ';') : text, XmemlExporter.FormatTimecode(tc.Frame, quanta, drop));
+    }
+
+    [Theory]
+    [InlineData("00:01:00;00", 30)]
+    [InlineData("00;01;00;01", 30)]
+    [InlineData("01:59:00;03", 60)]
+    [InlineData("00:00:00;01", 24)]
+    [InlineData("00:00:00:30", 30)]
+    [InlineData("2147483647:00:00:01", 60)]
+    public void TryParseSmpte_RejectsInvalidLabels(string label, int fps)
+    {
+        Assert.False(SourceTimecode.TryParseSmpte(label, fps, out _));
+    }
+
+    [Theory]
+    [InlineData(30, 107892)]
+    [InlineData(60, 215784)]
+    public void DropFrame_ParsesEveryLabelThroughTwoHourBoundaries(int fps, int hour)
+    {
+        for (var n = 0; n <= 2 * hour; n++)
+        {
+            var label = XmemlExporter.FormatTimecode(n, fps, true);
+            Assert.True(SourceTimecode.TryParseSmpte(label, fps, out var parsed), label);
+            Assert.Equal(n, parsed.Frame);
+        }
     }
 
     [Fact]

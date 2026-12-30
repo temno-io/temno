@@ -727,19 +727,13 @@ public static class TextClipCommands
         };
     }
 
+    // A stored value of the wrong type takes that key's default; the rest of the style or
+    // animation is kept, so editing one field never resets the others.
     private static TextStyle? DeserializeStyle(Clip clip)
-    {
-        if (clip.TextStyle is not { } el || el.ValueKind != JsonValueKind.Object) return null;
-        try { return el.Deserialize<TextStyle>(JsonOptions.ForProject); }
-        catch (JsonException) { return null; }
-    }
+        => clip.TextStyle is { ValueKind: JsonValueKind.Object } el ? ProjectJson.ReadTolerant<TextStyle>(el) : null;
 
     private static TextAnimation? DeserializeAnimation(Clip clip)
-    {
-        if (clip.TextAnimation is not { } el || el.ValueKind != JsonValueKind.Object) return null;
-        try { return el.Deserialize<TextAnimation>(JsonOptions.ForProject); }
-        catch (JsonException) { return null; }
-    }
+        => clip.TextAnimation is { ValueKind: JsonValueKind.Object } el ? ProjectJson.ReadTolerant<TextAnimation>(el) : null;
 
     /// <summary>
     /// Normalizes a newly constructed animation so explicit default values ("fade", "base", an

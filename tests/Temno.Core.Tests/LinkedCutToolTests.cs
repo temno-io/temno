@@ -8,8 +8,8 @@ using Xunit;
 
 namespace Temno.Core.Tests;
 
-// Remove_words and remove_silence share ripple_delete_ranges' rule. A partner track that holds an unrelated
-// clip inside the cut is refused (D-1), where remove_silence used to leave that track out and cut the rest.
+// Remove_words and remove_silence share ripple_delete_ranges' rule. An unrelated clip on a partner's track is never
+// cut: it keeps its place, and the cut is refused only when a clip linked to it would run into that clip (D-1).
 [Collection("EnvRegistry")]
 public sealed class LinkedCutToolTests : IDisposable
 {
@@ -56,32 +56,51 @@ public sealed class LinkedCutToolTests : IDisposable
         session.ActiveTimeline.Tracks[track].Clips.OrderBy(c => c.StartFrame)
             .Select(c => (c.StartFrame, c.DurationFrames, c.TrimStartFrame)).ToList();
 
-    // The audio clip on track 2 is linked to a short picture on track 0, and an unrelated picture follows it there,
-    // inside the range the sound loses.
-    private ProjectSession PartnerTrackWithAnUnrelatedClip(string mediaFile, int soundFrames)
+    // The audio clip on track 2 is linked to a short picture on track 0, and an unrelated picture shares that track,
+    // inside the range the sound loses. With the linked picture first, nothing linked has to move; with it last, it
+    // would have to move left into the unrelated picture.
+    private ProjectSession PartnerTrackWithAnUnrelatedClip(string mediaFile, int soundFrames, bool linkedPictureLast)
     {
         var session = Session(mediaFile);
-        Assert.True(EditCommands.AddClips(session,
-            [(0, Picture("V", 0, 10)), (0, Picture("Other", 10, soundFrames - 10)), (2, Sound("A", 0, soundFrames))]).Ok);
+        Assert.True(EditCommands.AddClips(session, linkedPictureLast
+            ? [(0, Picture("Other", 0, soundFrames - 10)), (0, Picture("V", soundFrames - 10, 10)), (2, Sound("A", 0, soundFrames))]
+            : [(0, Picture("V", 0, 10)), (0, Picture("Other", 10, soundFrames - 10)), (2, Sound("A", 0, soundFrames))]).Ok);
         Assert.True(EditCommands.LinkClips(session, ["V", "A"]).Ok);
         ProjectHub.ActiveSession = session;
         return session;
     }
 
     [Fact]
-    public void Remove_words_refuses_a_partner_track_holding_an_unrelated_clip_inside_the_cut()
+    public void Remove_words_refuses_when_a_linked_clip_would_run_into_an_unrelated_clip()
     {
         var file = Path.Combine(_temp, "speech.wav");
         File.WriteAllText(file, "fake audio");
-        var session = PartnerTrackWithAnUnrelatedClip(file, 60);
+        var session = PartnerTrackWithAnUnrelatedClip(file, 60, linkedPictureLast: true);
         ToolExecutor.TranscriptionProviderOverride = new FakeTranscriptionProvider(
             FakeTranscriptionProvider.MakeTranscript(["alpha", "bravo", "charlie"]));
 
         var result = ToolExecutor.Execute("remove_words", new JsonObject { ["matches"] = new JsonArray("bravo") });
         Assert.True(result.IsError);
         Assert.Contains("Nothing was cut: track 0 (V2) holds clip Other (\"picture\") inside the cut", result.Content[0].Text);
-        Assert.Equal([(0, 10, 0), (10, 50, 0)], On(session, 0));
+        Assert.Equal([(0, 50, 0), (50, 10, 0)], On(session, 0));
         Assert.Equal([(0, 60, 0)], On(session, 2));
+    }
+
+    [Fact]
+    public void Remove_words_leaves_an_unrelated_clip_on_the_partner_track_whole()
+    {
+        var file = Path.Combine(_temp, "speech.wav");
+        File.WriteAllText(file, "fake audio");
+        var session = PartnerTrackWithAnUnrelatedClip(file, 60, linkedPictureLast: false);
+        ToolExecutor.TranscriptionProviderOverride = new FakeTranscriptionProvider(
+            FakeTranscriptionProvider.MakeTranscript(["alpha", "bravo", "charlie"]));
+
+        var result = ToolExecutor.Execute("remove_words", new JsonObject { ["matches"] = new JsonArray("bravo") });
+        Assert.False(result.IsError, result.Content[0].Text);
+        var removed = JsonNode.Parse(result.Content[0].Text!)!["removedFrames"]!.GetValue<int>();
+        Assert.InRange(removed, 1, 30);
+        Assert.Equal([(0, 10, 0), (10, 50, 0)], On(session, 0));
+        Assert.Equal(60 - removed, On(session, 2).Sum(p => p.Duration));
     }
 
     [Fact]
@@ -103,17 +122,32 @@ public sealed class LinkedCutToolTests : IDisposable
     }
 
     [Fact]
-    public void Remove_silence_refuses_a_partner_track_holding_an_unrelated_clip_inside_the_cut()
+    public void Remove_silence_refuses_when_a_linked_clip_would_run_into_an_unrelated_clip()
     {
         if (!FfmpegFixture.IsAvailable) return;
         var file = WriteSpeechPauseSpeech(Path.Combine(_temp, "pause.wav"));
-        var session = PartnerTrackWithAnUnrelatedClip(file, 120);
+        var session = PartnerTrackWithAnUnrelatedClip(file, 120, linkedPictureLast: true);
 
         var result = ToolExecutor.Execute("remove_silence", new JsonObject());
         Assert.True(result.IsError);
         Assert.Contains("Nothing was cut: track 0 (V2) holds clip Other (\"picture\") inside the cut", result.Content[0].Text);
-        Assert.Equal([(0, 10, 0), (10, 110, 0)], On(session, 0));
+        Assert.Equal([(0, 110, 0), (110, 10, 0)], On(session, 0));
         Assert.Equal([(0, 120, 0)], On(session, 2));
+    }
+
+    [Fact]
+    public void Remove_silence_leaves_an_unrelated_clip_on_the_partner_track_whole()
+    {
+        if (!FfmpegFixture.IsAvailable) return;
+        var file = WriteSpeechPauseSpeech(Path.Combine(_temp, "pause.wav"));
+        var session = PartnerTrackWithAnUnrelatedClip(file, 120, linkedPictureLast: false);
+
+        var result = ToolExecutor.Execute("remove_silence", new JsonObject());
+        Assert.False(result.IsError, result.Content[0].Text);
+        var removed = JsonNode.Parse(result.Content[0].Text!)!["removedFrames"]!.GetValue<int>();
+        Assert.InRange(removed, 30, 60);
+        Assert.Equal([(0, 10, 0), (10, 110, 0)], On(session, 0));
+        Assert.Equal(120 - removed, On(session, 2).Sum(p => p.Duration));
     }
 
     // A multicam camera whose scratch audio is silent, and the group's mic: the camera's track has the most dead air,

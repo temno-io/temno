@@ -12,6 +12,7 @@ using Temno.Core.Export;
 using Temno.Core.Session;
 using Temno.Core.Updates;
 using Temno.Mcp;
+using Temno.Core.Ui;
 using Temno.Media.Export;
 using Windows.Foundation;
 using Windows.System;
@@ -248,7 +249,13 @@ public sealed partial class EditorTitleBarControl : UserControl, IEditorPanelSur
             var active = pending.FirstOrDefault(j => j.State == ExportJobState.Rendering) ?? pending[0];
             var pct = (int)Math.Round(active.Progress * 100);
             ExportQueueLabel.Text = active.State == ExportJobState.Rendering
-                ? $"Export {pct}%"
+                ? active.Stage switch
+                {
+                    "Processing audio" => "Audio…",
+                    "Checking saved video" or "Checking sources" => "Checking…",
+                    "Video complete" or "Muxing audio" or "Publishing" or "Verifying export" => "Finishing…",
+                    _ => $"Export {pct}%",
+                }
                 : $"Queued {pending.Count}";
             ExportQueueDot.Background = active.State == ExportJobState.Rendering
                 ? AppTheme.Status.WarningBrush
@@ -260,7 +267,7 @@ public sealed partial class EditorTitleBarControl : UserControl, IEditorPanelSur
         {
             ExportQueueLabel.Text = "Failed";
             ExportQueueDot.Background = AppTheme.Status.ErrorBrush;
-            ToolTipService.SetToolTip(ExportQueueButton, last.Error ?? "Export failed");
+            ToolTipService.SetToolTip(ExportQueueButton, ExportQueueChrome.FailureMessage(last.Error, last.Recovery != null) ?? "Export failed");
         }
         else if (last is { State: ExportJobState.Completed })
         {
@@ -421,9 +428,12 @@ public sealed partial class EditorTitleBarControl : UserControl, IEditorPanelSur
     private void MenuSelectForwardAll_Click(object sender, RoutedEventArgs e) => Raise(EditorCommand.SelectForwardAll);
     private void MenuSplit_Click(object sender, RoutedEventArgs e) => Raise(EditorCommand.SplitAtPlayhead);
     private void MenuAddMarker_Click(object sender, RoutedEventArgs e) => Raise(EditorCommand.AddMarker);
+    private void MenuNextMarker_Click(object sender, RoutedEventArgs e) => Raise(EditorCommand.NextMarker);
+    private void MenuPreviousMarker_Click(object sender, RoutedEventArgs e) => Raise(EditorCommand.PreviousMarker);
     private void MenuDetectShotCuts_Click(object sender, RoutedEventArgs e) => Raise(EditorCommand.DetectShotCuts);
     private void MenuDetectAudioMoments_Click(object sender, RoutedEventArgs e) => Raise(EditorCommand.DetectAudioMoments);
     private void MenuFindSimilarFrames_Click(object sender, RoutedEventArgs e) => Raise(EditorCommand.FindSimilarFrames);
+    private void MenuSplitAtShotCuts_Click(object sender, RoutedEventArgs e) => Raise(EditorCommand.SplitAtShotCuts);
     private void MenuClearDetectedMarkers_Click(object sender, RoutedEventArgs e) => Raise(EditorCommand.ClearDetectedMarkers);
     private void MenuMarkIn_Click(object sender, RoutedEventArgs e) => Raise(EditorCommand.MarkIn);
     private void MenuMarkOut_Click(object sender, RoutedEventArgs e) => Raise(EditorCommand.MarkOut);

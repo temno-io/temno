@@ -38,6 +38,7 @@ if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) {
 # Before the build, which bundles the model only when it is already there.
 if (-not $SkipWhisperModel -and $env:CI -ne "true") {
     & (Join-Path $PSScriptRoot "ensure-whisper-model.ps1")
+    & (Join-Path $PSScriptRoot "ensure-silero-vad-model.ps1")
 }
 
 if (-not $NoBuild) {

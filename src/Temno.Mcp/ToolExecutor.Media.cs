@@ -52,7 +52,13 @@ public static partial class ToolExecutor
         HostedMediaRoles.SourceVideo, HostedMediaRoles.SourceAudio,
     };
 
-    private sealed record MediaQuotedInput(string Role, string MediaRef, string Sha256);
+    // Sha256 is of the bytes sent. A trimmed clip sends a cut of its source, so SourceSha256 keeps the source's own
+    // hash and Clip the range; a rendered timeline span has no asset (MediaRef is empty) and keeps its fingerprint.
+    private sealed record MediaQuotedInput(
+        string Role, string MediaRef, string Sha256,
+        string? SourceSha256 = null, TrimmedClipSource? Clip = null, MediaQuotedSpan? Span = null);
+
+    private sealed record MediaQuotedSpan(int StartFrame, int EndFrame, string Fingerprint);
 
     private sealed record MediaQuoteEntry(
         HostedMediaQuote Quote,
@@ -63,7 +69,8 @@ public static partial class ToolExecutor
         string Fingerprint,
         string? ProjectPath,
         List<MediaQuotedInput> Inputs,
-        DateTimeOffset AcceptedAt);
+        DateTimeOffset AcceptedAt,
+        string? SourceClipId = null);
 
     private static readonly Dictionary<string, MediaQuoteEntry> _mediaQuotes = new(StringComparer.Ordinal);
     private static readonly object _mediaQuoteLock = new();
@@ -260,10 +267,19 @@ public static partial class ToolExecutor
                 : $"This operation accepts up to {op.PromptMaxLength} prompt characters.");
         if (prompt.Length > 0 && prompt.Length < op.PromptMinLength)
             throw new InvalidOperationException($"This operation needs at least {op.PromptMinLength} prompt characters.");
-        var validated = ValidateMediaInputs(session, rawInputs, op, profile);
+        // Mac parity, bound here because this is where a hosted upload happens: a trimmed clip sends only the
+        // range it shows, and a timeline span is rendered and sent as the source video.
+        var spanFrames = ParseVideoSourceSpan(args);
+        var validated = ValidateMediaInputs(
+            session, rawInputs, op, profile, spanFrames is null ? null : HostedMediaRoles.SourceVideo);
+        var sourceClipId = args["sourceClipId"] is null ? null : args["sourceClipId"]!.GetValue<string>();
+        var sourceClip = ResolveQuotedSourceClip(session, args, validated);
+        var span = spanFrames is { } frames ? SnapshotTimelineSpan(session, frames.Start, frames.End) : null;
 
-        var uploaded = UploadMediaAssetsAsync(session, client, validated, requestIdentity, cancellationToken)
+        var uploaded = UploadMediaAssetsAsync(session, client, validated, requestIdentity, cancellationToken, sourceClip)
             .GetAwaiter().GetResult();
+        if (span is not null)
+            uploaded.Add(UploadTimelineSpanAsync(session, client, span, cancellationToken).GetAwaiter().GetResult());
 
         // The quote binds this exact request; uploads are reused, never repeated.
         var request = new HostedMediaQuoteRequest
@@ -286,8 +302,10 @@ public static partial class ToolExecutor
                 _mediaQuotes.Remove(stale);
             _mediaQuotes[quote.QuoteId] = new MediaQuoteEntry(
                 quote, profile, profile.Category, operation, prompt, fingerprint,
-                session.PackagePath, uploaded.Select(u => new MediaQuotedInput(u.Role, u.MediaRef, u.Sha256)).ToList(),
-                DateTimeOffset.UtcNow);
+                session.PackagePath,
+                uploaded.Select(u => new MediaQuotedInput(u.Role, u.MediaRef, u.Sha256, u.SourceSha256, u.Clip, u.Span)).ToList(),
+                DateTimeOffset.UtcNow,
+                sourceClipId);
         }
 
         var result = new Dictionary<string, object?>
@@ -305,6 +323,13 @@ public static partial class ToolExecutor
             ["inputs"] = quote.Inputs?.Select(i => new Dictionary<string, string> { ["role"] = i.Role, ["assetId"] = i.AssetId.ToString("D") }).ToList(),
             ["developmentPrices"] = catalog.DevelopmentPrices,
         };
+        if (sourceClip is not null)
+            result["sourceRange"] = SourceRangeJson(sourceClip);
+        if (span is not null)
+        {
+            result["timelineSpan"] = new Dictionary<string, object> { ["startFrame"] = span.StartFrame, ["endFrame"] = span.EndFrame };
+            result["placeAtFrame"] = span.StartFrame;
+        }
         if (catalog.DevelopmentPrices)
             result["note"] = "Development pricing: the quoted credits are reserved on submission and deducted on delivery.";
         return result;
@@ -436,9 +461,21 @@ public static partial class ToolExecutor
         ProjectSession session,
         List<(string Role, string MediaRef)> raw,
         HostedMediaOperationProfile op,
-        HostedMediaProfile profile)
+        HostedMediaProfile profile,
+        string? renderedSpanRole = null)
     {
         var slots = op.Inputs ?? [];
+        // A rendered timeline span fills one video slot without naming an asset.
+        if (renderedSpanRole is not null)
+        {
+            var spanSlot = slots.FirstOrDefault(s => string.Equals(s.Role, renderedSpanRole, StringComparison.Ordinal));
+            if (spanSlot is null || !(spanSlot.Kinds ?? []).Contains("video", StringComparer.Ordinal))
+                throw new InvalidOperationException(
+                    $"{profile.DisplayName} {op.Operation} does not take a source video, so it cannot score a timeline span.");
+            if (raw.Any(r => string.Equals(r.Role, renderedSpanRole, StringComparison.Ordinal)))
+                throw new InvalidOperationException(
+                    "Pass either a source_video input or videoSourceStartFrame with videoSourceEndFrame, not both.");
+        }
         var byRole = raw.GroupBy(r => r.Role, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.ToList(), StringComparer.Ordinal);
         foreach (var role in byRole.Keys)
         {
@@ -461,7 +498,8 @@ public static partial class ToolExecutor
             .ToList());
         foreach (var slot in slots)
         {
-            var count = byRole.TryGetValue(slot.Role, out var group) ? group.Count : 0;
+            var count = (byRole.TryGetValue(slot.Role, out var group) ? group.Count : 0)
+                + (string.Equals(slot.Role, renderedSpanRole, StringComparison.Ordinal) ? 1 : 0);
             if (count < slot.Min || count > slot.Max)
                 throw new InvalidOperationException(
                     $"{profile.DisplayName} {op.Operation} takes {slot.Min}..{slot.Max} '{slot.Role}' inputs; got {count}.");
@@ -484,7 +522,55 @@ public static partial class ToolExecutor
         return validated;
     }
 
-    private sealed record MediaUpload(string Role, string MediaRef, Guid AssetId, string Sha256);
+    private sealed record MediaUpload(
+        string Role, string MediaRef, Guid AssetId, string Sha256,
+        string? SourceSha256 = null, TrimmedClipSource? Clip = null, MediaQuotedSpan? Span = null);
+
+    /// <summary>
+    /// The trimmed clip a quote names, matched to the video input it is a clip of. Null without
+    /// <c>sourceClipId</c>, and when the clip shows its whole source.
+    /// </summary>
+    private static TrimmedClipSource? ResolveQuotedSourceClip(
+        ProjectSession session, JsonObject args, List<(string Role, string MediaRef, ClipType Type)> inputs)
+    {
+        if (args["sourceClipId"] is not JsonValue value || !value.TryGetValue<string>(out var clipId))
+            return args["sourceClipId"] is null
+                ? null
+                : throw new InvalidOperationException("sourceClipId must be a clip id from get_timeline.");
+        var videos = inputs.Where(i => i.Type == ClipType.video).Select(i => i.MediaRef).Distinct(StringComparer.Ordinal).ToList();
+        if (videos.Count == 0)
+            throw new InvalidOperationException("sourceClipId needs a video input: it names a clip of that source video.");
+        var clipMedia = ProjectHub.RunSerialized(() => session.ProjectFile.Timelines
+            .SelectMany(t => t.Tracks).SelectMany(t => t.Clips).FirstOrDefault(c => c.Id == clipId)?.MediaRef);
+        return ResolveSourceClip(
+            session, args, clipMedia is not null && videos.Contains(clipMedia) ? clipMedia : videos[0], "the video input");
+    }
+
+    /// <summary>Renders the span, uploads it as the source video and removes the render.</summary>
+    private static async Task<MediaUpload> UploadTimelineSpanAsync(
+        ProjectSession session, HostedMediaClient client, TimelineSpan span, CancellationToken cancellationToken)
+    {
+        var rendered = await RenderTimelineSpanAsync(session, span, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            string sha;
+            using (var source = new FileStream(rendered, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, FileOptions.Asynchronous | FileOptions.SequentialScan))
+            {
+                if (source.Length == 0 || source.Length > HostedMediaClient.MaxBytesFor(HostedMediaClient.KindFor("video/mp4")))
+                    throw new GenerationException("The rendered timeline span exceeds the upload limit. Score a shorter span.", code: "media_too_large");
+                sha = Convert.ToHexString(await SHA256.HashDataAsync(source, cancellationToken).ConfigureAwait(false)).ToLowerInvariant();
+            }
+            var key = StableGuid("temno-media-upload-v1", HostedMediaRoles.SourceVideo + ":video/mp4:" + sha + ":" + DateTimeOffset.UtcNow.ToString("yyyyMMdd"));
+            var upload = await client.UploadFileAsync(rendered, "video/mp4", key, cancellationToken, sha).ConfigureAwait(false);
+            return new MediaUpload(
+                HostedMediaRoles.SourceVideo, "", upload.Asset.Id, sha,
+                Span: new MediaQuotedSpan(span.StartFrame, span.EndFrame, span.Fingerprint));
+        }
+        finally
+        {
+            DeleteTemporaryUpload(rendered);
+        }
+    }
     private sealed record CachedMediaUpload(Guid AssetId, DateTimeOffset ExpiresAt);
     private static readonly Dictionary<string, CachedMediaUpload> _mediaUploads = new(StringComparer.Ordinal);
 
@@ -493,7 +579,8 @@ public static partial class ToolExecutor
         HostedMediaClient client,
         List<(string Role, string MediaRef, ClipType Type)> inputs,
         string requestIdentity,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        TrimmedClipSource? sourceClip = null)
     {
         // Snapshot owned paths under the session gate; bytes and uploads happen
         // outside it so the editor stays usable, exactly like image quotes.
@@ -513,36 +600,63 @@ public static partial class ToolExecutor
         foreach (var file in files)
             TransferPath(session, file.Entry, file.MediaRef);
 
+        // A trimmed clip's source is cut once, after the boundary above, and the cut is what is hashed and sent.
+        // The source keeps its own hash, so a later submit can tell that the file is the one that was quoted.
+        string? cut = null;
+        string? cutSourceSha = null;
+        if (sourceClip is not null)
+        {
+            var trimmedFile = files.First(f => f.Entry.Type == ClipType.video && f.MediaRef == sourceClip.MediaRef);
+            using (var whole = new FileStream(trimmedFile.Path, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, FileOptions.Asynchronous | FileOptions.SequentialScan))
+                cutSourceSha = Convert.ToHexString(await SHA256.HashDataAsync(whole, cancellationToken).ConfigureAwait(false)).ToLowerInvariant();
+            cut = await ExportTrimmedSourceAsync(session, sourceClip, cancellationToken).ConfigureAwait(false);
+            files = files
+                .Select(f => f.Entry.Type == ClipType.video && f.MediaRef == sourceClip.MediaRef ? f with { Path = cut } : f)
+                .ToList();
+        }
+        try
+        {
+            return await UploadFilesAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            DeleteTemporaryUpload(cut);
+        }
+
+        async Task<List<MediaUpload>> UploadFilesAsync()
+        {
+
         // Hash each distinct file without retaining its contents. The gateway requires a distinct asset id
         // per input entry, so each (role, file) entry uploads separately with a
         // role-scoped key: the same image may serve first and last frame, and
         // each role gets its own asset. Quoting the same role+file twice reuses
         // its upload via the content-derived key.
         var identity = requestIdentity + "|" + client.BaseUrl;
-        var hashesByRef = new Dictionary<string, string>(StringComparer.Ordinal);
+        var hashesByRef = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var file in files)
         {
-            if (!hashesByRef.ContainsKey(file.MediaRef))
+            if (!hashesByRef.ContainsKey(file.Path))
             {
                 var kind = HostedMediaClient.KindFor(MediaContentTypeFor(file.Path));
                 using var source = new FileStream(file.Path, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
                 if (source.Length == 0 || source.Length > HostedMediaClient.MaxBytesFor(kind))
                     throw new GenerationException("Reference media exceeds the upload limit.", code: "media_too_large");
-                hashesByRef[file.MediaRef] = Convert.ToHexString(await SHA256.HashDataAsync(source, cancellationToken).ConfigureAwait(false)).ToLowerInvariant();
+                hashesByRef[file.Path] = Convert.ToHexString(await SHA256.HashDataAsync(source, cancellationToken).ConfigureAwait(false)).ToLowerInvariant();
             }
         }
         var uploads = new List<MediaUpload>(files.Count);
         foreach (var file in files)
         {
             var contentType = MediaContentTypeFor(file.Path);
-            var sha = hashesByRef[file.MediaRef];
+            var sha = hashesByRef[file.Path];
+            var isCut = cut is not null && string.Equals(file.Path, cut, StringComparison.OrdinalIgnoreCase);
             var key = StableGuid("temno-media-upload-v1", file.Role + ":" + contentType + ":" + sha + ":" + DateTimeOffset.UtcNow.ToString("yyyyMMdd"));
             var cacheKey = identity + "|" + key;
             CachedMediaUpload? cached;
             lock (_mediaQuoteLock) _mediaUploads.TryGetValue(cacheKey, out cached);
             if (cached is not null && cached.ExpiresAt > DateTimeOffset.UtcNow.AddMinutes(3))
             {
-                uploads.Add(new MediaUpload(file.Role, file.MediaRef, cached.AssetId, sha));
+                uploads.Add(new MediaUpload(file.Role, file.MediaRef, cached.AssetId, sha, isCut ? cutSourceSha : null, isCut ? sourceClip : null));
                 continue;
             }
             var upload = await client.UploadFileAsync(file.Path, contentType, key, cancellationToken, sha).ConfigureAwait(false);
@@ -557,9 +671,10 @@ public static partial class ToolExecutor
                     _mediaUploads[cacheKey] = new(upload.Asset.Id, expiresAt);
                 }
             }
-            uploads.Add(new MediaUpload(file.Role, file.MediaRef, upload.Asset.Id, sha));
+            uploads.Add(new MediaUpload(file.Role, file.MediaRef, upload.Asset.Id, sha, isCut ? cutSourceSha : null, isCut ? sourceClip : null));
         }
         return uploads;
+        }
     }
 
     private static string MediaContentTypeFor(string path)
@@ -669,22 +784,33 @@ public static partial class ToolExecutor
                 throw new InvalidOperationException(
                     "The settings differ from the accepted quote. Call quote_media again.");
         }
+        // A rendered timeline span is not an asset, so it is never among the inputs a caller echoes.
+        var quotedAssets = entry.Inputs.Where(i => i.Span is null).ToList();
+        var quotedSpan = entry.Inputs.FirstOrDefault(i => i.Span is not null)?.Span;
         if (args["inputs"] is not null)
         {
             var argInputs = ParseMediaInputs(args["inputs"]);
-            if (argInputs.Count != entry.Inputs.Count
-                || argInputs.Where((echo, i) => echo.Role != entry.Inputs[i].Role || echo.MediaRef != entry.Inputs[i].MediaRef).Any())
+            if (argInputs.Count != quotedAssets.Count
+                || argInputs.Where((echo, i) => echo.Role != quotedAssets[i].Role || echo.MediaRef != quotedAssets[i].MediaRef).Any())
                 throw new InvalidOperationException(
                     "The inputs differ from the accepted quote. Call quote_media again.");
         }
+        if (args["sourceClipId"] is not null
+            && !string.Equals(args["sourceClipId"]!.GetValue<string>(), entry.SourceClipId, StringComparison.Ordinal))
+            throw new InvalidOperationException(
+                "sourceClipId differs from the accepted quote: the clip's range is bound at quote_media time. Call quote_media again.");
+        if (ParseVideoSourceSpan(args) is { } echoedSpan
+            && (quotedSpan is null || echoedSpan.Start != quotedSpan.StartFrame || Math.Min(echoedSpan.End, quotedSpan.EndFrame) != quotedSpan.EndFrame))
+            throw new InvalidOperationException(
+                "videoSourceStartFrame and videoSourceEndFrame differ from the accepted quote: the span is rendered at quote_media time. Call quote_media again.");
         foreach (var legacy in MediaLegacyArgs)
         {
             if (args[legacy] is null)
                 continue;
             // upscale_media historically requires mediaRef: accept it only when it
             // names the single quoted source, otherwise the quote is stale.
-            if (legacy == "mediaRef" && entry.Inputs.Count == 1
-                && string.Equals(args[legacy]?.GetValue<string>(), entry.Inputs[0].MediaRef, StringComparison.Ordinal))
+            if (legacy == "mediaRef" && quotedAssets.Count == 1
+                && string.Equals(args[legacy]?.GetValue<string>(), quotedAssets[0].MediaRef, StringComparison.Ordinal))
                 continue;
             throw new InvalidOperationException(
                 $"'{legacy}' is not used with hosted quotes; it was bound at quote_media time. Omit it or call quote_media again.");
@@ -699,7 +825,7 @@ public static partial class ToolExecutor
         // The quoted sources must be byte-identical now: any change, removal or
         // offline asset rejects before the hold, so a stale quote can never be
         // spent and never charges twice.
-        var sourcePaths = ProjectHub.RunSerialized(() => entry.Inputs
+        var sourcePaths = ProjectHub.RunSerialized(() => quotedAssets
             .Select(input =>
             {
                 var manifestEntry = session.Manifest.Entries.FirstOrDefault(e => e.Id == input.MediaRef)
@@ -709,17 +835,67 @@ public static partial class ToolExecutor
                 if (resolvedPath is null || !File.Exists(resolvedPath))
                     throw new InvalidOperationException(
                         $"Source {input.MediaRef} is offline. Call quote_media again.");
-                return (input.MediaRef, input.Sha256, manifestEntry.Type, manifestEntry.Duration, manifestEntry.HasAudio, Path: resolvedPath, Entry: manifestEntry);
+                // What was sent for a trimmed clip is a cut of the source, so the source is checked by its own hash
+                // and the clip by the range it shows now.
+                if (input.Clip is { } quotedClip)
+                {
+                    var clip = session.ProjectFile.Timelines.SelectMany(t => t.Tracks).SelectMany(t => t.Clips)
+                        .FirstOrDefault(c => c.Id == quotedClip.ClipId);
+                    var owner = clip is null ? null : session.ProjectFile.Timelines.First(t => t.Tracks.Any(track => track.Clips.Contains(clip)));
+                    var now = clip is null || owner is null || clip.MediaRef != input.MediaRef
+                        ? null
+                        : TrimmedSource.ForClip(clip, owner.Rate, manifestEntry.Duration > 0 ? manifestEntry.Duration : null);
+                    if (now is null
+                        || Math.Abs(now.StartSeconds - quotedClip.Range.StartSeconds) > 1e-6
+                        || Math.Abs(now.DurationSeconds - quotedClip.Range.DurationSeconds) > 1e-6)
+                        throw new InvalidOperationException(
+                            $"Clip {quotedClip.ClipId} changed since the quote: it no longer shows the range that was priced. Call quote_media again.");
+                }
+                return (
+                    input.MediaRef, Sha256: input.SourceSha256 ?? input.Sha256, manifestEntry.Type,
+                    Duration: input.Clip?.Range.DurationSeconds ?? manifestEntry.Duration,
+                    manifestEntry.HasAudio, Path: resolvedPath, Entry: manifestEntry);
             })
             .ToList());
         foreach (var source in sourcePaths)
         {
             TransferPath(session, source.Entry, source.MediaRef);
-            var bytes = File.ReadAllBytes(source.Path);
-            var sha = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+            string sha;
+            using (var stream = new FileStream(source.Path, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, FileOptions.SequentialScan))
+                sha = Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
             if (!string.Equals(sha, source.Sha256, StringComparison.Ordinal))
                 throw new InvalidOperationException(
                     $"Source {source.MediaRef} changed since the quote. Call quote_media again.");
+        }
+        // A clip that showed its whole source when it was quoted is held to that: trimmed since, it names a range
+        // the quote never priced or sent.
+        if (entry.SourceClipId is { } wholeClipId && quotedAssets.All(input => input.Clip is null))
+        {
+            var stillWhole = ProjectHub.RunSerialized(() =>
+            {
+                var clip = session.ProjectFile.Timelines.SelectMany(t => t.Tracks).SelectMany(t => t.Clips)
+                    .FirstOrDefault(c => c.Id == wholeClipId);
+                if (clip is null || !quotedAssets.Any(input => input.MediaRef == clip.MediaRef))
+                    return false;
+                var owner = session.ProjectFile.Timelines.First(t => t.Tracks.Any(track => track.Clips.Contains(clip)));
+                var length = session.Manifest.Entries.FirstOrDefault(e => e.Id == clip.MediaRef)?.Duration ?? 0;
+                return TrimmedSource.ForClip(clip, owner.Rate, length > 0 ? length : null) is null;
+            });
+            if (!stillWhole)
+                throw new InvalidOperationException(
+                    $"Clip {wholeClipId} changed since the quote: it no longer shows the whole source that was priced. Call quote_media again.");
+        }
+        if (quotedSpan is not null)
+        {
+            var stillShows = ProjectHub.RunSerialized(() =>
+            {
+                var timeline = session.ActiveTimeline;
+                return quotedSpan.EndFrame <= timeline.TotalFrames
+                    && SpanFingerprint(timeline, quotedSpan.StartFrame, quotedSpan.EndFrame, session.ProjectFile.Timelines) == quotedSpan.Fingerprint;
+            });
+            if (!stillShows)
+                throw new InvalidOperationException(
+                    $"The timeline changed between frames {quotedSpan.StartFrame} and {quotedSpan.EndFrame} since the quote, so the picture that was priced is not the one there now. Call quote_media again.");
         }
 
         var prompt = entry.Prompt;
@@ -781,8 +957,8 @@ public static partial class ToolExecutor
                 Model = quote.Model,
                 Operation = entry.Operation,
                 Settings = quote.Settings?.ToDictionary(kv => kv.Key, kv => kv.Value?.ToString() ?? ""),
-                SourceAssetIds = entry.Inputs.Select(i => i.MediaRef).ToList(),
-                InputRoles = entry.Inputs.Select(i => i.Role).ToList(),
+                SourceAssetIds = quotedAssets.Select(i => i.MediaRef).ToList(),
+                InputRoles = quotedAssets.Select(i => i.Role).ToList(),
                 QuoteId = quote.QuoteId,
                 QuotedCredits = quote.Credits,
                 SubmitKey = submitKey.ToString("D"),
@@ -790,21 +966,20 @@ public static partial class ToolExecutor
             },
         };
 
-        lock (_sessionLock)
-        {
-            session.Manifest.Entries.Add(placeholder);
-            session.MarkDirty();
-            session.Save();
-        }
+        SaveGenerationPlaceholder(session, placeholder);
         if (string.IsNullOrEmpty(session.PackagePath))
             throw new InvalidOperationException("Open project has no package path.");
 
         RunGenerationBackground(session, placeholderId, token =>
             EnqueueAndWaitAsync(session, placeholderId, "media", outputType.ToString(), token));
 
+        // The Mac places a scored span's result on the timeline itself. Windows leaves it in the library and says
+        // where it belongs.
         return GenerationAccepted(
             placeholderId,
-            $"Generation started. Placeholder asset ID: {placeholderId}. Model: {quote.Model}, {entry.Operation}, {quote.Credits} credits quoted.");
+            $"Generation started. Placeholder asset ID: {placeholderId}. Model: {quote.Model}, {entry.Operation}, {quote.Credits} credits quoted."
+            + (quotedSpan is null ? "" : $" When it is ready, place it with add_clips at startFrame {quotedSpan.StartFrame}."),
+            quotedSpan is null ? null : new Dictionary<string, object> { ["placeAtFrame"] = quotedSpan.StartFrame });
     }
 
     private static async Task LandMediaOutputsAsync(

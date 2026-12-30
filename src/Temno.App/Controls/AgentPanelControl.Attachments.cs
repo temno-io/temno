@@ -8,6 +8,7 @@ using Microsoft.UI.Xaml.Media.Imaging;
 using Temno.App.Controls.Shared;
 using Temno.App.Theme;
 using Temno.Core.Agent;
+using Temno.Core.Ui;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Graphics.Imaging;
 using Windows.Storage;
@@ -24,6 +25,8 @@ namespace Temno.App.Controls;
 public sealed partial class AgentPanelControl
 {
     private readonly List<AgentImageAttachment> _attachments = [];
+    private readonly List<LargeDraftPolicy.PastedTextDraft> _textAttachments = [];
+    private bool _promotingLargeDraft;
     // Images still being decoded: they count toward the limit, and a send waits for them.
     private int _pendingIntakes;
     private const double AttachmentChipSize = 56;
@@ -38,6 +41,15 @@ public sealed partial class AgentPanelControl
         return taken;
     }
 
+    /// <summary>Takes the composer's long-paste text chips for a send.</summary>
+    private List<LargeDraftPolicy.PastedTextDraft> TakeTextAttachments()
+    {
+        var taken = _textAttachments.ToList();
+        _textAttachments.Clear();
+        RenderAttachments();
+        return taken;
+    }
+
     /// <summary>Puts images back ahead of any added since, up to the limit.</summary>
     private void RestoreAttachments(IReadOnlyList<AgentImageAttachment>? images)
     {
@@ -48,15 +60,152 @@ public sealed partial class AgentPanelControl
         RenderAttachments();
     }
 
+    /// <summary>Puts long-paste text chips back ahead of any added since.</summary>
+    private void RestoreTextAttachments(IReadOnlyList<LargeDraftPolicy.PastedTextDraft>? drafts)
+    {
+        if (drafts is not { Count: > 0 }) return;
+        var merged = drafts.Concat(_textAttachments.Where(existing => !drafts.Any(d => d.Id == existing.Id))).ToList();
+        _textAttachments.Clear();
+        _textAttachments.AddRange(merged);
+        RenderAttachments();
+    }
+
+    private void AttachLargeTextDraft(string text)
+    {
+        var draft = LargeDraftPolicy.CreateAttachment(text);
+        if (_textAttachments.Any(existing => string.Equals(existing.Text, draft.Text, StringComparison.Ordinal)))
+            return;
+        _textAttachments.Add(draft);
+        ChatErrorBar.IsOpen = false;
+        RenderAttachments();
+    }
+
+    private void PromoteLargeInlineDraftIfNeeded()
+    {
+        if (_promotingLargeDraft || !_chatTab)
+            return;
+        var current = InputBox.Text ?? "";
+        if (!LargeDraftPolicy.ShouldAttachAsChip(current))
+            return;
+        _promotingLargeDraft = true;
+        try
+        {
+            InputBox.Text = "";
+            AttachLargeTextDraft(current);
+        }
+        finally
+        {
+            _promotingLargeDraft = false;
+        }
+    }
+
     private void RenderAttachments()
     {
         AttachmentStrip.Children.Clear();
+        for (var i = 0; i < _textAttachments.Count; i++)
+            AttachmentStrip.Children.Add(TextAttachmentChip(_textAttachments[i], i + 1));
         for (var i = 0; i < _attachments.Count; i++)
             AttachmentStrip.Children.Add(AttachmentChip(_attachments[i], i + 1));
-        AttachmentStrip.Visibility = _chatTab && _chat.IsConfigured && _attachments.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        var showStrip = _chatTab && _chat.IsConfigured && (_attachments.Count > 0 || _textAttachments.Count > 0);
+        AttachmentStripScroll.Visibility = showStrip ? Visibility.Visible : Visibility.Collapsed;
+        AttachmentStrip.Visibility = showStrip ? Visibility.Visible : Visibility.Collapsed;
         AttachButton.Visibility = _chatTab ? Visibility.Visible : Visibility.Collapsed;
         SetActionEnabled(AttachButton, _chatTab && !Busy && _chat.IsConfigured && _attachments.Count + _pendingIntakes < ChatImageLimits.MaxPerMessage);
         UpdateHostedEstimate();
+    }
+
+    private FrameworkElement TextAttachmentChip(LargeDraftPolicy.PastedTextDraft draft, int number)
+    {
+        var summary = LargeDraftPolicy.FormatSizeSummary(draft.Utf8ByteCount, draft.LineCount);
+        var title = _textAttachments.Count > 1 ? $"Pasted text {number}" : "Pasted text";
+        var remove = new Button
+        {
+            VerticalAlignment = VerticalAlignment.Center,
+            Padding = AppTheme.Padding.Xxs,
+            MinWidth = 0,
+            MinHeight = 0,
+            CornerRadius = AppTheme.CornerRadius.Capsule,
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            BorderThickness = new Thickness(0),
+            Content = new FluentIcon
+            {
+                Icon = Icons.Dismiss,
+                Width = AppTheme.IconSize.Xs,
+                Height = AppTheme.IconSize.Xs,
+                Fill = AppTheme.Text.SecondaryBrush,
+            },
+        };
+        AutomationProperties.SetAutomationId(remove, number == 1 ? "AgentPastedTextChipRemove" : $"AgentPastedTextChipRemove{number}");
+        AutomationProperties.SetName(remove, $"Remove {title} ({summary})");
+        ToolTipService.SetToolTip(remove, "Remove pasted text");
+        remove.Click += (_, _) =>
+        {
+            _textAttachments.Remove(draft);
+            RenderAttachments();
+            InputBox.Focus(FocusState.Programmatic);
+        };
+
+        var labels = new StackPanel
+        {
+            VerticalAlignment = VerticalAlignment.Center,
+            Spacing = AppTheme.Spacing.None,
+            Children =
+            {
+                new TextBlock
+                {
+                    Text = title,
+                    FontSize = AppTheme.FontSize.Sm,
+                    FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                    Foreground = AppTheme.Text.PrimaryBrush,
+                    MaxLines = 1,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                },
+                new TextBlock
+                {
+                    Text = summary,
+                    FontSize = AppTheme.FontSize.Xs,
+                    Foreground = AppTheme.Text.TertiaryBrush,
+                    MaxLines = 1,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                },
+            },
+        };
+
+        var row = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center,
+            Spacing = AppTheme.Spacing.Sm,
+            Children =
+            {
+                new FluentIcon
+                {
+                    Icon = Icons.DocumentText,
+                    Width = AppTheme.IconSize.Xs,
+                    Height = AppTheme.IconSize.Xs,
+                    Fill = AppTheme.Accent.ReadableBrush,
+                    VerticalAlignment = VerticalAlignment.Center,
+                },
+                labels,
+                remove,
+            },
+        };
+
+        var chip = new Border
+        {
+            VerticalAlignment = VerticalAlignment.Center,
+            Padding = AppTheme.Padding.SmMdXs,
+            CornerRadius = AppTheme.CornerRadius.Sm,
+            BorderBrush = AppTheme.Border.PrimaryBrush,
+            BorderThickness = new Thickness(1),
+            Background = AppTheme.Background.RaisedBrush,
+            Child = row,
+        };
+        AutomationProperties.SetAutomationId(chip, number == 1 ? "AgentPastedTextChip" : $"AgentPastedTextChip{number}");
+        AutomationProperties.SetName(chip, $"{title}, {summary}");
+        var preview = draft.Text.Length > 120 ? draft.Text[..120] + "…" : draft.Text;
+        ToolTipService.SetToolTip(chip, $"{title} ({summary}) — sent verbatim\n{preview}");
+        return chip;
     }
 
     private FrameworkElement AttachmentChip(AgentImageAttachment image, int number)
@@ -146,26 +295,62 @@ public sealed partial class AgentPanelControl
         });
     }
 
-    // A pasted bitmap (a screenshot, a copied image) or copied image files become attachments. Anything carrying text
-    // (cells from a spreadsheet, which also put a picture of themselves on the clipboard) pastes as text, as usual.
+    // A pasted bitmap (a screenshot, a copied image) or copied image files become image attachments.
+    // Very long text pastes become a pasted-text attachment chip so WinUI's TextBox never hits its
+    // wrapped-line paint limit while the full payload still sends verbatim.
     private async void InputBox_Paste(object sender, TextControlPasteEventArgs e)
     {
         if (!_chatTab) return;
         DataPackageView content;
-        bool hasBitmap, hasFiles;
+        bool hasBitmap, hasFiles, hasText;
         try
         {
             content = Clipboard.GetContent();
             hasFiles = content.Contains(StandardDataFormats.StorageItems);
-            hasBitmap = content.Contains(StandardDataFormats.Bitmap) && !content.Contains(StandardDataFormats.Text);
+            hasText = content.Contains(StandardDataFormats.Text);
+            hasBitmap = content.Contains(StandardDataFormats.Bitmap) && !hasText;
         }
         catch (Exception ex) when (ex is COMException or UnauthorizedAccessException or InvalidOperationException)
         {
             return;   // the clipboard is busy or unreadable: let the text box paste what it can
         }
-        if (!hasBitmap && !hasFiles) return;
+        if (hasBitmap || hasFiles)
+        {
+            e.Handled = true;
+            await IntakeAsync(() => AddFromDataAsync(content, hasBitmap, hasFiles));
+            return;
+        }
+        if (!hasText) return;
+        // Handle synchronously so a 700 KB paste never enters InputBox before the async read finishes.
         e.Handled = true;
-        await IntakeAsync(() => AddFromDataAsync(content, hasBitmap, hasFiles));
+        await PasteTextFromClipboardAsync(content);
+    }
+
+    private async Task PasteTextFromClipboardAsync(DataPackageView content)
+    {
+        string pasted;
+        try
+        {
+            pasted = await content.GetTextAsync();
+        }
+        catch (Exception ex) when (ex is COMException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            return;
+        }
+        if (string.IsNullOrEmpty(pasted) || !_chatTab || !InputBox.IsEnabled)
+            return;
+        if (LargeDraftPolicy.ShouldAttachAsChip(pasted))
+        {
+            AttachLargeTextDraft(pasted);
+            InputBox.Focus(FocusState.Programmatic);
+            return;
+        }
+        var current = InputBox.Text ?? "";
+        var start = Math.Clamp(InputBox.SelectionStart, 0, current.Length);
+        var normalized = pasted.Replace("\r\n", "\r").Replace('\n', '\r');
+        InputBox.SelectedText = normalized;
+        InputBox.SelectionStart = start + normalized.Length;
+        InputBox.SelectionLength = 0;
     }
 
     // Both handlers are added on PanelRoot with handledEventsToo (the constructor), so the message box and the

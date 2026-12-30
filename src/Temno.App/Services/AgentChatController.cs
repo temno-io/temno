@@ -199,7 +199,7 @@ public sealed class AgentChatController : IDisposable
                 await hosted.CancelAsync(client, persist: () => PersistTo(path, hosted.Session)).ConfigureAwait(true);
                 HostedStatus = hosted.HasPendingTurn
                     ? "Cancellation outcome pending. Reconnect to recover this turn."
-                    : "Cancelled. Credits already used can still be charged.";
+                    : HostedAgentConversation.TerminalStatus("canceled", hosted.Session.Hosted!);
             }
         }
         catch (Exception ex)
@@ -383,10 +383,10 @@ public sealed class AgentChatController : IDisposable
 
     public HostedAgentProfile? SelectedProfile() => PickProfile(_catalog, Session.Hosted?.Model);
 
-    // The Settings effort belongs to the Settings model: when that model is not served and a chat falls back to the
-    // default, the effort chosen for the other model is not carried over.
+    // The Settings effort belongs to the Settings model (including 1:1 upgraded aliases): when that model is not served
+    // and a chat falls back to the default, the effort chosen for the other model is not carried over.
     private string EffortChoiceFor(HostedAgentProfile profile) =>
-        _hostedModelChoice.Length == 0 || string.Equals(profile.Id, _hostedModelChoice, StringComparison.Ordinal) ? _hostedEffortChoice : "";
+        HostedModelNames.EffortChoiceFor(profile, _hostedModelChoice, _hostedEffortChoice);
 
     /// <summary>
     /// The effort this chat shows and sends on <paramref name="profile"/>: its saved one, else, for a new project's first
@@ -505,7 +505,7 @@ public sealed class AgentChatController : IDisposable
             return new(true, model, prefs.Agent.Effort ?? "", host, model.Length > 0 ? [model] : [], AgentEffort.OpenAiLevels);
         }
         var anthropicModel = prefs.ResolveAgentModel();
-        IReadOnlyList<string> known = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2", AgentPrefs.DefaultModel];
+        IReadOnlyList<string> known = ["claude-opus-5-6", "claude-sonnet-5-6", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2", AgentPrefs.DefaultModel];
         var models = known.Contains(anthropicModel, StringComparer.Ordinal) ? known : [anthropicModel, .. known];
         return new(false, anthropicModel, prefs.Agent.Effort ?? "", "Anthropic", models, AgentEffort.AnthropicLevels);
     }

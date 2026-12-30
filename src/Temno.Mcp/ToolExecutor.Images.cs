@@ -487,12 +487,7 @@ public static partial class ToolExecutor
             },
         };
 
-        lock (_sessionLock)
-        {
-            session.Manifest.Entries.Add(placeholder);
-            session.MarkDirty();
-            session.Save();
-        }
+        SaveGenerationPlaceholder(session, placeholder);
         if (string.IsNullOrEmpty(session.PackagePath))
             throw new InvalidOperationException("Open project has no package path.");
 

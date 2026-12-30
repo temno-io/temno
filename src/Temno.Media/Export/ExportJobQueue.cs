@@ -1,5 +1,6 @@
 ﻿using Temno.Core.Export;
 using Temno.Core.Models;
+using Temno.Core.IO;
 using Temno.Media.Audio;
 
 namespace Temno.Media.Export;
@@ -60,12 +61,12 @@ public sealed class ExportJob
     private string? _error;
     private DateTimeOffset? _completedAt;
 
-    internal ExportJob(string kind, string outputPath)
+    internal ExportJob(string kind, string outputPath, string? id = null, DateTimeOffset? created = null)
     {
-        Id = Guid.NewGuid().ToString();
+        Id = id ?? Guid.NewGuid().ToString();
         Kind = kind;
         OutputPath = outputPath;
-        CreatedAt = DateTimeOffset.UtcNow;
+        CreatedAt = created ?? DateTimeOffset.UtcNow;
     }
 
     public string Id { get; }
@@ -98,6 +99,14 @@ public sealed class ExportJob
     /// Null when hardware ran or the user did not prefer it.
     /// </summary>
     public string? EncoderNote { get { lock (_gate) return _encoderNote; } }
+
+    private string? _stage;
+    private ExportRecoveryInfo? _recovery;
+    public string? Stage { get { lock (_gate) return _stage; } }
+    public ExportRecoveryInfo? Recovery { get { lock (_gate) return _recovery; } }
+
+    internal void SetStage(string stage) { lock (_gate) _stage = stage; }
+    internal void SetRecovery(ExportRecoveryInfo? info) { lock (_gate) _recovery = info; }
 
     private ExportAudioMeasurement? _audioMeasurement;
     public ExportAudioMeasurement? AudioMeasurement { get { lock (_gate) return _audioMeasurement; } }
@@ -180,6 +189,78 @@ public sealed class ExportJobQueue
     private readonly List<JobEntry> _entries = new();
     private readonly Dictionary<string, JobEntry> _byId = new();
     private Task _tail = Task.CompletedTask;
+    private readonly ExportRecoveryStore _store;
+
+    public ExportJobQueue() : this(ExportRecoveryStore.Default) { }
+    internal ExportJobQueue(ExportRecoveryStore store) => _store = store;
+
+    public void RestoreRecoveries()
+    {
+        foreach (var record in _store.Scan().OrderBy(r => r.Created))
+        {
+            var job = new ExportJob("video", record.OutputPath, record.Id, record.Created);
+            job.SetRecovery(record.Describe(_store.Unavailable(record)));
+            job.SetAudioMeasurement(record.Measurement);
+            job.Finish(ExportJobState.Failed, record.Error ?? "Export interrupted after video completed.");
+            lock (_gate)
+            {
+                if (_byId.ContainsKey(job.Id)) continue;
+                var entry = new JobEntry(job, null);
+                _entries.Add(entry);
+                _byId.Add(job.Id, entry);
+            }
+            RaiseChanged(job);
+        }
+    }
+
+    public bool DiscardRecovery(string id)
+    {
+        ExportJob job;
+        lock (_gate)
+        {
+            if (!_byId.TryGetValue(id, out var entry) || entry.Job.State.IsPending() ||
+                entry.Job.Recovery is null || !_store.Discard(id)) return false;
+            job = entry.Job;
+            job.SetRecovery(null);
+            _byId.Remove(id);
+            _entries.Remove(entry);
+        }
+        RaiseChanged(job);
+        return true;
+    }
+
+    public ExportJob RetryAudio(string id, Timeline timeline, MediaResolver resolver, Func<string, Timeline?>? lookup,
+        ExportAudioSettings audio)
+    {
+        var previous = TryGet(id);
+        if (previous?.Recovery is not { } info || previous.State.IsPending())
+            throw new InvalidOperationException("This export is unavailable or already retrying.");
+        if (info.UnavailableReason is { } reason) throw new InvalidOperationException(reason);
+        if (timeline.Id != info.TimelineId)
+            throw new InvalidOperationException($"Open the original timeline “{info.TimelineName}” to retry audio.");
+        audio.Validate(previous.OutputPath);
+        var job = new ExportJob("video", previous.OutputPath, id);
+        job.SetRecovery(info);
+        // Reserve immediately. Even a waiting retry must survive an expiry scan.
+        var lease = _store.Open(id);
+        try
+        {
+            var record = lease.Read();
+            if (!string.Equals(record.OutputPath, job.OutputPath, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("The original destination changed. Start a new export.");
+            return Enqueue(job, async (_, ct) =>
+            {
+                using (lease)
+                    await ExportAudioDelivery.RetryAsync(lease, record, timeline, resolver, lookup, audio,
+                        new ExportRun(_store, job, RaiseChanged), ct).ConfigureAwait(false);
+            }, replace: previous, onCancelled: lease.Dispose);
+        }
+        catch
+        {
+            lease.Dispose();
+            throw;
+        }
+    }
 
     /// <summary>
     /// Raised whenever a job's state or progress changes, from a background
@@ -247,16 +328,24 @@ public sealed class ExportJobQueue
         return Enqueue(new ExportJob(kind, outputPath), work);
     }
 
-    private ExportJob Enqueue(ExportJob job, Func<IProgress<(int Current, int Total)>, CancellationToken, Task> work)
+    private ExportJob Enqueue(ExportJob job, Func<IProgress<(int Current, int Total)>, CancellationToken, Task> work,
+        ExportJob? replace = null, Action? onCancelled = null)
     {
         var outputPath = job.OutputPath;
-        var entry = new JobEntry(job, work);
+        var entry = new JobEntry(job, work) { OnCancelled = onCancelled };
         lock (_gate)
         {
             if (IsDestinationReserved(outputPath))
             {
                 throw new InvalidOperationException(
                     $"An export to \"{Path.GetFileName(outputPath)}\" is already waiting or in progress.");
+            }
+            if (replace is not null)
+            {
+                if (!_byId.TryGetValue(job.Id, out var prior) || prior.Job != replace || prior.Job.State.IsPending())
+                    throw new InvalidOperationException("This retry is no longer available.");
+                _byId.Remove(job.Id);
+                _entries.Remove(prior);
             }
             _entries.Add(entry);
             _byId.Add(entry.Job.Id, entry);
@@ -304,7 +393,8 @@ public sealed class ExportJobQueue
             exporter.Progress += OnProgress;
             try
             {
-                var task = exporter.ExportAsync(timeline, preset, outputPath, overwrite, range, cancellationToken);
+                var task = exporter.ExportQueuedAsync(timeline, preset, outputPath, overwrite, range,
+                    new ExportRun(_store, job, RaiseChanged), cancellationToken);
                 job.SetEncoderName(exporter.LastEncoderName);
                 job.SetEncoderNote(exporter.LastSoftwareEncodeReason);
                 await task.ConfigureAwait(false);
@@ -317,7 +407,7 @@ public sealed class ExportJobQueue
                 exporter.Progress -= OnProgress;
                 if (disposeExporter) exporter.Dispose();
             }
-        });
+        }, onCancelled: disposeExporter ? exporter.Dispose : null);
         return job;
     }
 
@@ -335,6 +425,8 @@ public sealed class ExportJobQueue
 
         if (entry.Job.TryCancelWaiting())
         {
+            entry.OnCancelled?.Invoke();
+            entry.ReleaseWork();
             RaiseChanged(entry.Job);
             return true;
         }
@@ -364,7 +456,7 @@ public sealed class ExportJobQueue
 
         try
         {
-            await entry.Work(reporter, entry.Cancellation.Token).ConfigureAwait(false);
+            await entry.Work!(reporter, entry.Cancellation.Token).ConfigureAwait(false);
             entry.Job.Finish(ExportJobState.Completed, error: null);
         }
         catch (OperationCanceledException) when (entry.Cancellation.IsCancellationRequested)
@@ -375,6 +467,7 @@ public sealed class ExportJobQueue
         {
             entry.Job.Finish(ExportJobState.Failed, ex.Message);
         }
+        finally { entry.ReleaseWork(); }
         RaiseChanged(entry.Job);
     }
 
@@ -388,14 +481,16 @@ public sealed class ExportJobQueue
 
     private sealed class JobEntry
     {
-        public JobEntry(ExportJob job, Func<IProgress<(int Current, int Total)>, CancellationToken, Task> work)
+        public JobEntry(ExportJob job, Func<IProgress<(int Current, int Total)>, CancellationToken, Task>? work)
         {
             Job = job;
             Work = work;
         }
 
         public ExportJob Job { get; }
-        public Func<IProgress<(int Current, int Total)>, CancellationToken, Task> Work { get; }
+        public Func<IProgress<(int Current, int Total)>, CancellationToken, Task>? Work { get; private set; }
+        public Action? OnCancelled { get; set; }
+        public void ReleaseWork() { Work = null; OnCancelled = null; }
         // Never disposed: Cancel may race with completion, and an undisposed
         // (timer-free) CTS is harmless.
         public CancellationTokenSource Cancellation { get; } = new();
@@ -408,5 +503,14 @@ public sealed class ExportJobQueue
         private readonly Action<T> _handler;
         public SynchronousProgress(Action<T> handler) => _handler = handler;
         public void Report(T value) => _handler(value);
+    }
+}
+
+internal sealed record ExportRun(ExportRecoveryStore Store, ExportJob Job, Action<ExportJob> Notify)
+{
+    public void Stage(string stage)
+    {
+        Job.SetStage(stage);
+        Notify(Job);
     }
 }

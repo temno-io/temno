@@ -18,9 +18,8 @@ namespace Temno.Media.Export;
 /// compositor and mixing audio, piping both to FFmpeg's stdin.
 /// Mac: Export/ExportService.swift + AVAssetWriter pipeline.
 ///
-/// Strategy: Two-pass approach.
-///   Pass 1: Render video → raw RGBA pipe → FFmpeg encodes to temp .mp4 (video-only).
-///   Pass 2: Mix audio → raw PCM pipe → FFmpeg muxes audio into the final .mp4.
+/// Verify mastered audio before rendering picture, then stream-copy both into the final file.
+/// Queued jobs checkpoint their completed picture independently of the final mux.
 ///
 /// Defaults to PreferHardware so NVENC is used when the installed FFmpeg exposes it.
 /// </summary>
@@ -35,6 +34,7 @@ public sealed class TimelineExporter : IDisposable
     private readonly ICompositor _compositor;
     private readonly IFrameSource _frameSource;
     private readonly MediaResolver? _mediaResolver;
+    private readonly IFrameEffectsRenderer _effectsRenderer;
     private readonly TimelineFrameRenderer _timelineRenderer;
     private readonly TimelineAudioDecoder _audioDecoder;
     private readonly Func<string, Timeline?>? _timelineLookup;
@@ -43,6 +43,11 @@ public sealed class TimelineExporter : IDisposable
     private readonly IVideoStreamProbe? _streamProbe;
     private bool _disposed;
 
+    /// <param name="acceleration">
+    /// Hardware video <b>encoder</b> preference (NVENC/QSV/AMF vs libx264/libx265). Color effects
+    /// resolve independently through <see cref="EffectsRendererFactory.Create()"/> so turning off
+    /// hardware encoding never diverges export frames from preview.
+    /// </param>
     /// <param name="ownsFrameSource">
     /// True when disposing the exporter should also dispose <paramref name="frameSource"/>. The app
     /// constructs one per export and has no other handle on it, so it must be owned or its decoder
@@ -56,7 +61,8 @@ public sealed class TimelineExporter : IDisposable
         Func<string, Timeline?>? timelineLookup = null,
         HardwareAccelerationMode acceleration = HardwareAccelerationMode.PreferHardware,
         bool ownsFrameSource = false,
-        IVideoStreamProbe? streamProbe = null)
+        IVideoStreamProbe? streamProbe = null,
+        IFrameEffectsRenderer? effectsRenderer = null)
     {
         ArgumentNullException.ThrowIfNull(compositor);
         ArgumentNullException.ThrowIfNull(frameSource);
@@ -66,15 +72,28 @@ public sealed class TimelineExporter : IDisposable
         _timelineLookup = timelineLookup;
         _accelMode = acceleration;
         _streamProbe = streamProbe;
+        _effectsRenderer = effectsRenderer ?? EffectsRendererFactory.Create();
         _timelineRenderer = new TimelineFrameRenderer(
             frameSource,
             mediaResolver,
             compositor,
-            EffectsRendererFactory.Create(acceleration),
+            _effectsRenderer,
             timelineLookup: timelineLookup);
         _audioDecoder = new TimelineAudioDecoder(audioSource);
         _ownsFrameSource = ownsFrameSource;
     }
+
+    /// <summary>Active effects renderer selected for this exporter (parity tests).</summary>
+    internal IFrameEffectsRenderer EffectsRenderer => _effectsRenderer;
+
+    /// <summary>Renders a single timeline frame through the exporter's exact pipeline (parity tests).</summary>
+    internal Task<VideoFrame?> RenderFrameAsync(
+        Timeline timeline,
+        int frame,
+        int outputWidth,
+        int outputHeight,
+        CancellationToken cancellationToken = default)
+        => _timelineRenderer.RenderAsync(timeline, frame, outputWidth, outputHeight, cancellationToken);
 
     /// <summary>
     /// Releases the effects renderer (and its D3D11 device) plus, when owned, the frame source and
@@ -179,13 +198,17 @@ public sealed class TimelineExporter : IDisposable
     /// <summary>
     /// Exports the timeline (or half-open frame range <paramref name="range"/>) to <paramref name="outputPath"/>.
     /// </summary>
-    public async Task ExportAsync(
+    public Task ExportAsync(
         Timeline timeline,
         ExportPreset preset,
         string outputPath,
         bool overwrite,
         ExportRange? range,
         CancellationToken cancellationToken = default)
+        => ExportQueuedAsync(timeline, preset, outputPath, overwrite, range, null, cancellationToken);
+
+    internal async Task ExportQueuedAsync(Timeline timeline, ExportPreset preset, string outputPath, bool overwrite,
+        ExportRange? range, ExportRun? run, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(timeline);
         ArgumentNullException.ThrowIfNull(preset);
@@ -240,7 +263,22 @@ public sealed class TimelineExporter : IDisposable
         var codec = FfmpegEncoderCapabilities.RequireEncoder(effectiveCodec, preferHardware: preferHw);
         LastEncoderName = codec;
 
-        var decodedAudio = await DecodeExportAudioAsync(timeline, exportRange, cancellationToken).ConfigureAwait(false);
+        LastAudioDiagnostics = [];
+        LastAudioEffects = [];
+        var (directAudio, nestedAudio) = AudioCandidates(timeline, exportRange);
+        string? identity = null;
+        if (run != null && (directAudio || nestedAudio))
+        {
+            // Bind before decoding the first sample. A source replaced during audio decode
+            // must not make its old mix eligible for the new picture.
+            run.Stage("Checking sources");
+            identity = await ExportRecoveryIdentity.CaptureAsync(timeline, preset, exportRange, _mediaResolver,
+                _timelineLookup, cancellationToken, outputPath, AllowPartialPicture).ConfigureAwait(false);
+        }
+        run?.Stage("Preparing export");
+        var decodedAudio = directAudio || nestedAudio
+            ? await DecodeExportAudioAsync(timeline, exportRange, directAudio, cancellationToken).ConfigureAwait(false)
+            : null;
         var hasAudio = decodedAudio is not null;
 
         var explicitBitrate = effectiveCodec != VideoCodec.ProRes && preset.BitrateMbps.HasValue;
@@ -251,19 +289,41 @@ public sealed class TimelineExporter : IDisposable
         var proresProfile = preset.ProResProfile;
         var containerIsMov = effectiveCodec is VideoCodec.ProRes or VideoCodec.HevcHdr;
 
-        // Both passes write to temp files: a cancelled or failed export must not leave a truncated,
-        // unplayable file sitting at the destination the user picked. The final result is moved into
-        // place only after every pass has succeeded.
-        var tempVideoPath = Path.Combine(Path.GetTempPath(),
+        using var delivery = hasAudio && run is not null && identity is not null
+            ? new ExportAudioDelivery(run, timeline, _mediaResolver, _timelineLookup, preset, exportRange, bitrate,
+                identity, AllowPartialPicture)
+            : null;
+        var tempVideoPath = delivery?.VideoPath ?? Path.Combine(Path.GetTempPath(),
             $"temno_export_{Guid.NewGuid():N}_video{(containerIsMov ? ".mov" : ".mp4")}");
-        var tempFinalPath = hasAudio
-            ? Path.Combine(Path.GetTempPath(),
-                $"temno_export_{Guid.NewGuid():N}_final{Path.GetExtension(outputPath)}")
-            : tempVideoPath;
+        var tempAudioPath = Path.Combine(Path.GetTempPath(), $"temno_export_{Guid.NewGuid():N}_audio.mov");
+        var tempFinalPath = hasAudio ? StagingPath(outputPath) : tempVideoPath;
 
         try
         {
-            // === Pass 1: Video ===
+            if (decodedAudio is not null)
+            {
+                async Task WriteMix(Stream stream, CancellationToken token)
+                {
+                    for (var start = exportRange.StartFrame; start < exportRange.EndFrame; start += timeline.Fps)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        var count = Math.Min(timeline.Fps, exportRange.EndFrame - start);
+                        var pcm = MixAudioChunk(decodedAudio.Segments, start, count, timeline.Rate);
+                        var bytes = new byte[pcm.Length * sizeof(float)];
+                        Buffer.BlockCopy(pcm, 0, bytes, 0, bytes.Length);
+                        await stream.WriteAsync(bytes, token).ConfigureAwait(false);
+                    }
+                }
+
+                if (delivery != null)
+                    await delivery.PrepareAsync(overwrite, WriteMix, cancellationToken).ConfigureAwait(false);
+                else
+                    LastAudioMeasurement = await ExportAudioMaster.EncodeAsync(ffmpeg, preset.Audio,
+                        tempAudioPath, WriteMix, cancellationToken, m => LastAudioMeasurement = m).ConfigureAwait(false);
+            }
+            if (delivery is not null) Progress += delivery.CheckSpace;
+            run?.Stage("Rendering video");
+            cancellationToken.ThrowIfCancellationRequested();
             var sw = Stopwatch.StartNew();
             var totalFramesWithContent = 0;
             var skipped = new Dictionary<string, TimelineFrameRenderer.SkippedLayer>(StringComparer.Ordinal);
@@ -415,13 +475,16 @@ public sealed class TimelineExporter : IDisposable
             sw.Stop();
             LastVideoEncodeMilliseconds = sw.Elapsed.TotalMilliseconds;
 
-            // === Pass 2: Mux audio (if any) ===
+            if (delivery != null)
+            {
+                LastAudioMeasurement = await delivery.CompleteAsync(cancellationToken).ConfigureAwait(false);
+                return;
+            }
             if (hasAudio)
             {
-                LastAudioMeasurement = await MuxAudioPassAsync(
-                    ffmpeg, timeline, decodedAudio!.Segments, tempVideoPath, tempFinalPath,
-                    exportRange, preset.Audio, hdr: effectiveCodec == VideoCodec.HevcHdr, cancellationToken)
-                    .ConfigureAwait(false);
+                Directory.CreateDirectory(Path.GetDirectoryName(tempFinalPath)!);
+                await ExportAudioDelivery.MuxAsync(tempVideoPath, tempAudioPath, tempFinalPath, effectiveCodec,
+                    cancellationToken).ConfigureAwait(false);
             }
 
             cancellationToken.ThrowIfCancellationRequested();
@@ -429,9 +492,16 @@ public sealed class TimelineExporter : IDisposable
         }
         finally
         {
-            DeleteIfExists(tempVideoPath);
-            if (!string.Equals(tempFinalPath, tempVideoPath, StringComparison.OrdinalIgnoreCase))
-                DeleteIfExists(tempFinalPath);
+            if (delivery is not null) Progress -= delivery.CheckSpace;
+            else
+            {
+                DeleteIfExists(tempVideoPath);
+                if (hasAudio)
+                {
+                    DeleteIfExists(tempFinalPath);
+                    DeleteIfExists(tempAudioPath);
+                }
+            }
         }
     }
 
@@ -531,9 +601,8 @@ public sealed class TimelineExporter : IDisposable
     }
 
     /// <summary>
-    /// Moves the finished render onto the destination. With <paramref name="overwrite"/> true it replaces
-    /// what is there, as it always has. With false the render is first moved, or copied, beside
-    /// the destination under a new unique name, then renamed onto the destination without replacing. A
+    /// Stage beside the destination before the final rename, even when replacement is approved.
+    /// An interrupted cross-volume copy must never damage a previously delivered export. A
     /// rename within one folder refuses anything at the name, a dangling link included, and never follows
     /// a link; Windows' move across volumes copies, and would have followed a dangling link and written
     /// the render at its target. So nothing that reaches the destination after the caller's check is
@@ -554,21 +623,15 @@ public sealed class TimelineExporter : IDisposable
         if (!string.IsNullOrEmpty(directory))
             Directory.CreateDirectory(directory);
 
-        if (overwrite)
-        {
-            MoveOrCopy(tempPath, outputPath, replace: true, move, copy);
-            return;
-        }
-
         var staging = StagingPath(outputPath);
         try
         {
             MoveOrCopy(tempPath, staging, replace: false, move, copy);
             try
             {
-                move(staging, outputPath, false);
+                move(staging, outputPath, overwrite);
             }
-            catch (Exception ex) when ((ex is IOException or UnauthorizedAccessException)
+            catch (Exception ex) when (!overwrite && (ex is IOException or UnauthorizedAccessException)
                                        && ExportDestination.IsOccupied(outputPath))
             {
                 throw DestinationTaken(outputPath, rendered: true);
@@ -600,7 +663,7 @@ public sealed class TimelineExporter : IDisposable
     }
 
     /// <summary>A name beside the destination that nothing else uses, so the last step is a rename in one folder.</summary>
-    private static string StagingPath(string outputPath)
+    internal static string StagingPath(string outputPath)
     {
         var full = Path.GetFullPath(outputPath);
         return Path.Combine(
@@ -618,7 +681,7 @@ public sealed class TimelineExporter : IDisposable
             ? "It appeared while the export rendered; the render was discarded and what is there was left as it was."
             : "It appeared after the export was queued; nothing was rendered and what is there was left as it was."));
 
-    private static void DeleteIfExists(string path)
+    internal static void DeleteIfExists(string path)
     {
         try { if (File.Exists(path)) File.Delete(path); }
         catch { /* best effort cleanup */ }
@@ -761,6 +824,29 @@ public sealed class TimelineExporter : IDisposable
                     "video encode", codec, args, process, stderrTask, framesWritten, bytesWritten, ct)
                     .ConfigureAwait(false);
             }
+
+            await process.WaitForExitAsync(ct).ConfigureAwait(false);
+            var stderr = await stderrTask.ConfigureAwait(false);
+            await stdoutTask.ConfigureAwait(false);
+            if (process.ExitCode != 0)
+                throw FfmpegEncodeException.Create(
+                    "video encode", codec, args, process.ExitCode, stderr, framesWritten, bytesWritten);
+
+            return framesWithContent;
+        }
+        catch
+        {
+            // Process.Dispose does not stop the encoder. Reap it before the caller deletes
+            // its temporary file, even on cancellation, and preserve the render exception.
+            try { if (!process.HasExited) process.Kill(); }
+            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+            {
+                try { stdin.Close(); } catch (IOException) { }
+            }
+            await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
+            try { await Task.WhenAll(stderrTask, stdoutTask).ConfigureAwait(false); }
+            catch (Exception) { /* the pass failure takes precedence over a broken drain */ }
+            throw;
         }
         finally
         {
@@ -774,18 +860,6 @@ public sealed class TimelineExporter : IDisposable
 
             _timelineRenderer.LayerSkipped -= OnSkipped;
         }
-
-        await process.WaitForExitAsync(ct).ConfigureAwait(false);
-        var stderr = await stderrTask.ConfigureAwait(false);
-        await stdoutTask.ConfigureAwait(false);
-
-        if (process.ExitCode != 0)
-        {
-            throw FfmpegEncodeException.Create(
-                "video encode", codec, args, process.ExitCode, stderr, framesWritten, bytesWritten);
-        }
-
-        return framesWithContent;
     }
 
     /// <summary>
@@ -821,56 +895,8 @@ public sealed class TimelineExporter : IDisposable
     private static bool IsCancellation(Exception ex, CancellationToken ct)
         => ct.IsCancellationRequested || ex is OperationCanceledException;
 
-    private static async Task<ExportAudioMeasurement> MuxAudioPassAsync(
-        string ffmpeg, Timeline timeline, IReadOnlyList<AudioClipSegment> segments,
-        string videoPath, string outputPath, ExportRange range, ExportAudioSettings audio, bool hdr, CancellationToken ct)
+    private static (bool Direct, bool Nested) AudioCandidates(Timeline timeline, ExportRange range)
     {
-        async Task WriteMix(Stream stream, CancellationToken token)
-        {
-            // Decode is always 48 kHz stereo. Convert layout and rate on the continuous stream.
-            for (var start = range.StartFrame; start < range.EndFrame; start += timeline.Fps)
-            {
-                token.ThrowIfCancellationRequested();
-                var count = Math.Min(timeline.Fps, range.EndFrame - start);
-                var pcm = MixAudioChunk(segments, start, count, timeline.Rate);
-                var bytes = new byte[pcm.Length * sizeof(float)];
-                Buffer.BlockCopy(pcm, 0, bytes, 0, bytes.Length);
-                await stream.WriteAsync(bytes, token).ConfigureAwait(false);
-            }
-        }
-
-        var input = await ExportAudioMaster.MeasureAsync(ffmpeg, audio, null, WriteMix, ct).ConfigureAwait(false);
-        var gain = (audio.TargetLufs - input.IntegratedLufs) ?? 0;
-        var target = input.IntegratedLufs.HasValue ? audio.TargetLufs : null;
-        double outputTrim = 0;
-        for (var pass = 0; ; pass++)
-        {
-            var limit = audio.Limiter && input.TruePeakDbtp + gain > ExportAudioMaster.Ceiling;
-            var filter = ExportAudioMaster.MasterFilter(audio, gain, limit, outputTrim);
-            var args = ExportEncodeArguments.BuildAudioMuxArguments(videoPath, outputPath, hdr: hdr, audio: audio, audioFilter: filter);
-            await ExportAudioMaster.RunAsync(ffmpeg, args, WriteMix, ct).ConfigureAwait(false);
-            var delivered = await ExportAudioMaster.MeasureAsync(ffmpeg, audio, outputPath, null, ct).ConfigureAwait(false);
-            var overshoot = audio.Limiter ? (delivered.TruePeakDbtp - ExportAudioMaster.Ceiling) ?? 0 : 0;
-            var loudnessError = target.HasValue ? target - delivered.IntegratedLufs : 0;
-            if (overshoot <= 0 && loudnessError is >= -0.5 and <= 0.5) return delivered;
-            if (pass == 3)
-                throw new InvalidOperationException($"Could not meet the requested audio settings. Encoded file measured " +
-                    $"{delivered.IntegratedLufs:F1} LUFS and {delivered.TruePeakDbtp:F2} dBTP.");
-
-            // Correct AAC or resampling overs from the original float mix, without transcoding the video.
-            if (overshoot > 0) outputTrim -= overshoot + 0.1;
-            if (loudnessError is null) gain += 0.25; // Encoding can push a −70 LUFS target just under the gate.
-            else if (Math.Abs(loudnessError.Value) > 0.5) gain += Math.Clamp(loudnessError.Value, -12, 12);
-        }
-    }
-
-    private async Task<TimelineAudioDecodeResult?> DecodeExportAudioAsync(
-        Timeline timeline,
-        ExportRange range,
-        CancellationToken cancellationToken)
-    {
-        LastAudioDiagnostics = [];
-        LastAudioEffects = [];
         static bool IsSequenceClip(Clip clip)
             => clip.SourceClipType == ClipType.sequence || clip.MediaType == ClipType.sequence;
 
@@ -891,9 +917,15 @@ public sealed class TimelineExporter : IDisposable
                 && clip.DurationFrames > 0
                 && range.Overlaps(clip.StartFrame, clip.EndFrame)
                 && IsSequenceClip(clip)));
-        if (!hasDirectAudioClip && !hasSequenceClip)
-            return null;
+        return (hasDirectAudioClip, hasSequenceClip);
+    }
 
+    private async Task<TimelineAudioDecodeResult?> DecodeExportAudioAsync(
+        Timeline timeline,
+        ExportRange range,
+        bool hasDirectAudioClip,
+        CancellationToken cancellationToken)
+    {
         var decoded = await _audioDecoder.DecodeAsync(
             timeline,
             ResolveAudioPath,
@@ -906,7 +938,12 @@ public sealed class TimelineExporter : IDisposable
         LastAudioDiagnostics = decoded.Diagnostics;
         LastAudioEffects = decoded.Effects;
         if (decoded.Segments.Count > 0)
+        {
+            if (!AllowPartialPicture && decoded.Diagnostics.FirstOrDefault(d =>
+                d.Reason is "Source media is offline." or "Audio decode failed.") is { } failed)
+                throw new InvalidOperationException($"Audio export would omit a clip. {failed.Reason}");
             return decoded;
+        }
 
         // Sequence carriers whose nested timelines have no enabled audible clips (picture-only,
         // muted, or all child audio clips disabled) export video-only. Still fail if a direct

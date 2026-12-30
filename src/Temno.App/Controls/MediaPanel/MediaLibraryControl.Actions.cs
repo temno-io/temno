@@ -31,9 +31,12 @@ public sealed partial class MediaLibraryControl
 
         if (!multi)
         {
-            var openSrc = new MenuFlyoutItem { Text = "Open in Source monitor" };
-            openSrc.Click += (_, _) => OpenSourceTabRequested?.Invoke(this, item);
-            menu.Items.Add(openSrc);
+            if (!item.IsAdjustmentLayer)
+            {
+                var openSrc = new MenuFlyoutItem { Text = "Open in Source monitor" };
+                openSrc.Click += (_, _) => OpenSourceTabRequested?.Invoke(this, item);
+                menu.Items.Add(openSrc);
+            }
 
             var addTl = new MenuFlyoutItem { Text = "Add to timeline at playhead" };
             addTl.Click += (_, _) => InsertAtPlayheadRequested?.Invoke(this, item);
@@ -42,9 +45,12 @@ public sealed partial class MediaLibraryControl
             if (CanDetectMoments(item))
                 menu.Items.Add(BuildDetectMomentsSubMenu(item));
 
-            var propsItem = new MenuFlyoutItem { Text = "Properties" };
-            propsItem.Click += (_, _) => OpenPropertiesRequested?.Invoke(this, EventArgs.Empty);
-            menu.Items.Add(propsItem);
+            if (!item.IsAdjustmentLayer)
+            {
+                var propsItem = new MenuFlyoutItem { Text = "Properties" };
+                propsItem.Click += (_, _) => OpenPropertiesRequested?.Invoke(this, EventArgs.Empty);
+                menu.Items.Add(propsItem);
+            }
 
             if (item.UsageCount > 0)
             {
@@ -53,23 +59,29 @@ public sealed partial class MediaLibraryControl
                 menu.Items.Add(revealTl);
             }
 
-            var revealExp = new MenuFlyoutItem
+            if (!item.IsAdjustmentLayer)
             {
-                Text = "Reveal in Explorer",
-                IsEnabled = !item.IsOffline && !string.IsNullOrEmpty(item.SourcePath) && File.Exists(item.SourcePath),
-            };
-            revealExp.Click += (_, _) =>
-            {
-                if (!string.IsNullOrEmpty(item.SourcePath) && File.Exists(item.SourcePath))
-                    AppSession.RevealInExplorer(item.SourcePath);
-            };
-            menu.Items.Add(revealExp);
+                var revealExp = new MenuFlyoutItem
+                {
+                    Text = "Reveal in Explorer",
+                    IsEnabled = !item.IsOffline && !string.IsNullOrEmpty(item.SourcePath) && File.Exists(item.SourcePath),
+                };
+                revealExp.Click += (_, _) =>
+                {
+                    if (!string.IsNullOrEmpty(item.SourcePath) && File.Exists(item.SourcePath))
+                        AppSession.RevealInExplorer(item.SourcePath);
+                };
+                menu.Items.Add(revealExp);
+            }
 
             menu.Items.Add(new MenuFlyoutSeparator());
 
-            var relink = new MenuFlyoutItem { Text = item.IsOffline ? "Relink offline media\u2026" : "Relink\u2026" };
-            relink.Click += async (_, _) => await RelinkMediaAsync(item.Id, item.Name);
-            menu.Items.Add(relink);
+            if (!item.IsAdjustmentLayer)
+            {
+                var relink = new MenuFlyoutItem { Text = item.IsOffline ? "Relink offline media\u2026" : "Relink\u2026" };
+                relink.Click += async (_, _) => await RelinkMediaAsync(item.Id, item.Name);
+                menu.Items.Add(relink);
+            }
 
             var rename = new MenuFlyoutItem { Text = "Rename", KeyboardAcceleratorTextOverride = "F2" };
             rename.Click += (_, _) => DispatcherQueue?.TryEnqueue(DispatcherQueuePriority.Low, () => StartInlineMediaRename(item.Id));

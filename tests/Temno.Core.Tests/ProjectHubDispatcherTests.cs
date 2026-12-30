@@ -67,7 +67,8 @@ public sealed class ProjectHubDispatcherTests
 
             Assert.False(result.IsError);
             Assert.Single(session.Manifest.Entries);
-            Assert.Equal(2, dispatcher.InvocationCount);
+            // The two short visits of the import itself, and one for the ids its answer shortens.
+            Assert.Equal(3, dispatcher.InvocationCount);
         }
         finally
         {
@@ -100,7 +101,9 @@ public sealed class ProjectHubDispatcherTests
                 }));
 
             Assert.False(result.IsError);
-            Assert.Equal(1, dispatcher.InvocationCount);
+            // Three short visits, none of them the indexing: the ids the call's arguments may use, the tool's own
+            // read of the project, and the ids its answer shortens.
+            Assert.Equal(3, dispatcher.InvocationCount);
         }
         finally
         {

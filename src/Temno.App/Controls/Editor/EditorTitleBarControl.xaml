@@ -117,11 +117,14 @@
                         <MenuFlyoutSeparator />
                         <MenuFlyoutItem Click="MenuSplit_Click" Text="Split at Playhead" KeyboardAcceleratorTextOverride="B" />
                         <MenuFlyoutItem Click="MenuAddMarker_Click" Text="Add Marker" KeyboardAcceleratorTextOverride="M" />
+                        <MenuFlyoutItem Click="MenuNextMarker_Click" Text="Next Marker" KeyboardAcceleratorTextOverride="Shift+M" />
+                        <MenuFlyoutItem Click="MenuPreviousMarker_Click" Text="Previous Marker" KeyboardAcceleratorTextOverride="Ctrl+Shift+M" />
                         <MenuFlyoutSubItem Text="Detect Moments">
                             <MenuFlyoutItem Click="MenuDetectShotCuts_Click" Text="Shot Cuts" />
                             <MenuFlyoutItem Click="MenuDetectAudioMoments_Click" Text="Audio Moments" />
                             <MenuFlyoutItem Click="MenuFindSimilarFrames_Click" Text="Find Similar Frames…" />
                             <MenuFlyoutSeparator />
+                            <MenuFlyoutItem Click="MenuSplitAtShotCuts_Click" Text="Split Clips at Shot Cuts" />
                             <MenuFlyoutItem Click="MenuClearDetectedMarkers_Click" Text="Clear Detected Markers" />
                         </MenuFlyoutSubItem>
                         <MenuFlyoutSubItem Text="Mark">

@@ -26,9 +26,13 @@ public sealed partial class TimelineControl
         string ClipId, int FromEdge, int ToEdge, int Cycles, double GlideMs, int PressMs, int HoldMs,
         int RestMs, double GrabPx, double Hz, bool Frames, bool High, string Out, bool LeftEdge);
 
+    /// <summary>Implemented only in receipt builds; without an implementation the call compiles away.</summary>
+    partial void StartInteractionProbePoll();
+
     private void StartTrimProbePoll()
     {
         if (!TimelineTrace.On) return;
+        StartInteractionProbePoll();
         LayoutUpdated += (_, _) => TimelineTrace.Mark("lu");
         _probePoll = DispatcherQueue.CreateTimer();
         _probePoll.Interval = TimeSpan.FromMilliseconds(250);

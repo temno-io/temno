@@ -30,6 +30,7 @@ namespace Temno.App.Controls;
 public sealed partial class TimelineControl : UserControl
 {
     // clip thumbnails + waveforms ---
+    private readonly Dictionary<string, Temno.Core.Models.MediaSource> _stillSources = new();
 
     /// <summary>
     /// Draws the clip's filmstrip and asks for any cell it does not have yet. Returns false when
@@ -42,8 +43,8 @@ public sealed partial class TimelineControl : UserControl
     /// 8.09 h VOD costs at most <see cref="ThumbnailStripPolicy.MaxSamplesPerClip"/> runs, where the
     /// Mac's every-2-seconds cadence would have been 14,570.
     /// </remarks>
-    private bool AddClipFilmstrip(
-        Clip clip, double cx, double cw, double cy, double ch, double vx, double vw, double opacity)
+    private bool DrawClipFilmstrip(
+        ClipVisual visual, Clip clip, double cx, double cw, double cy, double ch, double vx, double vw, double opacity)
     {
         if (_session is null) return false;
         if (clip.MediaType is not (ClipType.video or ClipType.image or ClipType.lottie)) return false;
@@ -67,7 +68,17 @@ public sealed partial class TimelineControl : UserControl
         var rangeLength = Math.Max(0, (toFraction - fromFraction) * clipLength);
 
         var thumbWidth = ThumbnailStripPolicy.ThumbnailWidth(ch, entry.SourceWidth, entry.SourceHeight);
-        if (isStill) return AddTiledStill(clip.MediaRef, cx, cy, ch, vx, vw, thumbWidth, opacity);
+        if (isStill)
+        {
+            // An edit to a shared matte (and undo/redo) keeps the media id but swaps the PNG.
+            if (!_stillSources.TryGetValue(entry.Id, out var previous) || previous != entry.Source)
+            {
+                _stillSources[entry.Id] = entry.Source;
+                _stripCache.Remove((entry.Id, 0d));
+                _stripRequested.Remove((entry.Id, 0d));
+            }
+            return DrawTiledStill(visual, clip.MediaRef, cx, cy, ch, vx, vw, thumbWidth, opacity);
+        }
         var count = ThumbnailStripPolicy.SampleCount(vw, thumbWidth);
         var seconds = ThumbnailStripPolicy.SampleSeconds(rangeStart, rangeLength, count);
 
@@ -118,17 +129,12 @@ public sealed partial class TimelineControl : UserControl
             var width = Math.Min(cellWidth, vx + vw - (vx + i * cellWidth));
             if (width <= 0.5) continue;
 
-            var cell = new Border
-            {
-                Width = width,
-                Height = ch,
-                Opacity = opacity,
-                IsHitTestVisible = false,
-                Background = new ImageBrush { ImageSource = image, Stretch = Stretch.UniformToFill },
-            };
-            Canvas.SetLeft(cell, LocalX(vx + i * cellWidth));
-            Canvas.SetTop(cell, cy);
-            AddLaneChild(cell);
+            var cell = visual.NextStripCell();
+            cell.SetPicture(image);
+            cell.Crop(null);
+            cell.Size(width, ch);
+            cell.Fade(opacity);
+            cell.Place(LocalX(vx + i * cellWidth), cy);
             drewAny = true;
         }
 
@@ -143,8 +149,8 @@ public sealed partial class TimelineControl : UserControl
     /// start, and only the tiles at the visible edges are cut. One cell stretched across the whole
     /// clip with UniformToFill zoomed a 9:16 portrait until the lane showed a sliver of its middle.
     /// </summary>
-    private bool AddTiledStill(
-        string mediaRef, double cx, double cy, double ch, double vx, double vw, double tileWidth, double opacity)
+    private bool DrawTiledStill(
+        ClipVisual visual, string mediaRef, double cx, double cy, double ch, double vx, double vw, double tileWidth, double opacity)
     {
         var key = (mediaRef, 0d);
         if (!_stripCache.TryGetValue(key, out var image))
@@ -163,18 +169,12 @@ public sealed partial class TimelineControl : UserControl
             var right = Math.Min(tx + tileWidth, vx + vw) - tx;
             if (right - left <= 0.5) continue;
 
-            var tile = new Border
-            {
-                Width = tileWidth,
-                Height = ch,
-                Opacity = opacity,
-                IsHitTestVisible = false,
-                Background = new ImageBrush { ImageSource = image, Stretch = Stretch.UniformToFill },
-                Clip = new RectangleGeometry { Rect = new Rect(left, 0, right - left, ch) },
-            };
-            Canvas.SetLeft(tile, LocalX(tx));
-            Canvas.SetTop(tile, cy);
-            AddLaneChild(tile);
+            var tile = visual.NextStripCell();
+            tile.SetPicture(image);
+            tile.Crop(new Rect(left, 0, right - left, ch));
+            tile.Size(tileWidth, ch);
+            tile.Fade(opacity);
+            tile.Place(LocalX(tx), cy);
             drewAny = true;
         }
         return drewAny;

@@ -1,4 +1,10 @@
-<Project>
+<Project InitialTargets="RejectAmbientTemnoEnvironment">
+  <!-- MSBuild imports shell variables as properties. Check the process itself so even
+       an explicit override cannot hide a value that would affect the next build. -->
+  <Target Name="RejectAmbientTemnoEnvironment">
+    <Error Condition="!$([System.String]::IsNullOrEmpty($([System.Environment]::GetEnvironmentVariable('TemnoEnvironment'))))"
+           Text="TemnoEnvironment is set in the process environment. Unset it, then choose the build with -p:TemnoEnvironment=development or -p:TemnoEnvironment=production." />
+  </Target>
   <!-- The public repository adds Temno.Public.props, which makes its builds production by default. This
        repository has no such file, so its builds stay development. -->
   <Import Project="$(MSBuildThisFileDirectory)Temno.Public.props" Condition="Exists('$(MSBuildThisFileDirectory)Temno.Public.props')" />

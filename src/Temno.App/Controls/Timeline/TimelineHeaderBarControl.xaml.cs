@@ -201,7 +201,7 @@ public sealed partial class TimelineHeaderBarControl : UserControl, IEditorPanel
             var secondaryVis = metrics.OverflowSecondaryTools ? Visibility.Collapsed : Visibility.Visible;
             foreach (var element in new FrameworkElement[]
             {
-                ToolRipple, ToolOverwrite, ToolSnap, ToolFit, ToolAddText,
+                ToolRipple, ToolOverwrite, ToolSnap, ToolFit, ToolAddText, ToolAddAdjustment,
                 TimelineModesDivider, TimelineTextDivider,
             })
             {
@@ -380,6 +380,9 @@ public sealed partial class TimelineHeaderBarControl : UserControl, IEditorPanel
         var text = new MenuFlyoutItem { Text = "Add text" };
         text.Click += AddText_Click;
         menu.Items.Add(text);
+        var adjustment = new MenuFlyoutItem { Text = "Add adjustment layer" };
+        adjustment.Click += AddAdjustment_Click;
+        menu.Items.Add(adjustment);
         WindowPopout.ShowMenuAt(menu, ToolOverflowButton, PopoutSide.Bottom, PopoutAlignment.Right);
     }
 
@@ -461,6 +464,7 @@ public sealed partial class TimelineHeaderBarControl : UserControl, IEditorPanel
     private void Split_Click(object sender, RoutedEventArgs e) => RaiseCommand(EditorCommand.SplitAtPlayhead);
     private void ToolFit_Click(object sender, RoutedEventArgs e) => RaiseCommand(EditorCommand.FitTimeline);
     private void AddText_Click(object sender, RoutedEventArgs e) => RaiseCommand(EditorCommand.AddTextAtPlayhead);
+    private void AddAdjustment_Click(object sender, RoutedEventArgs e) => RaiseCommand(EditorCommand.AddAdjustmentLayer);
 
     private void ToolRipple_Click(object sender, RoutedEventArgs e)
     {

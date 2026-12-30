@@ -89,30 +89,39 @@ public sealed partial class MediaLibraryControl
 
         var matchedTags = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
         List<MediaEntryItem> items;
+        var nameMatches = new List<MediaEntryItem>(queryResult.Items.Count);
+        foreach (var r in queryResult.Items)
+        {
+            if (!byId.TryGetValue(r.Entry.Id, out var item)) continue;
+            nameMatches.Add(item);
+            if (r.MatchedTags.Count > 0)
+                matchedTags[item.Id] = r.MatchedTags;
+        }
+
+        HashSet<string>? facetAllowedIds = null;
         if (_mediaDeepSearchRefs is not null)
         {
             items = [];
-            var filterAllowed = _mediaFilter.HasActiveFacetFilters
+            facetAllowedIds = _mediaFilter.HasActiveFacetFilters
                 ? MediaLibraryQuery.Execute(session, _currentMediaFolderId, _mediaViewState, _mediaFilter with { SearchText = "" }).Items
                     .Select(x => x.Entry.Id).ToHashSet(StringComparer.Ordinal)
                 : null;
             foreach (var refId in _mediaDeepSearchRefs)
             {
-                if (filterAllowed is not null && !filterAllowed.Contains(refId)) continue;
+                if (facetAllowedIds is not null && !facetAllowedIds.Contains(refId)) continue;
                 if (byId.TryGetValue(refId, out var item) && !items.Contains(item))
                     items.Add(item);
+            }
+            foreach (var nameItem in nameMatches)
+            {
+                if (facetAllowedIds is not null && !facetAllowedIds.Contains(nameItem.Id)) continue;
+                if (!items.Contains(nameItem))
+                    items.Add(nameItem);
             }
         }
         else
         {
-            items = new List<MediaEntryItem>(queryResult.Items.Count);
-            foreach (var r in queryResult.Items)
-            {
-                if (!byId.TryGetValue(r.Entry.Id, out var item)) continue;
-                items.Add(item);
-                if (r.MatchedTags.Count > 0)
-                    matchedTags[item.Id] = r.MatchedTags;
-            }
+            items = nameMatches;
         }
         _mediaMatchedTags = matchedTags;
 
@@ -231,9 +240,14 @@ public sealed partial class MediaLibraryControl
             }
         }
 
-        if (items.Count > 0)
+        var deepResultCount = 0;
+        if (_mediaDeepSearchRefs is not null)
         {
-            if (_mediaViewState.GroupBy == MediaLibraryGroupBy.Type && _mediaDeepSearchRefs is null)
+            deepResultCount = RenderDeepSearchResults(byId, facetAllowedIds, nameMatches);
+        }
+        else if (items.Count > 0)
+        {
+            if (_mediaViewState.GroupBy == MediaLibraryGroupBy.Type)
             {
                 var groups = MediaKindGroup.FromItems(items);
                 foreach (var group in groups)
@@ -256,10 +270,10 @@ public sealed partial class MediaLibraryControl
 
         var reason = MediaLibraryScope.EmptyReason(
             _allMediaItems.Count,
-            items.Count,
+            _mediaDeepSearchRefs is not null ? deepResultCount : items.Count,
             _visibleSubfolders.Count,
             hasActiveFilters: filteringOrSearching);
-        if (_mediaDeepSearchRefs is not null && items.Count == 0 && !string.IsNullOrEmpty(_mediaDeepSearchQuery))
+        if (_mediaDeepSearchRefs is not null && deepResultCount == 0 && !string.IsNullOrEmpty(_mediaDeepSearchQuery))
         {
             SetMediaEmptySearchMissCopy(_mediaDeepSearchQuery);
             MediaEmpty.Visibility = Visibility.Visible;
@@ -270,7 +284,14 @@ public sealed partial class MediaLibraryControl
             MediaEmpty.Visibility = reason == MediaLibraryEmptyReason.None ? Visibility.Collapsed : Visibility.Visible;
         }
 
-        if (filteringOrSearching)
+        if (_mediaDeepSearchRefs is not null)
+        {
+            var label = deepResultCount == 1 ? "1 match" : $"{deepResultCount} matches";
+            MediaSearchStatus.Text = label;
+            MediaScopeBadgeText.Text = label;
+            MediaScopeBadge.Visibility = Visibility.Visible;
+        }
+        else if (filteringOrSearching)
         {
             MediaSearchStatus.Text = $"{items.Count} of {_allMediaItems.Count} items";
             MediaScopeBadgeText.Text = $"{items.Count} of {_allMediaItems.Count}";
@@ -278,7 +299,7 @@ public sealed partial class MediaLibraryControl
         }
         else
         {
-            MediaSearchStatus.Text = MediaLibraryScope.CountLabel(_visibleSubfolders.Count, items.Count);
+            UpdateMediaStatusLineForIndexing();
             MediaScopeBadge.Visibility = Visibility.Collapsed;
         }
 
@@ -370,10 +391,7 @@ public sealed partial class MediaLibraryControl
         _renamingFolderId = null;
         _renamingMediaId = null;
         if (_mediaDeepSearchRefs is not null)
-        {
-            _mediaDeepSearchRefs = null;
-            _mediaDeepSearchQuery = null;
-        }
+            ClearDeepSearchState();
         RefreshMediaWorkspace();
         _ = LoadMediaThumbnailsAsync(_visibleOrderedMedia);
     }
@@ -660,6 +678,10 @@ public sealed partial class MediaLibraryControl
             };
             ToolTipService.SetToolTip(failedWell, BuildFailedTooltip(item));
             thumbWell.Children.Add(failedWell);
+        }
+        else if (item.IsAdjustmentLayer)
+        {
+            thumbWell.Children.Add(AdjustmentThumbnail(AppTheme.IconSize.Display));
         }
         else if (item.IsOffline)
         {
@@ -1059,6 +1081,12 @@ public sealed partial class MediaLibraryControl
             ToolTipService.SetToolTip(failedThumb, BuildFailedTooltip(item));
             thumbEl = failedThumb;
         }
+        else if (item.IsAdjustmentLayer)
+        {
+            thumbEl = AdjustmentThumbnail(AppTheme.IconSize.SmMd);
+            thumbEl.Width = thumbW;
+            thumbEl.Height = thumbH;
+        }
         else if (item.IsOffline)
         {
             thumbEl = RelinkMediaDialog.BuildHatchedOfflineWell(thumbW, thumbH);
@@ -1394,7 +1422,8 @@ public sealed partial class MediaLibraryControl
             if (isRenaming) return;
             _pendingPlainClickMediaId = null;
             args.Handled = true;
-            OpenSourceTabRequested?.Invoke(this, item);
+            if (item.IsAdjustmentLayer) InsertAtPlayheadRequested?.Invoke(this, item);
+            else OpenSourceTabRequested?.Invoke(this, item);
         };
 
         element.RightTapped += (_, args) =>
@@ -1771,6 +1800,19 @@ public sealed partial class MediaLibraryControl
 
     // --- Thumbnails ---
 
+    private static Border AdjustmentThumbnail(double iconSize) => new()
+    {
+        Background = AppTheme.Accent.SelectedBrush,
+        CornerRadius = AppTheme.CornerRadius.Xs,
+        Child = new FluentIcon
+        {
+            Width = iconSize,
+            Height = iconSize,
+            Icon = Icons.LayerDiagonal,
+            Fill = AppTheme.Accent.ReadableBrush,
+        },
+    };
+
     private async Task LoadMediaThumbnailsAsync(IReadOnlyList<MediaEntryItem> items)
     {
         var generation = ++_thumbnailGeneration;
@@ -1781,7 +1823,7 @@ public sealed partial class MediaLibraryControl
         foreach (var item in items)
         {
             if (generation != _thumbnailGeneration) return;
-            if (!item.IsVisual || item.HasThumbnail || item.IsOffline || item.IsGenerating || item.IsGenerationFailed
+            if (item.IsAdjustmentLayer || !item.IsVisual || item.HasThumbnail || item.IsOffline || item.IsGenerating || item.IsGenerationFailed
                 || string.IsNullOrEmpty(item.SourcePath) || !File.Exists(item.SourcePath))
                 continue;
             var seconds = MediaPosterTimes.Primary(item.DurationSeconds);

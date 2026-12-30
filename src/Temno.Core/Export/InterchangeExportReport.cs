@@ -44,12 +44,13 @@ internal sealed class InterchangeOmissionTally
     private readonly List<(string Timeline, int Count)> _nestedSpeed = [];
     private readonly List<(string Timeline, string Reason)> _clips = [];
 
-    /// <summary>Records the markers and rendered transitions of a timeline the file contains.</summary>
-    public void TimelineWritten(Timeline timeline)
+    /// <summary>Only resolved cuts affect playback. Count each sequence once, including nested stories.</summary>
+    public void TimelineWritten(Timeline timeline, int markersWritten, int transitionsWritten)
     {
-        if (timeline.Markers.Count > 0)
-            _markers.Add((timeline.Name, timeline.Markers.Count));
-        var transitions = timeline.ResolvedTransitions.Count;
+        var markers = timeline.Markers.Count - markersWritten;
+        if (markers > 0)
+            _markers.Add((timeline.Name, markers));
+        var transitions = timeline.ResolvedTransitions.Count - transitionsWritten;
         if (transitions > 0)
             _transitions.Add((timeline.Name, transitions));
     }
@@ -74,14 +75,14 @@ internal sealed class InterchangeOmissionTally
             list.Add(new InterchangeOmission(
                 InterchangeOmissionKinds.Markers,
                 _markers.Sum(m => m.Count),
-                $"{formatName} export does not carry timeline markers ({PerTimeline(_markers)})."));
+                $"{formatName} left out markers outside the exported timeline ({PerTimeline(_markers)})."));
         }
         if (_transitions.Count > 0)
         {
             list.Add(new InterchangeOmission(
                 InterchangeOmissionKinds.Transitions,
                 _transitions.Sum(t => t.Count),
-                $"{formatName} export does not carry transitions; the clips meet as hard cuts ({PerTimeline(_transitions)})."));
+                $"{formatName} could not represent these transitions at their cuts ({PerTimeline(_transitions)})."));
         }
         if (_nestedSpeed.Count > 0)
         {

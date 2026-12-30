@@ -320,7 +320,8 @@ public sealed class MediaEntryItem : INotifyPropertyChanged
     private readonly string? _generationOperation;
     private readonly string? _generationStatus;
     public string? GenerationStatus => _generationStatus;
-    public string KindLabel => Temno.Core.Ui.ImageGenerationStatusLabel.Format(
+    public bool IsAdjustmentLayer => Kind == "image" && Clip.IsAdjustmentReference(Id);
+    public string KindLabel => IsAdjustmentLayer ? "Drag to timeline" : Temno.Core.Ui.ImageGenerationStatusLabel.Format(
         Kind, IsLinked, _generationOperation, _generationStatus, IsBlocked, IsOffline, HasGenerationContext);
 
     /// <summary>Segoe MDL2 glyph for the media kind, shown until (or when no) thumbnail loads.</summary>
@@ -340,7 +341,8 @@ public sealed class MediaEntryItem : INotifyPropertyChanged
         _ => "ms-appx:///Assets/icons/file-generic.svg",
     });
 
-    public Temno.App.Controls.Shared.IconDefinition TypeIcon => Kind?.ToLowerInvariant() switch
+    public Temno.App.Controls.Shared.IconDefinition TypeIcon => IsAdjustmentLayer
+        ? Temno.App.Controls.Shared.Icons.LayerDiagonal : Kind?.ToLowerInvariant() switch
     {
         "video" => Temno.App.Controls.Shared.Icons.Video,
         "audio" => Temno.App.Controls.Shared.Icons.MusicNote2,

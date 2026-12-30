@@ -14,9 +14,9 @@ namespace Temno.Media.Effects;
 /// <c>color.saturation</c>, <c>color.temperature</c>, <c>color.vibrance</c>,
 /// <c>color.highlightsShadows</c>, <c>color.blacksWhites</c>, <c>color.curves</c>,
 /// <c>color.wheels</c>, <c>color.hueCurves</c>, <c>color.lut</c>) with deterministic fall-through
-/// to the CPU oracle for spatial effects or device failures.
+/// to the CPU oracle for unsupported spatial effects or device failures. Glow uses separate compute passes.
 /// </summary>
-public sealed class GpuEffectsRenderer : IFrameEffectsRenderer, IDisposable
+public sealed partial class GpuEffectsRenderer : IFrameEffectsRenderer, IDisposable
 {
     public static readonly HashSet<string> GpuSupportedTypes = new(StringComparer.Ordinal)
     {
@@ -31,6 +31,7 @@ public sealed class GpuEffectsRenderer : IFrameEffectsRenderer, IDisposable
         "color.wheels",
         "color.hueCurves",
         "color.lut",
+        "stylize.glow",
     };
 
     private static readonly Lazy<byte[]> ColorShaderBytecode = new(() =>
@@ -113,6 +114,19 @@ public sealed class GpuEffectsRenderer : IFrameEffectsRenderer, IDisposable
         return true;
     }
 
+    /// <summary>
+    /// A stack with an effect mask runs whole on the CPU reference, which is exact by construction
+    /// (DESIGN.md § Preview vs export, R2). Unmasked stacks take the GPU path below unchanged.
+    /// </summary>
+    public VideoFrame Apply(VideoFrame source, IReadOnlyList<Effect>? effects, int clipRelativeFrame, MaskSpace maskSpace)
+    {
+        if (MaskMath.AnyEffectMasked(effects))
+            return _cpuOracle.Apply(source, effects, clipRelativeFrame, OutputPool, maskSpace);
+        if (effects is not null && effects.Any(e => e.Enabled && e.Type == "blur.mosaic"))
+            return ApplyMixedStack(source, effects, clipRelativeFrame, maskSpace);
+        return Apply(source, effects, clipRelativeFrame);
+    }
+
     public VideoFrame Apply(VideoFrame source, IReadOnlyList<Effect>? effects, int clipRelativeFrame)
     {
         ArgumentNullException.ThrowIfNull(source);
@@ -120,14 +134,15 @@ public sealed class GpuEffectsRenderer : IFrameEffectsRenderer, IDisposable
             throw new ArgumentOutOfRangeException(nameof(clipRelativeFrame));
 
         // An empty or fully-bypassed stack is identity: return the source frame without cloning or
-        // initializing D3D11.
-        if (!CpuEffectsRenderer.HasEnabledEffect(effects))
+        // initializing D3D11. A masked stack never reaches the shader, which has no masks: the CPU reference
+        // validates and applies them over the whole frame, as its own three-argument overload does.
+        if (!CpuEffectsRenderer.HasEnabledEffect(effects) || MaskMath.AnyEffectMasked(effects))
             return _cpuOracle.Apply(source, effects, clipRelativeFrame, OutputPool);
 
-        if (CanAccelerate(effects))
+        if (CanAccelerate(effects) && !effects.Any(e => e.Enabled && e.Type == "stylize.glow"))
             return ApplyGpuOrFallback(source, effects, clipRelativeFrame);
 
-        if (!HasAnyGpuColorEffect(effects))
+        if (!HasAnyGpuEffect(effects))
             return _cpuOracle.Apply(source, effects, clipRelativeFrame, OutputPool);
 
         // Mixed color + spatial stack: preserve exact stack order while still running contiguous
@@ -135,7 +150,7 @@ public sealed class GpuEffectsRenderer : IFrameEffectsRenderer, IDisposable
         return ApplyMixedStack(source, effects, clipRelativeFrame);
     }
 
-    private static bool HasAnyGpuColorEffect(IReadOnlyList<Effect> effects)
+    private static bool HasAnyGpuEffect(IReadOnlyList<Effect> effects)
     {
         for (var i = 0; i < effects.Count; i++)
         {
@@ -146,7 +161,8 @@ public sealed class GpuEffectsRenderer : IFrameEffectsRenderer, IDisposable
         return false;
     }
 
-    private VideoFrame ApplyMixedStack(VideoFrame source, IReadOnlyList<Effect> effects, int clipRelativeFrame)
+    private VideoFrame ApplyMixedStack(
+        VideoFrame source, IReadOnlyList<Effect> effects, int clipRelativeFrame, MaskSpace? maskSpace = null)
     {
         var current = source;
         var run = new List<Effect>(effects.Count);
@@ -161,6 +177,16 @@ public sealed class GpuEffectsRenderer : IFrameEffectsRenderer, IDisposable
                     continue;
                 }
 
+                // Glow samples a neighbourhood of the preceding run's quantized output.
+                if (effects[i].Type == "stylize.glow")
+                {
+                    var glowing = ApplyGlowOrFallback(current, effects[i++], clipRelativeFrame);
+                    if (!ReferenceEquals(glowing, current) && !ReferenceEquals(current, source))
+                        current.Dispose();
+                    current = glowing;
+                    continue;
+                }
+
                 var isGpuRun = GpuSupportedTypes.Contains(effects[i].Type);
                 run.Clear();
                 while (i < effects.Count)
@@ -170,7 +196,7 @@ public sealed class GpuEffectsRenderer : IFrameEffectsRenderer, IDisposable
                         i++;
                         continue;
                     }
-                    if (GpuSupportedTypes.Contains(effects[i].Type) != isGpuRun)
+                    if (effects[i].Type == "stylize.glow" || GpuSupportedTypes.Contains(effects[i].Type) != isGpuRun)
                         break;
                     run.Add(effects[i]);
                     i++;
@@ -180,7 +206,7 @@ public sealed class GpuEffectsRenderer : IFrameEffectsRenderer, IDisposable
 
                 var next = isGpuRun
                     ? ApplyGpuOrFallback(current, run, clipRelativeFrame)
-                    : _cpuOracle.Apply(current, run, clipRelativeFrame, OutputPool);
+                    : _cpuOracle.Apply(current, run, clipRelativeFrame, OutputPool, maskSpace);
 
                 if (!ReferenceEquals(next, current) && !ReferenceEquals(current, source))
                     current.Dispose();
@@ -253,9 +279,16 @@ public sealed class GpuEffectsRenderer : IFrameEffectsRenderer, IDisposable
         bool isBgra,
         in DispatchPlan plan)
     {
-        var context = _context!;
         UploadInputPixels(source.Data.AsSpan(0, requiredBytes), pixelCount);
         EnsureOutputBuffers(pixelCount);
+        DispatchColor(_inputSrv!, _outputUav!, source.Width, source.Height, isBgra, plan);
+        return ReadBackLocked(source, requiredBytes);
+    }
+
+    private void DispatchColor(ID3D11ShaderResourceView input, ID3D11UnorderedAccessView output,
+        int width, int height, bool isBgra, in DispatchPlan plan)
+    {
+        var context = _context!;
         UploadOps(CollectionsMarshal.AsSpan(plan.Ops));
         UploadCurves(plan.CurveFloats is { Count: > 0 } cf ? CollectionsMarshal.AsSpan(cf) : default);
         UploadHuePoints(plan.HuePoints is { Count: > 0 } hp ? CollectionsMarshal.AsSpan(hp) : default);
@@ -263,23 +296,23 @@ public sealed class GpuEffectsRenderer : IFrameEffectsRenderer, IDisposable
 
         WriteConstants(new GpuConstants
         {
-            Width = (uint)source.Width,
-            Height = (uint)source.Height,
+            Width = (uint)width,
+            Height = (uint)height,
             IsBgra = isBgra ? 1u : 0u,
             OpCount = (uint)plan.Ops.Count,
         });
 
         context.CSSetShader(_shader);
-        context.CSSetShaderResource(0, _inputSrv);
+        context.CSSetShaderResource(0, input);
         context.CSSetShaderResource(1, _opSrv);
         context.CSSetShaderResource(2, _curveSrv);
         context.CSSetShaderResource(3, _hueSrv);
         context.CSSetShaderResource(4, _lutSrv);
-        context.CSSetUnorderedAccessView(0, _outputUav);
+        context.CSSetUnorderedAccessView(0, output);
         context.CSSetConstantBuffer(0, _constantBuffer);
 
-        var groupsX = ((uint)source.Width + 7) / 8;
-        var groupsY = ((uint)source.Height + 7) / 8;
+        var groupsX = ((uint)width + 7) / 8;
+        var groupsY = ((uint)height + 7) / 8;
         context.Dispatch(groupsX, groupsY, 1);
 
         context.CSSetShaderResource(0, null);
@@ -289,7 +322,11 @@ public sealed class GpuEffectsRenderer : IFrameEffectsRenderer, IDisposable
         context.CSSetShaderResource(4, null);
         context.CSSetUnorderedAccessView(0, null);
         context.CSSetShader(null);
+    }
 
+    private unsafe VideoFrame ReadBackLocked(VideoFrame source, int requiredBytes)
+    {
+        var context = _context!;
         var output = OutputPool?.Rent(source.Width, source.Height, source.PixelFormat)
             ?? new VideoFrame(source.Width, source.Height, new byte[requiredBytes], source.PixelFormat);
         try
@@ -626,7 +663,8 @@ public sealed class GpuEffectsRenderer : IFrameEffectsRenderer, IDisposable
 
     private void EnsureDevice()
     {
-        if (_initAttempted) return;
+        // The first request can race preview preparation. An attempt in
+        // progress is not a failed device and must not switch that frame to CPU.
         lock (_gate)
         {
             if (_initAttempted) return;
@@ -638,9 +676,9 @@ public sealed class GpuEffectsRenderer : IFrameEffectsRenderer, IDisposable
                 return;
             }
 
-            if (!_caps.CanGpuColorEffects)
+            if (!_caps.D3D11ComputeAvailable)
             {
-                _lastGpuError = _caps.D3D11Error ?? "D3D11 unavailable";
+                _lastGpuError = _caps.D3D11Error ?? _caps.DescribeUserUnavailableReason();
                 return;
             }
 
@@ -650,7 +688,7 @@ public sealed class GpuEffectsRenderer : IFrameEffectsRenderer, IDisposable
                     null,
                     DriverType.Hardware,
                     DeviceCreationFlags.BgraSupport,
-                    [FeatureLevel.Level_11_0],
+                    [HardwareCapabilities.RequiredComputeFeatureLevel],
                     out _device,
                     out _context);
                 if (!hr.Success || _device is null || _context is null)
@@ -658,13 +696,14 @@ public sealed class GpuEffectsRenderer : IFrameEffectsRenderer, IDisposable
                     _lastGpuError = "D3D11CreateDevice failed: " + hr;
                     return;
                 }
+                if (_device.FeatureLevel < HardwareCapabilities.RequiredComputeFeatureLevel)
+                {
+                    _lastGpuError = $"D3D11 feature level {HardwareCapabilities.FormatFeatureLevel(_device.FeatureLevel)} is below {HardwareCapabilities.FormatFeatureLevel(HardwareCapabilities.RequiredComputeFeatureLevel)} required for compute shaders";
+                    DisposeDevice();
+                    return;
+                }
 
-                _shader = _device.CreateComputeShader(ColorShaderBytecode.Value.AsSpan());
-                _constantBuffer = _device.CreateBuffer(new BufferDescription(
-                    (uint)Marshal.SizeOf<GpuConstants>(),
-                    BindFlags.ConstantBuffer,
-                    ResourceUsage.Dynamic,
-                    CpuAccessFlags.Write));
+                CreateColorShader();
                 _gpuReady = true;
             }
             catch (Exception ex)
@@ -673,6 +712,16 @@ public sealed class GpuEffectsRenderer : IFrameEffectsRenderer, IDisposable
                 DisposeDevice();
             }
         }
+    }
+
+    private void CreateColorShader()
+    {
+        _shader = _device!.CreateComputeShader(ColorShaderBytecode.Value.AsSpan());
+        _constantBuffer = _device.CreateBuffer(new BufferDescription(
+            (uint)Marshal.SizeOf<GpuConstants>(),
+            BindFlags.ConstantBuffer,
+            ResourceUsage.Dynamic,
+            CpuAccessFlags.Write));
     }
 
     private void InvalidateAfterFailure()
@@ -694,6 +743,7 @@ public sealed class GpuEffectsRenderer : IFrameEffectsRenderer, IDisposable
 
     private void DisposeOutputBuffers()
     {
+        DisposeGlowBuffers();
         _stagingBuffer?.Dispose(); _stagingBuffer = null;
         _outputUav?.Dispose(); _outputUav = null;
         _outputBuffer?.Dispose(); _outputBuffer = null;
@@ -723,6 +773,7 @@ public sealed class GpuEffectsRenderer : IFrameEffectsRenderer, IDisposable
     private void DisposeDevice()
     {
         DisposeWorkingBuffers();
+        DisposeGlowShaders();
         _constantBuffer?.Dispose(); _constantBuffer = null;
         _shader?.Dispose(); _shader = null;
         _context?.Dispose(); _context = null;

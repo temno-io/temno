@@ -151,17 +151,127 @@ public sealed class RippleDeleteRangesToolTests : IDisposable
         Assert.Equal([(350, 100, 0)], On(session, 1));
     }
 
+    // An unrelated clip on the partner's track is never cut. Here nothing linked has to move past it, so the cut
+    // goes ahead and the clip keeps its place (the old rule refused this).
     [Fact]
-    public void A_partner_track_holding_an_unrelated_clip_inside_the_cut_refuses_and_changes_nothing()
+    public void An_unrelated_clip_on_a_partner_track_keeps_its_place_and_the_cut_goes_ahead()
     {
         var session = Layout((0, Picture("X", 0, 300)), (2, Sound("XA", 0, 100)), (2, Sound("Music", 100, 200)));
         Link(session, "X", "XA");
 
         var result = Run("""{"clipId":"X","ranges":[[150,200]]}""");
+        Assert.False(result.IsError, result.Content[0].Text);
+        Assert.Equal([(0, 150, 0), (150, 100, 200)], On(session, 0));
+        Assert.Equal([(0, 100, 0), (100, 200, 0)], On(session, 2));
+    }
+
+    // The picture's linked sound has to move left with it, into a clip that is not theirs: cutting that clip and
+    // leaving the sound behind are both wrong, so nothing is cut (D-1).
+    [Fact]
+    public void A_linked_clip_that_would_run_into_an_unrelated_clip_refuses_and_changes_nothing()
+    {
+        var session = Layout((0, Picture("X", 100, 300)), (2, Sound("Music", 0, 100)), (2, Sound("XA", 100, 300)));
+        Link(session, "X", "XA");
+
+        var result = Run("""{"trackIndex":0,"ranges":[[20,60]]}""");
         Assert.True(result.IsError);
         Assert.Contains("Nothing was cut: track 2 (A1) holds clip Music inside the cut, and it is not linked to the clips being cut.", result.Content[0].Text);
+        Assert.Equal([(100, 300, 0)], On(session, 0));
+        Assert.Equal([(0, 100, 0), (100, 300, 0)], On(session, 2));
+        // The refusal left no undo step: only the two that built the fixture are there.
+        var steps = 0;
+        for (; session.CanUndo(); steps++) session.Undo();
+        Assert.Equal(2, steps);
+    }
+
+    // The Mac's rule for its sync-locked tracks: they shift along and their content is not cut.
+    [Fact]
+    public void A_sync_locked_track_shifts_with_the_cut_and_is_never_cut()
+    {
+        var session = Layout(
+            (0, Picture("X", 0, 300)), (2, Sound("XA", 0, 300)),
+            (1, Picture("Title", 200, 60)), (3, Sound("Bed", 0, 300)));
+        Link(session, "X", "XA");
+
+        var result = Run("""{"clipId":"X","ranges":[[100,150]]}""");
+        Assert.False(result.IsError, result.Content[0].Text);
+        Assert.Equal([(0, 100, 0), (100, 150, 150)], On(session, 0));
+        Assert.Equal(On(session, 0), On(session, 2));
+        Assert.Equal([(150, 60, 0)], On(session, 1));
+        // The bed runs across the cut: it stays whole and where it was.
+        Assert.Equal([(0, 300, 0)], On(session, 3));
+
+        Assert.False(ToolExecutor.Execute("undo", new JsonObject()).IsError);
+        Assert.Equal([(200, 60, 0)], On(session, 1));
+    }
+
+    // The case the old rule refused: track 3 is reached only because a later linked clip moves, and it holds an
+    // unrelated clip inside the cut. That clip keeps its place and the later pair moves together.
+    [Fact]
+    public void A_track_reached_only_through_a_later_linked_clip_keeps_its_unrelated_clip()
+    {
+        var session = Layout(
+            (0, Picture("X", 0, 300)), (2, Sound("XA", 0, 300)),
+            (0, Picture("Y", 300, 300)), (3, Sound("Sting", 100, 100)), (3, Sound("YA", 300, 300)));
+        Link(session, "X", "XA");
+        Link(session, "Y", "YA");
+
+        var result = Run("""{"trackIndex":0,"ranges":[[100,150]]}""");
+        Assert.False(result.IsError, result.Content[0].Text);
+        Assert.Equal([(0, 100, 0), (100, 150, 150), (250, 300, 0)], On(session, 0));
+        Assert.Equal([(100, 100, 0), (250, 300, 0)], On(session, 3));
+    }
+
+    [Fact]
+    public void A_sync_locked_track_that_cannot_shift_refuses_and_ignoreSyncLockedTracks_leaves_it_in_place()
+    {
+        var session = Layout(
+            (0, Picture("X", 0, 300)), (2, Sound("XA", 0, 300)),
+            (3, Sound("Bed", 0, 400)), (3, Sound("Sting", 400, 50)));
+        Link(session, "X", "XA");
+
+        var refused = Run("""{"clipId":"X","ranges":[[100,150]]}""");
+        Assert.True(refused.IsError);
+        Assert.Contains("Nothing was cut: sync-locked track 3 (A2) cannot shift with the cut, because clip Sting would run into clip Bed, which runs across the cut.", refused.Content[0].Text);
+        Assert.Contains("Pass ignoreSyncLockedTracks: [3]", refused.Content[0].Text);
         Assert.Equal([(0, 300, 0)], On(session, 0));
-        Assert.Equal([(0, 100, 0), (100, 200, 0)], On(session, 2));
+        Assert.Equal([(0, 400, 0), (400, 50, 0)], On(session, 3));
+
+        var result = Run("""{"clipId":"X","ranges":[[100,150]],"ignoreSyncLockedTracks":[3]}""");
+        Assert.False(result.IsError, result.Content[0].Text);
+        Assert.Equal([(0, 100, 0), (100, 150, 150)], On(session, 0));
+        Assert.Equal(On(session, 0), On(session, 2));
+        Assert.Equal([(0, 400, 0), (400, 50, 0)], On(session, 3));
+    }
+
+    [Fact]
+    public void A_track_with_sync_lock_off_stays_in_place()
+    {
+        var session = Layout((0, Picture("X", 0, 300)), (1, Picture("Title", 200, 60)));
+        session.ActiveTimeline.Tracks[1].SyncLocked = false;
+
+        var result = Run("""{"clipId":"X","ranges":[[100,150]]}""");
+        Assert.False(result.IsError, result.Content[0].Text);
+        Assert.Equal([(200, 60, 0)], On(session, 1));
+    }
+
+    [Fact]
+    public void Timeline_markers_follow_the_cut()
+    {
+        var session = Layout((0, Picture("X", 0, 300)));
+        foreach (var frame in new[] { 10, 120, 200 })
+            Assert.True(EditCommands.AddMarker(session, frame, $"m{frame}").Ok);
+        Assert.True(EditCommands.AddMarker(session, 90, "span", endFrame: 260).Ok);
+
+        var result = Run("""{"clipId":"X","ranges":[[100,150]]}""");
+        Assert.False(result.IsError, result.Content[0].Text);
+        // The marker inside the removed span goes with it; the span marker keeps what is left of it.
+        Assert.Equal(
+            [("m10", 10, (int?)null), ("span", 90, 210), ("m200", 150, null)],
+            session.ActiveTimeline.Markers.OrderBy(m => m.Frame).Select(m => (m.Name!, m.Frame, m.EndFrame)).ToList());
+
+        Assert.False(ToolExecutor.Execute("undo", new JsonObject()).IsError);
+        Assert.Equal([10, 90, 120, 200], session.ActiveTimeline.Markers.Select(m => m.Frame).OrderBy(f => f).ToList());
     }
 
     // A J-cut: the sound starts before its picture. Cutting the picture track's empty lead-in moves the picture, so the
@@ -204,16 +314,18 @@ public sealed class RippleDeleteRangesToolTests : IDisposable
         Assert.Equal([(0, 300, 0)], On(session, 2));
     }
 
+    // As on the Mac, the exemption is from shifting along. A clip linked to the cut is still cut with it.
     [Fact]
-    public void IgnoreSyncLockedTracks_is_accepted_and_changes_nothing()
+    public void IgnoreSyncLockedTracks_never_exempts_a_linked_partner()
     {
         var session = Layout((0, Picture("V", 0, 300)), (2, Sound("A", 0, 300)));
         Link(session, "V", "A");
         var result = Run("""{"clipId":"V","ranges":[[100,150]],"ignoreSyncLockedTracks":[2]}""");
         Assert.False(result.IsError, result.Content[0].Text);
+        Assert.Equal([(0, 100, 0), (100, 150, 150)], On(session, 0));
         Assert.Equal(On(session, 0), On(session, 2));
         var schema = McpToolRegistry.Tools.Single(t => t.Name == "ripple_delete_ranges").InputSchema;
-        Assert.Contains("Windows has no sync lock", schema["properties"]!["ignoreSyncLockedTracks"]!["description"]!.GetValue<string>());
+        Assert.Contains("exempt from sync lock for this call", schema["properties"]!["ignoreSyncLockedTracks"]!["description"]!.GetValue<string>());
     }
 
     [Theory]

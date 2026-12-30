@@ -226,7 +226,7 @@ public static class ExportEncodeArguments
              + $"\"{outputPath}\"";
     }
 
-    private static string CopyColorFlags(bool hdr) => hdr
+    internal static string CopyColorFlags(bool hdr) => hdr
         ? "-color_primaries bt2020 -color_trc arib-std-b67 -colorspace bt2020nc -color_range tv "
         : "-color_primaries bt709 -color_trc bt709 -colorspace bt709 -color_range tv ";
 

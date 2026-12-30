@@ -114,7 +114,13 @@ public sealed class FfmpegMediaProbe : IMediaProbe
             DecodedHeight: shape.DecodedHeight,
             Rotation: shape.Rotation,
             SampleAspect: shape.SampleAspect
-        );
+        )
+        {
+            VideoStartTimestamp = ParseStartTime(videoStream?.StartTime),
+            VideoPixelFormat = videoStream?.PixelFormat,
+            VideoFieldOrder = videoStream?.FieldOrder,
+            VideoColorRange = videoStream?.ColorRange,
+        };
     }
 
     /// <summary>
@@ -245,6 +251,15 @@ public sealed class FfmpegMediaProbe : IMediaProbe
 
         [JsonPropertyName("codec_name")]
         public string? CodecName { get; set; }
+
+        [JsonPropertyName("pix_fmt")]
+        public string? PixelFormat { get; set; }
+
+        [JsonPropertyName("field_order")]
+        public string? FieldOrder { get; set; }
+
+        [JsonPropertyName("color_range")]
+        public string? ColorRange { get; set; }
 
         [JsonPropertyName("width")]
         public int? Width { get; set; }

@@ -220,7 +220,7 @@ public static class ExportMediaPreflight
                         && !activeScope.Overlaps(clip.StartFrame, clip.EndFrame)
                         && (inRangeTransitionClips is null || !inRangeTransitionClips.Contains(clip.Id)))
                         continue;
-                    if (string.IsNullOrEmpty(clip.MediaRef))
+                    if (clip.IsAdjustmentLayer || string.IsNullOrEmpty(clip.MediaRef))
                         continue;
 
                     var reachedByVideo = track.Type != ClipType.audio

@@ -7,9 +7,11 @@ using Temno.App.Controls;
 using Temno.App.Controls.Dialogs;
 using Temno.App.Controls.Editor;
 using Temno.App.Controls.Export;
+using Temno.App.Controls.MediaPanel;
 using Temno.App.Controls.TimelineChrome;
 using Temno.App.Services;
 using Temno.App.ViewModels;
+using Temno.Core.Captions;
 using Temno.Core.Editing;
 using Temno.Core.Models;
 using Temno.Core.Session;
@@ -26,6 +28,7 @@ public sealed partial class EditorPage : Page
 {
     private readonly EditorShellViewModel _vm = new();
     private readonly ExportCoordinator _exports = new();
+    private readonly EditorSearchIndexingCoordinator _searchIndexer;
     private readonly TimelineAudioLevelSampler _audioSampler;
     private readonly EditorShellLayoutController _layout;
     private readonly EditorSessionTimers _timers;
@@ -51,6 +54,7 @@ public sealed partial class EditorPage : Page
 
         try { InitializeComponent(); }
         catch (Exception ex) { CrashLog.Write("EditorPage.InitializeComponent", ex); throw; }
+        Inspector.MattePreviewChanged += (_, color) => Preview.PreviewMatte(color);
 
         _surfaces = [TitleBar, MediaRail, TimelineHeaderBar, AudioMeter];
         _layout = CreateLayoutController();
@@ -62,6 +66,9 @@ public sealed partial class EditorPage : Page
         _audioSampler = new TimelineAudioLevelSampler(
             () => AppSession.Current.Session is not null,
             frame => Preview.GetTimelineAudioLevels(frame));
+        _searchIndexer = new EditorSearchIndexingCoordinator(
+            () => AppSession.Current.Session,
+            snapshot => MediaRail.SetBackgroundIndexingStatus(snapshot));
 
         MediaRail.ConfigureExternalMediaReview(
             EditorDialogs.ChooseExternalMediaAsync,
@@ -86,6 +93,7 @@ public sealed partial class EditorPage : Page
         if (App.MainAppWindow?.AppWindow is { } appWindow) appWindow.Changed += AppWindow_Changed;
 
         _exports.Attach(DispatcherQueue);
+        _searchIndexer.Attach(DispatcherQueue);
         _layout.EnsureLoadedOnFirstLoad();
         RootGrid.Focus(FocusState.Programmatic);
         TimelineHeaderBar.ConfigureZoomSliderRange(Timeline.PixelsPerFrame, Timeline.MinPixelsPerFrame);
@@ -99,6 +107,7 @@ public sealed partial class EditorPage : Page
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
         _exports.Detach();
+        _searchIndexer.Detach();
         _layout.DetachSplitters();
         WireRightHandEvents(attach: false);
         if (App.MainAppWindow?.AppWindow is { } appWindow) appWindow.Changed -= AppWindow_Changed;
@@ -119,6 +128,7 @@ public sealed partial class EditorPage : Page
             Timeline.TransitionPreviewEnded += Timeline_TransitionPreviewEnded;
             Timeline.ViewportWidthChanged += Timeline_ViewportWidthChanged;
             Preview.PlaybackStateChanged += Preview_PlaybackStateChanged;
+            Preview.FindSimilarFramesRequested += Preview_FindSimilarFramesRequested;
             Preview.CaptionOverlayPositionChanged += Preview_CaptionOverlayPositionChanged;
             Preview.FrameCaptured += Preview_FrameCaptured;
             Preview.ClipTransformActivated += Preview_ClipTransformActivated;
@@ -126,6 +136,11 @@ public sealed partial class EditorPage : Page
             Preview.ClipTransformPreviewing += Preview_ClipTransformPreviewing;
             Preview.ClipTransformCommitted += Preview_ClipTransformCommitted;
             Preview.ClipTransformCanceled += Preview_ClipTransformCanceled;
+            MediaRail.OpenSourceAtSecondsRequested += MediaRail_OpenSourceAtSecondsRequested;
+            MediaRail.InsertSegmentAtPlayheadRequested += MediaRail_InsertSegmentAtPlayheadRequested;
+            MediaRail.OpenSearchSettingsRequested += MediaRail_OpenSearchSettingsRequested;
+            MediaRail.EditorCommandRequested += TitleBar_CommandRequested;
+            MediaRail.SplitAtFrameRequested += MediaRail_SplitAtFrameRequested;
             Inspector.RelinkRequested += Inspector_RelinkRequested;
             Inspector.ShowOfflineInMediaRequested += Inspector_ShowOfflineInMediaRequested;
             Inspector.RevealClipInTimelineRequested += Panel_RevealClipInTimelineRequested;
@@ -141,6 +156,7 @@ public sealed partial class EditorPage : Page
         Timeline.TransitionPreviewEnded -= Timeline_TransitionPreviewEnded;
         Timeline.ViewportWidthChanged -= Timeline_ViewportWidthChanged;
         Preview.PlaybackStateChanged -= Preview_PlaybackStateChanged;
+        Preview.FindSimilarFramesRequested -= Preview_FindSimilarFramesRequested;
         Preview.CaptionOverlayPositionChanged -= Preview_CaptionOverlayPositionChanged;
         Preview.FrameCaptured -= Preview_FrameCaptured;
         Preview.ClipTransformActivated -= Preview_ClipTransformActivated;
@@ -148,6 +164,11 @@ public sealed partial class EditorPage : Page
         Preview.ClipTransformPreviewing -= Preview_ClipTransformPreviewing;
         Preview.ClipTransformCommitted -= Preview_ClipTransformCommitted;
         Preview.ClipTransformCanceled -= Preview_ClipTransformCanceled;
+        MediaRail.OpenSourceAtSecondsRequested -= MediaRail_OpenSourceAtSecondsRequested;
+        MediaRail.InsertSegmentAtPlayheadRequested -= MediaRail_InsertSegmentAtPlayheadRequested;
+        MediaRail.OpenSearchSettingsRequested -= MediaRail_OpenSearchSettingsRequested;
+        MediaRail.EditorCommandRequested -= TitleBar_CommandRequested;
+        MediaRail.SplitAtFrameRequested -= MediaRail_SplitAtFrameRequested;
         Inspector.RelinkRequested -= Inspector_RelinkRequested;
         Inspector.ShowOfflineInMediaRequested -= Inspector_ShowOfflineInMediaRequested;
         Inspector.RevealClipInTimelineRequested -= Panel_RevealClipInTimelineRequested;
@@ -172,6 +193,7 @@ public sealed partial class EditorPage : Page
     protected override void OnNavigatedFrom(NavigationEventArgs e)
     {
         base.OnNavigatedFrom(e);
+        _searchIndexer.Dispose();
         Preview.DisposeResources();
         AppSession.Current.SessionChanged -= OnAppSessionChanged;
         AttachSessionSignal(null);
@@ -203,7 +225,7 @@ public sealed partial class EditorPage : Page
         StatusText.Text = _vm.StatusText;
         RefreshStatusPath();
         if (installTitleBar) InstallEditorTitleBar();
-        else if (App.MainAppWindow is not null) App.MainAppWindow.Title = _vm.TitleBarLabel;
+        else if (App.MainAppWindow is MainWindow main) main.SetEditorWindowTitle(_vm.TitleBarLabel);
         MediaRail.UpdateMediaItems(_vm.MediaItems);
     }
 
@@ -233,6 +255,7 @@ public sealed partial class EditorPage : Page
             Timeline.Bind(session);
             _layout.OnTimelineBoundFitHeight();
             Preview.Bind(session, resetMonitor: resetPreview);
+            _searchIndexer.IsPlaying = Preview.IsPlaying;
             Timeline.IsPlaying = Preview.IsPlaying;
             Inspector.Bind(session);
             BroadcastPlayhead(Timeline.PlayheadFrame);
@@ -240,6 +263,7 @@ public sealed partial class EditorPage : Page
         finally { _syncingPlayhead = false; }
 
         FinishSessionSync(applyVisibility: true, scrollActiveTab: true, focusTimeline: true);
+        _searchIndexer.Schedule(session, resetFirst: true);
     }
 
     private void RefreshAfterEdit()
@@ -264,6 +288,7 @@ public sealed partial class EditorPage : Page
         finally { _syncingPlayhead = false; }
 
         FinishSessionSync(applyVisibility: false, scrollActiveTab: tabsChanged, focusTimeline: false);
+        _searchIndexer.Schedule(session, resetFirst: false);
     }
 
     private void FinishSessionSync(bool applyVisibility, bool scrollActiveTab, bool focusTimeline)
@@ -328,12 +353,17 @@ public sealed partial class EditorPage : Page
     private void Preview_ClipTransformPreviewing(object? sender, string clipId) { _timers.MarkLivePreview(); Inspector.RefreshLiveTransformReadout(clipId); }
     private void Preview_ClipTransformCommitted(object? sender, string clipId) { _timers.ClearLivePreview(); RefreshAfterEdit(); }
     private void Preview_ClipTransformCanceled(object? sender, string clipId) { _timers.ClearLivePreview(); RefreshAfterEdit(); }
+    private void Preview_MaskEditorChanged(object? sender, MaskEditTarget? target) => Inspector.SetArmedMask(target);
+    private void Inspector_MaskEditRequested(object? sender, MaskEditTarget? target) => Preview.ArmMaskEditor(target);
     private void Preview_CaptionOverlayPositionChanged(object? sender, CaptionOverlayPositionEventArgs e) => MediaRail.SetCaptionOverlayPosition(e.CenterX, e.CenterY);
     private void Agent_ToolsMutated(object? sender, EventArgs e) => RequestSessionRefresh();
     private void Agent_OpenSettingsRequested(object? sender, EventArgs e) => _ = OpenSettingsAsync("agent");
     private void Agent_OpenAccountRequested(object? sender, EventArgs e) => _ = AccountDialog.ShowAsync(XamlRoot);
     private void Agent_CloseRequested(object? sender, EventArgs e) => _layout.SetAgentVisible(false);
-    private void Preview_PlaybackStateChanged(object? sender, EventArgs e) { Timeline.IsPlaying = Preview.IsPlaying; RefreshAudioMeter(force: true); }
+    private void Preview_PlaybackStateChanged(object? sender, EventArgs e) { _searchIndexer.IsPlaying = Preview.IsPlaying; Timeline.IsPlaying = Preview.IsPlaying; RefreshAudioMeter(force: true); }
+    private void Preview_FindSimilarFramesRequested(object? sender, EventArgs e) => ExecuteEditorCommand(EditorCommand.FindSimilarFrames);
+    private void MediaRail_OpenSearchSettingsRequested(object? sender, EventArgs e) => _ = OpenSettingsAsync("search");
+    private void MediaRail_SplitAtFrameRequested(object? sender, int frame) => SplitAllClipsAtFrame(frame);
     private async void Preview_FrameCaptured(object? sender, string path) { if (!string.IsNullOrWhiteSpace(path) && File.Exists(path)) await MediaRail.ImportPathsAsync([path]); }
     private void Timeline_TransitionPreviewing(object? sender, int frame) { _timers.MarkLivePreview(); if (Preview.IsTimelineMonitor && !Preview.IsPlaying) Preview.ShowFrameWithoutSeeking(frame); }
     private void Timeline_TransitionPreviewEnded(object? sender, EventArgs e) { if (Preview.IsTimelineMonitor) Preview.InvalidateCurrentFrame(); }
@@ -368,24 +398,32 @@ public sealed partial class EditorPage : Page
             RestoreEditorKeyboardFocus();
     }
 
-    private void MediaRail_OpenSourceTabRequested(object? sender, MediaEntryItem item)
+    private void MediaRail_OpenSourceTabRequested(object? sender, MediaEntryItem item) => OpenMediaInSource(item, seconds: null);
+    private void MediaRail_OpenSourceAtSecondsRequested(object? sender, MediaSourceSeekRequest req) => OpenMediaInSource(req.Item, req.SourceSeconds);
+
+    private void OpenMediaInSource(MediaEntryItem item, double? seconds)
     {
         var type = Enum.TryParse(item.Kind, ignoreCase: true, out ClipType parsed) ? parsed : (item.IsVisual ? ClipType.video : ClipType.audio);
-        Preview.OpenSourceTab(item.Id, item.Name, type, item.DurationSeconds);
+        var frame = seconds is double s && type is not (ClipType.image or ClipType.text) ? Math.Max(0, CaptionImporter.FrameFromSeconds(Math.Max(0, s), CurrentFrameRate().FramesPerSecond)) : 0;
+        Preview.OpenSourceTab(item.Id, item.Name, type, item.DurationSeconds, frame);
         _layout.SetFocusedPanel(EditorShellPanel.Preview);
-        StatusText.Text = item.IsOffline ? $"Source \u00b7 {item.Name} (offline)" : $"Source \u00b7 {item.Name}";
+        StatusText.Text = item.IsOffline ? $"Source \u00b7 {item.Name} (offline)"
+            : seconds.HasValue ? $"Source \u00b7 {item.Name} @ {TimelineGeometry.FormatTimecodeFull(frame, CurrentFrameRate().Nominal, AppSession.Current.Session?.ActiveTimeline.UsesDropFrame == true)}"
+            : $"Source \u00b7 {item.Name}";
     }
 
-    private void MediaRail_InsertAtPlayheadRequested(object? sender, MediaEntryItem item)
+    private void MediaRail_InsertAtPlayheadRequested(object? sender, MediaEntryItem item) => InsertMediaAtPlayhead(item, null, null);
+    private void MediaRail_InsertSegmentAtPlayheadRequested(object? sender, MediaSegmentInsertRequest req) => InsertMediaAtPlayhead(req.Item, req.StartSeconds, req.EndSeconds);
+
+    private void InsertMediaAtPlayhead(MediaEntryItem item, double? startSec, double? endSec)
     {
-        _vm.AgentVisible = false;
-        _vm.InspectorVisible = true;
-        _layout.ApplyPanelVisibility();
-        if (!Timeline.InsertLibraryMediaAtPlayhead(item.Id)) { StatusText.Text = "Could not add this media to the timeline."; return; }
-        Preview.ActivateTimelineTab();
-        _layout.SetFocusedPanel(EditorShellPanel.Timeline);
-        RootGrid.Focus(FocusState.Programmatic);
-        StatusText.Text = "Added " + item.Name + " at playhead";
+        _vm.AgentVisible = false; _vm.InspectorVisible = true; _layout.ApplyPanelVisibility();
+        var ok = startSec.HasValue && endSec.HasValue
+            ? Timeline.InsertLibraryMediaSegmentAtPlayhead(item.Id, startSec.Value, endSec.Value)
+            : Timeline.InsertLibraryMediaAtPlayhead(item.Id);
+        if (!ok) { StatusText.Text = "Could not add this media to the timeline."; return; }
+        Preview.ActivateTimelineTab(); _layout.SetFocusedPanel(EditorShellPanel.Timeline); RootGrid.Focus(FocusState.Programmatic);
+        StatusText.Text = startSec.HasValue ? $"Added {item.Name} segment at playhead" : "Added " + item.Name + " at playhead";
     }
 
     private void MediaRail_OrganizeWithAgentRequested(object? sender, string prompt)
@@ -571,7 +609,7 @@ public sealed partial class EditorPage : Page
             _vm.RefreshFromSession();
             TitleBar.UpdateProjectTitle(_vm.TitleBarLabel);
             RefreshStatusPath();
-            if (App.MainAppWindow is not null) App.MainAppWindow.Title = _vm.TitleBarLabel;
+            if (App.MainAppWindow is MainWindow main) main.SetEditorWindowTitle(_vm.TitleBarLabel);
             StatusText.Text = okStatus;
             return true;
         }
@@ -592,7 +630,9 @@ public sealed partial class EditorPage : Page
 
     private async Task OpenSettingsAsync(string? tab = null)
     {
-        if (!await SettingsDialog.ShowAsync(XamlRoot, tab)) return;
+        var saved = await SettingsDialog.ShowAsync(XamlRoot, tab);
+        _searchIndexer.Schedule(AppSession.Current.Session, resetFirst: true);
+        if (!saved) return;
         Agent.RefreshChatCapability();
         _ = AppUpdateService.Current.CheckAsync(force: true);
     }

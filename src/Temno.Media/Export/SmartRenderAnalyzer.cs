@@ -681,7 +681,7 @@ public sealed class SmartRenderAnalyzer
             }
         }
 
-        // 2. Visible text layer check
+        // 2. Generators. Even zero-opacity frames within an adjustment span must be encoded.
         foreach (var track in timeline.Tracks)
         {
             if (track.Type == ClipType.audio || track.Hidden) continue;
@@ -690,6 +690,12 @@ public sealed class SmartRenderAnalyzer
                 if (!clip.Enabled) continue;
                 if (clip.Contains(frame))
                 {
+                    // Fail closed: a masked clip renders even when the mask is off, so a redaction
+                    // can never ride a stream copy of the source it hides.
+                    if (MaskMath.ClipHasAnyMask(clip))
+                        return FrameCheckResult.Ineligible("mask on a clip in the frame");
+                    if (clip.IsAdjustmentLayer)
+                        return FrameCheckResult.Ineligible("adjustment layer active");
                     if (clip.MediaType == ClipType.text || !string.IsNullOrEmpty(clip.TextContent))
                     {
                         var opacity = clip.OpacityAt(frame);
@@ -766,6 +772,11 @@ public sealed class SmartRenderAnalyzer
         if (!clipsById.TryGetValue(layer.ClipId, out var owningClip))
         {
             return FrameCheckResult.Ineligible("owning clip not found");
+        }
+
+        if (MaskMath.ClipHasAnyMask(owningClip) || layer.Masks is { Count: > 0 })
+        {
+            return FrameCheckResult.Ineligible("clip mask applied");
         }
 
         if (Math.Abs(owningClip.Speed - 1.0) > 1e-9)

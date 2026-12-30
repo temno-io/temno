@@ -56,9 +56,14 @@ public sealed partial class InspectorControl : UserControl
     }
     // Text (style rows shared via) ---
 
+    // TextChanged can arrive after loading the selection has cleared _suppress.
+    // Rebinding the inspector must not open a live edit or reset playback.
+    private string _lastContentText = "";
+
     private void TextContentBox_TextChanged(object sender, TextChangedEventArgs e)
     {
-        if (_suppress) return;
+        if (_suppress || _lastContentText == TextContentBox.Text) return;
+        _lastContentText = TextContentBox.Text;
         ApplyLiveTextPatch(includeContent: true, includeAnimation: false);
     }
 

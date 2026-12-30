@@ -265,17 +265,12 @@ public static partial class ToolExecutor
             var preflight = allowOfflineMedia ? RunExportPreflight(session, timeline, frameRange) : null;
             var offlineMedia = preflight is null ? null : OfflineMediaJson(session, timeline, preflight, frameRange);
 
-            var preferHardware = UserPreferences.Load().ResolvePreferHardwareEncode();
-            var acceleration = preferHardware
-                ? HardwareAccelerationMode.PreferHardware
-                : HardwareAccelerationMode.Software;
-
+            // Still-frame export uses no video encoder; compositor and effects resolve process-wide.
             using var exporter = new TimelineExporter(
                 CompositorFactory.Create(),
                 new ExportFrameSource(),
                 session.Resolver.ForTransfer(),
                 timelineLookup: SessionTimelineLookup.For(session),
-                acceleration: acceleration,
                 ownsFrameSource: true);
             exporter.AllowPartialPicture = allowOfflineMedia;
 

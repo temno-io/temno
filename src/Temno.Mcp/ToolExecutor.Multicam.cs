@@ -8,16 +8,18 @@ namespace Temno.Mcp;
 
 public static partial class ToolExecutor
 {
-    private static object ManageMulticam(JsonObject args)
+    // Off the dispatcher (OffDispatcherTools) for create, which decodes and compares its members' audio. Ungroup is
+    // one short edit, made under the gate.
+    private static ToolCallResult ManageMulticam(JsonObject args)
     {
         if (args["create"] is JsonObject create)
             return ManageMulticamCreate(create);
         if (args["ungroup"] is JsonObject ungroup)
-            return ManageMulticamUngroup(ungroup);
+            return ProjectHub.RunSerialized(() => Success(ManageMulticamUngroup(ungroup)));
         throw new InvalidOperationException("manage_multicam: pass create or ungroup.");
     }
 
-    private static object ManageMulticamCreate(JsonObject args)
+    private static ToolCallResult ManageMulticamCreate(JsonObject args)
     {
         var session = GetSession();
 
@@ -27,6 +29,100 @@ public static partial class ToolExecutor
         if (args["members"] is not JsonArray rawMembers || rawMembers.Count < 2)
             throw new InvalidOperationException("create.members requires at least two entries (cameras and mics).");
 
+        // Read under the gate: the members, checked against the library, and the file each one plays. The sync
+        // below works from these paths alone.
+        var (specs, master, paths, timelineId) = ProjectHub.RunSerialized(() =>
+        {
+            var members = MulticamMemberSpecs(session, rawMembers);
+            var first = args["master"]?.GetValue<string>()
+                ?? members.FirstOrDefault(s => s.Kind is MulticamMemberKind.angle or MulticamMemberKind.both)?.MediaRef
+                ?? members[0].MediaRef;
+            // Files are resolved only when there is something to compare. With every offset given none is, as before.
+            var files = new Dictionary<string, string?>(StringComparer.Ordinal);
+            if (members.Any(s => s.PinnedOffsetSeconds is null && s.MediaRef != first))
+            {
+                foreach (var mediaRef in members.Select(s => s.MediaRef).Append(first))
+                    files[mediaRef] = MemberPath(session, mediaRef);
+            }
+            return (members, first, files, session.ActiveTimeline.Id);
+        });
+
+        var searchWindow = Num(args["searchWindowSeconds"]) ?? 240;
+        var memberPairs = specs
+            .Select(s => (s.MediaRef, s.PinnedOffsetSeconds))
+            .ToList();
+        // The gate is free while the members' audio is decoded and compared.
+        var sync = MulticamMemberSync
+            .SyncAsync(master, memberPairs, mediaRef => paths.GetValueOrDefault(mediaRef), searchWindow, audioSource: AudioSourceOverride)
+            .GetAwaiter().GetResult();
+        WaitOutEditorGesture(session);
+
+        return ProjectHub.RunSerialized(() =>
+        {
+            EnsureStillActive("manage_multicam", session, timelineId, "the members were being synced", "no group was created");
+            // The library may have changed during the wait: a member that is gone, or is no longer the kind of
+            // media its role needs, is refused here in the same words as before the wait.
+            _ = MulticamMemberSpecs(session, rawMembers);
+            // A relink keeps a member's media id and changes its file. An offset measured on the old file is not
+            // the new one's.
+            for (var i = 0; i < specs.Count; i++)
+            {
+                var mediaRef = specs[i].MediaRef;
+                if (paths.TryGetValue(mediaRef, out var compared)
+                    && !string.Equals(compared, MemberPath(session, mediaRef), StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException(
+                        $"create.members[{i}]: media {mediaRef} was relinked or went offline while the members were being synced, "
+                        + "so no group was created. Call manage_multicam again.");
+            }
+            if (paths.TryGetValue(master, out var masterCompared)
+                && !string.Equals(masterCompared, MemberPath(session, master), StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException(
+                    $"create.master: media {master} was relinked or went offline while the members were being synced, "
+                    + "so no group was created. Call manage_multicam again.");
+
+            var durations = session.Manifest.Entries.ToDictionary(e => e.Id, e => e.Duration, StringComparer.Ordinal);
+            var types = session.Manifest.Entries.ToDictionary(e => e.Id, e => e.Type, StringComparer.Ordinal);
+
+            var snapshot = TakeTimelineSnapshot(session.ActiveTimeline);
+            var result = MulticamCommands.CreateGroup(
+                session,
+                specs,
+                sync.Maps,
+                master,
+                durations,
+                types,
+                args["name"]?.GetValue<string>(),
+                args["startFrame"]?.GetValue<int>(),
+                out var created);
+            if (!result.Ok) throw new InvalidOperationException(result.Error ?? "manage_multicam.create failed");
+
+            foreach (var (mediaRef, reason) in sync.Failures)
+                created.NeedsAttention.Add((mediaRef, reason));
+
+            var extra = new Dictionary<string, object>
+            {
+                ["created"] = new
+                {
+                    groupId = created.GroupId,
+                    clipIds = created.ClipIds,
+                    members = MemberRows(session, created.GroupId),
+                    needsAttention = created.NeedsAttention
+                        .Select(n => new { mediaRef = n.MediaRef, reason = n.Reason }).ToList(),
+                },
+            };
+            return Success(GetMutationResult(session, snapshot, touched: created.ClipIds, extra: extra));
+        });
+    }
+
+    private static string? MemberPath(ProjectSession session, string mediaRef)
+    {
+        var entry = session.Manifest.Entries.FirstOrDefault(e => e.Id == mediaRef);
+        return entry is null ? null : ResolveAssetPath(session, entry);
+    }
+
+    /// <summary>The members a create names, each checked against the library as it is now.</summary>
+    private static List<MulticamCommands.MemberSpec> MulticamMemberSpecs(ProjectSession session, JsonArray rawMembers)
+    {
         var specs = new List<MulticamCommands.MemberSpec>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
         for (var i = 0; i < rawMembers.Count; i++)
@@ -63,55 +159,7 @@ public static partial class ToolExecutor
                 PinnedOffsetSeconds = Num(m["offsetSeconds"]),
             });
         }
-
-        var master = args["master"]?.GetValue<string>()
-            ?? specs.FirstOrDefault(s => s.Kind is MulticamMemberKind.angle or MulticamMemberKind.both)?.MediaRef
-            ?? specs[0].MediaRef;
-
-        string? Resolve(string mediaRef)
-        {
-            var entry = session.Manifest.Entries.FirstOrDefault(e => e.Id == mediaRef);
-            return entry is null ? null : ResolveAssetPath(session, entry);
-        }
-
-        var searchWindow = Num(args["searchWindowSeconds"]) ?? 240;
-        var memberPairs = specs
-            .Select(s => (s.MediaRef, s.PinnedOffsetSeconds))
-            .ToList();
-        var sync = MulticamMemberSync.SyncAsync(master, memberPairs, Resolve, searchWindow)
-            .GetAwaiter().GetResult();
-
-        var durations = session.Manifest.Entries.ToDictionary(e => e.Id, e => e.Duration, StringComparer.Ordinal);
-        var types = session.Manifest.Entries.ToDictionary(e => e.Id, e => e.Type, StringComparer.Ordinal);
-
-        var snapshot = TakeTimelineSnapshot(session.ActiveTimeline);
-        var result = MulticamCommands.CreateGroup(
-            session,
-            specs,
-            sync.Maps,
-            master,
-            durations,
-            types,
-            args["name"]?.GetValue<string>(),
-            args["startFrame"]?.GetValue<int>(),
-            out var created);
-        if (!result.Ok) throw new InvalidOperationException(result.Error ?? "manage_multicam.create failed");
-
-        foreach (var (mediaRef, reason) in sync.Failures)
-            created.NeedsAttention.Add((mediaRef, reason));
-
-        var extra = new Dictionary<string, object>
-        {
-            ["created"] = new
-            {
-                groupId = created.GroupId,
-                clipIds = created.ClipIds,
-                members = MemberRows(session, created.GroupId),
-                needsAttention = created.NeedsAttention
-                    .Select(n => new { mediaRef = n.MediaRef, reason = n.Reason }).ToList(),
-            },
-        };
-        return GetMutationResult(session, snapshot, touched: created.ClipIds, extra: extra);
+        return specs;
     }
 
     private static object ManageMulticamUngroup(JsonObject args)

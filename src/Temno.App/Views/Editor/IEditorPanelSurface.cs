@@ -22,11 +22,11 @@ public enum EditorCommand
 {
     Home, NewProject, NewFolder, OpenProject, Save, SaveAs, ImportMedia, Export, ExportFrame, Share,
     RevealProject, CloseProject, Settings, Quit, Account, InstallUpdate,
-    Undo, Redo, SelectForwardTrack, SelectForwardAll, SplitAtPlayhead, AddMarker, DetectShotCuts, DetectAudioMoments, FindSimilarFrames, ClearDetectedMarkers,
+    Undo, Redo, SelectForwardTrack, SelectForwardAll, SplitAtPlayhead, AddMarker, NextMarker, PreviousMarker, DetectShotCuts, DetectAudioMoments, FindSimilarFrames, SplitAtShotCuts, ClearDetectedMarkers,
     MarkIn, MarkOut, MarkClip, ClearInMark, ClearOutMark, ClearMarks, GoToInMark, GoToOutMark,
     TrimStartToPlayhead, TrimEndToPlayhead, DeleteSelection, RippleDeleteSelection,
     ToggleClipEnabled, LinkSelection, UnlinkSelection, RestoreLinkedAudio,
-    AddVideoTrack, AddAudioTrack, AddTextAtPlayhead, AddDefaultTransition,
+    AddVideoTrack, AddAudioTrack, AddTextAtPlayhead, AddAdjustmentLayer, AddDefaultTransition,
     ToolSelect, ToolTrim, ToolBlade, SetRippleMode, SetOverwriteMode, SetSnapMode,
     ToggleMediaPanel, ToggleInspectorPanel, ToggleAgentPanel, ShowHiddenPanels,
     MaximizeFocusedPanel, RestoreLayout, LayoutDefault, LayoutMedia, LayoutVertical,

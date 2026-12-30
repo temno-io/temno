@@ -30,6 +30,10 @@ public interface ITextRasterizer
 /// <param name="OffsetY">Vertical offset in multiples of the font size, positive = down.</param>
 /// <param name="Color">Fill colour for this word.</param>
 /// <param name="Background">Optional block filled behind the word before it is drawn.</param>
+/// <param name="Suffix">
+/// Text drawn straight after the run that is not part of the rasterized string: the Typewriter
+/// caret. A run of length 0 with a suffix draws the suffix alone at <paramref name="Start"/>.
+/// </param>
 public readonly record struct TextWordRun(
     int Start,
     int Length,
@@ -37,7 +41,8 @@ public readonly record struct TextWordRun(
     double Scale,
     double OffsetY,
     TextStyle.RGBA Color,
-    TextStyle.RGBA? Background);
+    TextStyle.RGBA? Background,
+    string? Suffix = null);
 
 /// <summary>
 /// One sliding Highlight Block pill (<see cref="TextAnimation.MotionSlide"/>): the pill travels from

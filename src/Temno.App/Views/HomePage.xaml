@@ -423,7 +423,7 @@
                                 PointerEntered="ProjectItem_PointerEntered"
                                 PointerExited="ProjectItem_PointerExited"
                                 Tag="{x:Bind}"
-                                ToolTipService.ToolTip="{x:Bind Path}">
+                                ToolTipService.ToolTip="{x:Bind ProjectToolTip, Mode=OneWay}">
                                 <Grid>
                                     <Grid.RowDefinitions>
                                         <RowDefinition Height="*" />
@@ -568,7 +568,7 @@
                                 PointerEntered="ProjectItem_PointerEntered"
                                 PointerExited="ProjectItem_PointerExited"
                                 Tag="{x:Bind}"
-                                ToolTipService.ToolTip="{x:Bind Path}">
+                                ToolTipService.ToolTip="{x:Bind ProjectToolTip, Mode=OneWay}">
                                 <Grid ColumnSpacing="{StaticResource AppTheme.Spacing.Md}">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto" />

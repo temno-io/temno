@@ -27,25 +27,32 @@ public readonly struct SourceTimecode : IEquatable<SourceTimecode>
 
     /// <summary>
     /// Parse SMPTE strings like "01:02:03:04" (non-drop) or "01:02:03;04" (drop-frame).
-    /// Frame count is encoded at <paramref name="quanta"/> ticks/sec (typically source fps).
-    /// Drop-frame numbering is flagged but not remapped (matches Mac SourceTimingReader for tagged TC).
+    /// Quanta is the nominal timecode base. Like a QuickTime timecode track, Frame counts
+    /// actual frames, excluding the skipped labels at non-tenth minutes.
     /// </summary>
     public static bool TryParseSmpte(string? text, int quanta, out SourceTimecode tc)
     {
         tc = default;
         if (string.IsNullOrWhiteSpace(text) || quanta <= 0) return false;
         var s = text.Trim();
-        var drop = s.Contains(';');
+        var drop = s.LastIndexOf(';') > s.LastIndexOf(':');
+        if (s.Contains(';') && (!drop || quanta % 30 != 0)) return false;
         s = s.Replace(';', ':');
         var parts = s.Split(':');
         if (parts.Length != 4) return false;
-        if (!int.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out var hh)) return false;
-        if (!int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out var mm)) return false;
-        if (!int.TryParse(parts[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out var ss)) return false;
-        if (!int.TryParse(parts[3], NumberStyles.Integer, CultureInfo.InvariantCulture, out var ff)) return false;
-        if (hh < 0 || mm is < 0 or > 59 || ss is < 0 or > 59 || ff < 0) return false;
-        var frame = ((hh * 3600) + (mm * 60) + ss) * quanta + ff;
-        tc = new SourceTimecode(frame, quanta, drop);
+        if (!int.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out var hh)
+            || !int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out var mm)
+            || !int.TryParse(parts[2], NumberStyles.None, CultureInfo.InvariantCulture, out var ss)
+            || !int.TryParse(parts[3], NumberStyles.None, CultureInfo.InvariantCulture, out var ff)
+            || mm > 59 || ss > 59 || ff >= quanta)
+            return false;
+
+        var skipped = drop ? quanta / 15 : 0;
+        if (mm % 10 != 0 && ss == 0 && ff < skipped) return false;
+        var minutes = hh * 60L + mm;
+        var frame = (Int128)(minutes * 60 + ss) * quanta + ff - (minutes - minutes / 10) * skipped;
+        if (frame > int.MaxValue) return false;
+        tc = new SourceTimecode((int)frame, quanta, drop, drop ? 1.001 / quanta : null);
         return true;
     }
 

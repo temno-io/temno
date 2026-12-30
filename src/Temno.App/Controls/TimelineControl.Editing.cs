@@ -77,11 +77,19 @@ public sealed partial class TimelineControl : UserControl
         if (clip is null) return;
         var px = ContentX(point.X);
         var (clipX, _, clipWidth, _) = _geo.ClipRect(clip, tag.TrackIndex);
-        if (px <= clipX + EdgeHitPx || mode == EditorToolMode.Trim && px < clipX + clipWidth * 0.5)
+        var trimEdge = TimelineGeometry.HitTestClipTrimEdge(
+            px,
+            clipX,
+            clipWidth,
+            EdgeHitPx,
+            trimToolActive: mode == EditorToolMode.Trim,
+            allowLeft: !EdgeHasCut(clip, left: true),
+            allowRight: !EdgeHasCut(clip, left: false));
+        if (trimEdge == ClipTrimEdge.Left)
         {
             BeginDrag(DragKind.TrimLeft, tag, frame);
         }
-        else if (px >= clipX + clipWidth - EdgeHitPx || mode == EditorToolMode.Trim && px >= clipX + clipWidth * 0.5)
+        else if (trimEdge == ClipTrimEdge.Right)
         {
             BeginDrag(DragKind.TrimRight, tag, frame);
         }
@@ -161,6 +169,7 @@ public sealed partial class TimelineControl : UserControl
         Add("Trim Start to Playhead", "trim-start", "Q");
         Add("Trim End to Playhead", "trim-end", "W");
         Add("Mark Clip", "mark-clip", "X");
+        AddAdjustmentMenuItems(flyout, FrameAt(at.X));
         flyout.Items.Add(new MenuFlyoutSeparator());
         Add("Delete", "delete", "Delete");
         Add("Ripple Delete", "ripple-delete");
@@ -172,7 +181,7 @@ public sealed partial class TimelineControl : UserControl
         Add(linked ? "Unlink Selection" : "Link Selection", linked ? "unlink" : "link", linked ? "Ctrl+Shift+L" : "Ctrl+L");
         Add("Restore Linked Audio", "restore-audio");
         flyout.Items.Add(new MenuFlyoutSeparator());
-        Add("Reveal Source in Explorer", "reveal-source");
+        if (FindClip(clipId)?.IsAdjustmentLayer != true) Add("Reveal Source in Explorer", "reveal-source");
         Add("Properties", "properties");
         WindowPopout.ShowContextMenuAt(flyout, anchor, at);
     }
@@ -217,6 +226,9 @@ public sealed partial class TimelineControl : UserControl
         _snapState.CurrentlySnappedTo = null;
         if (kind is DragKind.TrimLeft or DragKind.TrimRight)
             _preferCachedStrip = true;
+        _hoveredClipEdge = null;
+        UpdateClipTrimEdgeIndicators();
+        SyncTimelineCursor();
     }
 
     private HashSet<string> LinkedUnlessAlt(string clipId)
@@ -296,7 +308,17 @@ public sealed partial class TimelineControl : UserControl
     private void LaneCanvas_PointerPressed(object sender, PointerRoutedEventArgs e)
     {
         if (_dragKind != DragKind.None || _marqueeSelecting || _draggingPlayhead || _seeking) return;
-        var point = e.GetCurrentPoint(LaneCanvas).Position;
+        var pointer = e.GetCurrentPoint(LaneCanvas);
+        var point = pointer.Position;
+        if (pointer.Properties.IsRightButtonPressed && _session is not null)
+        {
+            var menu = new MenuFlyout();
+            AddAdjustmentMenuItems(menu, FrameAt(point.X));
+            WindowPopout.ShowContextMenuAt(menu, LaneCanvas, point);
+            e.Handled = true;
+            return;
+        }
+        if (!pointer.Properties.IsLeftButtonPressed) return;
 
         if (EditorEditContext.Current.ToolMode == EditorToolMode.Blade)
         {
@@ -319,6 +341,7 @@ public sealed partial class TimelineControl : UserControl
     private void LaneCanvas_PointerMoved(object sender, PointerRoutedEventArgs e)
     {
         var point = e.GetCurrentPoint(LaneCanvas).Position;
+        _hoverPoint = e.GetCurrentPoint(BodyScroll).Position;
         if (_dragKind == DragKind.Transition)
         {
             UpdateTransitionDrag(point);
@@ -339,6 +362,7 @@ public sealed partial class TimelineControl : UserControl
         if (_dragKind == DragKind.None)
         {
             UpdateTransitionHover(point);
+            UpdateClipTrimHover(point);
             return;
         }
         if (_session is null || _dragClipId is null) return;
@@ -481,6 +505,7 @@ public sealed partial class TimelineControl : UserControl
         {
             CommitTrimDrag();
             LaneCanvas.ReleasePointerCapture(e.Pointer);
+            UpdateClipTrimHover(e.GetCurrentPoint(LaneCanvas).Position);
         }
         e.Handled = true;
     }
@@ -522,6 +547,7 @@ public sealed partial class TimelineControl : UserControl
 
     private void BeginMarquee(Point start, bool append)
     {
+        ClearClipTrimHover();
         _marqueeSelecting = true;
         _marqueeStart = start;
         _marqueeBaseSelection = append

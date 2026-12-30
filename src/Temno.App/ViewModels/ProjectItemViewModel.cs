@@ -16,7 +16,6 @@ namespace Temno.App.ViewModels;
 public sealed class ProjectItemViewModel : INotifyPropertyChanged
 {
     private ImageSource? _thumbnail;
-    private long? _sizeBytes;
     private bool _isSelected;
     private bool _isSelectionMode;
     private bool _isPointerOver;
@@ -54,7 +53,7 @@ public sealed class ProjectItemViewModel : INotifyPropertyChanged
         get
         {
             var status = IsAccessible
-                ? (SizeBytes is { } b ? $", {ProjectPackageOperations.FormatByteSize(b)}" : "")
+                ? (Storage is { } storage ? $", {storage.Size.Label}, {storage.Size.Details}" : "")
                 : ", missing from disk";
             var selected = IsSelected ? ", selected" : "";
             return $"{Name}{status}{selected}";
@@ -94,33 +93,22 @@ public sealed class ProjectItemViewModel : INotifyPropertyChanged
         }
     }
 
-    /// <summary>Package size on disk in bytes; null until calculated or when missing.</summary>
-    public long? SizeBytes
+    public ProjectStorage? Storage { get; private set; }
+    public long? SizeBytes => Storage?.Size.TotalBytes;
+    public string SizeLabel => !IsAccessible ? "—" : Storage?.Size.Label ?? "…";
+    public string LastOpenedAndSizeLabel => Storage is null ? LastOpenedLabel : $"{LastOpenedLabel} · {SizeLabel}";
+    public string ProjectToolTip => Storage is null ? Path : $"Total   {SizeLabel}\n{Storage.Size.Details}\n{Path}";
+
+    public void SetStorage(ProjectStorage storage)
     {
-        get => _sizeBytes;
-        private set
-        {
-            if (_sizeBytes == value)
-                return;
-            _sizeBytes = value;
-            Notify(nameof(SizeBytes));
-            Notify(nameof(SizeLabel));
-            Notify(nameof(LastOpenedAndSizeLabel));
-            Notify(nameof(AutomationName));
-        }
+        Storage = storage;
+        Notify(nameof(Storage));
+        Notify(nameof(SizeBytes));
+        Notify(nameof(SizeLabel));
+        Notify(nameof(LastOpenedAndSizeLabel));
+        Notify(nameof(ProjectToolTip));
+        Notify(nameof(AutomationName));
     }
-
-    public string SizeLabel => !IsAccessible
-        ? "—"
-        : SizeBytes is { } bytes
-            ? ProjectPackageOperations.FormatByteSize(bytes)
-            : "…";
-
-    public string LastOpenedAndSizeLabel => !IsAccessible
-        ? LastOpenedLabel
-        : SizeBytes is { } bytes
-            ? $"{LastOpenedLabel} · {ProjectPackageOperations.FormatByteSize(bytes)}"
-            : LastOpenedLabel;
 
     public bool IsSelected
     {
@@ -189,8 +177,6 @@ public sealed class ProjectItemViewModel : INotifyPropertyChanged
 
     public Visibility ListCheckboxVisibility =>
         (IsSelected || IsSelectionMode) ? Visibility.Visible : Visibility.Collapsed;
-
-    public void SetSizeBytes(long bytes) => SizeBytes = bytes;
 
     /// <summary>
     /// Loads <c>thumbnail.jpg</c> via an in-memory buffer so WinUI never holds an OS file

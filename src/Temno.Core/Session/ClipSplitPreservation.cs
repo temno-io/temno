@@ -54,6 +54,7 @@ public static class ClipSplitPreservation
         CropTrack = source.CropTrack?.Clone(crop => crop.Clone()),
         VolumeTrack = source.VolumeTrack?.Clone(),
         Effects = source.Effects?.Select(e => e.Clone()).ToList(),
+        Masks = source.Masks?.Select(m => m.Clone()).ToList(),
         BlendMode = source.BlendMode,
         Enabled = source.Enabled,
     };
@@ -158,8 +159,10 @@ public static class ClipSplitPreservation
             {
                 foreach (var param in effect.Params.Values)
                     Shift(param.Track, delta);
+                ShiftMasks(effect.Masks, delta);
             }
         }
+        ShiftMasks(clip.Masks, delta);
         if (clip.WordTimings is not null)
         {
             foreach (var word in clip.WordTimings)
@@ -168,6 +171,13 @@ public static class ClipSplitPreservation
                 word.EndFrame += delta;
             }
         }
+    }
+
+    private static void ShiftMasks(List<Mask>? masks, int delta)
+    {
+        if (masks is null) return;
+        foreach (var mask in masks)
+            Shift(mask.GeometryTrack, delta);
     }
 
     private static void Shift<T>(KeyframeTrack<T>? track, int delta)

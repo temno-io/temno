@@ -322,6 +322,85 @@ public sealed class PreviewResolutionTests : IDisposable
         Assert.Throws<ArgumentOutOfRangeException>(() => source.MaxDimension = 0);
     }
 
+    [Fact]
+    public void OnlyUpcomingVisibleGpuEffectsRequireDevicePreparation()
+    {
+        var grade = new Effect { Type = "color.contrast" };
+        var clip = new Clip { MediaType = ClipType.image, StartFrame = 394, DurationFrames = 160, Effects = [grade] };
+        var track = new Track { Type = ClipType.video, Clips = [clip] };
+        var timeline = new Timeline { Tracks = [track] };
+        Assert.True(PreviewFrameProvider.HasUpcomingGpuEffects(timeline, 0));
+        Assert.True(PreviewFrameProvider.HasUpcomingGpuEffects(timeline, 553));
+        Assert.False(PreviewFrameProvider.HasUpcomingGpuEffects(timeline, 554));
+        track.Hidden = true;
+        Assert.False(PreviewFrameProvider.HasUpcomingGpuEffects(timeline, 0));
+        track.Hidden = false;
+        grade.Enabled = false;
+        Assert.False(PreviewFrameProvider.HasUpcomingGpuEffects(timeline, 0));
+        grade.Enabled = true;
+        grade.Type = "blur.mosaic";
+        Assert.False(PreviewFrameProvider.HasUpcomingGpuEffects(timeline, 0));
+        grade.Type = "stylize.glow";
+        Assert.True(PreviewFrameProvider.HasUpcomingGpuEffects(timeline, 0));
+        clip.Enabled = false;
+        Assert.False(PreviewFrameProvider.HasUpcomingGpuEffects(timeline, 0));
+    }
+
+    [Fact]
+    public void PlaybackPreparesForUpcomingWordsEvenWhenTheOpeningFrameHasOnlyVideo()
+    {
+        var word = new Clip { MediaType = ClipType.text, StartFrame = 780, DurationFrames = 40, TextContent = "Ready" };
+        var track = new Track { Type = ClipType.video, Clips = [word] };
+        var timeline = new Timeline { Tracks = [track] };
+        Assert.True(PreviewFrameProvider.HasUpcomingText(timeline, 0));
+        Assert.True(PreviewFrameProvider.HasUpcomingText(timeline, 819));
+        Assert.False(PreviewFrameProvider.HasUpcomingText(timeline, 820));
+        track.Hidden = true;
+        Assert.False(PreviewFrameProvider.HasUpcomingText(timeline, 0));
+        track.Hidden = false;
+        word.Enabled = false;
+        Assert.False(PreviewFrameProvider.HasUpcomingText(timeline, 0));
+        word.Enabled = true;
+        word.TextContent = "";
+        Assert.False(PreviewFrameProvider.HasUpcomingText(timeline, 0));
+    }
+
+    [Fact]
+    public async Task PlaybackReservationIsReusableByDecoderAndReleasesIdleStorageOnResizeAndDispose()
+    {
+        using var source = new SequentialFrameSource(maxDimension: 2560);
+        var idleLimit = source.FramePool.MaxRetainedBytes;
+        var timeline = new Timeline { Width = 320, Height = 180, Fps = 30,
+            Tracks = [new Track { Type = ClipType.audio, Clips = [
+                new Clip { MediaType = ClipType.audio, DurationFrames = 3, MediaRef = "silence" }] }] };
+        var resolver = new MediaResolver(() => new MediaManifest(), () => _tempRoot);
+        var preroll = new PreviewPreroll(source, timeline, resolver, _ => null);
+        using var provider = new PreviewFrameProvider(source, resolver, null, maxDimension: null);
+        using var queue = provider.StartQueue(timeline, 0, preroll, new FrameBufferPool());
+        await queue.Completion.WaitAsync(TimeSpan.FromSeconds(5));
+
+        var pool = source.FramePool;
+        Assert.Equal(PreviewFrameQueue.Budget, pool.MaxRetainedBytes);
+        Assert.InRange(pool.RetainedCount, queue.Capacity, queue.Capacity + 4);
+        var count = pool.AllocatedCount;
+        using var held = pool.Rent(320, 180, "bgra");
+        held.Data[0] = 37;
+        Assert.Equal(count, pool.AllocatedCount);
+        provider.MaxDimension = 1280;
+        Assert.Equal(idleLimit, pool.MaxRetainedBytes);
+        Assert.Equal(0, pool.RetainedCount);
+        Assert.Equal(37, held.Data[0]);
+
+        using var second = provider.StartQueue(timeline, 0, preroll, new FrameBufferPool());
+        await second.Completion.WaitAsync(TimeSpan.FromSeconds(5));
+        using var current = pool.Rent(320, 180, "bgra");
+        Assert.NotSame(held.Data, current.Data);
+        provider.Dispose();
+        Assert.Equal(idleLimit, pool.MaxRetainedBytes);
+        Assert.Equal(0, pool.RetainedCount);
+        Assert.Equal(37, held.Data[0]);
+    }
+
     private static async Task WaitUntilAsync(Func<bool> predicate)
     {
         var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);

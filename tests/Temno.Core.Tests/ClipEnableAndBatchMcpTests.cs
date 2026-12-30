@@ -48,6 +48,64 @@ public sealed class ClipEnableAndBatchMcpTests : IDisposable
         try { Directory.Delete(_root, recursive: true); } catch { /* temp */ }
     }
 
+    [Fact]
+    public void AdjustmentLayer_CreatedWithShortId_AcceptsGradeAndEffects_AndSavesWithoutMedia()
+    {
+        var session = NewSession();
+        var old = session.ProjectFile.Encode();
+        var result = Ok("add_adjustment_layer", new() { ["startFrame"] = 8, ["endFrame"] = 55 });
+        var id = result["clipId"]!.GetValue<string>();
+        Assert.Equal(id, result["clips"]![0]!["id"]!.GetValue<string>());
+        Assert.True(Ok("get_timeline", new())["tracks"]![0]!["clips"]![0]!["adjustmentLayer"]!.GetValue<bool>());
+        Assert.Equal(0, Ok("validate_timeline", new())["issueCount"]!.GetValue<int>());
+        session.Undo();
+        Assert.Equal(old, session.ProjectFile.Encode());
+        session.Redo();
+
+        Assert.Contains("Adjustment", Fail("set_clip_properties", new()
+        {
+            ["clipIds"] = new JsonArray(id), ["transform"] = new JsonObject { ["rotation"] = 90.0 },
+        }));
+        Assert.Contains("opacity", Fail("set_keyframes", new()
+        {
+            ["clipId"] = id, ["property"] = "rotation", ["keyframes"] = new JsonArray(new JsonArray(0, 90)),
+        }));
+        Ok("apply_color", new() { ["clipIds"] = new JsonArray(id), ["exposure"] = 1.0 });
+        Ok("apply_effect", new() { ["clipIds"] = new JsonArray(id), ["effects"] = new JsonArray(
+            new JsonObject { ["type"] = "blur.gaussian", ["params"] = new JsonObject { ["radius"] = 5.0 } }) });
+        Ok("set_clip_properties", new() { ["clipIds"] = new JsonArray(id), ["opacity"] = 0.5, ["blendMode"] = "screen" });
+        var path = Path.Combine(_root, "layer.temno");
+        session.Save(path);
+        var saved = ProjectSession.Open(path);
+        Assert.Empty(saved.Manifest.Entries);
+        var layer = Assert.Single(saved.ActiveTimeline.Tracks[0].Clips);
+        Assert.True(layer.IsAdjustmentLayer);
+        Assert.Equal((8, 55, 0.5, "screen"), (layer.StartFrame, layer.EndFrame, layer.Opacity, layer.BlendMode));
+        Assert.Contains(layer.Effects!, e => e.Type == "color.exposure" && e.Params["ev"].Value == 1);
+        Assert.Contains(layer.Effects!, e => e.Type == "blur.gaussian" && e.Params["radius"].Value == 5);
+        Assert.Equal(session.ProjectFile.Encode(), saved.ProjectFile.Encode());
+    }
+
+    [Fact]
+    public void AdjustmentLayer_RefusesInvalidSpansTracksLocksAndOverlapsWithoutOverwrite()
+    {
+        var session = NewSession();
+        session.ActiveTimeline.Tracks[1].Locked = true;
+        AddVideoClip(session, 0, 20, 30);
+        var before = session.ProjectFile.Encode();
+        foreach (var (start, end, track) in new[] { (-1, 1, 0), (2, 2, 0), (2, 1, 0), (0, 4, 1), (0, 4, 2), (0, 4, 99), (5, 21, 0) })
+            Fail("add_adjustment_layer", new() { ["startFrame"] = start, ["endFrame"] = end, ["trackIndex"] = track });
+        Assert.Equal(before, session.ProjectFile.Encode());
+        Assert.False(session.CanUndo());
+        Ok("add_adjustment_layer", new() { ["startFrame"] = 5, ["endFrame"] = 20, ["trackIndex"] = 0 });
+        var clips = session.ActiveTimeline.Tracks[0].Clips;
+        Assert.Equal(2, clips.Count);
+        Assert.True(clips[0].IsAdjustmentLayer);
+        Assert.Null(session.ActiveTimeline.AdjacentVideoClipPair(clips[0].Id, clips[1].Id));
+        session.Undo();
+        Assert.Equal(before, session.ProjectFile.Encode());
+    }
+
     // --- 1. update_text batch entries (120 caption clips in 1 undo step) ---
 
     [Fact]

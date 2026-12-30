@@ -69,6 +69,8 @@ public sealed partial class AgentPanelControl : UserControl
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _chatRefresh;
     private int _chatRefreshQueued;
     private bool _loaded;
+    private string? _lastLiveBalanceTurnId;
+    private bool _lastLiveBalanceTurnActive;
     private const int BusyOverlayDelayMs = 200;
 
     public AgentPanelControl()
@@ -210,6 +212,7 @@ public sealed partial class AgentPanelControl : UserControl
                 {
                     Interlocked.Exchange(ref _chatRefreshQueued, 0);
                     if (!_loaded) return;
+                    var wasBusy = _chatBusy;
                     if (_chatBusy != _chat.IsBusy) SetBusy(_chat.IsBusy);
                     if (_chat.TakeWithdrawnDraft() is { } withdrawn) RestoreDraft(withdrawn);
                     RestoreAttachments(_chat.TakeWithdrawnImages());
@@ -217,6 +220,9 @@ public sealed partial class AgentPanelControl : UserControl
                     if (_chatTab && _chatBusy && _chat.ReplyStreaming) HideBusyOverlay();
                     ApplyChatCapability();
                     RenderChat();
+                    var refreshedForTurn = SyncHostedBalanceForTurnState();
+                    if (!refreshedForTurn && wasBusy && !_chatBusy && _chat.UsesHosted)
+                        RefreshBalanceAfterTurn();
                 };
             }
             _chatRefresh.Start();
@@ -239,7 +245,11 @@ public sealed partial class AgentPanelControl : UserControl
         ApplyChatCapability();
     }
 
-    private void ToolsTab_Click(object sender, RoutedEventArgs e) => SelectTab(chat: false);
+    private void ToolsTab_Click(object sender, RoutedEventArgs e)
+    {
+        SelectTab(chat: false);
+        ApplyChatCapability();
+    }
 
     private void ApplyTabChrome()
     {
@@ -524,9 +534,30 @@ public sealed partial class AgentPanelControl : UserControl
             SendTool();
     }
 
-    // Preview, because a multi-line TextBox consumes Enter before KeyDown. Shift+Enter falls through to a new line.
+    // Preview, because a multi-line TextBox consumes Enter and Tab before KeyDown.
+    // Shift+Enter falls through to a new line; Tab / Shift+Tab move focus instead of inserting '\t'.
     private void InputBox_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
+        if (e.Key == VirtualKey.Tab)
+        {
+            var ctrl = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control)
+                .HasFlag(CoreVirtualKeyStates.Down);
+            var alt = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Menu)
+                .HasFlag(CoreVirtualKeyStates.Down);
+            if (!ctrl && !alt)
+            {
+                var shift = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift)
+                    .HasFlag(CoreVirtualKeyStates.Down);
+                e.Handled = true;
+                if (XamlRoot?.Content is { } root)
+                {
+                    FocusManager.TryMoveFocus(
+                        shift ? FocusNavigationDirection.Previous : FocusNavigationDirection.Next,
+                        new FindNextElementOptions { SearchRoot = root });
+                }
+            }
+            return;
+        }
         if (e.Key != VirtualKey.Enter || InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift)
                 .HasFlag(CoreVirtualKeyStates.Down))
             return;
@@ -566,7 +597,8 @@ public sealed partial class AgentPanelControl : UserControl
 
     private async void SendChat()
     {
-        var text = Draft.Trim();
+        var inlineDraft = Draft.Trim();
+        var text = LargeDraftPolicy.ComposeMessage(inlineDraft, _textAttachments);
         if ((string.IsNullOrEmpty(text) && _attachments.Count == 0) || _chatBusy)
             return;
 
@@ -587,12 +619,14 @@ public sealed partial class AgentPanelControl : UserControl
         // Sending while a turn is pending reconnects it. Keep a new draft for its own later turn.
         var beforeSend = _chat.Session;
         var resuming = _chat.HasPendingHostedTurn;
-        // The images leave the strip with the text, and come back with it if the message is not sent.
+        // Attachments leave the strip with the text, and come back with it if the message is not sent.
         List<AgentImageAttachment> images = [];
+        List<LargeDraftPolicy.PastedTextDraft> textAttachments = [];
         if (!resuming)
         {
             ChatDraft = "";
             images = TakeAttachments();
+            textAttachments = TakeTextAttachments();
         }
         var generation = ++_sendGeneration;
         SetBusy(true);
@@ -667,13 +701,16 @@ public sealed partial class AgentPanelControl : UserControl
                 // The text goes back to the Chat draft, even if Tools is on screen now.
                 var afterSend = _chat.Session;
                 var unsent = afterSend.Id != beforeSend.Id || afterSend.Messages.Count == beforeSend.Messages.Count;
-                if (string.IsNullOrEmpty(ChatDraft) && unsent)
-                    ChatDraft = text;
                 if (unsent)
+                {
+                    RestoreTextAttachments(textAttachments);
                     RestoreAttachments(images);
+                    if (string.IsNullOrEmpty(ChatDraft) && inlineDraft.Length > 0)
+                        ChatDraft = inlineDraft;
+                }
                 SetBusy(_chat.IsBusy);
             }
-            if (_chat.UsesHosted)
+            if (_chat.UsesHosted && !_chat.IsBusy)
                 RefreshBalanceAfterTurn();
         }
     }
@@ -768,7 +805,7 @@ public sealed partial class AgentPanelControl : UserControl
                 SetBusy(_chat.IsBusy);
                 ApplyChatCapability();
             }
-            if (_chat.UsesHosted)
+            if (_chat.UsesHosted && !_chat.IsBusy)
                 RefreshBalanceAfterTurn();
         }
     }
@@ -829,23 +866,46 @@ public sealed partial class AgentPanelControl : UserControl
         dialog.PrimaryButtonText = request.Action;
         dialog.CloseButtonText = "Don't allow";
         dialog.DefaultButton = ContentDialogButton.Close;
-        using var hide = cancellationToken.Register(() => DispatcherQueue.TryEnqueue(dialog.Hide));
+        using var hide = AppDialog.HideWhenCancelled(dialog, cancellationToken);
         var result = await dialog.ShowAsync();
         return result == ContentDialogResult.Primary && !cancellationToken.IsCancellationRequested
             ? new AgentToolApproval(request.Id) : null;
     }
 
-    // Puts withdrawn text back ahead of anything typed since, on its own line. Chat text only ever returns to the
-    // Chat draft; the Tools box is never touched (it used to fuse into a Tools command on relaunch).
+    // Puts withdrawn text back ahead of anything typed since, on its own line. Very long withdrawn
+    // drafts return as a pasted-text chip rather than re-entering WinUI's wrapped TextBox limit.
     private void RestoreDraft(string withdrawn)
     {
+        if (LargeDraftPolicy.ShouldAttachAsChip(withdrawn))
+        {
+            AttachLargeTextDraft(withdrawn);
+            return;
+        }
         var current = ChatDraft.ReplaceLineEndings("\n").Trim();
         if (current.Contains(withdrawn, StringComparison.Ordinal))
             return;
         ChatDraft = current.Length == 0 ? withdrawn : withdrawn + "\n" + current;
     }
 
-    // The hold is released or settled when a hosted turn ends; show the balance that results.
+    // Refreshes the balance whenever a hosted turn starts holding credits or settles/cancels.
+    private bool SyncHostedBalanceForTurnState()
+    {
+        if (!_chat.UsesHosted)
+            return false;
+        var hosted = _chat.Session.Hosted;
+        var turnId = hosted?.TurnId;
+        var active = hosted is { Terminal: not true, TurnId.Length: > 0 };
+        var enteredHold = active && !string.Equals(_lastLiveBalanceTurnId, turnId, StringComparison.Ordinal);
+        var leftHold = _lastLiveBalanceTurnActive && !active;
+        _lastLiveBalanceTurnId = active ? turnId : null;
+        _lastLiveBalanceTurnActive = active;
+        if (!enteredHold && !leftHold)
+            return false;
+        RefreshBalanceAfterTurn();
+        return true;
+    }
+
+    // The hold is placed, released or settled on hosted turn transitions; show the balance that results.
     private async void RefreshBalanceAfterTurn()
     {
         try { await AccountSessionService.Current.RefreshBalanceAsync().ConfigureAwait(true); }
@@ -881,12 +941,16 @@ public sealed partial class AgentPanelControl : UserControl
         }
         catch (Exception ex)
         {
-            AppendToolsAssistant(ex.Message, error: true);
-            ShowChatError(ex.Message);
+            var parseDisplay = ToolsConsoleFeedback.ForParseFailure(ex.Message);
+            AppendToolsFeedback(parseDisplay.BubbleText, parseDisplay.Severity);
+            if (!_chatTab)
+                ApplyToolsBanner(parseDisplay);
             return;
         }
         if (tool == "help")
         {
+            if (!_chatTab)
+                ChatErrorBar.IsOpen = false;
             AppendToolsAssistant(
                 "Commands (tool dispatcher, not an LLM):\n" +
                 "  help\n" +
@@ -909,9 +973,11 @@ public sealed partial class AgentPanelControl : UserControl
             var result = await Task.Run(() => ToolExecutor.Execute(tool, args)).ConfigureAwait(true);
             if (_toolSendId == sendId)
             {
-                AppendToolsResult(result);
-                if (result.IsError && !_chatTab)
-                    ShowChatError(string.Join("\n", result.Content.Where(c => !IsToolImage(c)).Select(c => c.Text)));
+                var rawText = string.Join("\n", result.Content.Where(c => !IsToolImage(c)).Select(c => c.Text));
+                var display = ToolsConsoleFeedback.Classify(tool, result.IsError, rawText);
+                AppendToolsResult(result, display);
+                if (!_chatTab)
+                    ApplyToolsBanner(display);
             }
             // A command that finished after Cancel still changed the project; the editor shows that either way.
             if (IsMutationTool(tool))
@@ -921,9 +987,10 @@ public sealed partial class AgentPanelControl : UserControl
         {
             if (_toolSendId != sendId)
                 return;
-            AppendToolsAssistant(ex.Message, error: true);
+            var errDisplay = ToolsConsoleFeedback.Classify(tool, isError: true, ex.Message);
+            AppendToolsFeedback(errDisplay.BubbleText, errDisplay.Severity);
             if (!_chatTab)
-                ShowChatError(ex.Message);
+                ApplyToolsBanner(errDisplay);
         }
         finally
         {
@@ -1129,9 +1196,24 @@ public sealed partial class AgentPanelControl : UserControl
         ChatErrorBar.IsOpen = true;
     }
 
+    private void ApplyToolsBanner(ToolsResultDisplay display)
+    {
+        if (!display.ShowBanner)
+        {
+            ChatErrorBar.IsOpen = false;
+            return;
+        }
+        ChatErrorBar.Severity = InfoBarSeverity.Error;
+        ChatErrorBar.Title = display.BannerTitle ?? ToolsConsoleFeedback.ToolErrorTitle;
+        ChatErrorBar.Message = display.BannerMessage ?? display.BubbleText;
+        ChatErrorBar.IsOpen = true;
+    }
+
     private void AppendToolsUser(string text) => AppendChatBubble(ToolsHost, text, user: true, error: false, receipt: false);
     private void AppendToolsAssistant(string text, bool error = false) =>
         AppendChatBubble(ToolsHost, text, user: false, error: error, receipt: false);
+    private void AppendToolsFeedback(string text, ToolsResultSeverity severity) =>
+        AppendToolsStyledBubble(BubbleText(text, user: false, error: severity != ToolsResultSeverity.Success, receipt: false), severity);
     private void AppendToolsSystem(string text) =>
         AppendChatBubble(ToolsHost, text, user: false, error: false, receipt: false);
 
@@ -1231,7 +1313,7 @@ public sealed partial class AgentPanelControl : UserControl
     private static TextBlock BubbleText(string text, bool user, bool error, bool receipt) => new()
     {
         Text = text,
-        TextWrapping = TextWrapping.WrapWholeWords,
+        TextWrapping = TextWrapping.Wrap,
         FontSize = receipt ? AppTheme.FontSize.Sm : AppTheme.FontSize.SmMd,
         Foreground = error
             ? AppTheme.Text.PrimaryBrush
@@ -1242,29 +1324,54 @@ public sealed partial class AgentPanelControl : UserControl
         IsTextSelectionEnabled = true,
     };
 
+    private void AppendToolsStyledBubble(UIElement content, ToolsResultSeverity severity)
+    {
+        var (bg, stroke) = severity switch
+        {
+            ToolsResultSeverity.Notice => (AppTheme.Accent.SelectedBrush, AppTheme.Accent.BrandBrush),
+            ToolsResultSeverity.Error => (AppTheme.Status.ErrorFillBrush, AppTheme.Status.ErrorBrush),
+            _ => (AppTheme.Background.RaisedBrush, (Brush?)null),
+        };
+
+        var border = new Border
+        {
+            Background = bg,
+            BorderBrush = stroke,
+            BorderThickness = stroke is not null ? new Thickness(1) : new Thickness(0),
+            CornerRadius = new CornerRadius(AppTheme.Radius.Sm),
+            Padding = AppTheme.Padding.MdSmMd,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            MaxWidth = BubbleMaxWidth,
+            Child = content,
+        };
+        ToolsHost.Children.Add(border);
+        ScrollToolsToEnd();
+    }
+
     private void ScrollToolsToEnd()
-        => _ = DispatcherQueue.TryEnqueue(() => ToolsScroll.ChangeView(null, ToolsScroll.ScrollableHeight, null));
+        => _ = DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            ToolsScroll.UpdateLayout();
+            ToolsScroll.ChangeView(null, ToolsScroll.ScrollableHeight, null);
+        });
 
     private static bool IsToolImage(TextContent block) => string.Equals(block.Type, "image", StringComparison.Ordinal);
 
     /// <summary>
-    /// One Tools result, its blocks in order. Text reads as it always has; each image block (inspect_timeline,
-    /// inspect_media) shows in the bubble where the tool put it, instead of vanishing.
+    /// One Tools result, its blocks in order. Text reads cleanly by severity (normal, calm guard notice,
+    /// or real command error); each image block (inspect_timeline, inspect_media) shows inline.
     /// </summary>
-    private void AppendToolsResult(ToolCallResult result)
+    private void AppendToolsResult(ToolCallResult result, ToolsResultDisplay display)
     {
-        var error = result.IsError;
+        var highlightText = display.Severity != ToolsResultSeverity.Success;
         if (!result.Content.Any(IsToolImage))
         {
-            var body = string.Join("\n", result.Content.Select(c => c.Text));
-            AppendToolsAssistant(error ? "Error:\n" + body : body, error);
+            AppendToolsFeedback(display.BubbleText, display.Severity);
             return;
         }
 
         var stack = new StackPanel { Spacing = AppTheme.Spacing.Sm };
         var text = new List<string?>();
-        if (error)
-            text.Add("Error:");
         var images = 0;
         foreach (var block in result.Content)
         {
@@ -1274,10 +1381,10 @@ public sealed partial class AgentPanelControl : UserControl
                 continue;
             }
             FlushText();
-            stack.Children.Add(ToolImage(block, ++images, error));
+            stack.Children.Add(ToolImage(block, ++images, highlightText));
         }
         FlushText();
-        AppendBubble(ToolsHost, stack, user: false, error);
+        AppendToolsStyledBubble(stack, display.Severity);
 
         void FlushText()
         {
@@ -1286,7 +1393,7 @@ public sealed partial class AgentPanelControl : UserControl
             var joined = string.Join("\n", text);
             text.Clear();
             if (joined.Length > 0)
-                stack.Children.Add(BubbleText(joined, user: false, error, receipt: false));
+                stack.Children.Add(BubbleText(joined, user: false, highlightText, receipt: false));
         }
     }
 
@@ -1349,7 +1456,7 @@ public sealed partial class AgentPanelControl : UserControl
             FontSize = AppTheme.FontSize.Sm,
             // Inside an error bubble the red ground already says it; the line keeps the bubble's text colour.
             Foreground = error ? AppTheme.Text.PrimaryBrush : AppTheme.Status.ErrorBrush,
-            TextWrapping = TextWrapping.WrapWholeWords,
+            TextWrapping = TextWrapping.Wrap,
         };
         AutomationProperties.SetName(line, line.Text);
         slot.Children.Clear();
@@ -1451,20 +1558,24 @@ public sealed partial class AgentPanelControl : UserControl
             HostedEstimateText.Text = "Hosted chat is unavailable until the service update finishes.";
             return;
         }
-        var available = AccountSessionService.Current.Balance is { } credits
-            ? $"{HostedApiErrors.Credits(credits.Available)} credits available."
-            : AccountSessionService.Current.BalanceError ?? "Balance not loaded yet.";
-        var draft = ChatDraft.ReplaceLineEndings("\n");
-        HostedEstimateText.Text = (!string.IsNullOrWhiteSpace(draft) || _attachments.Count > 0)
-            && _chat.DraftEstimate(draft, _attachments) is { } estimate
-            ? $"Est. {HostedEstimate.Range(estimate.Low, estimate.High)} credits. {available}"
-            : available;
+        var draft = LargeDraftPolicy.ComposeMessage(ChatDraft, _textAttachments);
+        var estimate = (!string.IsNullOrWhiteSpace(draft) || _attachments.Count > 0)
+            ? _chat.DraftEstimate(draft, _attachments)
+            : null;
+        HostedEstimateText.Text = HostedBalanceLine.Format(
+            AccountSessionService.Current.Balance,
+            AccountSessionService.Current.BalanceError,
+            _chat.Session.Hosted,
+            estimate);
     }
 
     private void InputBox_TextChanged(object sender, TextChangedEventArgs e)
     {
         if (_chatTab)
+        {
+            PromoteLargeInlineDraftIfNeeded();
             UpdateHostedEstimate();
+        }
     }
 
     private void HostedModel_SelectionChanged(object sender, SelectionChangedEventArgs e)

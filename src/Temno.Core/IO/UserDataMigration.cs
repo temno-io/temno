@@ -1,3 +1,4 @@
+using Temno.Core.Agent;
 using Temno.Core.Project;
 
 namespace Temno.Core.IO;
@@ -40,6 +41,73 @@ public static class UserDataMigration
         Account.DevelopmentBackendFile.FileName, "user-preferences.json", "editor-layout.json",
         "media-library-view.json", "preview-guides.json",
     ];
+
+    /// <summary>Artifacts under LocalAppData that identify a pre-existing install even without user-preferences.json.</summary>
+    private static readonly string[] ExistingInstallMarkers =
+    [
+        "editor-layout.json", "hosted-device-id", "hosted-turn-origins.json",
+        "mcp-preferences.json", "media-library-view.json", "preview-guides.json",
+    ];
+
+    /// <summary>
+    /// Preserves the previous default chat model (<see cref="HostedModelNames.PreviousDefaultModelId"/>) for
+    /// pre-existing installs while allowing brand-new downloads to inherit <see cref="HostedModelNames.DefaultModelId"/>.
+    /// Idempotent: once <see cref="AgentPrefs.NewChatDefaultCohort"/> is stamped, later launches do nothing.
+    /// </summary>
+    public static bool EnsureNewChatModelDefaultCohort()
+        => EnsureNewChatModelDefaultCohort(
+            UserDataRoots.LocalAppDataRoot,
+            UserDataRoots.DocumentsRoot,
+            UserPreferences.DefaultPath);
+
+    /// <summary>Cohort migration over explicit roots (test seam). Never throws.</summary>
+    public static bool EnsureNewChatModelDefaultCohort(string localAppDataRoot, string documentsRoot, string? prefsPath = null)
+    {
+        try
+        {
+            var file = prefsPath ?? Path.Combine(localAppDataRoot, "user-preferences.json");
+            var hasPrefsFile = File.Exists(file);
+            var prefs = UserPreferences.Load(file);
+            if (!string.IsNullOrWhiteSpace(prefs.Agent.NewChatDefaultCohort))
+                return false;
+
+            var existingInstall = hasPrefsFile || HasExistingInstallArtifacts(localAppDataRoot, documentsRoot);
+            if (existingInstall && string.IsNullOrWhiteSpace(prefs.Agent.NewChatModel))
+            {
+                prefs.Agent.NewChatModel = HostedModelNames.PreviousDefaultModelId;
+                Observe($"[temno] Preserved existing install chat default '{HostedModelNames.PreviousDefaultModelId}'.");
+            }
+
+            prefs.Agent.NewChatDefaultCohort = HostedModelNames.DefaultModelId;
+            UserPreferences.Save(prefs, file);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Observe($"[temno] Skipped chat default cohort check ({ex.GetType().Name}); continuing.");
+            return false;
+        }
+    }
+
+    private static bool HasExistingInstallArtifacts(string localAppDataRoot, string documentsRoot)
+    {
+        if (File.Exists(Path.Combine(documentsRoot, ProjectConstants.RegistryFilename)))
+            return true;
+        foreach (var marker in ExistingInstallMarkers)
+        {
+            if (File.Exists(Path.Combine(localAppDataRoot, marker)))
+                return true;
+        }
+        var accountsDir = Path.Combine(localAppDataRoot, "account");
+        try
+        {
+            return Directory.Exists(accountsDir) && Directory.EnumerateFileSystemEntries(accountsDir).Any();
+        }
+        catch
+        {
+            return false;
+        }
+    }
 
     /// <summary>
     /// A development build's first run in <c>%LOCALAPPDATA%\Temno-Dev</c>. The developer file and the small UI

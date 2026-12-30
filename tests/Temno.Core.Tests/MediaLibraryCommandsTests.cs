@@ -152,6 +152,140 @@ public sealed class MediaLibraryCommandsTests
         Assert.Equal(ClipType.image, matte!.Type);
     }
 
+    private static MatteColor ReadMatte(string file)
+    {
+        var png = File.ReadAllBytes(file);
+        var (width, height) = ReadSize(png);
+        // The package writer emits one IDAT and unfiltered, straight RGBA scanlines.
+        using var stream = new MemoryStream(png, 41, ReadUInt32(png, 33));
+        using var zlib = new ZLibStream(stream, CompressionMode.Decompress);
+        var pixels = new byte[width * height * 4];
+        for (var y = 0; y < height; y++)
+        {
+            Assert.Equal(0, zlib.ReadByte());
+            zlib.ReadExactly(pixels.AsSpan(y * width * 4, width * 4));
+        }
+        return Assert.IsType<MatteColor>(MatteColor.FromPixels(width, height, pixels, png));
+    }
+
+    [Fact]
+    public void Matte_RejectsMixedAndInvisibleImagesAndKeepsSoftAlpha()
+    {
+        Assert.Null(MatteColor.FromPixels(2, 1, [1, 2, 3, 255, 1, 2, 4, 255], []));
+        Assert.Null(MatteColor.FromPixels(1, 1, [1, 2, 3, 0], []));
+        Assert.Null(MatteColor.FromPixels(1, 1, [], []));
+        using var package = new TemporaryPackage(2, 2);
+        var session = package.CreateSession();
+        Assert.True(MediaLibraryCommands.CreateMatte(session, "#010203", "Project", null, null, out var m).Ok);
+        var png = File.ReadAllBytes(session.Resolver.ResolvePath(m!)!);
+        var fill = MatteColor.FromPixels(2, 2, [1, 2, 3, 0, 1, 2, 3, 62, 1, 2, 3, 121, 1, 2, 3, 255], png);
+        Assert.NotNull(fill);
+        Assert.True(MediaLibraryCommands.SetMatteColor(session, m!.Id, null, fill, "#AF7201").Ok);
+        var result = ReadMatte(session.Resolver.ResolvePath(m.Id)!);
+        Assert.Equal("#AF7201", result.Hex);
+        Assert.Equal(new byte[] { 0, 62, 121, 255 }, new[] { result.AlphaAt(0, 0), result.AlphaAt(1, 0), result.AlphaAt(0, 1), result.AlphaAt(1, 1) });
+    }
+
+    [Fact]
+    public void Matte_EditOneClip_PreservesMotionAndSharedSourceAcrossUndoRedoAndSave()
+    {
+        using var package = new TemporaryPackage(1920, 1080);
+        var session = package.CreateSession();
+        Assert.True(MediaLibraryCommands.CreateMatte(session, "#2A49FF", "1:1", "Indigo light", null, out var m).Ok);
+        m!.Tags = ["lighting"];
+        var original = session.Resolver.ResolvePath(m)!;
+        var bytes = File.ReadAllBytes(original);
+        var clip = new Clip
+        {
+            MediaRef = m.Id, MediaType = ClipType.image, DurationFrames = 66, BlendMode = "screen",
+            Masks = [new Mask { Shape = "ellipse", Feather = .48 }], OpacityTrack = new()
+        };
+        clip.OpacityTrack.Upsert(new() { Frame = 24, Value = .67 });
+        session.ActiveTimeline.Tracks.Add(new Track { Type = ClipType.video, Clips = [clip] });
+        var other = new Clip { MediaRef = m.Id, MediaType = ClipType.image, DurationFrames = 30 };
+        session.ProjectFile.Timelines.Add(new Timeline { Tracks = [new Track { Clips = [other] }] });
+        session.Save();
+        Assert.Equal(2, MediaLibraryCommands.MatteUsageCount(session, m.Id));
+        Assert.True(MediaLibraryCommands.SetMatteColor(session, m.Id, clip.Id, ReadMatte(original), "#FE7802").Ok);
+        var split = clip.MediaRef;
+        Assert.NotEqual(m.Id, split);
+        Assert.Equal(m.Id, other.MediaRef);
+        Assert.Equal("lighting", Assert.Single(session.Resolver.Entry(split)!.Tags!));
+        Assert.Equal(bytes, File.ReadAllBytes(original));
+        session.Undo();
+        Assert.False(session.IsDirty);
+        Assert.Null(session.Resolver.Entry(split));
+        Assert.Equal(2, MediaLibraryCommands.MatteUsageCount(session, m.Id));
+        session.Redo();
+        session.Save();
+        var reopened = ProjectSession.Open(package.Path);
+        var restored = reopened.ActiveTimeline.Tracks.SelectMany(t => t.Clips).Single(c => c.Id == clip.Id);
+        Assert.Equal(split, restored.MediaRef);
+        Assert.Equal("screen", restored.BlendMode);
+        Assert.Equal(.48, Assert.Single(restored.Masks!).Feather);
+        Assert.Equal(.67, Assert.Single(restored.OpacityTrack!.Keyframes).Value);
+        var fill = ReadMatte(MediaLibraryCommands.MattePath(reopened, split)!);
+        Assert.Equal(("#FE7802", 1080, 1080), (fill.Hex, fill.Width, fill.Height));
+        Assert.Equal("#2A49FF", ReadMatte(original).Hex);
+    }
+
+    [Fact]
+    public void Matte_SharedColor_RetainsIdentityAndOriginalFile()
+    {
+        using var package = new TemporaryPackage(128, 72);
+        var session = package.CreateSession();
+        Assert.True(MediaLibraryCommands.CreateMatte(session, "#6370ff", "Project", "Beam", null, out var m).Ok);
+        var src = session.Resolver.ResolvePath(m!)!;
+        session.ActiveTimeline.Tracks.Add(new Track { Clips = [
+            new Clip { MediaType = ClipType.image, MediaRef = m!.Id, DurationFrames = 15 },
+            new Clip { MediaType = ClipType.image, MediaRef = m.Id, StartFrame = 15, DurationFrames = 15 }
+        ] });
+        session.Save();
+        var restored = ProjectSession.Open(package.Path);
+        Assert.True(MediaLibraryCommands.SetMatteColor(restored, m.Id, null, ReadMatte(src), "#6370FF").Ok);
+        Assert.False(restored.CanUndo());
+        Assert.True(MediaLibraryCommands.SetMatteColor(restored, m.Id, null, ReadMatte(src), "5160FE").Ok);
+        var newFile = restored.Resolver.ResolvePath(m.Id)!;
+        Assert.NotEqual(src, newFile);
+        var fill = ReadMatte(newFile);
+        Assert.Equal(("#5160FE", 128, 72), (fill.Hex, fill.Width, fill.Height));
+        Assert.Equal(2, MediaLibraryCommands.MatteUsageCount(restored, m.Id));
+        Assert.Equal("Beam", Assert.Single(restored.Manifest.Entries).Name);
+        restored.Undo();
+        Assert.Equal(src, restored.Resolver.ResolvePath(m.Id));
+        Assert.Equal("#6370FF", ReadMatte(src).Hex);
+        restored.Redo();
+        Assert.Equal(newFile, restored.Resolver.ResolvePath(m.Id));
+    }
+
+    [Fact]
+    public void Matte_InvalidEditsLeaveMediaAndHistoryAlone()
+    {
+        using var package = new TemporaryPackage(128, 72);
+        var session = package.CreateSession();
+        Assert.True(MediaLibraryCommands.CreateMatte(session, "#fff", "Project", null, null, out var m).Ok);
+        var clip = new Clip { MediaRef = m!.Id, MediaType = ClipType.image, DurationFrames = 66 };
+        session.ActiveTimeline.Tracks.Add(new Track { Locked = true, Clips = [clip] });
+        session.Save();
+        var restored = ProjectSession.Open(package.Path);
+        var path = restored.Resolver.ResolvePath(m.Id)!;
+        var color = ReadMatte(path);
+        Assert.False(MediaLibraryCommands.SetMatteColor(restored, m.Id, clip.Id, color, "#000000").Ok);
+        Assert.False(MediaLibraryCommands.SetMatteColor(restored, m.Id, "missing", color, "#000000").Ok);
+        Assert.False(MediaLibraryCommands.SetMatteColor(restored, m.Id, null, color, "invalid").Ok);
+        var entry = restored.Resolver.Entry(m.Id)!;
+        entry.Source = MediaSource.External(path);
+        Assert.Null(MediaLibraryCommands.MattePath(restored, m.Id));
+        entry.Source = MediaSource.Project("media/photo.jpg");
+        Assert.Null(MediaLibraryCommands.MattePath(restored, m.Id));
+        entry.Source = m.Source;
+        File.WriteAllBytes(path, [1, 2, 3]);
+        Assert.False(MediaLibraryCommands.SetMatteColor(restored, m.Id, null, color, "#FF0000").Ok);
+        Assert.False(restored.CanUndo());
+        Assert.False(restored.IsDirty);
+        Assert.Single(Directory.GetFiles(System.IO.Path.GetDirectoryName(path)!));
+    }
+
     [Fact]
     public void RelinkMediaEntry_RejectsIncompatibleKnownMediaType()
     {

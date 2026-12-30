@@ -52,6 +52,29 @@ public sealed class TimelineFrameRendererTests
     }
 
     [Fact]
+    public async Task Matte_PreviewUsesTheChosenScopeWithoutChangingSharedPixels()
+    {
+        var image = new VideoFrame(1, 1, [3, 33, 222, 255], "rgba");
+        var timeline = new Timeline { Width = 1, Height = 1, Tracks = [new Track { Type = ClipType.video, Clips = [
+            new Clip { Id = "one", MediaRef = "color", MediaType = ClipType.image, DurationFrames = 10 },
+            new Clip { Id = "two", MediaRef = "color", MediaType = ClipType.image, StartFrame = 10, DurationFrames = 10 }
+        ] }] };
+        using var provider = new PreviewFrameProvider(new StaticFrameSource(image), Resolver(("color", "/media/matte.png")));
+        async Task<byte[]> Sample(int frame)
+        {
+            using var output = await provider.GetCompositedFrameAsync(timeline, frame);
+            return output!.Data[..4];
+        }
+        provider.MatteOverride = new MattePreview("color", "one", 91, 90, 18);
+        Assert.Equal(new byte[] { 91, 90, 18, 255 }, await Sample(0));
+        Assert.Equal(image.Data, await Sample(10));
+        provider.MatteOverride = new MattePreview("color", null, 42, 115, 190);
+        Assert.Equal(new byte[] { 42, 115, 190, 255 }, await Sample(10));
+        provider.MatteOverride = null;
+        Assert.Equal(new byte[] { 3, 33, 222, 255 }, await Sample(0));
+    }
+
+    [Fact]
     public async Task PreviewProvider_UsesTheSharedCompositedPath()
     {
         var top = new Clip

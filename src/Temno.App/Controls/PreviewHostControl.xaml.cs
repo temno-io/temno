@@ -30,6 +30,15 @@ using Temno.App.ViewModels;
 
 namespace Temno.App.Controls;
 
+/// <summary>Snapshot of the frame currently displayed in the Preview or Source monitor.</summary>
+public sealed record ActivePreviewFrameReference(
+    string MediaRef,
+    string MediaName,
+    string MediaPath,
+    double SourceSeconds,
+    int PlayheadFrame,
+    bool IsSourceMonitor);
+
 public sealed partial class PreviewHostControl : UserControl
 {
 
@@ -76,13 +85,19 @@ public sealed partial class PreviewHostControl : UserControl
     private string? _boundPackagePath;
     private string? _boundTimelineId;
     private PlaybackClock? _clock;
-    private readonly StopwatchTimeSource _time = new();
     private PreviewFrameProvider? _provider;
+
+    public void PreviewMatte(MattePreview? color)
+    {
+        if (_provider is null) return;
+        _provider.MatteOverride = color;
+        InvalidateCurrentFrame();
+    }
+
     private DispatcherQueueTimer? _timer;
     private CancellationTokenSource? _decodeCts;
-    private CancellationTokenSource _prerollCts = new();
+    private PreviewFrameQueue? _previewQueue;
     private CancellationTokenSource? _audioCts;
-    private readonly TimelineAudioDecoder _audioDecoder = new();
     private readonly TimelineAudioPlayback _audioPlayback = new();
     private readonly MediaPlayer _sourcePlayer = new();
     private NativeMediaSource? _sourceMedia;
@@ -95,10 +110,12 @@ public sealed partial class PreviewHostControl : UserControl
     private double _nativePlaybackRate = 1.0;
     private bool _awaitingNativeClipSettle;
     private int _transportGeneration;
-    private TimelineAudioProgram? _audioProgram;
+    private PreviewAudioBuffer? _audioBuffer;
+    private int _audioRevision;
     private Timeline? _sourceAudioTimeline;
     private int _displayFrame = -1;
     private WriteableBitmap? _displayBitmap;
+    private System.IO.Stream? _displayStream;
     // Exact-sized BGRA conversion pool for RGBA composited frames (avoids ArrayPool<byte>.Shared's
     // 64 MiB power-of-two LOH oversizing and Gen2 eviction pauses on 4K preview playback).
     private readonly FrameBufferPool _displayPool = new();
@@ -162,7 +179,6 @@ public sealed partial class PreviewHostControl : UserControl
     private bool _previewProbeBusy;
     private bool _followPlayhead = true;
     private bool _preparingAudio;
-    private int _playbackStartId;
     private bool _scrubbing;
     private bool _resumeAfterScrub;
     private bool _decodeBusy;
@@ -187,6 +203,7 @@ public sealed partial class PreviewHostControl : UserControl
     public event EventHandler<string>? ClipTransformPreviewing;
     public event EventHandler<string>? ClipTransformCommitted;
     public event EventHandler<string>? ClipTransformCanceled;
+    public event EventHandler? FindSimilarFramesRequested;
 
     public PreviewHostControl()
     {
@@ -206,14 +223,16 @@ public sealed partial class PreviewHostControl : UserControl
         // Count decoder restarts inside the playback window to test the restart-cycle
         // theory (single-flight + latest-wins forcing a probe+spawn per frame). Gated the same
         // way as every other trace site: nothing is written unless a trace file is armed.
-        _playbackFrames.DecoderRestarted += () =>
+        // A decoder event runs off the dispatcher. Do not sample the WASAPI clock there.
+        if (!string.IsNullOrEmpty(PlaybackTracePath))
         {
-            if (TracingPlayback) PlaybackTrace("restart", _clock?.CurrentFrame ?? -1);
-        };
-        _playbackFrames.DecoderPrerolled += () =>
-        {
-            if (TracingPlayback) PlaybackTrace("preroll", _clock?.CurrentFrame ?? -1);
-        };
+            _playbackFrames.DecoderRestarted += () => PlaybackTrace("restart", _timelinePlayhead);
+            _playbackFrames.DecoderPrerolled += () => PlaybackTrace("preroll", _timelinePlayhead);
+            _playbackFrames.SeekCacheHit += () => PlaybackTrace("seek-hit", _timelinePlayhead);
+            _playbackFrames.SeekCacheEvicted += () => PlaybackTrace("seek-evict", _timelinePlayhead);
+            _playbackFrames.StillCacheHit += () => PlaybackTrace("still-hit", _timelinePlayhead);
+            _playbackFrames.StillCacheEvicted += () => PlaybackTrace("still-evict", _timelinePlayhead);
+        }
         // _guides is already loaded (field initialiser); this reflects it into the menu and
         // draws the first frame of overlay once the XAML elements exist.
         SyncGuideMenu();
@@ -237,8 +256,16 @@ public sealed partial class PreviewHostControl : UserControl
         _sourcePlayer.MediaEnded += SourcePlayer_MediaEnded;
         _sourcePlayer.MediaFailed += SourcePlayer_MediaFailed;
         _sourcePlayer.IsLoopingEnabled = false;
-        _audioPlayback.DeviceError += message => DispatcherQueue.TryEnqueue(
-            () => SetAudioStatus($"Audio device error: {ShortStatus(message)}"));
+        _audioPlayback.DeviceError += message =>
+        {
+            var request = _audioCts;
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (request is null || !ReferenceEquals(request, _audioCts)) return;
+                PauseTransport();
+                SetAudioStatus($"Audio device error: {ShortStatus(message)}");
+            });
+        };
         Unloaded += (_, _) =>
         {
             PlaybackTrace("lifecycle-unloaded-playing", IsPlaying ? 1 : 0);
@@ -256,8 +283,8 @@ public sealed partial class PreviewHostControl : UserControl
     public bool IsTimelineMonitor => _tabs.IsTimeline;
 
     public (float Left, float Right) GetTimelineAudioLevels(int frame)
-        => IsTimelineMonitor && _audioPlayback.IsReady && _audioProgram is { } program
-            ? TimelineAudioLevelSampler.PeakAtFrame(program, frame)
+        => IsTimelineMonitor && _audioPlayback.IsReady && _audioBuffer is { } buffer
+            ? buffer.PeakAtFrame(frame)
             : (0, 0);
 
     public int PlayheadFrame
@@ -266,6 +293,9 @@ public sealed partial class PreviewHostControl : UserControl
         set
         {
             EnsureClock();
+            var resume = IsPlaying && !_scrubbing && !UsesNativeSourceVideo;
+            if (resume) PauseTransport();
+            _transportGeneration++;
             _clock!.SeekToFrame(value);
             StorePlayhead(value);
             if (_tabs.IsTimeline)
@@ -279,42 +309,33 @@ public sealed partial class PreviewHostControl : UserControl
                 _pendingFrame = null;
             }
 
-            if (_tabs.IsTimeline)
-            {
-                if (_scrubbing)
-                    _audioPlayback.PlayScrubAtFrame(value);
-                else if (_audioPlayback.IsReady)
-                    _audioPlayback.SeekToFrame(value, _clock.IsPlaying);
-            }
-            else if (!UsesNativeVideo)
-            {
-                if (_scrubbing)
-                    _audioPlayback.PlayScrubAtFrame(value);
-                else if (_audioPlayback.IsReady)
-                    _audioPlayback.SeekToFrame(value, _clock.IsPlaying);
-            }
+            if (resume)
+                _ = StartPlaybackAsync();
+            if (_scrubbing && !UsesNativeSourceVideo)
+                _ = PrepareAudioForScrubAsync();
 
             if (_scrubbing)
             {
                 var now = Environment.TickCount64;
-                if (now - _lastScrubRefreshTicks < 50)
+                if (_lastScrubRefreshTicks != 0 && now - _lastScrubRefreshTicks < 50)
                 {
                     _pendingFrame = value;
                     UpdateLabels(value);
                     RaisePlayheadChanged(value);
                     return;
                 }
+                if (!UsesNativeVideo)
+                    RequestFrame(value);
                 _lastScrubRefreshTicks = now;
             }
-
-            if (!UsesNativeVideo)
+            else if (!UsesNativeVideo)
                 RequestFrame(value);
             UpdateLabels(value);
             RaisePlayheadChanged(value);
         }
     }
 
-    public bool IsPlaying => _clock?.IsPlaying == true;
+    public bool IsPlaying => _preparingAudio || _clock?.IsPlaying == true;
 
     private bool _resourcesDisposed;
 
@@ -336,7 +357,8 @@ public sealed partial class PreviewHostControl : UserControl
         }
         _decodeCts?.Cancel();
         CancelPrerolls();
-        _audioCts?.Cancel();
+        CancelAudio();
+        _audioBuffer = null;
         // T2 round 2 (non-blocking): leaving the editor released everything here except the
         // provider, which currently owns a D3D11 device. Same reason as the rebind path.
         _provider?.Dispose();
@@ -349,6 +371,8 @@ public sealed partial class PreviewHostControl : UserControl
         _sourcePlayer.Dispose();
         HideGeneratingPreview();
         PreviewImage.Source = null;
+        _displayStream?.Dispose();
+        _displayStream = null;
         _displayBitmap = null;
     }
 
@@ -366,12 +390,15 @@ public sealed partial class PreviewHostControl : UserControl
 
     public void InvalidateCurrentFrame()
     {
+        CancelPrerolls();
         _provider?.Invalidate();
         _displayFrame = -1;
         if (_tabs.IsTimeline)
             ConfigureTimelineNative(PlayheadFrame);
         if (UsesNativeVideo)
             SeekNativeToMonitorFrame(PlayheadFrame);
+        else if (IsPlaying && _tabs.IsTimeline)
+            BeginPreviewQueue(PlayheadFrame);
         else
             RequestFrame(PlayheadFrame, force: true);
         SyncTransformOverlay();
@@ -415,11 +442,13 @@ public sealed partial class PreviewHostControl : UserControl
             SyncPreviewResolutionPipeline();
             _provider = session is null
                 ? null
+                // Compositor and color effects resolve through their mode-free process-wide factories
+                // so preview matches export regardless of the hardware-encoder toggle.
                 : new PreviewFrameProvider(
                     _playbackFrames,
                     session.Resolver,
                     timelineLookup: SessionTimelineLookup.For(session),
-                    maxDimension: _previewResolution.MaxDimension);
+                    maxDimension: _previewResolution.MaxDimension) { PreferBgra = true };
             previousProvider?.Dispose();
         }
         else

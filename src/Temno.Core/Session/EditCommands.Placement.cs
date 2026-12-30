@@ -232,6 +232,7 @@ public static partial class EditCommands
         CropTrack = c.CropTrack?.Clone(crop => crop.Clone()),
         VolumeTrack = c.VolumeTrack?.Clone(),
         Effects = c.Effects?.Select(e => e.Clone()).ToList(),
+        Masks = c.Masks?.Select(m => m.Clone()).ToList(),
         BlendMode = c.BlendMode,
         Enabled = c.Enabled,
     };

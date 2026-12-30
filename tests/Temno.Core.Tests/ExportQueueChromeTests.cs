@@ -33,4 +33,17 @@ public sealed class ExportQueueChromeTests
         Assert.Equal("Cancel all 3 exports", ExportQueueChrome.CancelButtonLabel(3));
         Assert.Equal(new[] { "a", "b", "c" }, ExportQueueChrome.JobsToCancel(new[] { "a", "b", "c" }));
     }
+
+    [Fact]
+    public void AudioFailures_HideProcessDetailsAndOfferOnlyAvailableActions()
+    {
+        const string raw = "FFmpeg export audio failed (-13). [in#1 @ 1234] Permission denied on private-file.mov";
+        var message = ExportQueueChrome.FailureMessage(raw, true);
+        Assert.Contains("Retry audio", message);
+        Assert.Contains("permissions", message);
+        Assert.DoesNotContain("private-file", message);
+        Assert.DoesNotContain("Retry audio", ExportQueueChrome.FailureMessage(raw, false));
+        Assert.Equal("Measured -14.2 LUFS", ExportQueueChrome.FailureMessage("Measured -14.2 LUFS", true));
+        Assert.Null(ExportQueueChrome.FailureMessage(null, false));
+    }
 }

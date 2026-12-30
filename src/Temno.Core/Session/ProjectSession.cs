@@ -37,7 +37,8 @@ public sealed class ProjectSession
     private int _maxStackDepth = 100;
 
     /// <summary>
-    /// Thread safety warning: ProjectSession is single-owner/single-threaded and not designed for concurrent multi-thread edits.
+    /// Saves and history snapshots share the timeline command gate. Other edits still require
+    /// their owning thread or an enclosing serialized operation.
     /// </summary>
     public string? PackagePath { get; private set; }
     public ProjectFile ProjectFile { get; private set; }
@@ -94,7 +95,9 @@ public sealed class ProjectSession
     /// changing nothing, while an editor gesture is open or when the call made more records than the undo history
     /// keeps, so it could only be undone in part.
     /// </summary>
-    public EditRecordInfo? UndoAgentEdit()
+    public EditRecordInfo? UndoAgentEdit() => ProjectHub.RunUnderGate(UndoAgentEditUnderGate);
+
+    private EditRecordInfo? UndoAgentEditUnderGate()
     {
         ThrowIfEditorGestureOpen();
         if (PeekUndo() is not { Origin: EditOrigin.Agent } top)
@@ -109,7 +112,9 @@ public sealed class ProjectSession
     }
 
     /// <summary>The agent's redo, the mirror of <see cref="UndoAgentEdit"/>.</summary>
-    public EditRecordInfo? RedoAgentEdit()
+    public EditRecordInfo? RedoAgentEdit() => ProjectHub.RunUnderGate(RedoAgentEditUnderGate);
+
+    private EditRecordInfo? RedoAgentEditUnderGate()
     {
         ThrowIfEditorGestureOpen();
         if (PeekRedo() is not { Origin: EditOrigin.Agent } top)
@@ -273,11 +278,9 @@ public sealed class ProjectSession
     /// </summary>
     /// <remarks>
     /// <para><b>Handlers must not block.</b> The event is raised inline on whichever thread performed
-    /// the mutation, and several callers hold a lock while they do it: every generation landing runs
-    /// under <c>ToolExecutor._sessionLock</c>, and <c>import_media</c> holds that lock on a
-    /// thread-pool thread without the <see cref="ProjectHub"/> gate. A handler that waited on the UI
-    /// thread from there would deadlock against a UI thread waiting for the same lock. Post the work
-    /// and return — <c>EditorPage</c> uses <c>DispatcherQueue.TryEnqueue</c>.</para>
+    /// the mutation. Callers may hold the <see cref="ProjectHub"/> gate and then the MCP
+    /// session lock. Waiting for the UI thread here could deadlock if it needs either lock.
+    /// Post and return — <c>EditorPage</c> uses <c>DispatcherQueue.TryEnqueue</c>.</para>
     /// <para>This is an instance event on purpose. A generation started before the project was closed
     /// lands on the session it captured, which by then may not be
     /// <see cref="ProjectHub.ActiveSession"/>; subscribing per session means a stale landing cannot
@@ -329,6 +332,11 @@ public sealed class ProjectSession
     /// full workspace refresh — thumbnails and timeline canvas — once a minute for nothing.
     /// </summary>
     public void Save(string? packageDirectory = null)
+        => ProjectHub.RunUnderGate(() => SaveUnderGate(packageDirectory));
+
+    // Keep publication, the clean bytes and the dirty flag on the same revision. The
+    // gate is reentrant for timeline commands and MCP commits and never dispatches.
+    private void SaveUnderGate(string? packageDirectory)
     {
         var path = packageDirectory ?? PackagePath
             ?? throw new InvalidOperationException("No package path");
@@ -349,7 +357,9 @@ public sealed class ProjectSession
         CaptureCleanSnapshot();
     }
 
-    public void RecordBeforeEdit()
+    public void RecordBeforeEdit() => ProjectHub.RunUnderGate(RecordBeforeEditUnderGate);
+
+    private void RecordBeforeEditUnderGate()
     {
         if (_ambientRecord.Value is { Origin: EditOrigin.Agent })
             ThrowIfEditorGestureOpen();
@@ -359,7 +369,9 @@ public sealed class ProjectSession
         PruneStacks();
     }
 
-    public void RollbackLastRecord()
+    public void RollbackLastRecord() => ProjectHub.RunUnderGate(RollbackLastRecordUnderGate);
+
+    private void RollbackLastRecordUnderGate()
     {
         if (_undoStack.Count > 0)
         {
@@ -379,7 +391,9 @@ public sealed class ProjectSession
         }
     }
 
-    public void Undo()
+    public void Undo() => ProjectHub.RunUnderGate(UndoUnderGate);
+
+    private void UndoUnderGate()
     {
         if (!CanUndo()) return;
 
@@ -403,7 +417,9 @@ public sealed class ProjectSession
         RaiseChanged();
     }
 
-    public void Redo()
+    public void Redo() => ProjectHub.RunUnderGate(RedoUnderGate);
+
+    private void RedoUnderGate()
     {
         if (!CanRedo()) return;
 

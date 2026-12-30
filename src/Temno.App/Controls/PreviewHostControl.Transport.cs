@@ -365,11 +365,13 @@ public sealed partial class PreviewHostControl : UserControl
         if (bitmap is null || bitmap.PixelWidth != width || bitmap.PixelHeight != height)
         {
             bitmap = new WriteableBitmap(width, height);
+            _displayStream?.Dispose();
+            _displayStream = bitmap.PixelBuffer.AsStream();
             _displayBitmap = bitmap;
         }
 
-        using (var stream = bitmap.PixelBuffer.AsStream())
-            stream.Write(bgra, 0, Math.Min(byteLength, (int)bitmap.PixelBuffer.Capacity));
+        _displayStream!.Position = 0;
+        _displayStream.Write(bgra, 0, byteLength);
         bitmap.Invalidate();
         return bitmap;
     }
@@ -527,9 +529,45 @@ public sealed partial class PreviewHostControl : UserControl
             ApplyActiveMonitor();
     }
 
+    private void PreviewCanvasGrid_RightTapped(object sender, RightTappedRoutedEventArgs e)
+    {
+        if (_session is null || _transformDragging || _captionOverlayDragging)
+            return;
+
+        e.Handled = true;
+        var flyout = new MenuFlyout();
+
+        var findSimilar = new MenuFlyoutItem
+        {
+            Text = "Find similar frames from this frame\u2026",
+            IsEnabled = _session is not null,
+        };
+        findSimilar.Click += (_, _) => FindSimilarFramesRequested?.Invoke(this, EventArgs.Empty);
+        flyout.Items.Add(findSimilar);
+
+        var capture = new MenuFlyoutItem
+        {
+            Text = "Capture frame to media",
+            IsEnabled = _session is not null,
+        };
+        capture.Click += CaptureFrame_Click;
+        flyout.Items.Add(capture);
+
+        WindowPopout.ShowContextMenuAt(flyout, PreviewCanvasGrid, e.GetPosition(PreviewCanvasGrid));
+    }
+
     private void PreviewMore_Click(object sender, RoutedEventArgs e)
     {
         var flyout = new MenuFlyout();
+        var findSimilar = new MenuFlyoutItem
+        {
+            Text = "Find similar frames from this frame\u2026",
+            IsEnabled = _session is not null,
+        };
+        findSimilar.Click += (_, _) => FindSimilarFramesRequested?.Invoke(this, EventArgs.Empty);
+        flyout.Items.Add(findSimilar);
+        flyout.Items.Add(new MenuFlyoutSeparator());
+
         var canvasItem = new MenuFlyoutItem
         {
             Text = "Canvas Size…",

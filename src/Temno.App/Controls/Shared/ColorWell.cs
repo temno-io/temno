@@ -54,6 +54,17 @@ public sealed partial class ColorWell : UserControl
         set => _valueLabel.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
     }
 
+    /// <summary>Opaque fills use RGB. Clip opacity is edited separately.</summary>
+    public bool AllowAlpha
+    {
+        get => _picker.IsAlphaEnabled;
+        set
+        {
+            _picker.IsAlphaEnabled = value;
+            _hex.MaxLength = value ? 0 : 9;
+        }
+    }
+
     private readonly ColorPicker _picker = new()
     {
         IsAlphaEnabled = true,
@@ -200,7 +211,7 @@ public sealed partial class ColorWell : UserControl
         if (_syncing || _hex.FocusState == FocusState.Unfocused) return;
         var raw = _hex.Text?.Trim() ?? "";
         var digits = raw.StartsWith('#') ? raw[1..] : raw;
-        if (digits.Length is not (6 or 8)) return;
+        if (digits.Length != 6 && !(AllowAlpha && digits.Length == 8)) return;
         try
         {
             var parsed = TextClipCommands.ParseHexColor(raw);
@@ -219,6 +230,7 @@ public sealed partial class ColorWell : UserControl
     {
         if (e.Key is not VirtualKey.Enter) return;
         CommitHex();
+        if (!AllowAlpha) _button.Flyout?.Hide();
         if (_dirtySinceOpen)
         {
             _dirtySinceOpen = false;
@@ -233,7 +245,7 @@ public sealed partial class ColorWell : UserControl
         try
         {
             var parsed = TextClipCommands.ParseHexColor(_hex.Text);
-            if (parsed is not null) Commit(parsed);
+            if (parsed is not null && (AllowAlpha || parsed.A == 1)) Commit(parsed);
             else Sync();
         }
         catch (FormatException)

@@ -425,6 +425,243 @@ public static partial class EditCommands
         });
     }
 
+    /// <summary>
+    /// Returns the next (when <paramref name="forward"/> is true) or previous marker strictly after/before
+    /// <paramref name="currentFrame"/>, optionally filtered by <paramref name="predicate"/>.
+    /// </summary>
+    public static Marker? FindAdjacentMarker(
+        Timeline timeline,
+        int currentFrame,
+        bool forward,
+        Func<Marker, bool>? predicate = null)
+    {
+        ArgumentNullException.ThrowIfNull(timeline);
+        IEnumerable<Marker> candidates = timeline.Markers;
+        if (predicate is not null)
+            candidates = candidates.Where(predicate);
+
+        if (forward)
+        {
+            return candidates
+                .Where(m => m.Frame > currentFrame)
+                .OrderBy(m => m.Frame)
+                .ThenBy(m => m.Id, StringComparer.Ordinal)
+                .FirstOrDefault();
+        }
+
+        return candidates
+            .Where(m => m.Frame < currentFrame)
+            .OrderByDescending(m => m.Frame)
+            .ThenByDescending(m => m.Id, StringComparer.Ordinal)
+            .FirstOrDefault();
+    }
+
+    /// <summary>
+    /// Splits every unlocked clip spanning any distinct frame in <paramref name="frames"/> in a single undo step.
+    /// Preserves link groups per split boundary, fades, transitions, and relative clip timings.
+    /// </summary>
+    public static EditResult SplitClipsAtFrames(
+        ProjectSession session,
+        IReadOnlyList<int> frames,
+        out int splitCount,
+        string? timelineId = null)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(frames);
+        splitCount = 0;
+
+        var cutFrames = frames
+            .Where(f => f > 0)
+            .Distinct()
+            .OrderBy(f => f)
+            .ToList();
+        if (cutFrames.Count == 0)
+            return EditResult.Fail("No cut frames specified.");
+
+        var splitsPerformed = 0;
+        var result = ExecuteWithUndo(session, () =>
+        {
+            var timeline = ResolveMarkTimeline(session, timelineId);
+            if (timeline is null)
+                return EditResult.Fail($"Timeline not found: {timelineId}");
+
+            var blockedByLock = false;
+            var totalSplits = 0;
+
+            // Anchor each split chain to its original clip start and trim offset so repeated cuts
+            // on retimed clips never accumulate per-cut rounding drift.
+            var clipOrigins = new Dictionary<Clip, (int OrigStart, int OrigTrimStart)>(ReferenceEqualityComparer.Instance);
+            foreach (var track in timeline.Tracks)
+            {
+                foreach (var c in track.Clips)
+                    clipOrigins[c] = (c.StartFrame, c.TrimStartFrame);
+            }
+
+            foreach (var cutFrame in cutFrames)
+            {
+                var rightsByGroup = new Dictionary<string, List<Clip>>(StringComparer.Ordinal);
+                foreach (var track in timeline.Tracks)
+                {
+                    if (track.Locked)
+                    {
+                        if (track.Clips.Any(c => cutFrame > c.StartFrame && cutFrame < c.EndFrame))
+                            blockedByLock = true;
+                        continue;
+                    }
+
+                    for (var i = 0; i < track.Clips.Count; i++)
+                    {
+                        var clip = track.Clips[i];
+                        if (cutFrame <= clip.StartFrame || cutFrame >= clip.EndFrame)
+                            continue;
+
+                        var leftDuration = cutFrame - clip.StartFrame;
+                        var rightDuration = clip.EndFrame - cutFrame;
+                        var (origStart, origTrimStart) = clipOrigins.TryGetValue(clip, out var o) ? o : (clip.StartFrame, clip.TrimStartFrame);
+
+                        var right = CloneClipShallow(clip);
+                        right.Id = Timeline.NewId();
+                        right.StartFrame = cutFrame;
+                        right.DurationFrames = rightDuration;
+                        right.TrimStartFrame = origTrimStart + (int)Math.Round((cutFrame - origStart) * clip.Speed);
+                        ClipSplitPreservation.ShiftRelativeTimings(right, -leftDuration);
+                        clipOrigins[right] = (origStart, origTrimStart);
+
+                        clip.DurationFrames = leftDuration;
+                        clip.FadeOutFrames = 0;
+                        right.FadeInFrames = 0;
+                        clip.ClampFadesToDuration();
+                        right.ClampFadesToDuration();
+                        track.Clips.Insert(i + 1, right);
+                        i++;
+                        totalSplits++;
+
+                        foreach (var transition in timeline.Transitions)
+                        {
+                            if (string.Equals(transition.ClipIdA, clip.Id, StringComparison.Ordinal))
+                                transition.ClipIdA = right.Id;
+                        }
+
+                        if (!string.IsNullOrEmpty(clip.LinkGroupId))
+                        {
+                            if (!rightsByGroup.TryGetValue(clip.LinkGroupId, out var list))
+                            {
+                                list = [];
+                                rightsByGroup[clip.LinkGroupId] = list;
+                            }
+                            list.Add(right);
+                        }
+                    }
+                }
+
+                foreach (var (oldGroupId, rights) in rightsByGroup)
+                {
+                    if (rights.Count == 0) continue;
+
+                    // Include any unsplit linked partners on unlocked tracks that lie entirely
+                    // to the right of the cut so overlapping right-side fragments stay linked.
+                    var rightSet = new HashSet<Clip>(rights, ReferenceEqualityComparer.Instance);
+                    var leftRemaining = new List<Clip>();
+                    foreach (var track in timeline.Tracks)
+                    {
+                        foreach (var c in track.Clips)
+                        {
+                            if (!string.Equals(c.LinkGroupId, oldGroupId, StringComparison.Ordinal))
+                                continue;
+                            if (rightSet.Contains(c))
+                                continue;
+                            if (!track.Locked && c.StartFrame >= cutFrame)
+                            {
+                                rights.Add(c);
+                                rightSet.Add(c);
+                            }
+                            else
+                            {
+                                leftRemaining.Add(c);
+                            }
+                        }
+                    }
+
+                    var newGroup = rights.Count > 1 ? Timeline.NewId() : null;
+                    foreach (var right in rights)
+                        right.LinkGroupId = newGroup;
+
+                    if (leftRemaining.Count == 1)
+                        leftRemaining[0].LinkGroupId = null;
+                }
+            }
+
+            if (totalSplits == 0)
+                return EditResult.Fail(blockedByLock ? TrackLockedError : "No unlocked clips span those frames.");
+
+            splitsPerformed = totalSplits;
+            session.MarkDirty();
+            return EditResult.Success();
+        });
+
+        if (result.Ok)
+            splitCount = splitsPerformed;
+        return result;
+    }
+
+    /// <summary>
+    /// Explicitly splits unlocked clips on the timeline at every detected <see cref="MarkerKinds.ShotCut"/>
+    /// marker frame in one undo step. Always user-triggered (shot-cut detection itself never auto-cuts).
+    /// </summary>
+    public static EditResult SplitClipsAtShotCutMarkers(
+        ProjectSession session,
+        out int splitCount,
+        string? timelineId = null)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        splitCount = 0;
+
+        var timeline = ResolveMarkTimeline(session, timelineId);
+        if (timeline is null)
+            return EditResult.Fail($"Timeline not found: {timelineId}");
+
+        var frames = timeline.Markers
+            .Where(m => string.Equals(m.Kind, MarkerKinds.ShotCut, StringComparison.Ordinal))
+            .Select(m => m.Frame)
+            .Distinct()
+            .OrderBy(f => f)
+            .ToList();
+        if (frames.Count == 0)
+            return EditResult.Fail("No shot-cut markers on this timeline.");
+
+        return SplitClipsAtFrames(session, frames, out splitCount, timelineId);
+    }
+
+    /// <summary>
+    /// Computes frame-accurate source trim and timeline duration bounds for inserting a
+    /// subclip range [<paramref name="startSeconds"/>, <paramref name="endSeconds"/>] of a
+    /// media asset without inflating short end-of-file hits.
+    /// </summary>
+    public static (int TrimStartFrame, int DurationFrames, int TrimEndFrame) ComputeTrimmedSegmentFrames(
+        double startSeconds,
+        double endSeconds,
+        double mediaDurationSeconds,
+        double fps)
+    {
+        var safeFps = fps > 0 && double.IsFinite(fps) ? fps : 30.0;
+        var safeStart = double.IsFinite(startSeconds) ? Math.Max(0, startSeconds) : 0;
+        var safeEnd = double.IsFinite(endSeconds) ? Math.Max(safeStart, endSeconds) : safeStart;
+
+        if (mediaDurationSeconds > 0 && double.IsFinite(mediaDurationSeconds))
+        {
+            var fullFrames = Math.Max(1, (int)Math.Round(mediaDurationSeconds * safeFps));
+            var trimStart = Math.Clamp((int)Math.Round(safeStart * safeFps), 0, fullFrames - 1);
+            var endFrame = Math.Clamp((int)Math.Round(safeEnd * safeFps), trimStart + 1, fullFrames);
+            var duration = Math.Max(1, endFrame - trimStart);
+            var trimEnd = Math.Max(0, fullFrames - trimStart - duration);
+            return (trimStart, duration, trimEnd);
+        }
+
+        var unframedStart = Math.Max(0, (int)Math.Round(safeStart * safeFps));
+        var unframedEnd = Math.Max(unframedStart + 1, (int)Math.Round(safeEnd * safeFps));
+        return (unframedStart, unframedEnd - unframedStart, 0);
+    }
+
     private static Timeline? ResolveMarkTimeline(ProjectSession session, string? timelineId)
         => string.IsNullOrWhiteSpace(timelineId)
             ? session.ActiveTimeline

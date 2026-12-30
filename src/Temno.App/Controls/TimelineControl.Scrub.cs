@@ -40,6 +40,7 @@ public sealed partial class TimelineControl : UserControl
         if (_dragKind != DragKind.None || _marqueeSelecting || _draggingPlayhead || _seeking || _markDragKind != MarkDragKind.None) return;
         if (!e.GetCurrentPoint(RulerHost).Properties.IsLeftButtonPressed) return;
         ClearBladeIndication();
+        ClearClipTrimHover();
         _draggingPlayhead = true;
         ScrubStarted?.Invoke(this, EventArgs.Empty);
         if ((sender as UIElement)?.CapturePointer(e.Pointer) != true)
@@ -90,6 +91,7 @@ public sealed partial class TimelineControl : UserControl
         }
         if (!current.Properties.IsLeftButtonPressed) return;
         ClearBladeIndication();
+        ClearClipTrimHover();
         _seeking = true;
         ScrubStarted?.Invoke(this, EventArgs.Empty);
         SeekFromViewportX(current.Position.X);
@@ -161,6 +163,7 @@ public sealed partial class TimelineControl : UserControl
         if (!current.Properties.IsLeftButtonPressed) return;
 
         ClearBladeIndication();
+        ClearClipTrimHover();
         _markDragKind = kind;
         var timeline = _session.ActiveTimeline;
         _markDragPreviewFrame = kind == MarkDragKind.In ? timeline.InFrame : timeline.OutFrame;
@@ -230,7 +233,6 @@ public sealed partial class TimelineControl : UserControl
     private void RedrawRulerMarksOnly()
     {
         if (_session?.ActiveTimeline is not { } timeline) return;
-        RulerCanvas.Children.Clear();
         DrawRuler(timeline.Fps);
     }
 
@@ -254,6 +256,8 @@ public sealed partial class TimelineControl : UserControl
         Add("Mark In", "mark-in", "I", timeline is not null);
         Add("Mark Out", "mark-out", "O", timeline is not null && _playheadFrame > 0);
         Add("Mark Clip", "mark-clip", "X", hasSelectionOrClip);
+        if (timeline is not null)
+            AddAdjustmentMenuItems(flyout, FrameAtContentX(BodyScroll.HorizontalOffset + at.X));
         flyout.Items.Add(new MenuFlyoutSeparator());
         Add("Clear In", "clear-in", enabled: hasIn);
         Add("Clear Out", "clear-out", enabled: hasOut);

@@ -40,7 +40,11 @@ public sealed class WaveformEnvelope
 
         var first = (int)Math.Floor(startSeconds * PeaksPerSecond);
         var lastExclusive = (int)Math.Ceiling(endSeconds * PeaksPerSecond);
-        if (lastExclusive <= first) return 0f;
+        return PeakForBuckets(first, lastExclusive);
+    }
+
+    internal float PeakForBuckets(int first, int lastExclusive)
+    {
         first = Math.Max(first, 0);
         lastExclusive = Math.Min(lastExclusive, Peaks.Length);
         if (lastExclusive <= first) return 0f;

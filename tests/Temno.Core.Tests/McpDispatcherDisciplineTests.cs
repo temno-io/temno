@@ -23,32 +23,12 @@ namespace Temno.Core.Tests;
 public sealed partial class McpDispatcherDisciplineTests
 {
     /// <summary>
-    /// Handlers that block on async work AND are knowingly still dispatcher-bound.
-    /// <para>
-    /// Each mutates project state from inside the async call (<c>CaptionGenerator.GenerateAsync</c>,
-    /// <c>MulticamMemberSync.SyncAsync</c> and friends transcribe/analyse and then write clips in one
-    /// step), so they cannot simply be moved off the dispatcher — the mutation would escape
-    /// <c>ProjectHub.RunSerialized</c>. They no longer deadlock, but they do freeze the UI while
-    /// running. Making them non-blocking means splitting analysis from mutation in the services
-    /// beneath them; see docs/RENDER_AUDIT.md.
-    /// </para>
-    /// Do not add entries here to silence the test. Register the tool in
-    /// <c>OffDispatcherTools</c> instead, and serialize only its short session reads.
+    /// Handlers whose blocking call is reached only from an off-dispatcher tool. There is no second list of
+    /// handlers allowed to block on the dispatcher: the last of them (captions, word removal, clip sync, multicam
+    /// create, the generation tools' model lookup) were moved off it by splitting the wait from the edit. A new
+    /// blocking handler is registered in <c>OffDispatcherTools</c>, with its session reads and its edit serialized,
+    /// and added here.
     /// </summary>
-    private static readonly Dictionary<string, string> KnownBlockingOnDispatcher = new(StringComparer.Ordinal)
-    {
-        ["AddCaptions"] = "add_captions",
-        ["RemoveWords"] = "remove_words",
-        ["SyncClips"] = "sync_clips",
-        ["UpscaleMedia"] = "upscale_media",
-        ["GenerateVideo"] = "generate_video",
-        ["GenerateImage"] = "generate_image",
-        ["GenerateAudio"] = "generate_audio",
-        ["GetDefaultModel"] = "(generation helper — bounded by DefaultModelLookupTimeout)",
-        ["ManageMulticamCreate"] = "manage_multicam",
-    };
-
-    /// <summary>Handlers whose blocking call is reached only from an off-dispatcher tool.</summary>
     private static readonly HashSet<string> ReachedOnlyOffDispatcher = new(StringComparer.Ordinal)
     {
         "InspectAudio",                             // inspect_audio
@@ -60,10 +40,16 @@ public sealed partial class McpDispatcherDisciplineTests
         "RemoveSilence",                            // remove_silence
         "DetectBeats",                              // detect_beats
         "WaitForJob",                               // export_project
+        "ExportProjectTo",                         // export_project (interchange probe and animation bake)
         "ExportFrame",                              // export_frame
         "InspectTimeline",                          // inspect_timeline
         "MeasureScopes",                            // inspect_color
         "GetTranscript",                            // get_transcript
+        "AddCaptions",                              // add_captions
+        "RemoveWords",                              // remove_words
+        "SyncClips",                                // sync_clips
+        "ManageMulticamCreate",                     // manage_multicam
+        "GetDefaultModel",                          // generate_video/image/audio, upscale_media (WithDefaultModel, gate free)
         "ListModels",                               // list_models
         "SearchMedia",                              // search_media (multi-line GetAwaiter().GetResult())
         "ListHostedImageModels",                    // list_models
@@ -108,15 +94,14 @@ public sealed partial class McpDispatcherDisciplineTests
                 var line = LineOf(flat, m.Index);
                 var owner = EnclosingMethod(declarations, line);
                 if (ReachedOnlyOffDispatcher.Contains(owner)) continue;
-                if (KnownBlockingOnDispatcher.ContainsKey(owner)) continue;
                 unaccounted.Add($"{file}:{line} in {owner}(): {m.Value.Trim()}");
             }
         }
 
         Assert.True(unaccounted.Count == 0,
-            "These MCP handlers block on async work but are neither registered in "
-            + "ToolExecutor.OffDispatcherTools nor listed as knowingly dispatcher-bound. Running on "
-            + "the WinUI dispatcher, each freezes the app for the duration of the call:\n  "
+            "These MCP handlers block on async work but are not registered in "
+            + "ToolExecutor.OffDispatcherTools. Running on the WinUI dispatcher, each freezes the "
+            + "app for the duration of the call:\n  "
             + string.Join("\n  ", unaccounted));
     }
 
@@ -136,6 +121,14 @@ public sealed partial class McpDispatcherDisciplineTests
             "inspect_audio",      // decodes and meters the audio range
             "inspect_color",      // decodes a frame through ffmpeg
             "get_transcript",     // Whisper / cloud transcription
+            "add_captions",       // the same transcription, then an edit made under the gate
+            "remove_words",       // the same
+            "sync_clips",         // decodes and compares the clips' audio
+            "manage_multicam",    // the same, for a group's members
+            "generate_video",     // the default-model lookup, when no model is passed
+            "generate_image",
+            "generate_audio",
+            "upscale_media",
             "list_models",        // network round-trip
             "import_media",
             "relink_media",
@@ -442,7 +435,7 @@ public sealed partial class McpDispatcherDisciplineTests
     /// <c>.Result</c>, and <c>Task.WaitAll/WaitAny</c>. Runs on comment- and string-blanked
     /// source, so prose that names these calls is not mistaken for one.
     /// </summary>
-    [GeneratedRegex(@"\.GetAwaiter\s*\(\s*\)\s*\.GetResult\s*\(|\.Wait\s*\(|\.Result\b|Task\.WaitAll\s*\(|Task\.WaitAny\s*\(")]
+    [GeneratedRegex(@"\.GetAwaiter\s*\(\s*\)\s*\.GetResult\s*\(|\.Wait\s*\(|\.Result\b|Task\.WaitAll\s*\(|Task\.WaitAny\s*\(|\.TranscribeFor\s*\(")]
     private static partial Regex BlockingCall();
 
     [GeneratedRegex(@"(?<![\w@])await(?![\w])")]

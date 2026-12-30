@@ -5,10 +5,8 @@ using Xunit;
 namespace Temno.Core.Tests;
 
 /// <summary>
-/// Gap-closing and overlap-ownership vectors for <see cref="CaptionSpecBuilder"/>.
-/// Policy source: docs/audits/captions-speech.md (Mac CaptionSpecBuilder / CaptionGapSettings).
-/// The macOS checkout on this workstation predates that type, so these vectors encode the audit's
-/// written contract rather than transcribed Swift assertions —.
+/// Gap-closing and overlap-ownership vectors for <see cref="CaptionSpecBuilder"/>, read from the Mac's
+/// CaptionSpecBuilder.adjustedCaptionTiming and CaptionGapSettings at the last GPL source.
 /// </summary>
 public sealed class CaptionSpecBuilderTests
 {
@@ -66,16 +64,34 @@ public sealed class CaptionSpecBuilderTests
     }
 
     [Fact]
-    public void LastCaption_HoldsToTheEnd_WhenTheTailIsWithinTheBudget()
+    public void LastCaption_IsHeldForTheMaximumGap_OrToTheEndIfThatComesSooner()
     {
-        var held = new List<Clip> { Caption(0, 10) };
-        CaptionSpecBuilder.Apply(held, Fps, timelineEndFrame: 20);
-        Assert.Equal(20, held[0].DurationFrames);
+        var shortTail = new List<Clip> { Caption(0, 10) };
+        CaptionSpecBuilder.Apply(shortTail, Fps, timelineEndFrame: 20);
+        Assert.Equal(20, shortTail[0].DurationFrames);
 
-        var free = new List<Clip> { Caption(0, 10) };
-        CaptionSpecBuilder.Apply(free, Fps, timelineEndFrame: 40);
-        Assert.Equal(10, free[0].DurationFrames);
+        // A long tail still earns the hold: 15 frames, not the whole 30 and not nothing.
+        var longTail = new List<Clip> { Caption(0, 10) };
+        CaptionSpecBuilder.Apply(longTail, Fps, timelineEndFrame: 40);
+        Assert.Equal(25, longTail[0].DurationFrames);
+
+        var noEnd = new List<Clip> { Caption(0, 10) };
+        CaptionSpecBuilder.Apply(noEnd, Fps);
+        Assert.Equal(10, noEnd[0].DurationFrames);
+
+        var noGap = new List<Clip> { Caption(0, 10) };
+        CaptionSpecBuilder.Apply(noGap, Fps, maximumGapSeconds: 0, timelineEndFrame: 40);
+        Assert.Equal(10, noGap[0].DurationFrames);
     }
+
+    [Theory]
+    [InlineData(0.5, 30.0, 15)]
+    [InlineData(0.5, 25.0, 12)]      // 12.5 rounds down, as the Mac's does
+    [InlineData(0.99, 30.0, 29)]
+    [InlineData(0.5, 23.976, 11)]
+    [InlineData(0.0, 30.0, 0)]
+    public void TheMaximumGapIsCountedInWholeFramesRoundedDown(double seconds, double fps, int frames)
+        => Assert.Equal(frames, CaptionSpecBuilder.GapFrames(seconds, fps));
 
     [Fact]
     public void OneFrameOverlap_GoesToTheShorterOriginal()
@@ -106,22 +122,41 @@ public sealed class CaptionSpecBuilderTests
         Assert.Equal(20, clips[1].DurationFrames);
     }
 
+    // The generator and the importer never hand over an empty caption. One that arrives anyway gets the Mac's
+    // one-frame floor, and its word timings are held inside that frame.
     [Fact]
-    public void SameFrameStart_LeavesOnlyTheLaterCaption()
+    public void AnEmptyCaption_IsGivenOneFrame_AndItsWordTimingsAreHeldInsideIt()
     {
-        // Mac collapses the earlier spec to one frame; overwrite placement then removes it.
-        var clips = new List<Clip> { Caption(10, 8), Caption(10, 20) };
-        CaptionSpecBuilder.Apply(clips, Fps, maximumGapSeconds: 0);
+        var empty = Caption(10, 0);
+        empty.WordTimings = [new WordTiming { Text = "a", StartFrame = 0, EndFrame = 3 }];
+        var clips = new List<Clip> { empty };
 
-        Assert.Single(clips);
-        Assert.Equal(10, clips[0].StartFrame);
-        Assert.Equal(20, clips[0].DurationFrames);
+        CaptionSpecBuilder.Apply(clips, Fps);
+
+        Assert.Equal((10, 1), (clips[0].StartFrame, clips[0].DurationFrames));
+        var word = Assert.Single(clips[0].WordTimings!);
+        Assert.Equal((0, 1), (word.StartFrame, word.EndFrame));
     }
 
     [Fact]
-    public void ThreeCaptionsOnOneFrameLeaveTheLastAuthoredOne()
+    public void SameFrameStart_KeepsBothCaptionsInOrder()
     {
-        // Ordering must be stable, or which caption survives would depend on the sort's internals.
+        // Mac resolveOverlap: the earlier caption keeps one frame and the later one starts on the next.
+        var clips = new List<Clip> { Caption(10, 8), Caption(10, 20) };
+        clips[0].TextContent = "first";
+        clips[1].TextContent = "second";
+        CaptionSpecBuilder.Apply(clips, Fps, maximumGapSeconds: 0);
+
+        Assert.Equal(["first", "second"], clips.Select(c => c.TextContent ?? "").ToArray());
+        Assert.Equal((10, 1), (clips[0].StartFrame, clips[0].DurationFrames));
+        Assert.Equal((11, 19), (clips[1].StartFrame, clips[1].DurationFrames));
+        Assert.Equal(30, clips[1].EndFrame);
+    }
+
+    [Fact]
+    public void ThreeCaptionsOnOneFrameAllSurviveInAuthoredOrder()
+    {
+        // Ordering must be stable, or which caption lands first would depend on the sort's internals.
         var clips = new List<Clip> { Caption(10, 8), Caption(10, 20), Caption(10, 5) };
         clips[0].TextContent = "first";
         clips[1].TextContent = "second";
@@ -129,17 +164,69 @@ public sealed class CaptionSpecBuilderTests
 
         CaptionSpecBuilder.Apply(clips, Fps, maximumGapSeconds: 0);
 
-        Assert.Single(clips);
-        Assert.Equal("third", clips[0].TextContent);
-        Assert.Equal(5, clips[0].DurationFrames);
+        Assert.Equal(["first", "second", "third"], clips.Select(c => c.TextContent ?? "").ToArray());
+        Assert.Equal([(10, 11), (11, 12), (12, 15)], clips.Select(c => (c.StartFrame, c.EndFrame)).ToArray());
+    }
+
+    [Fact]
+    public void ImportedCuesThatShareAStartAreBothKept_AndTheChangeIsReported()
+    {
+        // Two speakers' lines stamped with the same start, as subtitle files sometimes carry them.
+        var result = CaptionImporter.BuildTextClips(
+        [
+            new CaptionEntry { Index = 1, StartSeconds = 1.0, EndSeconds = 3.0, Text = "First speaker." },
+            new CaptionEntry { Index = 2, StartSeconds = 1.0, EndSeconds = 3.0, Text = "Second speaker." },
+        ], Fps);
+
+        Assert.Equal(["First speaker.", "Second speaker."], result.Clips.Select(c => c.TextContent ?? "").ToArray());
+        Assert.Equal([(30, 31), (31, 90)], result.Clips.Select(c => (c.StartFrame, c.EndFrame)).ToArray());
+        Assert.Equal(
+        [
+            "Cue 1: trimmed to the next cue's start to avoid overlap.",
+            "Cue 2: starts 1 frame later so it does not overlap the cue before it.",
+        ], result.Warnings);
+    }
+
+    [Fact]
+    public void WordTimingsFollowACaptionWhoseStartMoves()
+    {
+        // The second caption loses its first frame to the shorter first one; its words are
+        // clip-relative, so they move a frame earlier to stay on the same timeline frames.
+        var clips = new List<Clip> { Caption(0, 5), Caption(4, 20) };
+        clips[1].WordTimings =
+        [
+            new WordTiming { Text = "one", StartFrame = 0, EndFrame = 6 },
+            new WordTiming { Text = "two", StartFrame = 8, EndFrame = 20 },
+        ];
+        CaptionSpecBuilder.Apply(clips, Fps, maximumGapSeconds: 0);
+
+        Assert.Equal((5, 19), (clips[1].StartFrame, clips[1].DurationFrames));
+        Assert.Equal([("one", 0, 5), ("two", 7, 19)],
+            clips[1].WordTimings!.Select(w => (w.Text, w.StartFrame, w.EndFrame)).ToArray());
+    }
+
+    [Fact]
+    public void WordTimingsAreClippedToACaptionThatIsCutShort()
+    {
+        var clips = new List<Clip> { Caption(0, 20), Caption(12, 20) };
+        clips[0].WordTimings =
+        [
+            new WordTiming { Text = "kept", StartFrame = 0, EndFrame = 8 },
+            new WordTiming { Text = "cut", StartFrame = 10, EndFrame = 16 },
+            new WordTiming { Text = "gone", StartFrame = 16, EndFrame = 20 },
+        ];
+        CaptionSpecBuilder.Apply(clips, Fps, maximumGapSeconds: 0);
+
+        Assert.Equal(12, clips[0].DurationFrames);
+        Assert.Equal([("kept", 0, 8), ("cut", 10, 12)],
+            clips[0].WordTimings!.Select(w => (w.Text, w.StartFrame, w.EndFrame)).ToArray());
     }
 
     [Fact]
     public void WinningAOneFrameDisputeNeverCostsTheCaptionItsPlace()
     {
-        // A beats B for the contested frame, which would shift B onto C's start frame. Shifting there
-        // would collapse B and the overwrite pass would then delete it outright, losing a whole
-        // phrase, so the shift must be declined and A trimmed instead.
+        // A beats B for the contested frame, which shifts B onto C's start frame. B then keeps one
+        // frame and C starts on the next: three phrases in, three phrases out.
         var clips = new List<Clip> { Caption(0, 5), Caption(4, 20), Caption(5, 3) };
         clips[0].TextContent = "a";
         clips[1].TextContent = "b";
@@ -147,8 +234,8 @@ public sealed class CaptionSpecBuilderTests
 
         CaptionSpecBuilder.Apply(clips, Fps, maximumGapSeconds: 0);
 
-        Assert.Equal(3, clips.Count);
         Assert.Equal(["a", "b", "c"], clips.Select(c => c.TextContent ?? "").ToArray());
+        Assert.Equal([(0, 5), (5, 6), (6, 8)], clips.Select(c => (c.StartFrame, c.EndFrame)).ToArray());
         Assert.All(clips, c => Assert.True(c.DurationFrames >= 1));
         for (var i = 0; i + 1 < clips.Count; i++)
             Assert.True(clips[i].EndFrame <= clips[i + 1].StartFrame);

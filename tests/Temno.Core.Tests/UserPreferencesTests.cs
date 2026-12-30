@@ -417,4 +417,114 @@ public sealed class UserPreferencesTests : IDisposable
         Assert.Equal("grid", fromNull.Home.ViewMode);
         Assert.Equal("opened", fromNull.Home.SortBy);
     }
+
+    [Fact]
+    public void NewDownload_InheritsGeminiHeliumDefault_AndStampsCohortWithoutForbiddenKeys()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), "temno-cohort-new-" + Guid.NewGuid().ToString("N"));
+        var local = Path.Combine(tempRoot, "local");
+        var docs = Path.Combine(tempRoot, "docs");
+        var prefsFile = Path.Combine(local, "user-preferences.json");
+        try
+        {
+            Assert.True(UserDataMigration.EnsureNewChatModelDefaultCohort(local, docs, prefsFile));
+            var loaded = UserPreferences.Load(prefsFile);
+            Assert.Equal("", loaded.Agent.NewChatModel);
+            Assert.Equal("gemini-helium", loaded.Agent.NewChatDefaultCohort);
+            var json = File.ReadAllText(prefsFile);
+            Assert.DoesNotContain("hosted", json, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("gateway", json, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("supabase", json, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("anon", json, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("redirect", json, StringComparison.OrdinalIgnoreCase);
+            // Idempotent on subsequent startups.
+            Assert.False(UserDataMigration.EnsureNewChatModelDefaultCohort(local, docs, prefsFile));
+        }
+        finally
+        {
+            try { Directory.Delete(tempRoot, recursive: true); } catch { /* ignore */ }
+        }
+    }
+
+    [Fact]
+    public void ExistingInstallWithEmptyNewChatModel_PinsPreviousDefault_AndPreservesExplicitChoices()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), "temno-cohort-existing-" + Guid.NewGuid().ToString("N"));
+        var local = Path.Combine(tempRoot, "local");
+        var docs = Path.Combine(tempRoot, "docs");
+        var prefsFile = Path.Combine(local, "user-preferences.json");
+        try
+        {
+            Directory.CreateDirectory(local);
+            File.WriteAllText(prefsFile, """{ "agent": { "model": "claude-sonnet-5" } }""");
+
+            Assert.True(UserDataMigration.EnsureNewChatModelDefaultCohort(local, docs, prefsFile));
+            var migrated = UserPreferences.Load(prefsFile);
+            Assert.Equal("claude-haiku-5.5", migrated.Agent.NewChatModel);
+            Assert.Equal("gemini-helium", migrated.Agent.NewChatDefaultCohort);
+            Assert.False(UserDataMigration.EnsureNewChatModelDefaultCohort(local, docs, prefsFile));
+
+            // If the user later resets Settings to Temno's default (""), the cohort stamp stays and is not re-pinned.
+            var draft = SettingsPrefsMapper.FromPreferences(migrated);
+            draft.AgentNewChatModel = "";
+            SettingsPrefsMapper.Save(draft, prefsFile);
+            Assert.Equal("gemini-helium", UserPreferences.Load(prefsFile).Agent.NewChatDefaultCohort);
+            Assert.False(UserDataMigration.EnsureNewChatModelDefaultCohort(local, docs, prefsFile));
+            Assert.Equal("", UserPreferences.Load(prefsFile).Agent.NewChatModel);
+
+            // An existing install with an explicit saved model keeps it untouched.
+            File.WriteAllText(prefsFile, """{ "agent": { "newChatModel": "claude-sonnet-5.5" } }""");
+            Assert.True(UserDataMigration.EnsureNewChatModelDefaultCohort(local, docs, prefsFile));
+            var explicitChoice = UserPreferences.Load(prefsFile);
+            Assert.Equal("claude-sonnet-5.5", explicitChoice.Agent.NewChatModel);
+            Assert.Equal("gemini-helium", explicitChoice.Agent.NewChatDefaultCohort);
+        }
+        finally
+        {
+            try { Directory.Delete(tempRoot, recursive: true); } catch { /* ignore */ }
+        }
+    }
+
+    [Theory]
+    [InlineData("projects")]
+    [InlineData("account")]
+    [InlineData("layout")]
+    [InlineData("device")]
+    public void ExistingInstallWithoutPreferencesFile_PinsPreviousDefault(string markerKind)
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), "temno-cohort-marker-" + Guid.NewGuid().ToString("N"));
+        var local = Path.Combine(tempRoot, "local");
+        var docs = Path.Combine(tempRoot, "docs");
+        var prefsFile = Path.Combine(local, "user-preferences.json");
+        try
+        {
+            Directory.CreateDirectory(local);
+            Directory.CreateDirectory(docs);
+            switch (markerKind)
+            {
+                case "projects":
+                    File.WriteAllText(Path.Combine(docs, Temno.Core.Project.ProjectConstants.RegistryFilename), "[]");
+                    break;
+                case "account":
+                    Directory.CreateDirectory(Path.Combine(local, "account", "prod"));
+                    File.WriteAllText(Path.Combine(local, "account", "prod", "session.dat"), "x");
+                    break;
+                case "layout":
+                    File.WriteAllText(Path.Combine(local, "editor-layout.json"), "{}");
+                    break;
+                case "device":
+                    File.WriteAllText(Path.Combine(local, "hosted-device-id"), "dev-1");
+                    break;
+            }
+
+            Assert.True(UserDataMigration.EnsureNewChatModelDefaultCohort(local, docs, prefsFile));
+            var migrated = UserPreferences.Load(prefsFile);
+            Assert.Equal("claude-haiku-5.5", migrated.Agent.NewChatModel);
+            Assert.Equal("gemini-helium", migrated.Agent.NewChatDefaultCohort);
+        }
+        finally
+        {
+            try { Directory.Delete(tempRoot, recursive: true); } catch { /* ignore */ }
+        }
+    }
 }

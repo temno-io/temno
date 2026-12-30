@@ -68,16 +68,28 @@
                             IsEnabled="False"
                             ToolTipService.ToolTip="Clear the cached transcript for this timeline without changing your clips" />
                     </StackPanel>
-                    <DropDownButton
-                        x:Name="MarkerClearBtn"
+                    <StackPanel
+                        x:Name="MarkerActions"
                         Grid.Column="1"
-                        Padding="{StaticResource AppTheme.Padding.Control}"
-                        AutomationProperties.Name="Clear markers by kind"
-                        Content="Clear"
-                        FontSize="{StaticResource AppTheme.FontSize.Sm}"
-                        IsEnabled="False"
-                        ToolTipService.ToolTip="Clear detected or manual markers by kind"
-                        Visibility="Collapsed" />
+                        Orientation="Horizontal"
+                        Spacing="{StaticResource AppTheme.Spacing.Xs}"
+                        Visibility="Collapsed">
+                        <DropDownButton
+                            x:Name="MarkerDetectBtn"
+                            Padding="{StaticResource AppTheme.Padding.Control}"
+                            AutomationProperties.Name="Detect moments"
+                            Content="Detect"
+                            FontSize="{StaticResource AppTheme.FontSize.Sm}"
+                            ToolTipService.ToolTip="Detect shot cuts, audio moments, or similar frames" />
+                        <DropDownButton
+                            x:Name="MarkerClearBtn"
+                            Padding="{StaticResource AppTheme.Padding.Control}"
+                            AutomationProperties.Name="Clear markers by kind"
+                            Content="Clear"
+                            FontSize="{StaticResource AppTheme.FontSize.Sm}"
+                            IsEnabled="False"
+                            ToolTipService.ToolTip="Clear detected or manual markers by kind" />
+                    </StackPanel>
                 </Grid>
                 <TextBox
                     x:Name="SearchBox"
@@ -194,14 +206,26 @@
                         Text="Generate one from the Captions tab. Index reads that transcript; it does not transcribe on its own."
                         TextAlignment="Center"
                         TextWrapping="WrapWholeWords" />
-                    <Button
-                        x:Name="EmptyActionBtn"
+                    <StackPanel
                         HorizontalAlignment="Center"
-                        AutomationProperties.Name="Open Captions to generate transcript"
-                        Click="EmptyAction_Click"
-                        Content="Open Captions"
-                        FontSize="{StaticResource AppTheme.FontSize.Sm}"
-                        ToolTipService.ToolTip="Switch to Captions and generate a transcript" />
+                        Orientation="Horizontal"
+                        Spacing="{StaticResource AppTheme.Spacing.Sm}">
+                        <Button
+                            x:Name="EmptyActionBtn"
+                            AutomationProperties.Name="Open Captions to generate transcript"
+                            Click="EmptyAction_Click"
+                            Content="Open Captions"
+                            FontSize="{StaticResource AppTheme.FontSize.Sm}"
+                            ToolTipService.ToolTip="Switch to Captions and generate a transcript" />
+                        <Button
+                            x:Name="EmptySecondaryActionBtn"
+                            AutomationProperties.Name="Detect moments"
+                            Click="EmptySecondaryAction_Click"
+                            Content="Detect moments"
+                            FontSize="{StaticResource AppTheme.FontSize.Sm}"
+                            ToolTipService.ToolTip="Detect shot cuts, audio moments, or similar frames"
+                            Visibility="Collapsed" />
+                    </StackPanel>
                 </StackPanel>
             </Grid>
 

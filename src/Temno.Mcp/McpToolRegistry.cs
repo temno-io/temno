@@ -218,6 +218,43 @@ public static class McpToolRegistry
         .Select(e => $"{e.Id} ({EffectRegistry.GetDisplayName(e.Id)}): " + string.Join(", ", e.Descriptor!.Params
             .Select(p => $"{p.Key} {Number(p.Min)}..{Number(p.Max)} ({Number(p.DefaultValue)})"))));
 
+    private static JsonObject MaskSchema(bool requireId)
+    {
+        // JSON nodes have one parent each, so every use gets its own copy.
+        static JsonObject point() => Obj(
+            ("type", (JsonNode)"array"),
+            ("description", (JsonNode)"[x, y] for a corner, or [x, y, inX, inY, outX, outY] with bezier handles relative to the point."),
+            ("items", Obj(("type", (JsonNode)"number"))));
+        var key = ObjectSchema(Obj(
+            ("frame", Prop("integer", "Clip-relative frame (0 = the clip's first frame).")),
+            ("centerX", Prop("number", "Centre x at this key.")),
+            ("centerY", Prop("number", "Centre y at this key.")),
+            ("width", Prop("number", "Width at this key.")),
+            ("height", Prop("number", "Height at this key.")),
+            ("rotation", Prop("number", "Degrees clockwise at this key.")),
+            ("points", Obj(("type", (JsonNode)"array"), ("items", point()), ("description", (JsonNode)"Path points at this key; the same count as the mask's to animate smoothly."))),
+            ("interpolation", Prop("string", "Toward the next key (default linear).", ["linear", "hold", "smooth"]))
+        ), ["frame"]);
+        return ObjectSchema(Obj(
+            ("id", Prop("string", requireId ? "Mask ID from get_timeline or addedMasks." : "Omit; a new id is assigned.")),
+            ("shape", Prop("string", "Default ellipse. Rectangle and ellipse use center, size and rotation; a path uses points.", ["rectangle", "ellipse", "path"])),
+            ("mode", Prop("string", "How it combines with the masks before it (default add).", ["add", "subtract", "intersect"])),
+            ("name", Prop("string", "Optional label shown in the Inspector.")),
+            ("enabled", Prop("boolean", "Default true.")),
+            ("inverted", Prop("boolean", "Keep the outside instead of the inside.")),
+            ("feather", Prop("number", "Soft edge width, 0..0.5 of the picture's shorter side (default 0).")),
+            ("expansion", Prop("number", "Grow (+) or shrink (-) the shape, -0.5..0.5 of the picture's shorter side.")),
+            ("opacity", Prop("number", "0..1 (default 1).")),
+            ("centerX", Prop("number", "Centre x, 0-1 across the clip's picture.")),
+            ("centerY", Prop("number", "Centre y, 0-1 down the clip's picture.")),
+            ("width", Prop("number", "Width as a fraction of the picture's width.")),
+            ("height", Prop("number", "Height as a fraction of the picture's height.")),
+            ("rotation", Prop("number", "Degrees clockwise.")),
+            ("points", Obj(("type", (JsonNode)"array"), ("items", point()), ("description", (JsonNode)"Path points in order, 3 to 256; the path closes itself."))),
+            ("keyframes", Obj(("type", (JsonNode)"array"), ("items", key), ("description", (JsonNode)"Replaces the mask's geometry keyframes; an empty array clears them.")))
+        ), requireId ? ["id"] : null);
+    }
+
     private static void InitializeTools()
     {
         // --- Projects ---
@@ -615,7 +652,7 @@ public static class McpToolRegistry
                             ("trackId", Prop("string", "Stable track id from get_timeline (preferred over index).")),
                             ("muted", Prop("boolean", "Mute/unmute track audio.")),
                             ("hidden", Prop("boolean", "Hide/unhide track video.")),
-                            ("syncLocked", Prop("boolean", "Enable/disable sync lock.")),
+                            ("syncLocked", Prop("boolean", "Whether ripple cuts and inserts shift this track along (default true).")),
                             ("locked", Prop("boolean", "Lock/unlock track against clip edits and track removal."))
                         ))
                     ))
@@ -661,7 +698,7 @@ public static class McpToolRegistry
 
         Register("insert_clips",
             Annotate("Insert Clips (Ripple)"),
-            "Insert media assets (or nested timelineIds) at atFrame on an existing track and ripple later clips right in one undoable step. Use add_clips for overwrite placement or auto-creating tracks. Video with audio spawns a linked audio clip and ripples its audio track to stay synced. Returns updated timeline summary.",
+            "Insert media assets (or nested timelineIds) at atFrame on an existing track and ripple later clips right in one undoable step. Use add_clips for overwrite placement or auto-creating tracks. A clip running across atFrame on that track is split so its right part moves with the push, and so are its linked partners. The gap also opens on every sync-locked track (clips there that run across atFrame stay whole) and on the audio track the linked audio lands on; timeline markers at or after atFrame move with it. Refuses an insert through the middle of a multicam clip. Returns updated timeline summary.",
             ObjectSchema(Obj(
                 ("trackIndex", Prop("integer", "Existing track index to insert into.")),
                 ("atFrame", Prop("integer", "Timeline frame where insertion begins.")),
@@ -781,7 +818,7 @@ public static class McpToolRegistry
 
         Register("ripple_delete_ranges",
             Annotate("Ripple Delete Ranges", destructive: true),
-            "Cut one or more frame/second ranges out and close the resulting gaps in one undoable step. Give exactly one of clipId or trackIndex; use remove_clips to delete whole clips while leaving gaps, or remove_silence/remove_words for audio-driven cuts. Linked partners and multicam siblings are cut by the same frames; refuses before mutating if a partner track holds an unrelated clip inside the cut. Returns updated timeline summary and removedFrames.",
+            "Cut one or more frame/second ranges out and close the resulting gaps in one undoable step. Give exactly one of clipId or trackIndex; use remove_clips to delete whole clips while leaving gaps, or remove_silence/remove_words for audio-driven cuts. Linked partners and multicam siblings are cut by the same frames. Other clips on sync-locked tracks are never cut: each shifts left by the ranges that end at or before its start, so one that begins inside a removed range or runs across it stays where it is (move or trim it yourself if it should follow). Timeline markers follow. Refuses before mutating if a linked clip would run into an unrelated clip, or if a sync-locked track cannot shift; the refusal names the track, and ignoreSyncLockedTracks cuts anyway and leaves that track in place. Returns updated timeline summary and removedFrames.",
             ObjectSchema(Obj(
                 ("trackIndex", Prop("integer", "Track index; ranges are project frames.")),
                 ("clipId", Prop("string", "Clip ID; ranges are clamped to the clip.")),
@@ -798,7 +835,7 @@ public static class McpToolRegistry
                 ("units", Prop("string", "Ranges unit, default frames (project frames). seconds are the clip's source seconds and need clipId.", ["seconds", "frames"])),
                 ("ignoreSyncLockedTracks", Obj(
                     ("type", (JsonNode)"array"),
-                    ("description", (JsonNode)"Accepted for Mac parity. Windows has no sync lock, so it has no effect."),
+                    ("description", (JsonNode)"Track indices to exempt from sync lock for this call only: their clips stay put instead of shifting with the cut. Use it after a refusal that names a sync-locked track. A clip linked to the cut is still cut with it."),
                     ("items", Obj(("type", (JsonNode)"integer")))
                 ))
             ), ["ranges"]));
@@ -921,11 +958,11 @@ public static class McpToolRegistry
 
         Register("suggest_crop",
             Annotate("Suggest or Apply Reframe Crop", idempotent: true),
-            "Compute a centered aspect-ratio reframe crop for one video/image clip, and optionally write it to the clip when apply=true. Read-only preview by default (apply=false); set apply=true to overwrite the clip's existing crop in one undoable step (use set_clip_properties for custom asymmetric insets). targetAspect defaults to the active timeline's aspect ratio. Returns {crop, targetAspect, applied}.",
+            "Compute a centered aspect-ratio reframe for one video/image clip: the crop, and the placement that draws the cropped picture as large as the frame allows, so with the timeline's own aspect it covers the frame with no bars. Read-only preview by default (apply=false); set apply=true to overwrite the clip's crop, position and size in one undoable step (rotation and flips stay; position, scale and crop keyframes are cleared; use set_clip_properties for custom asymmetric insets). targetAspect defaults to the active timeline's aspect ratio. Returns {crop, transform, targetAspect, applied}.",
             ObjectSchema(Obj(
                 ("clipId", Prop("string", "Video or image clip ID to analyze/reframe.")),
                 ("targetAspect", Prop("number", "Target width/height ratio (> 0, e.g. 0.5625 for 9:16). Defaults to the active timeline's aspect ratio.")),
-                ("apply", Prop("boolean", "When true, writes the suggested crop onto the clip in one undo step (default false, preview only)."))
+                ("apply", Prop("boolean", "When true, writes the suggested crop and placement onto the clip in one undo step (default false, preview only)."))
             ), ["clipId"]));
 
         Register("sync_clips",
@@ -1042,7 +1079,7 @@ public static class McpToolRegistry
 
         Register("remove_words",
             Annotate("Remove Spoken Words", destructive: true),
-            "Ripple-delete spoken words from the active timeline by transcript word indices or text phrases in one undoable step. Call get_transcript with granularity='words' first to inspect indices; use remove_silence for quiet pauses or ripple_delete_ranges for arbitrary frame spans. Supply either `words` or `matches` (not both); linked audio/video partners are cut together and locked/conflicting tracks refuse before mutating. Returns {removedWords, removedFrames, removedText, cutAggressiveness, indicesIgnored}.",
+            "Ripple-delete spoken words from the active timeline by transcript word indices or text phrases in one undoable step. Call get_transcript with granularity='words' first to inspect indices; use remove_silence for quiet pauses or ripple_delete_ranges for arbitrary frame spans. Supply either `words` or `matches` (not both); linked audio/video partners are cut together, other clips on sync-locked tracks are never cut and shift left by the cuts that end at or before their start (one that begins inside a cut or runs across it stays put), and a locked or blocked track refuses before mutating (the refusal names it). Returns {removedWords, removedFrames, removedText, cutAggressiveness, indicesIgnored}.",
             ObjectSchema(Obj(
                 ("words", Obj(
                     ("type", (JsonNode)"array"),
@@ -1063,11 +1100,11 @@ public static class McpToolRegistry
 
         Register("remove_silence",
             Annotate("Remove Silence", destructive: true),
-            "Ripple-delete quiet, speech-free dead-air spans from the active timeline's audio (and linked video partners) in one undoable step. Use remove_words to cut specific spoken phrases or ripple_delete_ranges for manual spans. Pass dryRun=true to preview detected silence ranges without modifying the timeline or undo stack; refuses if a linked partner track holds an unrelated clip inside a cut. Returns {ranges, totalRemovedFrames, sectionsFound, trackIndex}.",
+            "Ripple-delete quiet, speech-free dead-air spans from the active timeline's audio (and linked video partners) in one undoable step. Dead air is where on-device speech detection hears no speech and the level sits well under the recording's own speech (12 dB under it, kept between -40 and -22 dBFS), so a quiet voice is not cut. Use remove_words to cut specific spoken phrases or ripple_delete_ranges for manual spans. Pass dryRun=true to preview detected silence ranges without modifying the timeline or undo stack. Other clips on sync-locked tracks are never cut: each shifts left by the dead air that ends at or before its start, so one that begins inside a removed section or runs across it stays where it is. Refuses if a linked clip would run into an unrelated clip or a sync-locked track cannot shift. Returns {ranges, totalRemovedFrames, sectionsFound, trackIndex}.",
             ObjectSchema(Obj(
                 ("minPauseMs", Prop("number", "Minimum quiet pause length in milliseconds (default 500, >= 0). Shorter pauses are preserved.")),
                 ("paddingMs", Prop("number", "Speech-side padding kept on each side of a cut in milliseconds (default 150, >= 0).")),
-                ("thresholdDb", Prop("number", "Silence threshold in dBFS (default -28).")),
+                ("thresholdDb", Prop("number", "Optional fixed quiet level in dBFS, replacing the one taken from the recording's speech. Detected speech is kept at any level.")),
                 ("trackIndex", Prop("integer", "Optional track index to cut (plus its linked partners). Omit to auto-select the track with the most silence.")),
                 ("dryRun", Prop("boolean", "When true, returns {ranges, totalRemovedFrames, sectionsFound, trackIndex} without modifying the timeline or undo stack."))
             )));
@@ -1219,6 +1256,7 @@ public static class McpToolRegistry
                         )),
                         ("textCase", Prop("string", "Caption letter casing (default 'auto').", ["auto", "upper", "lower"])),
                         ("censorProfanity", Prop("boolean", "Rejected on Windows Whisper (Apple Speech only).")),
+                        ("removeFillerWords", Prop("boolean", "Omit hesitation words such as um and uh from generated captions (default false). Keeps the source transcript intact.")),
                         ("maxWords", Prop("integer", "Maximum words per caption clip (>= 1).")),
                         ("maxCharacters", Prop("integer", "Maximum characters per caption clip (>= 1).")),
                         ("maximumGapSeconds", Prop("number", "Close gaps up to this many seconds (0-2, default 0.5).")),
@@ -1236,6 +1274,15 @@ public static class McpToolRegistry
             ObjectSchema());
 
         // --- Color & effects ---
+        Register("add_adjustment_layer",
+            Annotate("Add Adjustment Layer"),
+            "Create one adjustment layer over all lower video tracks in one undoable step. Use the returned clipId with apply_color or apply_effect to change the composite, or set_clip_properties for opacity and blend mode. Omit trackIndex for a new top track. Refuses overlaps and locked tracks. Returns clipId and the timeline changes.",
+            ObjectSchema(Obj(
+                ("startFrame", Prop("integer", "First affected timeline frame, zero or greater.")),
+                ("endFrame", Prop("integer", "Exclusive end of the adjustment, greater than startFrame.")),
+                ("trackIndex", Prop("integer", "Optional zero-based index of an unlocked video track with space for the entire layer."))
+            ), ["startFrame", "endFrame"]));
+
         Register("apply_color",
             Annotate("Apply Color Grade", idempotent: true),
             "Author, merge, or reset a color grade on one or more video/image clips in one undoable step. Use inspect_color to measure scopes first or apply_effect for non-color effects. Individual knobs merge into each clip's current grade (set reset=true to clear prior color adjustments first, or pass `color` alone to replace the entire grade; hueCurves replaces existing hue curves). Refuses audio/text clips and locked tracks. Returns updated timeline summary.",
@@ -1310,6 +1357,21 @@ public static class McpToolRegistry
                     ), ["type"]))
                 )),
                 ("remove", Obj(("type", (JsonNode)"array"), ("items", Obj(("type", (JsonNode)"string"))), ("description", (JsonNode)"Effect type IDs to delete from the clips.")))
+            ), ["clipIds"]));
+
+        Register("apply_mask",
+            Annotate("Apply Masks", destructive: true),
+            "Add, update or remove masks on video/image/sequence/Lottie clips in one undoable step. A clip mask limits where the clip is visible (cut a picture-in-picture into a circle); "
+            + "with effect set, the masks limit that effect to a region instead (grade only a face, or blur.mosaic over a username to redact it: add the effect with apply_effect first). "
+            + "Geometry is in the clip's own uncropped picture, 0-1 across it, so a mask follows the content when the clip moves, scales or is cropped. "
+            + "Masks combine in order: add (union), subtract, intersect. Masks are Temno-only: the Mac app plays masked clips unmasked and skips blur.mosaic. "
+            + "Refuses invalid shapes and locked tracks. Returns addedMasks [{clipId, maskId}] and the updated timeline summary; get_timeline lists each clip's masks.",
+            ObjectSchema(Obj(
+                ("clipIds", Obj(("type", (JsonNode)"array"), ("description", (JsonNode)"Clip IDs to modify atomically."), ("items", Obj(("type", (JsonNode)"string"))))),
+                ("effect", Prop("string", "Optional effect ID, or effect type such as blur.mosaic (the first one on each clip). The masks go on that effect instead of the clip.")),
+                ("add", Obj(("type", (JsonNode)"array"), ("description", (JsonNode)"New masks, appended in order."), ("items", MaskSchema(requireId: false)))),
+                ("update", Obj(("type", (JsonNode)"array"), ("description", (JsonNode)"Changes to existing masks by id; omitted fields keep their value. The shape cannot change."), ("items", MaskSchema(requireId: true)))),
+                ("remove", Obj(("type", (JsonNode)"array"), ("items", Obj(("type", (JsonNode)"string"))), ("description", (JsonNode)"Mask IDs to delete, or \"all\".")))
             ), ["clipIds"]));
 
         Register("list_effects",
@@ -1387,6 +1449,7 @@ public static class McpToolRegistry
                 ("startFrameMediaRef", Prop("string", "Start frame mediaRef.")),
                 ("endFrameMediaRef", Prop("string", "End frame mediaRef.")),
                 ("sourceVideoMediaRef", Prop("string", "Source video mediaRef.")),
+                ("sourceClipId", Prop("string", "Optional. A timeline clip (from get_timeline) of sourceVideoMediaRef. When the clip is trimmed, only the range it shows is sent to the model, not the whole source. Hosted: pass it to quote_media, which uploads and prices that range.")),
                 ("referenceImageMediaRefs", Obj(("type", (JsonNode)"array"), ("description", (JsonNode)"Optional library image asset IDs used as visual references (BYOK/demo)."), ("items", Obj(("type", (JsonNode)"string"))))),
                 ("referenceVideoMediaRefs", Obj(("type", (JsonNode)"array"), ("description", (JsonNode)"Optional library video asset IDs used as motion/style references (BYOK/demo)."), ("items", Obj(("type", (JsonNode)"string"))))),
                 ("referenceAudioMediaRefs", Obj(("type", (JsonNode)"array"), ("description", (JsonNode)"Optional library audio asset IDs used as audio references (BYOK/demo)."), ("items", Obj(("type", (JsonNode)"string"))))),
@@ -1405,7 +1468,10 @@ public static class McpToolRegistry
                 ("operation", Prop("string", "Media operation.", ["text_to_video", "image_to_video", "reference_to_video", "video_edit", "motion_control", "lip_sync", "text_to_music", "video_to_music", "text_to_sfx", "video_to_sfx", "text_to_speech", "dubbing", "audio_isolation", "text_to_audio", "upscale_video", "upscale_image"])),
                 ("prompt", Prop("string", "Text description. May be empty only for input-only operations.")),
                 ("settings", Obj(("type", (JsonNode)"object"), ("description", (JsonNode)"Temno option names to values; unknown names are rejected."))),
-                ("inputs", MediaInputs("Ordered {role, mediaRef} inputs. Roles: first_frame, last_frame, reference_image, source_video, source_audio."))
+                ("inputs", MediaInputs("Ordered {role, mediaRef} inputs. Roles: first_frame, last_frame, reference_image, source_video, source_audio.")),
+                ("sourceClipId", Prop("string", "Optional. A timeline clip (from get_timeline) of the video input. When the clip is trimmed, only the range it shows is uploaded and priced, not the whole source; the result reports it as sourceRange. Changing the clip's trim afterwards needs a fresh quote.")),
+                ("videoSourceStartFrame", Prop("integer", "Video-to-audio operations only. Start frame (timeline) of a span to render and score instead of a source_video input; pair with videoSourceEndFrame. Use get_timeline for frame numbers.")),
+                ("videoSourceEndFrame", Prop("integer", "Video-to-audio operations only. End frame (exclusive) of the span to score. Must be greater than videoSourceStartFrame. Editing the span afterwards needs a fresh quote."))
             ), ["model", "operation"]));
 
         Register("generate_image",
@@ -1484,6 +1550,8 @@ public static class McpToolRegistry
                 ("instrumental", Prop("boolean", "Music models only.")),
                 ("duration", Prop("integer", "Length in seconds (BYOK and demo; hosted lengths are quote_media settings).")),
                 ("videoSourceMediaRef", Prop("string", "Score this video asset.")),
+                ("videoSourceStartFrame", Prop("integer", "Video-to-audio models only. Start frame (timeline) of a span to render and score instead of an asset; pair with videoSourceEndFrame. The result lands in the library; place it with add_clips at this frame. Hosted: pass the span to quote_media, which renders and prices it.")),
+                ("videoSourceEndFrame", Prop("integer", "Video-to-audio models only. End frame (exclusive) of the span to score. Must be greater than videoSourceStartFrame.")),
                 ("quoteId", Prop("string", "Accepted quote_media id. Required for hosted generation.")),
                 ("maxCredits", Prop("integer", "Optional accepted spend cap; the submit fails when the quote exceeds it.")),
                 ("settings", Obj(("type", (JsonNode)"object"), ("description", (JsonNode)"Must match the quoted settings when given."))),
@@ -1496,6 +1564,7 @@ public static class McpToolRegistry
             "Upscale an existing video or image asset to higher resolution. " + SpendsMoney + " Hosted generation is quote-only: call quote_media first, show its credits in the proposal, and pass its quoteId; mediaRef must then be the quoted source. BYOK and demo take direct arguments. Returns {mediaRef, status}; poll get_media until generationStatus clears.",
             ObjectSchema(Obj(
                 ("mediaRef", Prop("string", "Asset ID to upscale. Required for BYOK and demo; with a quoteId it may be omitted, or must be the quoted source.")),
+                ("sourceClipId", Prop("string", "Optional. A video clip (from get_timeline) of mediaRef. When the clip is trimmed, only the range it shows is upscaled, not the whole source. Hosted: pass it to quote_media, which uploads and prices that range.")),
                 ("model", Prop("string", "Upscaler model ID from list_models.")),
                 ("operation", Prop("string", "Must match the quoted operation when given.")),
                 ("quoteId", Prop("string", "Accepted quote_media id. Required for hosted generation.")),

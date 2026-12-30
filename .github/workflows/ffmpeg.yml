@@ -3,8 +3,7 @@ name: FFmpeg from source
 # The build restores FFmpeg as the NuGet package Temno.FFmpeg.Runtime.win-x64. This workflow rebuilds it from source
 # and fails unless every file equals its pin in scripts/ffmpeg/Temno.FFmpeg.targets, the same pins the build checks
 # the package against. It does the same for Temno.FFmpeg.Runtime.linux-x64, the hosted services' build, against
-# scripts/ffmpeg/Temno.FFmpeg.linux-x64.targets. It runs when scripts/ffmpeg/ changes, on release tags (v* via ci.yml),
-# or on manual dispatch.
+# scripts/ffmpeg/Temno.FFmpeg.linux-x64.targets. It runs when scripts/ffmpeg/ changes, or on manual dispatch.
 on:
   push:
     branches: [main]

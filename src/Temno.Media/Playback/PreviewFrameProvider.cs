@@ -21,11 +21,13 @@ namespace Temno.Media.Playback;
 public sealed class PreviewFrameProvider : IPreviewFrameProvider, IDisposable
 {
     private readonly IFrameSource _frameSource;
+    private readonly GpuCompositor? _gpu;
     private readonly MediaResolver? _mediaResolver;
     private readonly TimelineFrameRenderer _timelineRenderer;
+    private readonly IFrameEffectsRenderer _effectsRenderer;
     private readonly object _gate = new();
     private readonly Dictionary<(string Kind, string TimelineId, int Frame, long Version), object> _inflight = [];
-    private readonly FrameBufferPool _canvasPool = new();
+    private readonly FrameBufferPool _canvasPool;
     private readonly FrameBufferPool _effectsPool = new();
     private CancellationTokenSource _versionCts = new();
     private int _maxDimension; // 0 means Full (uncapped canvas size)
@@ -38,7 +40,10 @@ public sealed class PreviewFrameProvider : IPreviewFrameProvider, IDisposable
     }
 
     /// <param name="timelineLookup"> resolve nested sequence mediaRef → Timeline.</param>
-    /// <param name="acceleration"> PreferHardware uses D3D11 color effects when available.</param>
+    /// <param name="acceleration">
+    /// Optional explicit override for isolated tests. Production callers omit this so preview
+    /// resolves through parameterless <see cref="EffectsRendererFactory.Create()"/>, matching export.
+    /// </param>
     /// <param name="maxDimension">
     /// Optional longest-edge cap for composited preview frames, or <c>null</c> for full timeline canvas.
     /// Defaults to <see cref="PreviewRaster.PreviewMaxDimension"/> (1280 px).
@@ -47,7 +52,7 @@ public sealed class PreviewFrameProvider : IPreviewFrameProvider, IDisposable
         IFrameSource frameSource,
         MediaResolver? mediaResolver,
         Func<string, Timeline?>? timelineLookup,
-        HardwareAccelerationMode acceleration = HardwareAccelerationMode.PreferHardware,
+        HardwareAccelerationMode? acceleration = null,
         int? maxDimension = PreviewRaster.PreviewMaxDimension)
     {
         ArgumentNullException.ThrowIfNull(frameSource);
@@ -55,12 +60,20 @@ public sealed class PreviewFrameProvider : IPreviewFrameProvider, IDisposable
         _frameSource = frameSource;
         _mediaResolver = mediaResolver;
         _maxDimension = maxDimension ?? 0;
-        _canvasPool.MaxRetainedBytes = CanvasPoolBudgetFor(maxDimension);
+        // A plain picture can pass straight through from the decoder. A caption
+        // switches that same queue slot to a composited picture, then back again.
+        // Reuse the released lease in either direction instead of refilling two pools.
+        _canvasPool = frameSource is SequentialFrameSource source
+            ? source.FramePool : new FrameBufferPool(CanvasPoolBudgetFor(maxDimension));
         _effectsPool.MaxRetainedBytes = CanvasPoolBudgetFor(maxDimension);
         var compositor = CompositorFactory.Create();
-        if (compositor is GpuCompositor gpu)
-            gpu.OutputPool = _canvasPool;
-        var effectsRenderer = EffectsRendererFactory.Create(acceleration);
+        _gpu = compositor as GpuCompositor;
+        if (_gpu is not null)
+            _gpu.OutputPool = _canvasPool;
+        var effectsRenderer = acceleration.HasValue
+            ? EffectsRendererFactory.Create(acceleration.Value)
+            : EffectsRendererFactory.Create();
+        _effectsRenderer = effectsRenderer;
         if (effectsRenderer is GpuEffectsRenderer gpuEffects)
             gpuEffects.OutputPool = _effectsPool;
         else if (effectsRenderer is CpuEffectsRenderer cpuEffects)
@@ -70,8 +83,20 @@ public sealed class PreviewFrameProvider : IPreviewFrameProvider, IDisposable
             mediaResolver,
             compositor,
             effectsRenderer,
-            timelineLookup: timelineLookup);
+            timelineLookup: timelineLookup) { ScratchPool = _effectsPool };
     }
+
+    /// <summary>Let the display consume native BGRA directly. Other callers keep canonical RGBA.</summary>
+    public bool PreferBgra { init => _timelineRenderer.PreferBgra = value; }
+
+    public MattePreview? MatteOverride
+    {
+        get => _timelineRenderer.MatteOverride;
+        set { _timelineRenderer.MatteOverride = value; Invalidate(); }
+    }
+
+    /// <summary>Active effects renderer selected for this preview provider (parity tests).</summary>
+    internal IFrameEffectsRenderer EffectsRenderer => _effectsRenderer;
 
     /// <summary>
     /// Longest-edge cap for composited preview frames, or <c>null</c> for full timeline canvas resolution.
@@ -89,8 +114,7 @@ public sealed class PreviewFrameProvider : IPreviewFrameProvider, IDisposable
             var encoded = value ?? 0;
             if (Interlocked.Exchange(ref _maxDimension, encoded) == encoded) return;
             Invalidate();
-            _canvasPool.MaxRetainedBytes = CanvasPoolBudgetFor(value);
-            _canvasPool.Clear();
+            ResetCanvasPool();
             _effectsPool.MaxRetainedBytes = CanvasPoolBudgetFor(value);
             _effectsPool.Clear();
         }
@@ -121,6 +145,13 @@ public sealed class PreviewFrameProvider : IPreviewFrameProvider, IDisposable
         }
     }
 
+    private void ResetCanvasPool()
+    {
+        _canvasPool.MaxRetainedBytes = _frameSource is SequentialFrameSource source
+            ? source.IdlePoolBudget : CanvasPoolBudgetFor(MaxDimension);
+        _canvasPool.Clear();
+    }
+
     private static long CanvasPoolBudgetFor(int? maxDimension)
         => maxDimension is null or > 2560 ? 96L * 1024 * 1024 : FrameBufferPool.DefaultMaxRetainedBytes;
 
@@ -132,6 +163,13 @@ public sealed class PreviewFrameProvider : IPreviewFrameProvider, IDisposable
     }
 
     public Task<VideoFrame?> GetCompositedFrameAsync(Timeline timeline, int frame, CancellationToken cancellationToken = default)
+        => GetCompositedFrameAsync(timeline, frame, null, cancellationToken, seek: false);
+
+    /// <summary>Stopped monitor. Reuse source samples, never an edited composition.</summary>
+    public Task<VideoFrame?> GetSeekFrameAsync(Timeline timeline, int frame, CancellationToken cancellationToken)
+        => GetCompositedFrameAsync(timeline, frame, null, cancellationToken, seek: true);
+
+    private Task<VideoFrame?> GetCompositedFrameAsync(Timeline timeline, int frame, Action? layersReady, CancellationToken cancellationToken, bool seek = false)
     {
         ArgumentNullException.ThrowIfNull(timeline);
         var (width, height) = PreviewSize(timeline);
@@ -139,7 +177,7 @@ public sealed class PreviewFrameProvider : IPreviewFrameProvider, IDisposable
             $"composited:{width}x{height}",
             timeline.Id,
             frame,
-            ct => _timelineRenderer.RenderAsync(timeline, frame, width, height, ct),
+            ct => _timelineRenderer.RenderPreviewAsync(timeline, frame, width, height, layersReady, ct, seek),
             ShareFrame,
             ReleaseFrame,
             cancellationToken);
@@ -207,6 +245,77 @@ public sealed class PreviewFrameProvider : IPreviewFrameProvider, IDisposable
     // pipelines and cannot be decoded directly from a file path.
     private static bool IsDecodable(in ResolvedFrameClip layer)
         => layer.MediaPath is not null && layer.MediaType is ClipType.video or ClipType.image;
+
+    /// <summary>Creates a bounded stream of complete, full-resolution display frames for this edit.</summary>
+    public PreviewFrameQueue StartQueue(Timeline timeline, int start, PreviewPreroll preroll,
+        FrameBufferPool displayPool, Action<string, int>? trace = null)
+    {
+        var (width, height) = PreviewSize(timeline);
+        var prepareText = _gpu is not null && HasUpcomingText(timeline, start);
+        var prepareEffects = _effectsRenderer is GpuEffectsRenderer && HasUpcomingGpuEffects(timeline, start);
+        var memory = GC.GetGCMemoryInfo();
+        var budget = PreviewFrameQueue.BufferBudget(timeline, memory.TotalAvailableMemoryBytes,
+            memory.HighMemoryLoadThresholdBytes - memory.MemoryLoadBytes);
+        return new PreviewFrameQueue(start, timeline.TotalFrames, width, height, timeline.Fps, RenderAsync, preroll.Advance,
+            count =>
+            {
+                lock (_gate)
+                {
+                    if (_disposed) return;
+                    _canvasPool.MaxRetainedBytes = budget;
+                    // Leave space for the decoder's current and next picture and
+                    // two overlapping renders. Reserve enforces the byte ceiling.
+                    _canvasPool.Reserve(width, height, count + (_frameSource is SequentialFrameSource ? 4 : 0));
+                }
+            }, budget);
+
+        async Task<VideoFrame?> RenderAsync(int number, Action layersReady, CancellationToken token)
+        {
+            trace?.Invoke("request", number);
+            var pending = GetCompositedFrameAsync(timeline, number, layersReady, token);
+            // Until the first word appears, opaque video can bypass the compositor.
+            // Prepare D3D and its shaders on the producer while the decoder opens,
+            // so the first overlay does not hold the video on the preceding frame.
+            if (number == start && !token.IsCancellationRequested)
+            {
+                if (prepareText) _ = _gpu!.IsGpuReady;
+                // Grading uses its own device. Opening it at the first graded
+                // cut can drain a queue even with the source already decoded.
+                if (prepareEffects) _ = ((GpuEffectsRenderer)_effectsRenderer).IsGpuReady;
+            }
+            var video = await pending.ConfigureAwait(false);
+            if (video is null || video.PixelFormat.Equals("bgra", StringComparison.OrdinalIgnoreCase))
+            {
+                trace?.Invoke("ready", number);
+                return video;
+            }
+            using (video)
+            {
+                var bgra = displayPool.Rent(video.Width, video.Height, "bgra");
+                try
+                {
+                    PreviewPixels.CopyToBgra(video, bgra.Data);
+                    trace?.Invoke("ready", number);
+                    return bgra;
+                }
+                catch
+                {
+                    bgra.Dispose();
+                    throw;
+                }
+            }
+        }
+    }
+
+    internal static bool HasUpcomingText(Timeline timeline, int start)
+        => timeline.Tracks.Any(track => !track.Hidden && track.Type != ClipType.audio &&
+            track.Clips.Any(clip => clip.Enabled && clip.MediaType == ClipType.text &&
+                clip.EndFrame > start && !string.IsNullOrEmpty(clip.TextContent)));
+
+    internal static bool HasUpcomingGpuEffects(Timeline timeline, int start)
+        => timeline.Tracks.Any(track => !track.Hidden && track.Type != ClipType.audio &&
+            track.Clips.Any(clip => clip.Enabled && clip.EndFrame > start &&
+                clip.Effects?.Any(effect => effect.Enabled && GpuEffectsRenderer.GpuSupportedTypes.Contains(effect.Type)) == true));
 
     internal (int Width, int Height) PreviewSize(Timeline timeline)
     {
@@ -336,7 +445,7 @@ public sealed class PreviewFrameProvider : IPreviewFrameProvider, IDisposable
         }
         try { cts.Cancel(); } catch (ObjectDisposedException) { }
         _timelineRenderer.Dispose();
-        _canvasPool.Clear();
+        ResetCanvasPool();
         _effectsPool.Clear();
     }
 }

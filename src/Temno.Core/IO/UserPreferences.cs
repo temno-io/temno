@@ -211,6 +211,11 @@ public sealed class UserPreferences
     public bool PreferSiglip
         => Search.PreferOnnx;
 
+    /// <summary>
+    /// Resolves whether video export prefers hardware video encoders (NVENC/QSV/AMF).
+    /// Applies to video encoding only; compositing and color effects resolve process-wide
+    /// so preview and export always select the same renderer.
+    /// </summary>
     public bool ResolvePreferHardwareEncode()
     {
         var env = EnvCompat.Get("TEMNO_PREFER_HARDWARE_ENCODE");
@@ -275,6 +280,12 @@ public sealed class AgentPrefs
     public string NewChatEffort { get; set; } = "";
 
     /// <summary>
+    /// Cohort marker for the default new-project chat model. Stamped once at startup so pre-existing installs
+    /// keep their previous default (<c>claude-haiku-5.5</c>) while brand-new downloads inherit the current default.
+    /// </summary>
+    public string? NewChatDefaultCohort { get; set; }
+
+    /// <summary>
     /// When true, in-app chat uses the Anthropic BYOK path even if the user is signed in.
     /// Hosted chat is the default once a gateway URL and session exist.
     /// </summary>
@@ -318,6 +329,9 @@ public sealed class SearchPrefs
     public bool PreferOnnx { get; set; } = true;
 
     public string OnnxModelPath { get; set; } = "";
+
+    /// <summary>When true, index project media for visual search while playback and exports are idle.</summary>
+    public bool BackgroundIndexingEnabled { get; set; } = true;
 }
 
 public sealed class UpdatePrefs

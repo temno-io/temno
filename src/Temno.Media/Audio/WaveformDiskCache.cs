@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Runtime.InteropServices;
 
 namespace Temno.Media.Audio;
 
@@ -15,6 +16,7 @@ public sealed class WaveformDiskCache
 
     private const uint Magic = 0x574D4E54; // "TNMW" little-endian
     private const int Version = 1;
+    private const int TileVersion = 2;
     private const int HeaderBytes = 4 + 4 + 4 + 4 + 8 + 8;
 
     private readonly string _directory;
@@ -28,32 +30,45 @@ public sealed class WaveformDiskCache
     public string CacheDirectory => _directory;
 
     public bool TryLoad(string mediaPath, int peaksPerSecond, out WaveformEnvelope? envelope)
+        => TryRead(WaveformFileIdentity.Capture(mediaPath), peaksPerSecond, null, false, out envelope);
+
+    internal bool TryLoadTile(WaveformFileIdentity source, long index, out WaveformEnvelope? envelope)
+        => TryRead(source, WaveformEnvelope.DefaultPeaksPerSecond, index, true, out envelope)
+        || TryRead(source, WaveformEnvelope.DefaultPeaksPerSecond, index, false, out envelope);
+
+    private bool TryRead(WaveformFileIdentity source, int peaksPerSecond, long? index, bool tiled, out WaveformEnvelope? envelope)
     {
         envelope = null;
         try
         {
-            var info = new FileInfo(mediaPath);
-            if (!info.Exists) return false;
-            var cachePath = CachePathFor(mediaPath);
+            if (source == WaveformFileIdentity.Missing) return false;
+            var cachePath = CachePathFor(source.FullPath, tiled ? index : null);
             if (!File.Exists(cachePath)) return false;
 
             using var stream = File.OpenRead(cachePath);
             if (stream.Length < HeaderBytes) return false;
             using var reader = new BinaryReader(stream, Encoding.UTF8, leaveOpen: true);
             if (reader.ReadUInt32() != Magic) return false;
-            if (reader.ReadInt32() != Version) return false;
+            if (reader.ReadInt32() != (tiled ? TileVersion : Version)) return false;
             if (reader.ReadInt32() != peaksPerSecond) return false;
             var peakCount = reader.ReadInt32();
             var sourceLength = reader.ReadInt64();
             var sourceMtimeTicks = reader.ReadInt64();
-            if (peakCount < 0 || peakCount > stream.Length) return false;
-            if (sourceLength != info.Length || sourceMtimeTicks != info.LastWriteTimeUtc.Ticks) return false;
-            if (stream.Length != HeaderBytes + (long)peakCount * sizeof(float)) return false;
+            if (peakCount < 0 || sourceLength != source.Length || sourceMtimeTicks != source.MtimeTicks) return false;
+            if (tiled && (reader.ReadInt64() != index || peakCount > WaveformTileCache.PeaksPerTile)) return false;
+            if (stream.Length != stream.Position + (long)peakCount * sizeof(float)) return false;
+            if (!tiled && index.HasValue)
+            {
+                // Existing complete envelopes remain useful, but only page in the requested peaks.
+                var offset = Math.Min(peakCount, checked(index.Value * WaveformTileCache.PeaksPerTile));
+                stream.Position += offset * sizeof(float);
+                peakCount = Math.Min(peakCount - (int)offset, WaveformTileCache.PeaksPerTile);
+            }
 
             var peaks = new float[peakCount];
-            var bytes = reader.ReadBytes(peakCount * sizeof(float));
-            if (bytes.Length != peakCount * sizeof(float)) return false;
-            Buffer.BlockCopy(bytes, 0, peaks, 0, bytes.Length);
+            stream.ReadExactly(MemoryMarshal.AsBytes(peaks.AsSpan()));
+            foreach (var peak in peaks)
+                if (!(peak >= 0 && peak <= 1)) return false;
             envelope = new WaveformEnvelope(peaks, peaksPerSecond);
             return true;
         }
@@ -65,39 +80,45 @@ public sealed class WaveformDiskCache
     }
 
     public void Save(string mediaPath, WaveformEnvelope envelope)
+        => Save(WaveformFileIdentity.Capture(mediaPath), null, envelope);
+
+    internal void Save(WaveformFileIdentity source, long? index, WaveformEnvelope envelope)
     {
         ArgumentNullException.ThrowIfNull(envelope);
+        string? tempPath = null;
         try
         {
-            var info = new FileInfo(mediaPath);
-            if (!info.Exists) return;
+            if (!source.Matches(source.FullPath)) return;
             System.IO.Directory.CreateDirectory(_directory);
-            var cachePath = CachePathFor(mediaPath);
-            var tempPath = cachePath + ".tmp";
-            using (var stream = File.Open(tempPath, FileMode.Create, FileAccess.Write, FileShare.None))
+            var cachePath = CachePathFor(source.FullPath, index);
+            tempPath = cachePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            using (var stream = File.Open(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             using (var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true))
             {
                 writer.Write(Magic);
-                writer.Write(Version);
+                writer.Write(index.HasValue ? TileVersion : Version);
                 writer.Write(envelope.PeaksPerSecond);
                 writer.Write(envelope.Peaks.Length);
-                writer.Write(info.Length);
-                writer.Write(info.LastWriteTimeUtc.Ticks);
-                var bytes = new byte[envelope.Peaks.Length * sizeof(float)];
-                Buffer.BlockCopy(envelope.Peaks, 0, bytes, 0, bytes.Length);
-                writer.Write(bytes);
+                writer.Write(source.Length);
+                writer.Write(source.MtimeTicks);
+                if (index.HasValue) writer.Write(index.Value);
+                writer.Write(MemoryMarshal.AsBytes(envelope.Peaks.AsSpan()));
             }
             File.Move(tempPath, cachePath, overwrite: true);
         }
         catch
         {
             // Cache writes must never fail a waveform request.
+            if (tempPath is not null)
+                try { File.Delete(tempPath); } catch { }
         }
     }
 
-    private string CachePathFor(string mediaPath)
+    private string CachePathFor(string mediaPath, long? index)
     {
+        if (index.HasValue && OperatingSystem.IsWindows()) mediaPath = mediaPath.ToUpperInvariant();
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes(mediaPath));
-        return Path.Combine(_directory, Convert.ToHexString(hash) + ".waveform");
+        var suffix = index is long tile ? FormattableString.Invariant($".{tile}.waveform") : ".waveform";
+        return Path.Combine(_directory, Convert.ToHexString(hash) + suffix);
     }
 }

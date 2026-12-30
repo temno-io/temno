@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using Temno.Core.Editing;
 
@@ -110,7 +111,7 @@ public sealed class Timeline
             var clipB = track.Clips.FirstOrDefault(c => c.Id == clipIdB);
             if (clipA is not null && clipB is not null && clipA.DurationFrames > 0 && clipB.DurationFrames > 0
                 && clipB.StartFrame == clipA.EndFrame
-                && TransitionBlocks.SupportsCut(track.Type, clipA.MediaType, clipB.MediaType))
+                && TransitionBlocks.SupportsCut(track.Type, clipA, clipB))
                 return (trackIndex, clipA, clipB);
         }
         return null;
@@ -196,6 +197,17 @@ public sealed class Track
 
 public sealed class Clip
 {
+    // Reserved still reference. Both clip type fields stay readable by older editors.
+    public const string AdjustmentMediaRef = "temno:adjustment";
+    internal const string AdjustmentAssetPrefix = "temno-adjustment-";
+
+    public static bool IsAdjustmentReference(string? id)
+        => id == AdjustmentMediaRef || (id is not null && id.StartsWith(AdjustmentAssetPrefix, StringComparison.Ordinal)
+            && Guid.TryParseExact(id.AsSpan(AdjustmentAssetPrefix.Length), "D", out _));
+
+    [JsonIgnore]
+    public bool IsAdjustmentLayer => MediaType == ClipType.image && IsAdjustmentReference(MediaRef);
+
     public const string DenoiseEffectType = "audio.denoise";
     public const double DefaultDenoiseAmount = 0.6;
 
@@ -297,6 +309,13 @@ public sealed class Clip
     [JsonPropertyName("blendMode")]
     public string? BlendMode { get; set; }
 
+    /// <summary>
+    /// Clip masks, combined in order, limit where the picture is visible. Temno-only and omitted
+    /// when null, so packages without masks stay byte-identical (docs/contracts/project-package.md).
+    /// </summary>
+    [JsonPropertyName("masks"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<Mask>? Masks { get; set; }
+
     private bool _enabled = true;
 
     /// <summary>
@@ -327,7 +346,7 @@ public sealed class Clip
     public int EndFrame => StartFrame + DurationFrames;
 
     [JsonIgnore]
-    public bool SupportsRetiming => SourceClipType != ClipType.sequence;
+    public bool SupportsRetiming => SourceClipType != ClipType.sequence && !IsAdjustmentLayer;
 
     /// <summary>Mac: round(durationFrames * speed)</summary>
     [JsonIgnore]
@@ -619,6 +638,10 @@ public sealed class ResolvedTransition
 
 public sealed class Effect
 {
+    /// <summary>Keys a newer build wrote that this one does not know; carried through a resave.</summary>
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? ExtensionData { get; set; }
+
     [JsonPropertyName("id")]
     public string Id { get; set; } = Timeline.NewId();
 
@@ -631,6 +654,10 @@ public sealed class Effect
     [JsonPropertyName("params")]
     public Dictionary<string, EffectParam> Params { get; set; } = new();
 
+    /// <summary>Effect masks limit this effect to a region; outside them the input passes through.</summary>
+    [JsonPropertyName("masks"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<Mask>? Masks { get; set; }
+
     public Effect Clone() => new()
     {
         Id = Id,
@@ -640,11 +667,17 @@ public sealed class Effect
             kv => kv.Key,
             kv => kv.Value.Clone(),
             StringComparer.Ordinal),
+        Masks = Masks?.Select(m => m.Clone()).ToList(),
+        ExtensionData = ExtensionData is null ? null : new Dictionary<string, JsonElement>(ExtensionData),
     };
 }
 
 public sealed class EffectParam
 {
+    /// <summary>Keys a newer build wrote that this one does not know; carried through a resave.</summary>
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? ExtensionData { get; set; }
+
     [JsonPropertyName("value")]
     public double? Value { get; set; }
 
@@ -666,5 +699,6 @@ public sealed class EffectParam
         Value = Value,
         String = String,
         Track = Track?.Clone(),
+        ExtensionData = ExtensionData is null ? null : new Dictionary<string, JsonElement>(ExtensionData),
     };
 }

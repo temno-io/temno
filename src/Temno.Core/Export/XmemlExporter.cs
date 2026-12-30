@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net;
 using System.Text;
+using Temno.Core.Editing;
 using Temno.Core.IO;
 using Temno.Core.Models;
 
@@ -12,9 +13,9 @@ namespace Temno.Core.Export;
 /// </summary>
 /// <remarks>
 /// Transports: clip placement/trims, speed (time remap), static volume, static opacity, nested
-/// sequences at their own timebase, linked A/V reciprocal links, file pathurl, source timecode.
-/// Does not transport: markers, transitions and text clips (counted in the returned
-/// <see cref="InterchangeExportReport"/>), and the clip properties in <see cref="NotTransported"/>.
+/// sequences at their own timebase, linked A/V reciprocal links, file pathurl, source timecode,
+/// sequence markers and supported cut transitions. The returned <see cref="InterchangeExportReport"/>
+/// counts content that could not be written.
 /// </remarks>
 public static class XmemlExporter
 {
@@ -163,8 +164,6 @@ public static class XmemlExporter
             _seqHeight = Math.Max(1, timeline.Height);
             try
             {
-                Omissions.TimelineWritten(timeline);
-
                 // Every non-audio track is a picture track (Mac: `type.isVisual`); a clip placed on
                 // a text- or sequence-typed track is still a video clip.
                 var videoTracks = timeline.Tracks.Where(t => t.Type.IsVisual()).Reverse().ToList();
@@ -176,13 +175,25 @@ public static class XmemlExporter
                 IndexAddresses(sortedAudio, isAudio: true);
                 IndexLinkGroups(timeline);
 
-                var videoTrackNodes = videoTracks.Zip(sortedVideo, (t, clips) => TrackNode(t, clips, isAudio: false));
-                var audioTrackNodes = audioTracks.Zip(sortedAudio, (t, clips) => TrackNode(t, clips, isAudio: true));
+                var transitions = new TransitionIndex(timeline);
+                var written = 0;
+                XmlNode BuildTrack(Track track, List<Clip> clips)
+                    => TrackNode(track, clips, transitions, ref written);
+                var videoTrackNodes = videoTracks.Zip(sortedVideo, BuildTrack).ToList();
+                var audioTrackNodes = audioTracks.Zip(sortedAudio, BuildTrack).ToList();
+                var duration = timeline.TotalFrames;
+                var markers = timeline.Markers
+                    .Where(m => m.Frame >= 0 && m.Frame < duration &&
+                        (m.EndFrame is not int end || (m.Frame < end && end <= duration)))
+                    .OrderBy(m => m.Frame)
+                    .Select(MarkerNode)
+                    .ToList();
+                Omissions.TimelineWritten(timeline, markers.Count, written);
 
                 return El("sequence", [("id", id)],
                 [
                     Leaf("name", timeline.Name),
-                    Leaf("duration", timeline.TotalFrames),
+                    Leaf("duration", duration),
                     Rate(_fps.Nominal, _fps.Denominator == 1001),
                     TimecodeNode(timeline.UsesDropFrame),
                     El("media",
@@ -190,12 +201,13 @@ public static class XmemlExporter
                         El("video", [VideoFormatNode(timeline.Width, timeline.Height), .. videoTrackNodes]),
                         El("audio",
                         [
-                            Leaf("numOutputChannels", 2),
+                            Leaf("channelcount", 2),
                             AudioFormatNode(),
                             AudioOutputsNode(),
                             .. audioTrackNodes,
                         ]),
                     ]),
+                    .. markers,
                 ]);
             }
             finally
@@ -232,6 +244,7 @@ public static class XmemlExporter
         private string? SkipReason(Clip clip)
         {
             if (clip.MediaType == ClipType.text) return "text";
+            if (clip.MediaType == ClipType.lottie) return "Lottie";
             if (!IsNest(clip)) return null;
             if (_resolveTimeline(clip.MediaRef) is not { } child) return "unresolved nested sequence";
             if (child.TotalFrames <= 0) return "empty nested sequence";
@@ -271,16 +284,91 @@ public static class XmemlExporter
             }
         }
 
-        private XmlNode TrackNode(Track track, List<Clip> clips, bool isAudio)
+        private static XmlNode MarkerNode(Marker marker) => El("marker",
+        [
+            Leaf("name", string.IsNullOrWhiteSpace(marker.Name) ? MarkerKinds.DefaultNameFor(marker.Kind) : marker.Name),
+            Leaf("comment", marker.Note ?? ""),
+            Leaf("in", marker.Frame),
+            Leaf("out", marker.EndFrame ?? -1),
+        ]);
+
+        private XmlNode TrackNode(Track track, List<Clip> clips, TransitionIndex transitions, ref int written)
         {
+            var isAudio = track.Type == ClipType.audio;
             var enabled = isAudio ? !track.Muted : !track.Hidden;
             var children = new List<XmlNode> { Bool("enabled", enabled), Bool("locked", false) };
-            foreach (var clip in clips)
-                children.Add(ClipItemNode(clip, isAudio));
+            ResolvedTransition? incoming = null;
+            for (var i = 0; i < clips.Count; i++)
+            {
+                var clip = clips[i];
+                var outgoing = transitions.AtTail(clip);
+                var transition = outgoing is not null && i + 1 < clips.Count && clips[i + 1] == outgoing.ClipB
+                    ? TransitionNode(outgoing)
+                    : null;
+                if (transition is null) outgoing = null;
+                children.Add(ClipItemNode(clip, isAudio, incoming, outgoing));
+                if (transition is not null)
+                {
+                    children.Add(transition);
+                    written++;
+                }
+                incoming = outgoing;
+            }
             return El("track", children);
         }
 
-        private XmlNode ClipItemNode(Clip clip, bool isAudio)
+        private XmlNode? TransitionNode(ResolvedTransition cut)
+        {
+            var type = cut.Transition.Type;
+            var name = type switch
+            {
+                TransitionType.CrossDissolve => "Cross Dissolve",
+                TransitionType.FadeToBlack or TransitionType.FadeToWhite => "Dip to Color Dissolve",
+                TransitionType.Wipe => "Edge Wipe",
+                TransitionType.ConstantPower => "Cross Fade (+3dB)",
+                TransitionType.EqualGain => "Cross Fade (0dB)",
+                _ => null,
+            };
+            if (name is null) return null;
+            var id = type switch
+            {
+                TransitionType.ConstantPower => "KGAudioTransCrossFade3dB",
+                TransitionType.EqualGain => "KGAudioTransCrossFade0dB",
+                _ => name,
+            };
+            var audio = TransitionBlocks.IsAudio(type);
+            var effect = El("effect",
+            [
+                Leaf("name", name),
+                Leaf("effectid", id),
+                Leaf("effecttype", "transition"),
+                Leaf("mediatype", audio ? "audio" : "video"),
+            ]);
+            if (!audio)
+                effect.Children.Add(Leaf("effectcategory", type == TransitionType.Wipe ? "Wipe" : "Dissolve"));
+            if (type == TransitionType.Wipe)
+                effect.Children.Add(Leaf("wipecode", 1)); // SMPTE left-to-right bar wipe.
+            if (type is TransitionType.FadeToBlack or TransitionType.FadeToWhite)
+            {
+                var value = type == TransitionType.FadeToBlack ? 0 : 255;
+                effect.Children.Add(El("parameter",
+                [
+                    Leaf("parameterid", "color"),
+                    Leaf("name", "Color"),
+                    El("value", [Leaf("alpha", 255), Leaf("red", value), Leaf("green", value), Leaf("blue", value)]),
+                ]));
+            }
+            return El("transitionitem",
+            [
+                Rate(_fps.Nominal, _fps.Denominator == 1001),
+                Leaf("start", cut.StartFrame),
+                Leaf("end", cut.EndFrame),
+                Leaf("alignment", "center"),
+                effect,
+            ]);
+        }
+
+        private XmlNode ClipItemNode(Clip clip, bool isAudio, ResolvedTransition? incoming, ResolvedTransition? outgoing)
         {
             if (IsNest(clip))
                 return NestClipItemNode(clip, isAudio);
@@ -288,6 +376,28 @@ public static class XmemlExporter
             var sourceDuration = SourceDurationFrames(clip.MediaRef) ?? clip.SourceDurationFrames;
             var inPoint = clip.TrimStartFrame;
             var outPoint = clip.TrimStartFrame + clip.SourceFramesConsumed;
+            // XMEML's -1 edges infer the cut from the adjacent transition and include its
+            // source handles. Keep an explicit edit on a side with no real frames to extend into.
+            var start = clip.StartFrame;
+            var end = clip.EndFrame;
+            if (incoming is not null)
+            {
+                var handle = (int)Math.Round((incoming.CutFrame - incoming.StartFrame) * clip.Speed);
+                if (inPoint >= handle)
+                {
+                    start = -1;
+                    inPoint -= handle;
+                }
+            }
+            if (outgoing is not null)
+            {
+                var handle = (int)Math.Round((outgoing.EndFrame - outgoing.CutFrame) * clip.Speed);
+                if (sourceDuration - outPoint >= handle)
+                {
+                    end = -1;
+                    outPoint += handle;
+                }
+            }
             var children = new List<XmlNode>
             {
                 Leaf("masterclipid", MasterclipId(clip, isAudio)),
@@ -295,12 +405,14 @@ public static class XmemlExporter
                 Bool("enabled", clip.Enabled),
                 Leaf("duration", sourceDuration),
                 Rate(_fps.Nominal, _fps.Denominator == 1001),
-                Leaf("start", clip.StartFrame),
-                Leaf("end", clip.EndFrame),
+                Leaf("start", start),
+                Leaf("end", end),
                 Leaf("in", inPoint),
                 Leaf("out", outPoint),
                 FileNode(clip.MediaRef, isAudio),
             };
+            if (clip.MediaType == ClipType.video && clip.SourceClipType == ClipType.lottie)
+                children.Add(Leaf("alphatype", "straight"));
             if (TimeRemapFilter(clip.Speed, isAudio) is { } remap)
                 children.Add(remap);
             children.AddRange(isAudio ? VolumeFilters(clip) : VideoFilters(clip));
@@ -365,13 +477,14 @@ public static class XmemlExporter
             // Written as text, never read, so a file the session may not use keeps its path.
             var path = _resolver.ReferencePath(mediaRef);
             var fileName = path is not null ? Path.GetFileName(path) : entry?.Name ?? mediaRef;
-            var pathUrl = path is not null
-                ? "file://localhost//" + path.Replace('\\', '/').TrimStart('/')
-                : $"media/{mediaRef}";
+            var pathUrl = path is null ? $"media/{mediaRef}" : FileUrl(path);
 
             // A file element is shared by every clipitem that names it, so its duration counts in
             // the file's own rate, never the sequence's.
-            var (timebase, ntsc) = RateTags(entry?.SourceFps ?? _fps.FramesPerSecond);
+            _startTimecodes.TryGetValue(mediaRef, out var sourceTc);
+            var (timebase, ntsc) = RateTags(sourceTc.FrameDuration is > 0
+                ? 1.0 / sourceTc.FrameDuration.Value
+                : entry?.SourceFps ?? _fps.FramesPerSecond);
             var isImage = entry?.Type == ClipType.image;
             var durationFrames = isImage
                 ? 1
@@ -407,7 +520,6 @@ public static class XmemlExporter
                 media = El("media", [El("video", scKids)]);
             }
 
-            _startTimecodes.TryGetValue(mediaRef, out var sourceTc);
             var tc = TimecodeTags(sourceTc, timebase, ntsc);
             var timecode = El("timecode",
             [
@@ -426,6 +538,14 @@ public static class XmemlExporter
                 timecode,
                 media,
             ]);
+        }
+
+        private static string FileUrl(string path)
+        {
+            if (Uri.TryCreate(path, UriKind.Absolute, out var uri) && uri.IsFile)
+                return uri.AbsoluteUri;
+            // A Mac path can be referenced from Windows even when its volume isn't mounted.
+            return "file:///" + string.Join("/", path.Replace('\\', '/').TrimStart('/').Split('/').Select(Uri.EscapeDataString));
         }
 
         private int? SourceDurationFrames(string mediaRef)
@@ -575,7 +695,7 @@ public static class XmemlExporter
         private static (int Timebase, bool Ntsc) RateTags(double fps)
         {
             // Common NTSC families.
-            if (Near(fps, 29.97) || Near(fps, 59.94) || Near(fps, 23.976))
+            if (Near(fps, 29.97) || Near(fps, 59.94) || Near(fps, 23.976) || Near(fps, 119.88))
                 return ((int)Math.Round(fps * 1001.0 / 1000.0), true);
             return (Math.Max(1, (int)Math.Round(fps)), false);
         }

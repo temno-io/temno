@@ -29,6 +29,8 @@ public sealed class CaptionRequest
 
     public int? MaxWords { get; set; }
 
+    public bool RemoveFillerWords { get; set; }
+
     /// <summary>Mac add_captions maxCharacters: hard character cap per caption line.</summary>
     public int? MaxCharacters { get; set; }
 
@@ -68,6 +70,39 @@ public sealed record CaptionSourceTrack(
 }
 
 /// <summary>
+/// The transcripts one caption request has gathered (<see cref="SpeechTranscripts"/>), and the track the request
+/// chose, if it chose one. The track is named by id for the reason the timeline is: an index read before the
+/// wait may point at another track after it.
+/// </summary>
+public sealed class CaptionTranscripts : SpeechTranscripts
+{
+    internal CaptionTranscripts(TranscriptionProvider source, string timelineId, string? trackId)
+        : base(source, timelineId)
+    {
+        TrackId = trackId;
+    }
+
+    /// <summary>The track the request's <see cref="CaptionRequest.TrackIndex"/> named when transcription began.</summary>
+    internal string? TrackId { get; }
+}
+
+/// <summary>The caption clips one request would add, and the timeline they were built for. Nothing is placed yet.</summary>
+public sealed class CaptionPlan
+{
+    internal CaptionPlan(CaptionGenerationResult result, Timeline timeline, List<Clip> clips)
+    {
+        Result = result;
+        Timeline = timeline;
+        Clips = clips;
+    }
+
+    /// <summary>What was transcribed and skipped. <see cref="CaptionGenerator.Place"/> adds the clip ids.</summary>
+    public CaptionGenerationResult Result { get; }
+    internal Timeline Timeline { get; }
+    internal IReadOnlyList<Clip> Clips { get; }
+}
+
+/// <summary>
 /// Transcribes the timeline's spoken audio and creates styled caption text clips on a new top
 /// track. Mac: EditorViewModel.generateCaptions + CaptionTranscriptMapper + CaptionBuilder.specs.
 /// </summary>
@@ -83,67 +118,164 @@ public static class CaptionGenerator
     /// <summary>Mac AppTheme.ComponentSize.captionPreviewMaxTextWidthRatio.</summary>
     private const double MaxTextWidthRatio = 0.9;
 
+    /// <summary>
+    /// Transcribes the timeline's speech, then plans and places the captions. Safe from the thread that owns the
+    /// session and from any other: the timeline is read and the edit is made under
+    /// <see cref="ProjectHub.RunSerialized{T}(Func{T})"/>, and the project gate is free while a file is
+    /// transcribed. The captions are planned for the timeline that was active at the start, as it is when
+    /// transcription ends, so an edit or an undo made meanwhile is followed, not overwritten.
+    /// </summary>
     public static async Task<CaptionGenerationResult> GenerateAsync(
         ProjectSession session,
         ITranscriptionProvider provider,
         CaptionRequest request,
         CancellationToken cancellationToken = default)
     {
+        var transcripts = await TranscribeForAsync(session, provider, request, cancellationToken).ConfigureAwait(false);
+        return ProjectHub.RunSerialized(() => Place(session, Plan(session, request, transcripts, cancellationToken)));
+    }
+
+    /// <summary>
+    /// Gathers a transcript for every file the request would caption, from the cache or the provider, for a
+    /// caller that awaits. The timeline is read under the project gate; the gate is free while a file is
+    /// transcribed. Changes nothing in the project. <see cref="Plan"/> then builds the captions and
+    /// <see cref="Place"/> adds them.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">
+    /// The calling thread holds the project gate (see <see cref="SpeechTranscripts"/>). A caller that blocks
+    /// uses <see cref="TranscribeFor"/>.
+    /// </exception>
+    public static async Task<CaptionTranscripts> TranscribeForAsync(
+        ProjectSession session,
+        ITranscriptionProvider provider,
+        CaptionRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        SpeechTranscripts.RefuseACallerThatHoldsTheGate();
+        var transcripts = Begin(session, provider, request);
+        await transcripts
+            .GatherAsync(() => PathsToTranscribe(session, request, transcripts), provider, request.Language,
+                reuseEmptyLegacy: provider.Provider == TranscriptionProvider.cloud, cancellationToken)
+            .ConfigureAwait(false);
+        return transcripts;
+    }
+
+    /// <summary>
+    /// The same for a caller that blocks its thread until the transcripts are in, such as an agent's tool. It
+    /// works on any thread; on the one that owns the session it holds that thread for the whole wait.
+    /// </summary>
+    public static CaptionTranscripts TranscribeFor(
+        ProjectSession session,
+        ITranscriptionProvider provider,
+        CaptionRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        var transcripts = Begin(session, provider, request);
+        transcripts.Gather(() => PathsToTranscribe(session, request, transcripts), provider, request.Language,
+            reuseEmptyLegacy: provider.Provider == TranscriptionProvider.cloud, cancellationToken);
+        return transcripts;
+    }
+
+    private static CaptionTranscripts Begin(ProjectSession session, ITranscriptionProvider provider, CaptionRequest request)
+    {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(provider);
         ArgumentNullException.ThrowIfNull(request);
+        return ProjectHub.RunSerialized(() =>
+        {
+            var timeline = session.ActiveTimeline;
+            var trackId = request.TrackIndex is { } index && index >= 0 && index < timeline.Tracks.Count
+                ? timeline.Tracks[index].Id
+                : null;
+            return new CaptionTranscripts(provider.Provider, timeline.Id, trackId);
+        });
+    }
 
-        var result = new CaptionGenerationResult { TranscriptionSource = provider.Provider.ToString() };
-        var timeline = session.ActiveTimeline;
+    /// <summary>
+    /// Where the track the request chose is now: tracks may have been added or removed above it since. Null when
+    /// the request chose none; -1, which no clip is on, when the track is gone.
+    /// </summary>
+    private static int? WantedTrackIndex(Timeline timeline, CaptionRequest request, CaptionTranscripts transcripts)
+    {
+        if (request.TrackIndex is null) return null;
+        return transcripts.TrackId is { } id
+            ? timeline.Tracks.FindIndex(t => string.Equals(t.Id, id, StringComparison.Ordinal))
+            : -1;
+    }
+
+    /// <summary>The files the request would caption, as the timeline stands, that have no transcript or failure yet.</summary>
+    private static List<string> PathsToTranscribe(ProjectSession session, CaptionRequest request, CaptionTranscripts transcripts)
+    {
+        if (transcripts.TimelineIn(session) is not { } timeline) return [];
+        var targets = ResolveTargets(session, timeline, []);
+        if (WantedTrackIndex(timeline, request, transcripts) is { } wanted)
+            targets.RemoveAll(t => t.TrackIndex != wanted);
+        return targets
+            .Select(t => t.Path)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Where(path => !transcripts.Knows(path))
+            .ToList();
+    }
+
+    /// <summary>
+    /// Builds the caption clips from the timeline as it stands and the transcripts in hand, without changing the
+    /// project. The caller owns the session: its own thread, or inside <see cref="ProjectHub.RunSerialized{T}(Func{T})"/>.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">
+    /// The timeline, or the track the request chose, was removed while its audio was being transcribed.
+    /// </exception>
+    public static CaptionPlan Plan(
+        ProjectSession session,
+        CaptionRequest request,
+        CaptionTranscripts transcripts,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(transcripts);
+
+        var result = new CaptionGenerationResult { TranscriptionSource = transcripts.Source.ToString() };
+        var timeline = transcripts.TimelineIn(session)
+            ?? throw new InvalidOperationException(
+                "The timeline was removed while its audio was being transcribed, so no captions were added.");
+        CaptionPlan Nothing() => new(result, timeline, []);
         var fps = timeline.Rate.FramesPerSecond;
 
-        var targets = ResolveTargets(session, result.Skipped);
-        if (request.TrackIndex is { } wanted)
+        var targets = ResolveTargets(session, timeline, result.Skipped);
+        var wantedTrack = WantedTrackIndex(timeline, request, transcripts);
+        if (wantedTrack == -1 && transcripts.TrackId is not null)
+            throw new InvalidOperationException(
+                "The track chosen for captions was removed while its audio was being transcribed, so no captions were added.");
+        if (wantedTrack is { } wanted)
             targets.RemoveAll(t => t.TrackIndex != wanted);
-        if (targets.Count == 0) return result;
+        if (targets.Count == 0) return Nothing();
 
-        // Transcribe each unique file once.
-        var transcripts = new Dictionary<string, TranscriptionResult>(StringComparer.OrdinalIgnoreCase);
+        // A file that could not be transcribed is reported and left out. So is one that reached the timeline
+        // after the last read for files to transcribe.
         foreach (var path in targets.Select(t => t.Path).Distinct(StringComparer.OrdinalIgnoreCase))
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            try
-            {
-                if (TranscriptDiskCache.TryLoad(path, out var cached) && cached is not null)
-                {
-                    transcripts[path] = cached;
-                    continue;
-                }
-
-                var transcript = await provider
-                    .TranscribeAsync(path, request.Language, cancellationToken)
-                    .ConfigureAwait(false);
-                transcripts[path] = transcript;
-                try { TranscriptDiskCache.Store(path, transcript); }
-                catch { /* cache write is best-effort */ }
-            }
-            catch (OperationCanceledException) { throw; }
-            catch (Exception ex)
-            {
-                foreach (var t in targets.Where(t => string.Equals(t.Path, path, StringComparison.OrdinalIgnoreCase)))
-                    result.Skipped.Add(new TranscriptSkip(t.Clip.Id, t.Clip.MediaRef, $"transcription failed: {ex.Message}"));
-            }
+            if (transcripts.Has(path)) continue;
+            var reason = transcripts.FailureFor(path) is { } failure
+                ? $"transcription failed: {failure}"
+                : "added to the timeline while other media was being transcribed; run captions again";
+            foreach (var t in targets.Where(t => string.Equals(t.Path, path, StringComparison.OrdinalIgnoreCase)))
+                result.Skipped.Add(new TranscriptSkip(t.Clip.Id, t.Clip.MediaRef, reason));
         }
-        targets.RemoveAll(t => !transcripts.ContainsKey(t.Path));
-        if (targets.Count == 0) return result;
+        targets.RemoveAll(t => !transcripts.Has(t.Path));
+        if (targets.Count == 0) return Nothing();
 
         // Explicit track already narrowed targets above; otherwise caption the track with the most
         // spoken words (Mac dominantSpeechTrack).
-        if (request.TrackIndex is null)
+        if (wantedTrack is null)
         {
             var wordsByTrack = new Dictionary<int, int>();
             foreach (var t in targets)
             {
-                var count = SpokenWordCount(t.Clip, transcripts[t.Path], fps);
+                var count = SpokenWordCount(t.Clip, transcripts.For(t.Path), fps, request.RemoveFillerWords);
                 wordsByTrack[t.TrackIndex] = wordsByTrack.GetValueOrDefault(t.TrackIndex) + count;
             }
             var spoken = wordsByTrack.Where(kv => kv.Value > 0).ToList();
-            if (spoken.Count == 0) return result;
+            if (spoken.Count == 0) return Nothing();
             var dominantTrack = spoken.MaxBy(kv => kv.Value).Key;
             targets.RemoveAll(t => t.TrackIndex != dominantTrack);
         }
@@ -165,7 +297,8 @@ public static class CaptionGenerator
         {
             var clipsBefore = clips.Count;
             var phrases = PhrasesForClip(
-                target.Clip, transcripts[target.Path], fps, request.MaxWords, Fits, request.MaxCharacters);
+                target.Clip, transcripts.For(target.Path), fps, request.MaxWords, Fits, request.MaxCharacters,
+                request.RemoveFillerWords);
             foreach (var phrase in phrases)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -184,22 +317,36 @@ public static class CaptionGenerator
             if (clips.Count > clipsBefore)
                 captionedEnd = Math.Max(captionedEnd ?? target.Clip.EndFrame, target.Clip.EndFrame);
         }
-        if (clips.Count == 0) return result;
+        if (clips.Count == 0) return Nothing();
 
         // Mac CaptionSpecBuilder: settle overlap ownership, then close short gaps and hold the last
-        // caption to the end of the captioned span.
+        // caption for the maximum gap. The Mac stops that hold at the timeline's end; Windows stops
+        // it sooner, at the end of the last clip that produced captions (see captionedEnd above).
         CaptionSpecBuilder.Apply(clips, fps, request.MaximumGapSeconds, captionedEnd);
-        if (clips.Count == 0) return result;
+        if (clips.Count == 0) return Nothing();
 
-        // Place on a new top video track as one undoable edit (Mac placeCaptionTrack).
+        return new CaptionPlan(result, timeline, clips);
+    }
+
+
+    /// <summary>Places a plan's captions on a new top video track as one undoable edit (Mac placeCaptionTrack).</summary>
+    public static CaptionGenerationResult Place(ProjectSession session, CaptionPlan plan)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(plan);
+        if (plan.Clips.Count == 0) return plan.Result;
+        // An undo swaps in other timeline objects: a track added to the one this plan read would be lost.
+        if (!session.ProjectFile.Timelines.Any(t => ReferenceEquals(t, plan.Timeline)))
+            throw new InvalidOperationException("The project changed after these captions were planned. Plan them again.");
+
         session.RecordBeforeEdit();
         var track = new Track { Type = ClipType.video };
-        track.Clips.AddRange(clips.OrderBy(c => c.StartFrame));
-        timeline.Tracks.Insert(0, track);
+        track.Clips.AddRange(plan.Clips.OrderBy(c => c.StartFrame));
+        plan.Timeline.Tracks.Insert(0, track);
         session.MarkDirty();
 
-        result.CreatedClipIds.AddRange(clips.Select(c => c.Id));
-        return result;
+        plan.Result.CreatedClipIds.AddRange(plan.Clips.Select(c => c.Id));
+        return plan.Result;
     }
 
     /// <summary>
@@ -257,10 +404,9 @@ public static class CaptionGenerator
     /// Speech-capable clips; when a link group contains audio, the audio clip carries the speech
     /// and its linked video partners are excluded (Mac captionTargets link-group rule).
     /// </summary>
-    private static List<CaptionTarget> ResolveTargets(ProjectSession session, List<TranscriptSkip> skipped)
+    private static List<CaptionTarget> ResolveTargets(ProjectSession session, Timeline timeline, List<TranscriptSkip> skipped)
     {
         var transfer = session.Resolver.ForTransfer();
-        var timeline = session.ActiveTimeline;
         var entriesById = session.Manifest.Entries
             .GroupBy(e => e.Id, StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
@@ -324,7 +470,7 @@ public static class CaptionGenerator
     }
 
     /// <summary>Mac CaptionTranscriptMapper.spokenWordCount.</summary>
-    internal static int SpokenWordCount(Clip clip, TranscriptionResult transcription, double fps)
+    internal static int SpokenWordCount(Clip clip, TranscriptionResult transcription, double fps, bool removeFillerWords = false)
     {
         var visible = SourceSpan(clip);
         var count = 0;
@@ -332,6 +478,7 @@ public static class CaptionGenerator
         {
             if (word.Start is not { } s || word.End is not { } e) continue;
             if (TranscriptionSpecials.IsSpecialToken(word.Text)) continue;
+            if (removeFillerWords && CaptionFillerFilter.IsFiller(word.Text)) continue;
             var midFrame = (s + e) / 2 * fps;
             if (midFrame >= visible.Start && midFrame < visible.End) count++;
         }
@@ -341,7 +488,7 @@ public static class CaptionGenerator
     /// <summary>Mac CaptionTranscriptMapper.phrases: word-timing path preferred, segment fallback.</summary>
     internal static List<CaptionPhraseBuilder.Phrase> PhrasesForClip(
         Clip clip, TranscriptionResult transcription, double fps, int? maxWords, Func<string, bool> fits,
-        int? maxCharacters = null)
+        int? maxCharacters = null, bool removeFillerWords = false)
     {
         var source = SourceSpan(clip);
         var visibleStart = source.Start / fps;
@@ -350,7 +497,7 @@ public static class CaptionGenerator
 
         var hasWordTimings = transcription.Words.Any(w => w.Start is not null && w.End is not null);
         if (hasWordTimings)
-            return PhrasesWithWordTimings(visibleStart, visibleEnd, transcription, maxWords, fits, maxCharacters);
+            return PhrasesWithWordTimings(visibleStart, visibleEnd, transcription, maxWords, fits, maxCharacters, removeFillerWords);
 
         var phrases = new List<CaptionPhraseBuilder.Phrase>();
         foreach (var segment in transcription.Segments)
@@ -359,6 +506,7 @@ public static class CaptionGenerator
             var end = Math.Min(segment.End, visibleEnd);
             if (end <= start) continue;
             var spoken = TranscriptionSpecials.StripSpecialTokens(segment.Text);
+            if (removeFillerWords) spoken = CaptionFillerFilter.FilterText(spoken);
             if (spoken.Length == 0) continue;
             var clipped = new TranscriptionSegment { Text = spoken, Start = start, End = end, Speaker = segment.Speaker };
             phrases.AddRange(CaptionPhraseBuilder.Phrases(
@@ -369,7 +517,7 @@ public static class CaptionGenerator
 
     private static List<CaptionPhraseBuilder.Phrase> PhrasesWithWordTimings(
         double visibleStart, double visibleEnd, TranscriptionResult transcription, int? maxWords,
-        Func<string, bool> fits, int? maxCharacters)
+        Func<string, bool> fits, int? maxCharacters, bool removeFillerWords)
     {
         var segments = transcription.Segments.Count > 0
             ? transcription.Segments
@@ -396,7 +544,8 @@ public static class CaptionGenerator
                 if (TranscriptionSpecials.IsSpecialToken(word.Text)) { i++; continue; }
                 var mid = (s + e) / 2;
                 if (mid >= segment.End) break;
-                if (mid >= segment.Start && mid >= visibleStart && mid < visibleEnd)
+                if (mid >= segment.Start && mid >= visibleStart && mid < visibleEnd &&
+                    !(removeFillerWords && CaptionFillerFilter.IsFiller(word.Text)))
                     segmentWords.Add(word);
                 i++;
             }

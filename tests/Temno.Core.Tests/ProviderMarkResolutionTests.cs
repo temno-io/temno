@@ -16,20 +16,25 @@ public sealed class ProviderMarkResolutionTests
     ];
 
     [Theory]
+    [InlineData("anthropic/claude-opus-5.6", "anthropic")]
     [InlineData("anthropic/claude-opus-5.5", "anthropic")]
+    [InlineData("anthropic/claude-sonnet-5.6", "anthropic")]
     [InlineData("anthropic/claude-sonnet-5.5", "anthropic")]
     [InlineData("anthropic/claude-haiku-5.5", "anthropic")]
     [InlineData("anthropic/claude-fable-5.2", "anthropic")]
     [InlineData("anthropic/claude-opus-4.6", "anthropic")]
     [InlineData("openai/gpt-6.2-sol", "openai")]
+    [InlineData("openai/gpt-6.3-astra", "openai")]
     [InlineData("openai/gpt-6.2-astra", "openai")]
     [InlineData("openai/gpt-6.1-terra", "openai")]
     [InlineData("openai/gpt-6-luna", "openai")]
     [InlineData("google/gemini-4-carbon", "google")]
     [InlineData("google/gemini-4-neon", "google")]
+    [InlineData("google/gemini-helium", "google")]
     [InlineData("google/gemini-4-hydrogen", "google")]
     [InlineData("google/gemini-3.8-flash", "google")]
     [InlineData("meta/muse-spark-1.3", "meta")]
+    [InlineData("meta/muse-ember-1.1", "meta")]
     [InlineData("meta/muse-ember", "meta")]
     [InlineData("moonshotai/kimi-k3.1-pro", "moonshotai")]
     [InlineData("x-ai/grok-4.7", "x-ai")]
@@ -63,15 +68,17 @@ public sealed class ProviderMarkResolutionTests
     }
 
     [Theory]
-    // Image (19 active)
+    // Image (21 active)
     [InlineData("gpt-image-2.6-flare", "GPT Image", "openai")]
     [InlineData("gpt-image-2.6-sunburst", "GPT Image", "openai")]
+    [InlineData("nano-banana-3", "Nano Banana", "google")]
     [InlineData("nano-banana-pro", "Nano Banana", "google")]
     [InlineData("nano-banana-2.1", "Nano Banana", "google")]
     [InlineData("nano-banana-lite", "Nano Banana", "google")]
     [InlineData("grok-imagine-2", "Grok Imagine", "x-ai")]
     [InlineData("mai-image-2.7", "MAI Image", "microsoft")]
     [InlineData("mai-image-2.7-flash", "MAI Image", "microsoft")]
+    [InlineData("muse-image-2", "Muse Image", "meta")]
     [InlineData("muse-image", "Muse Image", "meta")]
     [InlineData("krea-3", "Krea", "krea")]
     [InlineData("ideogram-4.6", "Ideogram", "ideogram")]
@@ -107,6 +114,8 @@ public sealed class ProviderMarkResolutionTests
     [InlineData("grok-imagine-video", "Grok Imagine", "x-ai")]
     [InlineData("grok-imagine-video-lite", "Grok Imagine", "x-ai")]
     [InlineData("luma-ray-3.2", "Luma", "luma")]
+    [InlineData("muse-video-2", "Muse Video", "meta")]
+    [InlineData("muse-video-2-continue", "Muse Video", "meta")]
     // Audio (14 active)
     [InlineData("elevenlabs-dubbing", "ElevenLabs", "elevenlabs")]
     [InlineData("seed-audio-1.5", "Seed", "bytedance")]
@@ -122,7 +131,7 @@ public sealed class ProviderMarkResolutionTests
     [InlineData("gemini-tts", "Gemini", "google")]
     [InlineData("gemini-tts-lite", "Gemini", "google")]
     [InlineData("elevenlabs-isolation", "ElevenLabs", "elevenlabs")]
-    // Upscale (7 active)
+    // Upscale (8 active)
     [InlineData("topaz-upscale", "Topaz", "topaz")]
     [InlineData("bytedance-upscaler", "Bytedance", "bytedance")]
     [InlineData("seedvr", "SeedVR", "bytedance")]
@@ -130,6 +139,7 @@ public sealed class ProviderMarkResolutionTests
     [InlineData("gemini-omni-upscale", "Gemini Omni", "google")]
     [InlineData("ltx-2.5-upscale", "LTX", "ltx")]
     [InlineData("flashvsr-plus", "FlashVSR", "flashvsr")]
+    [InlineData("nano-banana-3-upsample", "Nano Banana", "google")]
     public void Every_active_generation_model_resolves_by_family_and_by_id(string id, string family, string expectedMark)
     {
         Assert.Equal(expectedMark, GenerationModelGrouping.MarkKeyFor(id, family));

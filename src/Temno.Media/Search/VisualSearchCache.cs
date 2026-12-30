@@ -11,7 +11,7 @@ namespace Temno.Media.Search;
 /// </summary>
 public sealed class VisualSearchCache
 {
-    private const int CurrentVersion = 2;
+    private const int CurrentVersion = 3;
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,

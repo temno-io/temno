@@ -72,7 +72,16 @@ public sealed partial class MediaLibraryControl
         return sub;
     }
 
-    private async Task RunMediaMomentDetectionAsync(MediaEntryItem item, MomentActionKind action)
+    private Task RunMediaMomentDetectionAsync(MediaEntryItem item, MomentActionKind action)
+        => RunMediaMomentDetectionCoreAsync(item, action, initialTimestampSeconds: null);
+
+    private Task RunMediaMomentDetectionAtTimestampAsync(MediaEntryItem item, double sourceSeconds)
+        => RunMediaMomentDetectionCoreAsync(item, MomentActionKind.VisualMatch, initialTimestampSeconds: Math.Max(0, sourceSeconds));
+
+    private async Task RunMediaMomentDetectionCoreAsync(
+        MediaEntryItem item,
+        MomentActionKind action,
+        double? initialTimestampSeconds)
     {
         var session = AppSession.Current.Session;
         if (session is null)
@@ -98,7 +107,8 @@ public sealed partial class MediaLibraryControl
                 _playheadFrame,
                 targetItem: item,
                 targetPath: resolvedPath,
-                MainWindowHandle);
+                MainWindowHandle,
+                initialTimestampSeconds: initialTimestampSeconds);
             if (visualRequest is null)
                 return;
         }
@@ -210,15 +220,25 @@ public sealed partial class MediaLibraryControl
             return;
         }
 
-        var addAndMark = await MomentDetectionUi.ShowUnplacedMomentsSummaryAsync(
+        var summaryAction = await MomentDetectionUi.ShowUnplacedMomentsSummaryAsync(
             XamlRoot,
             item.Name,
             action,
             outcome,
             timeline.Fps,
-            timeline.UsesDropFrame);
+            timeline.UsesDropFrame,
+            canOpenInSource: true);
 
-        if (addAndMark && ReferenceEquals(AppSession.Current.Session, session))
+        if (summaryAction == MomentDetectionUi.UnplacedSummaryAction.OpenInSource
+            && ReferenceEquals(AppSession.Current.Session, session))
+        {
+            var firstSeconds = outcome.Moments.OrderBy(m => m.StartSeconds).First().StartSeconds;
+            OpenSourceAtSecondsRequested?.Invoke(this, new MediaSourceSeekRequest(item, firstSeconds));
+            ReportStatus($"Opened {item.Name} at {FormatCompactTime(firstSeconds)} ({outcome.Moments.Count} {MomentDetectionUi.CountNoun(action, outcome.Moments.Count)}).");
+            return;
+        }
+
+        if (summaryAction == MomentDetectionUi.UnplacedSummaryAction.AddAndMark && ReferenceEquals(AppSession.Current.Session, session))
         {
             var insertTimelineId = session.ActiveTimeline.Id;
             InsertAtPlayheadRequested?.Invoke(this, item);
@@ -287,19 +307,20 @@ internal static class MomentDetectionUi
         Action<bool, string?, Action?> setProgress,
         Action<string> setStatus,
         Action onMutated,
-        Func<string, string, Task> showError)
+        Func<string, string, Task> showError,
+        ActivePreviewFrameReference? activePreviewRef = null)
     {
         switch (command)
         {
             case EditorCommand.DetectShotCuts:
                 flushEdits();
-                return RunTimelineInteractiveAsync(MomentActionKind.ShotCuts, xamlRoot, dispatcherQueue, session, playheadFrame, setProgress, setStatus, onMutated, showError);
+                return RunTimelineInteractiveAsync(MomentActionKind.ShotCuts, xamlRoot, dispatcherQueue, session, playheadFrame, setProgress, setStatus, onMutated, showError, activePreviewRef);
             case EditorCommand.DetectAudioMoments:
                 flushEdits();
-                return RunTimelineInteractiveAsync(MomentActionKind.AudioMoments, xamlRoot, dispatcherQueue, session, playheadFrame, setProgress, setStatus, onMutated, showError);
+                return RunTimelineInteractiveAsync(MomentActionKind.AudioMoments, xamlRoot, dispatcherQueue, session, playheadFrame, setProgress, setStatus, onMutated, showError, activePreviewRef);
             case EditorCommand.FindSimilarFrames:
                 flushEdits();
-                return RunTimelineInteractiveAsync(MomentActionKind.VisualMatch, xamlRoot, dispatcherQueue, session, playheadFrame, setProgress, setStatus, onMutated, showError);
+                return RunTimelineInteractiveAsync(MomentActionKind.VisualMatch, xamlRoot, dispatcherQueue, session, playheadFrame, setProgress, setStatus, onMutated, showError, activePreviewRef);
             case EditorCommand.ClearDetectedMarkers:
                 flushEdits();
                 ClearAllDetectedMarkers(session, setStatus, onMutated);
@@ -348,7 +369,8 @@ internal static class MomentDetectionUi
         Action<bool, string?, Action?> setProgress,
         Action<string> setStatus,
         Action onMutated,
-        Func<string, string, Task> showError)
+        Func<string, string, Task> showError,
+        ActivePreviewFrameReference? activePreviewRef = null)
     {
         if (session is null)
             return;
@@ -366,7 +388,8 @@ internal static class MomentDetectionUi
                 targetItem: null,
                 targetPath: null,
                 () => WinRT.Interop.WindowNative.GetWindowHandle(
-                    App.MainAppWindow ?? throw new InvalidOperationException("No main window is available.")));
+                    App.MainAppWindow ?? throw new InvalidOperationException("No main window is available.")),
+                activePreviewRef: activePreviewRef);
             if (visualRequest is null)
                 return;
         }
@@ -937,17 +960,24 @@ internal static class MomentDetectionUi
         int playheadFrame,
         MediaEntryItem? targetItem,
         string? targetPath,
-        Func<nint> getWindowHandle)
+        Func<nint> getWindowHandle,
+        double? initialTimestampSeconds = null,
+        ActivePreviewFrameReference? activePreviewRef = null)
     {
         if (xamlRoot is null)
             return null;
 
         var timeline = session.ActiveTimeline;
         var playheadRef = ResolvePlayheadReference(session, playheadFrame);
-        var defaultClipSeconds = playheadRef is not null && targetItem is not null
-            && string.Equals(playheadRef.MediaRef, targetItem.Id, StringComparison.Ordinal)
-                ? playheadRef.SourceSeconds
-                : 0.0;
+        var sourceRef = activePreviewRef is { IsSourceMonitor: true } && File.Exists(activePreviewRef.MediaPath)
+            ? activePreviewRef
+            : null;
+        var defaultClipSeconds = initialTimestampSeconds is double initSec
+            ? Math.Max(0, initSec)
+            : playheadRef is not null && targetItem is not null
+                && string.Equals(playheadRef.MediaRef, targetItem.Id, StringComparison.Ordinal)
+                    ? playheadRef.SourceSeconds
+                    : 0.0;
         var canUseTimestamp = targetItem is not null && !string.IsNullOrWhiteSpace(targetPath);
 
         // The choice names the source; the preview under it shows the frame and says where it is from.
@@ -960,6 +990,11 @@ internal static class MomentDetectionUi
         ToolTipService.SetToolTip(modeCombo, "Choose which frame to match across the media");
 
         var modeTags = new List<string>();
+        if (sourceRef is not null)
+        {
+            modeCombo.Items.Add("Frame in Source monitor");
+            modeTags.Add("source");
+        }
         modeCombo.Items.Add("Frame at the playhead");
         modeTags.Add("playhead");
         if (canUseTimestamp)
@@ -970,9 +1005,16 @@ internal static class MomentDetectionUi
         modeCombo.Items.Add("Reference image file\u2026");
         modeTags.Add("image");
 
-        modeCombo.SelectedIndex = playheadRef is not null
-            ? 0
-            : (canUseTimestamp ? 1 : modeTags.Count - 1);
+        if (initialTimestampSeconds.HasValue && canUseTimestamp)
+            modeCombo.SelectedIndex = modeTags.IndexOf("timestamp");
+        else if (sourceRef is not null)
+            modeCombo.SelectedIndex = modeTags.IndexOf("source");
+        else if (playheadRef is not null)
+            modeCombo.SelectedIndex = modeTags.IndexOf("playhead");
+        else if (canUseTimestamp)
+            modeCombo.SelectedIndex = modeTags.IndexOf("timestamp");
+        else
+            modeCombo.SelectedIndex = modeTags.Count - 1;
 
         var maxDuration = Math.Max(1.0, targetItem?.DurationSeconds ?? 3600.0);
         var timeField = new UnitNumberField
@@ -1246,6 +1288,12 @@ internal static class MomentDetectionUi
         {
             switch (SelectedMode())
             {
+                case "source" when sourceRef is not null:
+                    _ = LoadVideoPreviewAsync(
+                        sourceRef.MediaPath,
+                        sourceRef.SourceSeconds,
+                        $"{sourceRef.MediaName} \u00b7 {TimelineGeometry.FormatTimecodeFull(sourceRef.PlayheadFrame, timeline.Fps, timeline.UsesDropFrame)}");
+                    break;
                 case "playhead" when playheadRef is not null:
                     _ = LoadVideoPreviewAsync(
                         playheadRef.MediaPath,
@@ -1277,6 +1325,7 @@ internal static class MomentDetectionUi
             imageRow.Visibility = mode == "image" ? Visibility.Visible : Visibility.Collapsed;
             var ready = mode switch
             {
+                "source" => sourceRef is not null && File.Exists(sourceRef.MediaPath),
                 "playhead" => playheadRef is not null,
                 "timestamp" => !string.IsNullOrWhiteSpace(targetPath) && File.Exists(targetPath),
                 "image" => !string.IsNullOrWhiteSpace(pickedImagePath) && File.Exists(pickedImagePath),
@@ -1367,6 +1416,10 @@ internal static class MomentDetectionUi
 
         return SelectedMode() switch
         {
+            "source" when sourceRef is not null => new FindSimilarRequest(
+                VisualSimilarityExample.FromMediaTimestamp(sourceRef.MediaPath, sourceRef.SourceSeconds),
+                minScore,
+                $"source ({sourceRef.MediaName})"),
             "playhead" when playheadRef is not null => new FindSimilarRequest(
                 VisualSimilarityExample.FromMediaTimestamp(playheadRef.MediaPath, playheadRef.SourceSeconds),
                 minScore,
@@ -1383,20 +1436,28 @@ internal static class MomentDetectionUi
         };
     }
 
+    internal enum UnplacedSummaryAction
+    {
+        Close,
+        AddAndMark,
+        OpenInSource,
+    }
+
     /// <summary>The reference preview decodes at most this many pixels on its long side.</summary>
     private const int ReferencePreviewMaxDimension = 384;
     private static readonly TimeSpan ReferencePreviewDebounce = TimeSpan.FromMilliseconds(250);
 
-    public static async Task<bool> ShowUnplacedMomentsSummaryAsync(
+    public static async Task<UnplacedSummaryAction> ShowUnplacedMomentsSummaryAsync(
         XamlRoot? xamlRoot,
         string mediaName,
         MomentActionKind action,
         MediaRunOutcome outcome,
         int fps,
-        bool dropFrame)
+        bool dropFrame,
+        bool canOpenInSource = false)
     {
         if (xamlRoot is null)
-            return false;
+            return UnplacedSummaryAction.Close;
 
         var count = outcome.Moments.Count;
         var cacheNote = outcome.FromCache ? " (from the cache)" : "";
@@ -1517,8 +1578,15 @@ internal static class MomentDetectionUi
         dialog.Title = "Moments detected";
         dialog.Content = body;
         dialog.PrimaryButtonText = "Add to timeline & mark";
+        if (canOpenInSource)
+            dialog.SecondaryButtonText = "Preview in Source";
         dialog.CloseButtonText = "Close";
         dialog.DefaultButton = ContentDialogButton.Primary;
-        return await dialog.ShowAsync() == ContentDialogResult.Primary;
+        return await dialog.ShowAsync() switch
+        {
+            ContentDialogResult.Primary => UnplacedSummaryAction.AddAndMark,
+            ContentDialogResult.Secondary => UnplacedSummaryAction.OpenInSource,
+            _ => UnplacedSummaryAction.Close,
+        };
     }
 }

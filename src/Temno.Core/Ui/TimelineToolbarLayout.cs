@@ -19,7 +19,7 @@ public static class TimelineToolbarLayout
     public const double TabChromeWidth = 62;           // tab host padding (16) + '+' button (29) + divider (9) + gaps (8)
     public const double AllTimelinesButtonWidth = 33;  // chevron picker button (29) + gap (4)
     public const double CoreToolsWidth = 234;          // undo/redo + divider + select/trim/blade/split (213) + host padding (16) + gap (5)
-    public const double SecondaryToolsWidth = 324;     // divider + ripple/overwrite/snap/fit + divider + add-text (322 measured + 2)
+    public const double SecondaryToolsWidth = 358;     // modes, fit, add text and adjustment (32 + 2 gap)
     public const double OverflowButtonWidth = 35;      // '...' overflow button (32) + gap (2) + 1px buffer
     public const double ZoomSliderFullWidth = 100;
     public const double ZoomSliderCompactWidth = 68;
@@ -59,13 +59,14 @@ public static class TimelineToolbarLayout
         }
 
         // Stage 1: Hide the zoom text readout first so full tools and all tabs remain visible.
-        if (Chrome(hasClosedTimelines) + desiredTabs + fullToolsWidth + ZoomBaseFullWidth <= width)
+        var roomForZoom = width - Chrome(hasClosedTimelines) - desiredTabs - fullToolsWidth;
+        if (roomForZoom >= ZoomBaseCompactWidth)
         {
             return new TimelineToolbarMetrics(
                 MaxTabsScrollWidth: desiredTabs,
                 OverflowSecondaryTools: false,
                 HideZoomReadout: true,
-                CompactZoomSlider: false,
+                CompactZoomSlider: roomForZoom < ZoomBaseFullWidth,
                 ShowAllTimelinesButton: hasClosedTimelines);
         }
 

@@ -102,15 +102,19 @@ public sealed class PlaybackClock
     /// <summary>Raised when playback starts or stops (including auto-pause at the timeline end).</summary>
     public event Action<bool>? IsPlayingChanged;
 
-    public void Play()
+    public void Play() => PlayAt(_timeSource.ElapsedSeconds);
+
+    /// <summary>Anchor to the first render sample even if the dispatcher resumed several frames later.</summary>
+    public void PlayAt(double startSeconds)
     {
         if (IsPlaying) return;
+        if (!double.IsFinite(startSeconds)) throw new ArgumentOutOfRangeException(nameof(startSeconds));
         // Mac parity: play() with playhead at/past the end restarts from the beginning.
         if (_rate > 0 && _anchorFrame >= EffectiveEnd()) _anchorFrame = EffectiveStart();
         else if (_rate < 0 && _anchorFrame <= EffectiveStart()) _anchorFrame = EffectiveEnd();
-        _anchorElapsed = _timeSource.ElapsedSeconds;
+        _anchorElapsed = Math.Min(startSeconds, _timeSource.ElapsedSeconds);
         IsPlaying = true;
-        PublishFrame(_anchorFrame);
+        PublishFrame(CurrentFrame);
         IsPlayingChanged?.Invoke(true);
     }
 

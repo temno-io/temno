@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Temno.Core.Agent.Skills;
 using Temno.Core.Audio;
+using Temno.Core.Editing;
 using Temno.Core.IO;
 using Temno.Core.Models;
 using Temno.Core.Project;
@@ -37,6 +38,7 @@ public static partial class ToolExecutor
                 if (clip.DurationFrames <= 0)
                     issues.Add(Issue("error", clip.Id, "Clip has non-positive duration."));
 
+                if (clip.IsAdjustmentLayer) continue;
                 if (clip.MediaType == ClipType.text)
                 {
                     if (string.IsNullOrWhiteSpace(clip.TextContent))
@@ -119,39 +121,33 @@ public static partial class ToolExecutor
         if (targetAspect <= 0)
             throw new InvalidOperationException("suggest_crop: targetAspect must be > 0");
 
-        var entry = session.Manifest.Entries.FirstOrDefault(e => e.Id == clip.MediaRef);
-        double sourceAspect = 16.0 / 9.0;
-        if (entry?.SourceWidth is > 0 && entry.SourceHeight is > 0)
-            sourceAspect = entry.SourceWidth.Value / (double)entry.SourceHeight.Value;
+        if (clip.MediaType == ClipType.audio)
+            throw new InvalidOperationException($"suggest_crop: clip {clipId} is audio; a reframe applies to a clip with a picture.");
 
-        // Center crop: crop the longer dimension so remaining rectangle matches targetAspect.
-        var crop = new Crop();
-        if (sourceAspect > targetAspect)
-        {
-            // Source is wider — crop left/right.
-            var keep = targetAspect / sourceAspect;
-            var side = (1.0 - keep) / 2.0;
-            crop.Left = side;
-            crop.Right = side;
-        }
-        else if (sourceAspect < targetAspect)
-        {
-            var keep = sourceAspect / targetAspect;
-            var side = (1.0 - keep) / 2.0;
-            crop.Top = side;
-            crop.Bottom = side;
-        }
+        // A source whose size is unknown is taken as 16:9, as before.
+        var (sourceW, sourceH) = LayoutSourceDimensions(session, clip);
+        if (sourceW <= 0 || sourceH <= 0)
+            (sourceW, sourceH) = (16, 9);
+
+        // The centered crop that gives the picture the target shape, and the placement that goes with it: the
+        // cropped picture drawn as large as the frame allows. The crop alone left the clip at its fitted size, so a
+        // 16:9 clip on a 9:16 timeline kept its bars.
+        var timeline = session.ActiveTimeline;
+        var (placement, crop) = LayoutEngine.Reframe(
+            sourceW, sourceH, targetAspect, timeline.Width, timeline.Height, clip.Transform.Rotation);
+        var cropOut = new { left = crop.Left, top = crop.Top, right = crop.Right, bottom = crop.Bottom };
+        var transformOut = new { centerX = placement.CenterX, centerY = placement.CenterY, width = placement.Width, height = placement.Height };
 
         var apply = args["apply"]?.GetValue<bool>() == true;
         if (apply)
         {
-            var snapshot = TakeTimelineSnapshot(session.ActiveTimeline);
-            var result = EditCommands.SetClipProperties(
-                session, [clipId], null, null, null, null, null, null, null, null, crop: crop);
+            var snapshot = TakeTimelineSnapshot(timeline);
+            var result = EditCommands.ReframeClip(session, clipId, placement, crop);
             if (!result.Ok) throw new InvalidOperationException(result.Error ?? "suggest_crop apply failed");
             return GetMutationResult(session, snapshot, touched: [clipId], extra: new Dictionary<string, object>
             {
-                ["crop"] = new { left = crop.Left, top = crop.Top, right = crop.Right, bottom = crop.Bottom },
+                ["crop"] = cropOut,
+                ["transform"] = transformOut,
                 ["targetAspect"] = targetAspect,
                 ["applied"] = true,
             });
@@ -163,8 +159,9 @@ public static partial class ToolExecutor
             clipId,
             targetAspect,
             applied = false,
-            crop = new { left = crop.Left, top = crop.Top, right = crop.Right, bottom = crop.Bottom },
-            note = "Pass apply:true to write crop on the clip.",
+            crop = cropOut,
+            transform = transformOut,
+            note = "Pass apply:true to write the crop and the placement on the clip.",
         };
     }
 

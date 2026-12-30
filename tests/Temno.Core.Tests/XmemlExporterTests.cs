@@ -66,7 +66,162 @@ public sealed class XmemlExporterTests
         Assert.Equal("70", clipitem.Element("end")?.Value);
         Assert.Equal("5", clipitem.Element("in")?.Value);
         Assert.Equal("65", clipitem.Element("out")?.Value); // 5 + 60*1
-        Assert.Contains("file://localhost//", clipitem.Descendants("pathurl").First().Value);
+        Assert.Equal("file:///C:/media/a.mp4", clipitem.Descendants("pathurl").First().Value);
+    }
+
+    [Theory]
+    [InlineData(@"C:\media\My #1 100%.mov", "file:///C:/media/My%20%231%20100%25.mov")]
+    [InlineData(@"/Volumes/Media/My #1.mov", "file:///Volumes/Media/My%20%231.mov")]
+    [InlineData(@"\\nas\media\My #1.mov", "file://nas/media/My%20%231.mov")]
+    public void Render_BakedLottieReferencesEscapedMovieWithStraightAlpha(string path, string expected)
+    {
+        var (root, _, resolver) = MixedRateFixture(30, 30);
+        resolver.Entry("cam")!.Source = MediaSource.External(path);
+        root.Tracks[0].Clips =
+        [
+            new Clip { MediaRef = "cam", MediaType = ClipType.video, SourceClipType = ClipType.lottie, DurationFrames = 30 },
+            new Clip { MediaRef = "offline", MediaType = ClipType.lottie, DurationFrames = 30, StartFrame = 30 },
+        ];
+
+        var (xml, report) = XmemlExporter.RenderWithReport(root, resolver);
+        var clip = Assert.Single(XDocument.Parse(xml).Descendants("clipitem"));
+        Assert.Equal(expected, clip.Element("file")!.Element("pathurl")!.Value);
+        Assert.Equal("straight", clip.Element("alphatype")!.Value);
+        Assert.Contains("1 Lottie", Assert.Single(report.Omissions).Detail);
+    }
+
+    [Fact]
+    public void Render_PointAndRangeMarkersUseLocalSequenceFramesAndPreserveNotes()
+    {
+        var (root, lookup, resolver) = MixedRateFixture(30, 24);
+        root.Markers =
+        [
+            new Marker { Frame = 35, EndFrame = 90, Name = "A & B", Note = "look <here>" },
+            new Marker { Frame = 0, Kind = MarkerKinds.ShotCut },
+            new Marker { Frame = -1 },
+            new Marker { Frame = 90 },
+            new Marker { Frame = 80, EndFrame = 91 },
+        ];
+        lookup("T-CHILD")!.Markers.Add(new Marker { Frame = 24, Name = "child" });
+
+        var (xml, report) = XmemlExporter.RenderWithReport(root, resolver, lookup);
+        var doc = XDocument.Parse(xml);
+        var markers = doc.Root!.Element("sequence")!.Elements("marker").ToList();
+        Assert.Equal(2, markers.Count);
+        Assert.Equal("Shot cut", markers[0].Element("name")!.Value);
+        Assert.Equal("0", markers[0].Element("in")!.Value);
+        Assert.Equal("-1", markers[0].Element("out")!.Value);
+        Assert.Equal("A & B", markers[1].Element("name")!.Value);
+        Assert.Equal("look <here>", markers[1].Element("comment")!.Value);
+        Assert.Equal("35", markers[1].Element("in")!.Value);
+        Assert.Equal("90", markers[1].Element("out")!.Value);
+        var child = doc.Descendants("sequence").Single(s => s.Element("name")?.Value == "Child");
+        Assert.Equal("24", Assert.Single(child.Elements("marker")).Element("in")!.Value);
+        var omission = Assert.Single(report.Omissions);
+        Assert.Equal(InterchangeOmissionKinds.Markers, omission.Kind);
+        Assert.Equal(3, omission.Count);
+        Assert.DoesNotContain("numOutputChannels", xml);
+    }
+
+    [Theory]
+    [InlineData(TransitionType.CrossDissolve, "Cross Dissolve")]
+    [InlineData(TransitionType.FadeToBlack, "Dip to Color Dissolve")]
+    [InlineData(TransitionType.FadeToWhite, "Dip to Color Dissolve")]
+    [InlineData(TransitionType.Wipe, "Edge Wipe")]
+    [InlineData(TransitionType.ConstantPower, "KGAudioTransCrossFade3dB")]
+    [InlineData(TransitionType.EqualGain, "KGAudioTransCrossFade0dB")]
+    public void Render_CenteredTransitionUsesResolvedWindowAndSourceHandles(TransitionType type, string effectId)
+    {
+        var (root, lookup, resolver) = MixedRateFixture(30, 24);
+        var child = lookup("T-CHILD")!;
+        var audio = type is TransitionType.ConstantPower or TransitionType.EqualGain;
+        var media = audio ? ClipType.audio : ClipType.video;
+        var track = child.Tracks[0];
+        track.Type = media;
+        var a = track.Clips[0];
+        a.MediaType = media;
+        a.TrimEndFrame = 100;
+        var b = new Clip { MediaType = media, MediaRef = "cam", StartFrame = 72, TrimStartFrame = 8, DurationFrames = 24 };
+        track.Clips.Insert(0, b); // Storage order need not be timeline order.
+        child.Transitions.Add(new Transition { Type = type, ClipIdA = a.Id, ClipIdB = b.Id, DurationFrames = 11 });
+
+        var (xml, report) = XmemlExporter.RenderWithReport(root, resolver, lookup);
+        Assert.Empty(report.Omissions);
+        var cut = Assert.Single(XDocument.Parse(xml).Descendants("transitionitem"));
+        Assert.Equal(24, Timebase(cut));
+        Assert.Equal("67", cut.Element("start")!.Value);
+        Assert.Equal("78", cut.Element("end")!.Value);
+        Assert.Equal("center", cut.Element("alignment")!.Value);
+        var effect = cut.Element("effect")!;
+        Assert.Equal("transition", effect.Element("effecttype")!.Value);
+        Assert.Equal(media.ToString(), effect.Element("mediatype")!.Value);
+        Assert.Equal(effectId, effect.Element("effectid")!.Value);
+        if (type == TransitionType.Wipe)
+            Assert.Equal("1", effect.Element("wipecode")!.Value);
+        if (type is TransitionType.FadeToBlack or TransitionType.FadeToWhite)
+            Assert.Equal(type == TransitionType.FadeToBlack ? "0" : "255", effect.Descendants("red").Single().Value);
+        var outgoing = Assert.Single(cut.ElementsBeforeSelf("clipitem"));
+        var incoming = Assert.Single(cut.ElementsAfterSelf("clipitem"));
+        Assert.Equal("-1", outgoing.Element("end")!.Value);
+        Assert.Equal("66", outgoing.Element("out")!.Value); // 12 + 48 + 6
+        Assert.Equal("-1", incoming.Element("start")!.Value);
+        Assert.Equal("3", incoming.Element("in")!.Value); // 8 - 5
+        Assert.Equal(8, b.TrimStartFrame);
+    }
+
+    [Fact]
+    public void Render_ZeroHandlesKeepExplicitTrimsAndOnlyUnsupportedCutsAreReported()
+    {
+        var (root, _, resolver) = MixedRateFixture(30, 30);
+        resolver.Entry("cam")!.Duration = 1;
+        root.Tracks[0].Clips =
+        [
+            new Clip { Id = "a", MediaRef = "cam", DurationFrames = 30 },
+            new Clip { Id = "b", MediaRef = "cam", StartFrame = 30, DurationFrames = 30 },
+            new Clip { Id = "c", MediaRef = "cam", StartFrame = 60, DurationFrames = 30 },
+        ];
+        root.Transitions =
+        [
+            new Transition { ClipIdA = "a", ClipIdB = "b", DurationFrames = 40 },
+            new Transition { ClipIdA = "b", ClipIdB = "c", DurationFrames = 10, Type = TransitionType.SlideUp },
+        ];
+        var (xml, report) = XmemlExporter.RenderWithReport(root, resolver);
+        var doc = XDocument.Parse(xml);
+        var cut = Assert.Single(doc.Descendants("transitionitem"));
+        Assert.Equal("15", cut.Element("start")!.Value);
+        Assert.Equal("45", cut.Element("end")!.Value);
+        var clips = doc.Descendants("clipitem").ToList();
+        Assert.Equal("30", clips[0].Element("end")!.Value);
+        Assert.Equal("30", clips[0].Element("out")!.Value);
+        Assert.Equal("30", clips[1].Element("start")!.Value);
+        Assert.Equal("0", clips[1].Element("in")!.Value);
+        Assert.Equal("60", clips[1].Element("end")!.Value);
+        Assert.Equal("60", clips[2].Element("start")!.Value);
+        Assert.Equal("1 transition", report.OmissionSummary);
+    }
+
+    [Theory]
+    [InlineData(30, 1800, "00;01;00;02", "DF")]
+    [InlineData(60, 3600, "00;01;00;04", "DF")]
+    [InlineData(30, 1800, "00:01:00:00", "NDF")]
+    public void Render_FractionalCameraRateOverridesMissingManifestRate(int fps, int frame, string label, string format)
+    {
+        var (root, lookup, resolver) = MixedRateFixture(30, 24);
+        resolver.Entry("cam")!.SourceFps = null;
+        var starts = new Dictionary<string, SourceTimecode>
+        {
+            ["cam"] = new(frame, fps, format == "DF", 1001.0 / (fps * 1000)),
+        };
+        var doc = XDocument.Parse(XmemlExporter.Render(root, resolver, lookup, starts));
+        var file = Assert.Single(doc.Descendants("file"));
+        var tc = file.Element("timecode")!;
+        Assert.Equal(fps, Timebase(file));
+        Assert.Equal(fps, Timebase(tc));
+        Assert.Equal("TRUE", file.Element("rate")!.Element("ntsc")!.Value);
+        Assert.Equal("TRUE", tc.Element("rate")!.Element("ntsc")!.Value);
+        Assert.Equal(format, tc.Element("displayformat")!.Value);
+        Assert.Equal(label, tc.Element("string")!.Value);
+        Assert.Equal(frame, (int)tc.Element("frame")!);
     }
 
     [Fact]

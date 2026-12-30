@@ -11,13 +11,13 @@ public class McpRegistryTests
     {
         var tools = McpToolRegistry.Tools;
 
-        // 73 prior tools plus image operations, quote_media (+10) (+2) (+2), and (+3).
-        Assert.Equal(94, tools.Count);
+        Assert.Equal(96, tools.Count);
 
         // Verify key tools exist
         var toolNames = tools.Select(t => t.Name).ToHashSet();
         Assert.Contains("get_timeline", toolNames);
         Assert.Contains("add_clips", toolNames);
+        Assert.Contains("add_adjustment_layer", toolNames);
         Assert.Contains("inspect_media", toolNames);
         Assert.Contains("inspect_audio", toolNames);
         Assert.Contains("split_av_trim", toolNames);
@@ -28,6 +28,7 @@ public class McpRegistryTests
         Assert.Contains("quote_image", toolNames);
         Assert.Contains("quote_media", toolNames);
         Assert.Contains("edit_image", toolNames);
+        Assert.Contains("apply_mask", toolNames);
         Assert.Contains("manage_multicam", toolNames);
         Assert.Contains("change_cam", toolNames);
         Assert.Contains("get_multicam", toolNames);

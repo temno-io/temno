@@ -62,6 +62,37 @@ public static class AppDialog
         return dialog;
     }
 
+    /// <summary>
+    /// Closes <paramref name="dialog"/> once <paramref name="cancellationToken"/> is cancelled, including a cancel that
+    /// lands before it has opened. Call on the dialog's UI thread before <c>ShowAsync</c>; dispose the result once the
+    /// dialog has closed.
+    /// </summary>
+    public static CancellationTokenRegistration HideWhenCancelled(ContentDialog dialog, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(dialog);
+        var queue = dialog.DispatcherQueue;
+        // A cancel that lands while the dialog is still opening finds nothing to hide yet.
+        dialog.Opened += (_, _) =>
+        {
+            if (cancellationToken.IsCancellationRequested)
+                dialog.Hide();
+        };
+        return cancellationToken.Register(() =>
+        {
+            // This runs on the thread that cancelled, a timer's for a timeout, where an exception ends the app.
+            try
+            {
+                // A lambda, never the method group dialog.Hide: CsWinRT marshals a method group of a WinRT object as
+                // that object, and casting it to DispatcherQueueHandler throws InvalidCastException.
+                queue.TryEnqueue(() => dialog.Hide());
+            }
+            catch (Exception ex)
+            {
+                CrashLog.Write("AppDialog.HideWhenCancelled", ex);
+            }
+        });
+    }
+
     public static async Task DismissOpenAsync(XamlRoot? xamlRoot)
     {
         if (xamlRoot is null)

@@ -237,8 +237,9 @@ public sealed partial class InspectorControl : UserControl
             if (clip is null) continue;
             var lut = clip.Effects?.FirstOrDefault(fx => fx.Type == "color.lut");
             if (lut is null) continue;
-            var remove = EffectStackCommands.RemoveEffectInPlace(_session, id, lut.Id);
-            if (remove.Ok) any = true;
+            // A masked LUT stays with no LUT loaded rather than losing its masks.
+            var clear = EffectStackCommands.ClearEffectInPlace(_session, id, lut.Id, out var cleared);
+            if (clear.Ok && cleared) any = true;
         }
         if (!any)
         {
@@ -437,8 +438,9 @@ public sealed partial class InspectorControl : UserControl
         {
             if (existing is not null)
             {
-                var remove = EffectStackCommands.RemoveEffectInPlace(_session, clipId, existing.Id);
-                return remove.Ok;
+                // A masked hue curve stays at identity rather than losing its masks.
+                var clear = EffectStackCommands.ClearEffectInPlace(_session, clipId, existing.Id, out var cleared);
+                return clear.Ok && cleared;
             }
             return false;
         }

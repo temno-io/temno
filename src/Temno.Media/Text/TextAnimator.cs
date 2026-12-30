@@ -25,12 +25,14 @@ public static class TextAnimator
         double Scale,
         double OffsetY,
         TextStyle.RGBA Color,
-        TextStyle.RGBA? Background);
+        TextStyle.RGBA? Background,
+        string? Suffix = null);
 
     /// <param name="OffsetY">Whole-clip offset as a fraction of canvas height, positive = down.</param>
     /// <param name="Words">
     /// Per-word states for per-word presets, in reading order and already filtered to visible words.
-    /// Null for entrance and typewriter presets, where the line is drawn in one pass.
+    /// Null for entrance presets, where the line is drawn in one pass. Typewriter uses them for
+    /// the revealed part of each word, so the text appears in place on the full line's layout.
     /// </param>
     public readonly record struct ClipState(
         double Opacity,
@@ -42,15 +44,9 @@ public static class TextAnimator
 
     public static TextAnimation? ReadAnimation(Clip clip)
     {
-        if (clip.TextAnimation is not { } el) return null;
-        try
-        {
-            return JsonSerializer.Deserialize<TextAnimation>(el.GetRawText(), JsonOptions.ForProject);
-        }
-        catch
-        {
-            return null;
-        }
+        return clip.TextAnimation is { ValueKind: JsonValueKind.Object } el
+            ? ProjectJson.ReadTolerant<TextAnimation>(el)
+            : null;
     }
 
     /// <param name="rel">Frames since clip start.</param>
@@ -71,7 +67,7 @@ public static class TextAnimator
         switch (TextAnimation.ModeOf(anim.Preset))
         {
             case TextAnimation.RenderMode.Typewriter:
-                return new ClipState(1, 1, 0, Typewriter(fullText, rel, anim.PerWordFrames));
+                return TypewriterState(fullText, rel, clipDurationFrames, wordTimings, baseColor);
 
             case TextAnimation.RenderMode.PerWord:
                 return PerWordState(anim, fullText, rel, clipDurationFrames, wordTimings, baseColor);
@@ -476,11 +472,129 @@ public static class TextAnimator
 
     // ------------------------------------------------------------------ easing
 
-    private static string Typewriter(string text, int rel, int perCharFrames)
+    /// <summary>Frames the finished line is held, and the caret keeps blinking, after the last word.</summary>
+    public const int TypewriterHoldFrames = 18;
+
+    /// <summary>The caret is on for this many frames, then off for as many.</summary>
+    public const int TypewriterCaretFrames = 15;
+
+    public const string TypewriterCaret = "|";
+
+    /// <summary>
+    /// How much of the text the Typewriter has revealed and whether its caret shows. Mac
+    /// TextFrameRenderer.renderTypewriter (last GPL source): characters follow the word timings
+    /// (an even split of the clip when there are none), each word typed across its own span; the
+    /// last word finishes early enough to hold the full line before the clip ends.
+    /// </summary>
+    public static (int VisibleLength, bool Caret) TypewriterReveal(
+        string fullText, int rel, int clipDurationFrames, IReadOnlyList<WordTiming>? wordTimings = null)
     {
-        perCharFrames = Math.Max(1, perCharFrames);
-        var n = Math.Min(text.Length, Math.Max(0, rel) / perCharFrames);
-        return text[..n];
+        fullText ??= "";
+        var tokens = WordSpans(fullText);
+        var timings = TokenTimings(fullText, tokens, wordTimings, clipDurationFrames);
+        var visible = 0;
+        for (var i = 0; i < tokens.Count; i++)
+        {
+            var t = timings[i];
+            var token = tokens[i];
+            int revealEnd;
+            if (i == tokens.Count - 1 && t.EndFrame > t.StartFrame)
+            {
+                var desiredHold = Math.Min(TypewriterHoldFrames, Math.Max(1, clipDurationFrames / 3));
+                var existingHold = Math.Max(1, clipDurationFrames - t.EndFrame + 1);
+                var timingSpan = t.EndFrame - t.StartFrame;
+                var minimumRevealFrames = Math.Min(timingSpan - 1, token.Length) + 1;
+                var availableHoldFrames = timingSpan - minimumRevealFrames;
+                var extraHold = Math.Min(Math.Max(0, desiredHold - existingHold), availableHoldFrames);
+                revealEnd = Math.Max(t.StartFrame + 1, t.EndFrame - extraHold);
+            }
+            else
+            {
+                revealEnd = t.EndFrame;
+            }
+
+            if (rel >= revealEnd)
+            {
+                visible = token.Start + token.Length;
+            }
+            else if (rel >= t.StartFrame)
+            {
+                var span = revealEnd - t.StartFrame;
+                var p = span == 1 ? 1 : (rel - t.StartFrame) / (double)(span - 1);
+                visible = token.Start + (int)Math.Floor(token.Length * p);
+                break;
+            }
+            else
+            {
+                break;
+            }
+        }
+
+        // Caret blinks (~0.5 s) until shortly after the last word finishes.
+        var doneAt = timings.Length > 0 ? timings[^1].EndFrame : clipDurationFrames;
+        var caret = rel <= doneAt + TypewriterHoldFrames && rel / TypewriterCaretFrames % 2 == 0;
+        return (WholeCharacters(fullText, Math.Min(visible, fullText.Length)), caret);
+    }
+
+    /// <summary>
+    /// The longest prefix of at most <paramref name="length"/> UTF-16 units that ends between two characters as a
+    /// reader counts them. The Mac types by Character, so an emoji or a letter with its accent appears whole;
+    /// cutting one in two would hand the rasterizer half a surrogate pair.
+    /// </summary>
+    internal static int WholeCharacters(string text, int length)
+    {
+        if (length <= 0) return 0;
+        if (length >= text.Length) return text.Length;
+        var plain = true;
+        foreach (var c in text)
+        {
+            if (c >= '\u0300') { plain = false; break; }
+        }
+        if (plain) return length;
+
+        var starts = System.Globalization.StringInfo.ParseCombiningCharacters(text);
+        var whole = 0;
+        foreach (var start in starts)
+        {
+            if (start > length) break;
+            whole = start;
+        }
+        return whole;
+    }
+
+    /// <summary>
+    /// The reveal as runs on the full line's layout, so letters appear where the finished line has
+    /// them. The Mac draws the visible part left-aligned in the text box, which is the same place for
+    /// a one-line caption; here a wrapped or right-aligned line keeps its alignment too.
+    /// </summary>
+    private static ClipState TypewriterState(
+        string fullText, int rel, int clipDurationFrames, IReadOnlyList<WordTiming>? wordTimings, TextStyle.RGBA? baseColor)
+    {
+        var (visible, caret) = TypewriterReveal(fullText, rel, clipDurationFrames, wordTimings);
+        var basis = baseColor ?? new TextStyle.RGBA { R = 1, G = 1, B = 1, A = 1 };
+        var words = new List<WordRender>();
+        var caretAt = 0;
+        var tokens = WordSpans(fullText);
+        for (var i = 0; i < tokens.Count; i++)
+        {
+            var (start, length) = tokens[i];
+            if (start > visible) break;
+            // The caret sits after the last letter typed, or at the next word once its turn has come.
+            caretAt = start;
+            var shown = Math.Min(length, visible - start);
+            if (shown <= 0) continue;
+            words.Add(new WordRender(i, start, shown, 1, 1, 0, basis, null));
+            caretAt = start + shown;
+        }
+
+        if (caret)
+        {
+            if (words.Count > 0 && words[^1].Start + words[^1].Length == caretAt)
+                words[^1] = words[^1] with { Suffix = TypewriterCaret };
+            else
+                words.Add(new WordRender(words.Count, Math.Min(caretAt, fullText.Length), 0, 1, 1, 0, basis, null, TypewriterCaret));
+        }
+        return new ClipState(1, 1, 0, fullText, words);
     }
 
     /// <summary>Eased 0→1 ramp across <paramref name="dur"/> frames from <paramref name="start"/>.</summary>

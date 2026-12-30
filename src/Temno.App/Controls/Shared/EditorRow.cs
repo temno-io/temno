@@ -33,36 +33,13 @@ public sealed partial class EditorRow : UserControl
         VerticalAlignment = VerticalAlignment.Center,
     };
 
-    private readonly Button _reset;
+    private readonly Border _resetSlot = new() { Width = AppTheme.ComponentSize.ResetSlotWidth };
+    private Button? _reset;
     private readonly Grid _grid;
     private readonly ContentPresenter _accessory = new() { Visibility = Visibility.Collapsed };
 
     public EditorRow()
     {
-        _reset = new Button
-        {
-            Content = FluentPath.At(Icons.ArrowClockwise,
-                AppTheme.IconSize.Xs,
-                AppTheme.Text.TertiaryBrush),
-            Padding = new Thickness(AppTheme.Spacing.Xxs),
-            MinWidth = 0,
-            MinHeight = 0,
-            Background = null,
-            BorderThickness = new Thickness(0),
-            Foreground = AppTheme.Text.TertiaryBrush,
-            VerticalAlignment = VerticalAlignment.Center,
-            // Reserve the cell when there is nothing to reset so rows with a reset
-            // button end at the same right edge as rows without one. WinUI has no Hidden:
-            // keep the footprint with a transparent, non-hit-testable button instead.
-            IsTabStop = false,
-            Visibility = Visibility.Collapsed,
-            IsHitTestVisible = false,
-        };
-        _reset.Click += (_, _) => ResetRequested?.Invoke(this, EventArgs.Empty);
-        ToolTipService.SetToolTip(_reset, "Reset to default");
-        AutomationProperties.SetName(_reset, "Reset to default");
-        Motion.AttachHoverFill(_reset);
-
         _grid = new Grid
         {
             ColumnSpacing = AppTheme.Spacing.SmMd,
@@ -81,7 +58,7 @@ public sealed partial class EditorRow : UserControl
             Orientation = Orientation.Horizontal,
             Spacing = AppTheme.Spacing.Xs,
             VerticalAlignment = VerticalAlignment.Center,
-            Children = { new Border { Width = AppTheme.ComponentSize.ResetSlotWidth, Child = _reset }, _accessory },
+            Children = { _resetSlot, _accessory },
         };
         Grid.SetColumn(actions, 2);
         _grid.Children.Add(_label);
@@ -172,8 +149,7 @@ public sealed partial class EditorRow : UserControl
     private void ApplyLabel()
     {
         _label.Text = Label ?? "";
-        ToolTipService.SetToolTip(_reset, $"Reset {Label} to default");
-        AutomationProperties.SetName(_reset, $"Reset {Label} to default");
+        ApplyResetLabel();
         var help = LabelHelp;
         if (string.IsNullOrWhiteSpace(help))
         {
@@ -188,12 +164,41 @@ public sealed partial class EditorRow : UserControl
         AutomationProperties.SetName(this, Label ?? "");
     }
 
-    /// <summary>
-    /// WinUI has no <c>Visibility.Hidden</c>, so the reset column is reserved by keeping
-    /// the button laid out but transparent and non-hit-testable instead of collapsing it.
-    /// </summary>
+    private void ApplyResetLabel()
+    {
+        if (_reset is null) return;
+        ToolTipService.SetToolTip(_reset, $"Reset {Label} to default");
+        AutomationProperties.SetName(_reset, $"Reset {Label} to default");
+    }
+
+    // Reserve the same column on every row without constructing a button,
+    // vector icon and hover handlers until this field actually has a reset.
     private void ApplyResetVisibility(bool canReset)
     {
+        if (_reset is null)
+        {
+            if (!canReset) return;
+            _reset = new Button
+            {
+                Content = FluentPath.At(Icons.ArrowClockwise,
+                    AppTheme.IconSize.Xs,
+                    AppTheme.Text.TertiaryBrush),
+                Padding = new Thickness(AppTheme.Spacing.Xxs),
+                MinWidth = 0,
+                MinHeight = 0,
+                Background = null,
+                BorderThickness = new Thickness(0),
+                Foreground = AppTheme.Text.TertiaryBrush,
+                VerticalAlignment = VerticalAlignment.Center,
+                IsTabStop = false,
+                Visibility = Visibility.Collapsed,
+                IsHitTestVisible = false,
+            };
+            _reset.Click += (_, _) => ResetRequested?.Invoke(this, EventArgs.Empty);
+            ApplyResetLabel();
+            Motion.AttachHoverFill(_reset);
+            _resetSlot.Child = _reset;
+        }
         _reset.Visibility = canReset ? Visibility.Visible : Visibility.Collapsed;
         _reset.IsEnabled = canReset;
         _reset.IsHitTestVisible = canReset;

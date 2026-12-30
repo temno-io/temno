@@ -54,7 +54,7 @@ public static class EffectRegistry
         "color.exposure", "color.contrast", "color.highlightsShadows", "color.blacksWhites",
         "color.temperature", "color.vibrance", "color.saturation", "color.wheels", "color.curves",
         "color.hueCurves", "color.lut", "detail.clarity", "key.chroma", "blur.gaussian", "blur.sharpen",
-        "blur.noiseReduction", "blur.motion", "stylize.grain", "stylize.vignette", "stylize.glow"
+        "blur.noiseReduction", "blur.motion", "blur.mosaic", "stylize.grain", "stylize.vignette", "stylize.glow"
     };
 
     public static readonly Dictionary<string, EffectDescriptor> Descriptors = new()
@@ -80,6 +80,8 @@ public static class EffectRegistry
         { "blur.sharpen", new EffectDescriptor("blur.sharpen", new() { new("amount", 0, 2, 0.4) }) },
         { "blur.noiseReduction", new EffectDescriptor("blur.noiseReduction", new() { new("amount", 0, 1, 0) }) },
         { "blur.motion", new EffectDescriptor("blur.motion", new() { new("radius", 0, 100, 0), new("angle", -180, 180, 0) }) },
+        // Redaction: cell size as a percent of the picture's shorter side, so preview and export agree.
+        { "blur.mosaic", new EffectDescriptor("blur.mosaic", new() { new("size", 0.5, 25, 4) }) },
         { "stylize.grain", new EffectDescriptor("stylize.grain", new() { new("amount", 0, 1, 0), new("size", 0.5, 4, 1.5) }) },
         { "stylize.vignette", new EffectDescriptor("stylize.vignette", new()
             {
@@ -121,6 +123,7 @@ public static class EffectRegistry
         "blur.sharpen" => "Sharpen",
         "blur.noiseReduction" => "Noise Reduction",
         "blur.motion" => "Motion Blur",
+        "blur.mosaic" => "Mosaic",
         "stylize.grain" => "Film Grain",
         "stylize.vignette" => "Vignette",
         "stylize.glow" => "Glow",

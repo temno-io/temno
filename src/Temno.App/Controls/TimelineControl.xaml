@@ -101,6 +101,7 @@
                         VerticalAlignment="Top"
                         Background="Transparent"
                         PointerCaptureLost="HeaderCanvas_PointerCaptureLost"
+                        PointerExited="HeaderCanvas_PointerExited"
                         PointerMoved="HeaderCanvas_PointerMoved"
                         PointerReleased="HeaderCanvas_PointerReleased"
                         PointerWheelChanged="Timeline_PointerWheelChanged" />

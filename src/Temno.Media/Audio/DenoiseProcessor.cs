@@ -16,6 +16,14 @@ public static class DenoiseProcessor
         int sampleRate,
         int channelCount,
         double strength)
+        => Apply(drySamples, sampleRate, channelCount, strength, profile: null);
+
+    internal static DenoiseProcessResult Apply(
+        ReadOnlySpan<float> drySamples,
+        int sampleRate,
+        int channelCount,
+        double strength,
+        float? profile)
     {
         if (sampleRate <= 0) throw new ArgumentOutOfRangeException(nameof(sampleRate));
         if (channelCount <= 0) throw new ArgumentOutOfRangeException(nameof(channelCount));
@@ -29,31 +37,13 @@ public static class DenoiseProcessor
             return new DenoiseProcessResult(output, Applied: false, "Strength is 0 or audio is empty.");
 
         var sampleFrames = output.Length / channelCount;
-        var blockFrames = Math.Max(1, sampleRate / 100); // 10 ms profile blocks
-        var blockCount = (sampleFrames + blockFrames - 1) / blockFrames;
-        var rms = new float[blockCount];
-        for (var block = 0; block < blockCount; block++)
-        {
-            var start = block * blockFrames;
-            var end = Math.Min(start + blockFrames, sampleFrames);
-            double sumSquares = 0;
-            for (var frame = start; frame < end; frame++)
-            {
-                for (var channel = 0; channel < channelCount; channel++)
-                {
-                    var sample = output[frame * channelCount + channel];
-                    sumSquares += sample * sample;
-                }
-            }
-
-            rms[block] = (float)Math.Sqrt(sumSquares / Math.Max(1, (end - start) * channelCount));
-        }
-
-        var active = rms.Where(value => value >= ActiveFloor).OrderBy(value => value).ToArray();
-        if (active.Length == 0)
+        var blockFrames = BlockFrames(sampleRate);
+        var rms = MeasureBlocks(drySamples, blockFrames, channelCount);
+        var blockCount = rms.Length;
+        var noiseFloor = profile ?? EstimateFloor(rms);
+        if (noiseFloor == 0)
             return new DenoiseProcessResult(output, Applied: true, "Silence profile; no audible samples changed.");
 
-        var noiseFloor = active[(active.Length - 1) / 5];
         if (noiseFloor >= MaximumProfileFloor)
             return new DenoiseProcessResult(output, Applied: true, "No low-level noise profile; audio retained.");
 
@@ -76,6 +66,37 @@ public static class DenoiseProcessor
         }
 
         return new DenoiseProcessResult(output, Applied: true, $"Applied deterministic noise-floor reduction ({noiseFloor:0.####}).");
+    }
+
+    internal static int BlockFrames(int sampleRate) => Math.Max(1, sampleRate / 100);
+
+    internal static float[] MeasureBlocks(ReadOnlySpan<float> samples, int blockFrames, int channelCount)
+    {
+        var sampleFrames = samples.Length / channelCount;
+        var rms = new float[(sampleFrames + blockFrames - 1) / blockFrames];
+        for (var block = 0; block < rms.Length; block++)
+        {
+            var start = block * blockFrames;
+            var end = Math.Min(start + blockFrames, sampleFrames);
+            double sumSquares = 0;
+            for (var frame = start; frame < end; frame++)
+            {
+                for (var channel = 0; channel < channelCount; channel++)
+                {
+                    var sample = samples[frame * channelCount + channel];
+                    sumSquares += sample * sample;
+                }
+            }
+            rms[block] = (float)Math.Sqrt(sumSquares / Math.Max(1, (end - start) * channelCount));
+        }
+        return rms;
+    }
+
+    internal static float EstimateFloor(IEnumerable<float> rms)
+    {
+        var active = rms.Where(value => value >= ActiveFloor).ToArray();
+        Array.Sort(active);
+        return active.Length == 0 ? 0 : active[(active.Length - 1) / 5];
     }
 }
 

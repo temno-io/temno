@@ -246,15 +246,38 @@ public static class HostedTurnOrigins
         if (!string.IsNullOrEmpty(directory))
             Directory.CreateDirectory(directory);
         var temporary = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None);
         try
         {
-            File.WriteAllBytes(temporary, JsonSerializer.SerializeToUtf8Bytes(document, Json));
-            File.Move(temporary, file, overwrite: true);
+            using (stream)
+                JsonSerializer.Serialize(stream, document, Json);
+            MoveWithRetry(temporary, file);
         }
-        finally
+        catch
         {
-            if (File.Exists(temporary))
-                File.Delete(temporary);
+            try { File.Delete(temporary); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* Preserve the write failure. */ }
+            throw;
+        }
+    }
+
+    // A scanner or reader can briefly deny replacement on Windows. Keep both writer locks
+    // and retry only the rename of the completed file, with at most 150 ms of backoff.
+    private static void MoveWithRetry(string temporary, string file)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                File.Move(temporary, file, overwrite: true);
+                return;
+            }
+            // Access denied, sharing/lock violations and files with an active mapped section.
+            catch (Exception ex) when (attempt < 4 && (ex is UnauthorizedAccessException ||
+                ex is IOException && (ex.HResult & 0xffff) is 5 or 32 or 33 or 1224))
+            {
+                Thread.Sleep(10 << attempt);
+            }
         }
     }
 

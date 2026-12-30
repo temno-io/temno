@@ -1,4 +1,6 @@
-﻿using Temno.Core.Editing;
+﻿using System.Numerics;
+using System.Runtime.InteropServices;
+using Temno.Core.Editing;
 using Temno.Core.Models;
 
 namespace Temno.Media.Compositing;
@@ -39,17 +41,41 @@ public sealed class CpuCompositor : ICompositor
         var canvas = new byte[outputWidth * outputHeight * 4];
         if (!TransparentCanvas)
         {
-            for (var i = 3; i < canvas.Length; i += 4) canvas[i] = 255; // alpha = 1
+            MemoryMarshal.Cast<byte, uint>(canvas).Fill(BitConverter.IsLittleEndian ? 0xff000000u : 0xffu);
         }
 
         // List is ordered bottom→top, so iterate forward.
         foreach (var layer in layers)
         {
             if (layer.Opacity <= 0) continue;
+            if (layer.Adjust is { } adjust)
+            {
+                // Effects read the canvas without mutating it. An identity stack can return
+                // that same buffer, which still matters for a non-normal blend mode.
+                using var input = new VideoFrame(outputWidth, outputHeight, canvas, "rgba");
+                using var adjusted = adjust(input);
+                if (ReferenceEquals(input, adjusted) && CpuBlendModes.IsNormal(layer.BlendMode)) continue;
+                BlendLayer(canvas, outputWidth, outputHeight, layer.WithPicture(adjusted), TransparentCanvas);
+                continue;
+            }
             BlendLayer(canvas, outputWidth, outputHeight, layer, TransparentCanvas);
         }
 
         return new VideoFrame(outputWidth, outputHeight, canvas, "rgba");
+    }
+
+    internal static bool IsOpaque(VideoFrame frame)
+    {
+        var count = (long)frame.Width * frame.Height;
+        if (frame.Width <= 0 || frame.Height <= 0 || count > frame.Data.Length / 4) return false;
+        var pixels = MemoryMarshal.Cast<byte, uint>(frame.Data.AsSpan(0, (int)count * 4));
+        var mask = new Vector<uint>(BitConverter.IsLittleEndian ? 0xff000000u : 0xffu);
+        var i = 0;
+        for (; i <= pixels.Length - Vector<uint>.Count; i += Vector<uint>.Count)
+            if ((new Vector<uint>(pixels[i..]) & mask) != mask) return false;
+        for (; i < pixels.Length; i++)
+            if (frame.Data[4 * i + 3] != 255) return false;
+        return true;
     }
 
     private static void BlendLayer(byte[] canvas, int canvasW, int canvasH, CompositorLayer layer, bool transparentCanvas)
@@ -115,6 +141,13 @@ public sealed class CpuCompositor : ICompositor
             && Math.Abs(offsetY - Math.Round(offsetY)) < 1e-6;
         var sourceOffsetX = (int)Math.Round(offsetX);
         var sourceOffsetY = (int)Math.Round(offsetY);
+
+        if (oneToOne && !bgra && opacity >= 1 && blendMode == CpuBlendModes.Kind.Normal
+            && offsetX == 0 && offsetY == 0 && dstW == canvasW && dstH == canvasH && IsOpaque(src))
+        {
+            src.Data.AsSpan(0, canvas.Length).CopyTo(canvas);
+            return;
+        }
 
         // The axis-aligned resample below is compute-bound and runs on its own fast path with
         // fixed-point weights and parallel scanlines (BlendLayerResampleFast). What follows handles

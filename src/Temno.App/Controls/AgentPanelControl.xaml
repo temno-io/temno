@@ -372,7 +372,12 @@
                     Foreground="{StaticResource AppTheme.Text.Tertiary}"
                     Text="Tools console — runs this editor's commands directly, without a chat model. Type help to list them."
                     TextWrapping="WrapWholeWords" />
-                <ScrollViewer x:Name="ToolsScroll" Grid.Row="1" Padding="{StaticResource AppTheme.Padding.Md}">
+                <ScrollViewer
+                    x:Name="ToolsScroll"
+                    Grid.Row="1"
+                    Padding="{StaticResource AppTheme.Padding.Md}"
+                    HorizontalScrollBarVisibility="Disabled"
+                    HorizontalScrollMode="Disabled">
                     <StackPanel x:Name="ToolsHost" Spacing="{StaticResource AppTheme.Spacing.SmMd}" />
                 </ScrollViewer>
             </Grid>
@@ -458,11 +463,13 @@
                     </Grid>
                     <TextBlock
                         x:Name="HostedEstimateText"
+                        AutomationProperties.AutomationId="AgentHostedBalanceText"
                         FontSize="{StaticResource AppTheme.FontSize.Sm}"
                         Foreground="{StaticResource AppTheme.Text.Tertiary}"
                         TextWrapping="WrapWholeWords" />
                     <TextBlock
                         x:Name="HostedChargeText"
+                        AutomationProperties.AutomationId="AgentHostedChargeText"
                         FontSize="{StaticResource AppTheme.FontSize.Sm}"
                         Foreground="{StaticResource AppTheme.Text.Secondary}"
                         TextWrapping="WrapWholeWords" />
@@ -544,14 +551,19 @@
                     IsOpen="False"
                     Severity="Error"
                     Title="Agent" />
-                <!-- The next message's images, each removable. Paste, drop or the image button adds them. -->
-                <StackPanel
-                    x:Name="AttachmentStrip"
+                <!-- The next message's attachments (long text pastes and images), each removable. -->
+                <ScrollViewer
+                    x:Name="AttachmentStripScroll"
                     Grid.Row="3"
-                    AutomationProperties.Name="Images attached to the next message"
-                    Orientation="Horizontal"
-                    Spacing="{StaticResource AppTheme.Spacing.Sm}"
-                    Visibility="Collapsed" />
+                    HorizontalScrollBarVisibility="Auto"
+                    VerticalScrollBarVisibility="Disabled"
+                    Visibility="Collapsed">
+                    <StackPanel
+                        x:Name="AttachmentStrip"
+                        AutomationProperties.Name="Attachments for the next message"
+                        Orientation="Horizontal"
+                        Spacing="{StaticResource AppTheme.Spacing.Sm}" />
+                </ScrollViewer>
                 <Grid Grid.Row="4" ColumnSpacing="{StaticResource AppTheme.Spacing.Sm}">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />

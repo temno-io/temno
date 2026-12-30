@@ -34,42 +34,30 @@ public sealed class InterchangeExportWarningTests : IDisposable
     }
 
     [Fact]
-    public void Xmeml_MarkersAndTransitions_AreReportedAndAbsentFromTheFile()
+    public void Xmeml_MarkersAndTransitions_AreWrittenOnceIncludingNests()
     {
         var (root, lookup, resolver) = MarkersAndTransitions();
 
         var (xml, report) = XmemlExporter.RenderWithReport(root, resolver, lookup);
 
-        var markers = Omission(report, InterchangeOmissionKinds.Markers);
-        Assert.Equal(3, markers.Count);
-        Assert.Contains("Root: 2", markers.Detail);
-        Assert.Contains("Child: 1", markers.Detail);
-        var transitions = Omission(report, InterchangeOmissionKinds.Transitions);
-        Assert.Equal(1, transitions.Count);
-        Assert.Contains("Root: 1", transitions.Detail);
-        Assert.DoesNotContain(report.Omissions, o => o.Kind == InterchangeOmissionKinds.Clips);
-        Assert.Equal("3 markers, 1 transition", report.OmissionSummary);
-
+        Assert.Empty(report.Omissions);
         var doc = XDocument.Parse(xml);
-        Assert.Empty(doc.Descendants("marker"));
-        Assert.Empty(doc.Descendants("transitionitem"));
+        Assert.Equal(3, doc.Descendants("marker").Count());
+        Assert.Single(doc.Descendants("transitionitem"));
         Assert.Equal(4, doc.Descendants("clipitem").Count()); // a1, b1, carrier, inner
     }
 
     [Fact]
-    public void FcpXml_MarkersAndTransitions_AreReportedAndAbsentFromTheFile()
+    public void FcpXml_MarkersAndTransitions_AreWrittenOnceIncludingNests()
     {
         var (root, lookup, resolver) = MarkersAndTransitions();
 
         var (xml, report) = FcpXmlExporter.RenderWithReport(root, resolver, lookup);
 
-        Assert.Equal(3, Omission(report, InterchangeOmissionKinds.Markers).Count);
-        Assert.Equal(1, Omission(report, InterchangeOmissionKinds.Transitions).Count);
-        Assert.DoesNotContain(report.Omissions, o => o.Kind == InterchangeOmissionKinds.Clips);
-
+        Assert.Empty(report.Omissions);
         var doc = XDocument.Parse(xml);
-        Assert.Empty(doc.Descendants("marker"));
-        Assert.Empty(doc.Descendants("transition"));
+        Assert.Equal(3, doc.Descendants("marker").Count());
+        Assert.Single(doc.Descendants("transition"));
         Assert.Equal(4, doc.Descendants("asset-clip").Count() + doc.Descendants("ref-clip").Count()); // a1, b1, inner, carrier
     }
 
@@ -215,7 +203,7 @@ public sealed class InterchangeExportWarningTests : IDisposable
             var speed = Omission(report, InterchangeOmissionKinds.NestedSpeed);
             Assert.Equal(1, speed.Count);
             Assert.Contains("Root: 1", speed.Detail);
-            Assert.Equal("1 marker, 1 nested speed change", report.OmissionSummary); // the child keeps its marker
+            Assert.Equal("1 nested speed change", report.OmissionSummary);
         }
         Assert.Equal(4, XDocument.Parse(xmeml).Descendants("clipitem").Count());
         var fcp = XDocument.Parse(fcpxml);
@@ -275,8 +263,8 @@ public sealed class InterchangeExportWarningTests : IDisposable
                     Type = ClipType.video,
                     Clips =
                     [
-                        new Clip { Id = "a1", MediaRef = "a", MediaType = ClipType.video, StartFrame = 0, DurationFrames = 60 },
-                        new Clip { Id = "b1", MediaRef = "b", MediaType = ClipType.video, StartFrame = 60, DurationFrames = 60 },
+                        new Clip { Id = "a1", MediaRef = "a", MediaType = ClipType.video, StartFrame = 0, DurationFrames = 60, TrimEndFrame = 12 },
+                        new Clip { Id = "b1", MediaRef = "b", MediaType = ClipType.video, StartFrame = 60, DurationFrames = 60, TrimStartFrame = 12 },
                         new Clip { Id = "carrier", MediaRef = child.Id, MediaType = ClipType.sequence, SourceClipType = ClipType.sequence, StartFrame = 120, DurationFrames = 60 },
                     ],
                 },

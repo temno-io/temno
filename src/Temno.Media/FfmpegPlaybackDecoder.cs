@@ -1,6 +1,7 @@
 ﻿using System.Diagnostics;
 using System.Globalization;
 using System.IO.Pipes;
+using Temno.Core.Models;
 
 namespace Temno.Media;
 
@@ -63,7 +64,7 @@ public sealed class FfmpegPlaybackDecoder : IDisposable
     private readonly IDisposable? _transportOwner;
     private byte[]? _discard;
     private VideoFrame? _prefetchedFrame;
-    private bool _disposed;
+    private int _disposed;
 
     private FfmpegPlaybackDecoder(
         Process process, Stream stdout, int width, int height, string pixelFormat,
@@ -116,17 +117,17 @@ public sealed class FfmpegPlaybackDecoder : IDisposable
 
     /// <summary>
     /// When set, <see cref="ReadFrameAsync"/> reads into a buffer rented from this pool
-    /// instead of allocating a new full frame (a large-object allocation) per read. Given to
-    /// <see cref="StartAsync"/>, it also takes the frame prefetched at start.
+    /// instead of allocating a new full frame (a large-object allocation) per read, and
+    /// <see cref="DiscardFrameAsync"/> discards into one. Given to <see cref="StartAsync"/>, it also
+    /// takes the frame prefetched at start.
     /// </summary>
     public FrameBufferPool? FramePool { get; set; }
 
     /// <param name="outputFpsDenominator">
-    /// The output rate is <paramref name="outputFps"/> / this, so export can ask for a
-    /// 60000/1001 source's own rate instead of 60. The default of 1 leaves the command line exactly
-    /// as it was for a whole-number clock. Preview passes its exact project rate.
+    /// The output rate is <paramref name="outputFps"/> / this, so both paths can request
+    /// a 60000/1001 source's own rate instead of 60.
     /// </param>
-    public static async Task<FfmpegPlaybackDecoder> StartAsync(
+    public static Task<FfmpegPlaybackDecoder> StartAsync(
         string path,
         double startSeconds,
         int outputFps,
@@ -139,7 +140,45 @@ public sealed class FfmpegPlaybackDecoder : IDisposable
         bool preferHardware = false,
         bool sizedTransport = false,
         FrameBufferPool? framePool = null,
-        int outputFpsDenominator = 1)
+        int outputFpsDenominator = 1,
+        MediaProbeResult? sourceInfo = null)
+        => StartCoreAsync(path, startSeconds, outputFps, width, height, sourceWidth, sourceHeight,
+            cancellationToken, pixelFormat, preferHardware, sizedTransport, framePool, outputFpsDenominator,
+            sourceInfo, preview: false);
+
+    internal static Task<FfmpegPlaybackDecoder> StartPreviewAsync(
+        string path, double startSeconds, FrameRate rate, int width, int height, int sourceWidth, int sourceHeight,
+        CancellationToken cancellationToken, bool preferHardware, bool sizedTransport, FrameBufferPool framePool,
+        MediaProbeResult sourceInfo)
+        => StartCoreAsync(path, startSeconds, rate.Numerator, width, height, sourceWidth, sourceHeight,
+            cancellationToken, "bgra", preferHardware, sizedTransport, framePool, rate.Denominator, sourceInfo,
+            preview: true);
+
+    // For these native-size 8-bit H.264 frames CPU decode avoids device setup on every seek.
+    // Preserve D3D11VA's downloaded NV12 layout before FFmpeg converts to BGRA. Converting
+    // the software decoder's planar YUV directly uses different chroma interpolation.
+    internal static bool CanPreviewViaNv12(MediaProbeResult? info, int width, int height)
+        => CanPreviewViaNv12(info, width, height, Environment.ProcessorCount);
+
+    internal static bool CanPreviewViaNv12(MediaProbeResult? info, int width, int height, int processors)
+        => info is { HasVideo: true, VideoCodecName: "h264", VideoPixelFormat: "yuv420p",
+                VideoFieldOrder: "progressive", VideoColorRange: null or "unknown" or "tv",
+                Rotation: 0, SampleAspect: 1 }
+           && width is > 0 and <= 2560 && height is > 0 and <= 1440 && ((width | height) & 1) == 0
+           // Wide strips can be cheaper than HD. Keep larger sources on hardware
+           // unless there is room for software decode alongside the compositor.
+           && (width * height <= 1920 * 1080 || processors >= 16 && info.Fps is > 0 and <= 60)
+           && info.Width == width && info.Height == height && info.DecodedSize == (width, height);
+
+    internal bool UsedCpuNv12 { get; private set; }
+
+    /// <summary>True once a discard allocated this decoder's own buffer. Never, with a pool.</summary>
+    internal bool HasOwnDiscardBuffer => _discard is not null;
+
+    private static async Task<FfmpegPlaybackDecoder> StartCoreAsync(
+        string path, double startSeconds, int outputFps, int width, int height, int sourceWidth, int sourceHeight,
+        CancellationToken cancellationToken, string pixelFormat, bool preferHardware, bool sizedTransport,
+        FrameBufferPool? framePool, int outputFpsDenominator, MediaProbeResult? sourceInfo, bool preview)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         if (!File.Exists(path))
@@ -149,15 +188,45 @@ public sealed class FfmpegPlaybackDecoder : IDisposable
         if (width <= 0 || height <= 0)
             throw new ArgumentOutOfRangeException(width <= 0 ? nameof(width) : nameof(height));
         cancellationToken.ThrowIfCancellationRequested();
+        var rate = new FrameRate(outputFps, outputFpsDenominator);
         var outputRate = FormatOutputRate(outputFps, outputFpsDenominator);
+        var target = NearestFrame(rate, startSeconds);
+        var fromStart = new SeekPlan(null, $"setpts=PTS-STARTPTS,fps={outputRate}:start_time=0:round=near," +
+            (target == 0 ? "" : $"trim=start_frame={target},setpts=N,"), preview);
+        var plan = fromStart;
+        // Transport streams can skip forward to the *next* random access point. Indexed
+        // containers only need room for the leading pictures of an open GOP.
+        var preroll = Path.GetExtension(path).ToLowerInvariant() is ".ts" or ".m2ts" or ".mts" ? 2.0 : 0.5;
+        if (ShouldEmitInputSeek(rate.SecondsForFrames(target) - preroll, out var ss))
+        {
+            sourceInfo ??= await new FfmpegMediaProbe().ProbeAsync(path, cancellationToken).ConfigureAwait(false);
+            if (sourceInfo.VideoStartTimestamp is { } origin)
+            {
+                // Preserve PTS across the coarse seek. With no fps start_time FFmpeg cannot
+                // pad a late first picture backwards. After trimming, pass the first PTS to
+                // the second trim on every frame: if it overshot, end immediately. Only now
+                // is it safe to number the contiguous fps output from zero.
+                plan = new SeekPlan(ss, FormattableString.Invariant(
+                    $"setpts=PTS-round({origin:R}/TB),fps={outputRate}:round=near,trim=start_pts={target},setpts=STARTPTS,trim=end_pts={target + 1},setpts=N,"), preview);
+            }
+        }
 
         if (preferHardware && OperatingSystem.IsWindows())
+        {
+            if (preview && width == sourceWidth && height == sourceHeight && CanPreviewViaNv12(sourceInfo, width, height)
+                && await TryPreferredAsync(cpuNv12: true).ConfigureAwait(false) is { } lowLatency)
+                return lowLatency;
+            if (await TryPreferredAsync(cpuNv12: false).ConfigureAwait(false) is { } accelerated)
+                return accelerated;
+        }
+
+        async Task<FfmpegPlaybackDecoder?> TryPreferredAsync(bool cpuNv12)
         {
             FfmpegPlaybackDecoder? candidate = null;
             try
             {
-                candidate = await StartWithTransportAsync(path, startSeconds, outputRate, width, height,
-                    sourceWidth, sourceHeight, pixelFormat, useHardware: true, sizedTransport,
+                candidate = await StartWithTransportAsync(path, plan with { CpuNv12 = cpuNv12 }, width, height,
+                    sourceWidth, sourceHeight, pixelFormat, useHardware: !cpuNv12, sizedTransport,
                     framePool, cancellationToken).ConfigureAwait(false);
                 // Opening the process is not proof that this device/codec can decode a frame.
                 // On the named-pipe transport the frame is already prefetched, and ReadFrameAsync
@@ -166,6 +235,7 @@ public sealed class FfmpegPlaybackDecoder : IDisposable
                 using var startup = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 startup.CancelAfter(TimeSpan.FromSeconds(5));
                 candidate._prefetchedFrame = await candidate.ReadFrameAsync(startup.Token).ConfigureAwait(false);
+                candidate.UsedCpuNv12 = cpuNv12;
                 return candidate;
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
@@ -181,12 +251,46 @@ public sealed class FfmpegPlaybackDecoder : IDisposable
             {
                 candidate?.Dispose();
             }
+            return null;
         }
+
         cancellationToken.ThrowIfCancellationRequested();
-        return await StartWithTransportAsync(path, startSeconds, outputRate, width, height,
+        var decoder = await StartWithTransportAsync(path, plan, width, height,
             sourceWidth, sourceHeight, pixelFormat, useHardware: false, sizedTransport,
             framePool, cancellationToken).ConfigureAwait(false);
+        if (plan.InputSeek is null || decoder._prefetchedFrame is not null)
+            return decoder;
+
+        try
+        {
+            decoder._prefetchedFrame = await decoder.ReadFrameAsync(cancellationToken).ConfigureAwait(false);
+            return decoder;
+        }
+        catch (EndOfStreamException)
+        {
+            // Cover longer GOPs without re-decoding hours of footage on a late seek
+            // or real EOF. The retry has the same guard and can still return no frame.
+            decoder.Dispose();
+            var retry = ShouldEmitInputSeek(rate.SecondsForFrames(target) - 12, out var earlier)
+                ? plan with { InputSeek = earlier }
+                : fromStart;
+            return await StartWithTransportAsync(path, retry, width, height,
+                sourceWidth, sourceHeight, pixelFormat, useHardware: false, sizedTransport,
+                framePool, cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            decoder.Dispose();
+            throw;
+        }
     }
+
+    internal static long NearestFrame(FrameRate rate, double seconds)
+        => seconds > 0 && double.IsFinite(seconds)
+            ? checked((long)Math.Round(rate.FramesForSeconds(seconds), MidpointRounding.AwayFromZero))
+            : 0;
+
+    private readonly record struct SeekPlan(string? InputSeek, string Filter, bool Preview, bool CpuNv12 = false);
 
     /// <summary>
     /// Starts the decoder over a named pipe we size ourselves when <paramref name="sizedTransport"/>
@@ -195,7 +299,7 @@ public sealed class FfmpegPlaybackDecoder : IDisposable
     /// reverts costs 69 ms/frame at 4K and looks exactly like one that worked.
     /// </summary>
     private static async Task<FfmpegPlaybackDecoder> StartWithTransportAsync(
-        string path, double startSeconds, string outputRate, int width, int height,
+        string path, SeekPlan plan, int width, int height,
         int sourceWidth, int sourceHeight, string pixelFormat, bool useHardware,
         bool sizedTransport, FrameBufferPool? framePool, CancellationToken cancellationToken)
     {
@@ -218,7 +322,7 @@ public sealed class FfmpegPlaybackDecoder : IDisposable
                     PipeOptions.Asynchronous | PipeOptions.FirstPipeInstance | PipeOptions.CurrentUserOnly,
                     inBufferSize: NamedPipeBufferBytes, outBufferSize: 0);
 
-                process = StartProcess(path, startSeconds, outputRate, width, height,
+                process = StartProcess(path, plan, width, height,
                     sourceWidth, sourceHeight, pixelFormat, useHardware, NamedPipeUrl(name));
 
                 using var connect = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -327,7 +431,7 @@ public sealed class FfmpegPlaybackDecoder : IDisposable
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        var plain = StartProcess(path, startSeconds, outputRate, width, height,
+        var plain = StartProcess(path, plan, width, height,
             sourceWidth, sourceHeight, pixelFormat, useHardware, outputUrl: "-");
         return new FfmpegPlaybackDecoder(
             plain, plain.StandardOutput.BaseStream, width, height, pixelFormat,
@@ -427,7 +531,14 @@ public sealed class FfmpegPlaybackDecoder : IDisposable
     private static void KillQuietly(Process? process)
     {
         if (process is null) return;
-        try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch { /* already gone */ }
+        try
+        {
+            if (!process.HasExited) process.Kill();
+            // Kill is asynchronous. Wait for the input handle to close before returning it
+            // to the caller, who may immediately remove the media.
+            process.WaitForExit(2000);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { }
         try { process.Dispose(); } catch { /* ignore */ }
     }
 
@@ -461,7 +572,7 @@ public sealed class FfmpegPlaybackDecoder : IDisposable
         return false;
     }
 
-    private static Process StartProcess(string path, double startSeconds, string outputRate,
+    private static Process StartProcess(string path, SeekPlan plan,
         int width, int height, int sourceWidth, int sourceHeight, string pixelFormat, bool useHardware,
         string outputUrl)
     {
@@ -484,27 +595,18 @@ public sealed class FfmpegPlaybackDecoder : IDisposable
         // closes — which reaches us as an immediate end of stream rather than as an error. This
         // decoder never writes a real file: its output is stdout or a pipe we just created.
         process.StartInfo.ArgumentList.Add("-y");
-        if (ShouldEmitInputSeek(startSeconds, out var ss))
+        if (plan.InputSeek is { } ss)
         {
+            process.StartInfo.ArgumentList.Add("-copyts");
+            process.StartInfo.ArgumentList.Add("-noaccurate_seek");
             process.StartInfo.ArgumentList.Add("-ss");
             process.StartInfo.ArgumentList.Add(ss);
         }
-        if (useHardware)
-        {
-            // Decode on D3D11VA, then let FFmpeg convert the downloaded YUV explicitly.
-            // Windows' video processor would also apply the user's video-only contrast settings.
-            process.StartInfo.ArgumentList.Add("-hwaccel");
-            process.StartInfo.ArgumentList.Add("d3d11va");
-        }
-        process.StartInfo.ArgumentList.Add("-i");
-        process.StartInfo.ArgumentList.Add(path);
-        process.StartInfo.ArgumentList.Add("-an");
-        process.StartInfo.ArgumentList.Add("-vf");
-        process.StartInfo.ArgumentList.Add(
-            $"setpts=PTS-STARTPTS,fps={outputRate}:start_time=0:round=near," +
-            FfmpegVideoFilter.Convert(width, height, sourceWidth, sourceHeight, pixelFormat));
-        process.StartInfo.ArgumentList.Add("-pix_fmt");
-        process.StartInfo.ArgumentList.Add(pixelFormat);
+        var filter = plan.Filter + (plan.CpuNv12 ? "format=nv12," : "") +
+            FfmpegVideoFilter.Convert(width, height, sourceWidth, sourceHeight, pixelFormat);
+        var sourcePixels = (long)sourceWidth * sourceHeight;
+        var largeDownscale = sourcePixels >= 3840L * 2160 && sourcePixels > (long)width * height;
+        AppendVideoArguments(process.StartInfo.ArgumentList, path, filter, pixelFormat, useHardware, plan.Preview, largeDownscale);
         process.StartInfo.ArgumentList.Add("-f");
         process.StartInfo.ArgumentList.Add("rawvideo");
         process.StartInfo.ArgumentList.Add(outputUrl);
@@ -515,13 +617,51 @@ public sealed class FfmpegPlaybackDecoder : IDisposable
             throw new InvalidOperationException($"Failed to start ffmpeg process: '{ffmpegPath}'");
         }
 
-        _ = process.StandardError.ReadToEndAsync(CancellationToken.None);
+        Observe(process.StandardError.ReadToEndAsync(CancellationToken.None));
         return process;
+    }
+
+    internal static void AppendVideoArguments(ICollection<string> args, string path, string filter,
+        string pixelFormat, bool useHardware, bool preview, bool largeDownscale)
+    {
+        if (useHardware)
+        {
+            // Convert downloaded YUV explicitly, without the user's video-only contrast settings.
+            args.Add("-hwaccel");
+            args.Add("d3d11va");
+        }
+        if (preview)
+        {
+            // FFmpeg otherwise sizes each live reader for the whole machine. Frame
+            // threads also retain extra decoder surfaces while the pipe is parked.
+            args.Add("-threads:v");
+            // With software 4K downscaling the decoder still processes every source
+            // pixel. Six workers delivered it in bursts longer than a frame period.
+            args.Add(useHardware ? "1" : largeDownscale ? "12" : "6");
+            args.Add("-filter_threads");
+            args.Add("2");
+        }
+        args.Add("-i");
+        args.Add(path);
+        args.Add("-map");
+        args.Add("0:v:0");
+        args.Add("-an");
+        args.Add("-vf");
+        args.Add(filter);
+        args.Add("-pix_fmt");
+        args.Add(pixelFormat);
+        if (preview)
+        {
+            // After -i this controls rawvideo output, independently of decoding.
+            // Threading it delays the first frame and queues full-size BGRA copies.
+            args.Add("-threads:v");
+            args.Add("1");
+        }
     }
 
     public async Task<VideoFrame> ReadFrameAsync(CancellationToken cancellationToken = default)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
         cancellationToken.ThrowIfCancellationRequested();
         // Taken atomically: Dispose may race a read (a Reset stopping a pipe mid-request), and a
         // pooled frame handed to both would be recycled while its reader still holds it.
@@ -543,17 +683,32 @@ public sealed class FfmpegPlaybackDecoder : IDisposable
 
     public Task DiscardFrameAsync(CancellationToken cancellationToken = default)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
         cancellationToken.ThrowIfCancellationRequested();
         if (Interlocked.Exchange(ref _prefetchedFrame, null) is { } prefetched)
         {
             prefetched.Dispose();
             return Task.CompletedTask;
         }
+        if (FramePool is { } pool)
+            return DiscardIntoPoolAsync(pool, cancellationToken);
         // Made on the first discard, not at start. A preview decoder started ahead of a cut
         // usually never discards, and a full frame per start was enough large-object allocation to
         // set off a gen-2 collection in the middle of playback.
         return ReadExactAsync(_discard ??= new byte[FrameSize], FrameSize, cancellationToken);
+    }
+
+    /// <summary>
+    /// Discards into a recycled buffer rather than one this decoder allocates. Decoders restart at
+    /// every cut and a 60 fps source on a 30 fps timeline discards every other frame, so a per-decoder
+    /// buffer was a 31.6 MB large-object allocation per 4K restart. Like a read, the buffer goes
+    /// back only after the whole frame has landed in it: a failed or cancelled read abandons it.
+    /// </summary>
+    private async Task DiscardIntoPoolAsync(FrameBufferPool pool, CancellationToken cancellationToken)
+    {
+        var scratch = pool.Rent(Width, Height, PixelFormat);
+        await ReadExactAsync(scratch.Data, FrameSize, cancellationToken).ConfigureAwait(false);
+        scratch.Dispose();
     }
 
     private async Task ReadExactAsync(byte[] buffer, int count, CancellationToken cancellationToken)
@@ -571,24 +726,13 @@ public sealed class FfmpegPlaybackDecoder : IDisposable
 
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         Interlocked.Exchange(ref _prefetchedFrame, null)?.Dispose();
-        try
-        {
-            if (!_process.HasExited)
-                _process.Kill(entireProcessTree: true);
-        }
-        catch
-        {
-            // process already gone
-        }
-
+        KillQuietly(_process);
         try { _stdout.Dispose(); } catch { /* ignore */ }
         // The named-pipe server IS _stdout, so this is a second Dispose on the same object in that
         // case — idempotent by contract. It is written out rather than special-cased because the
         // owner is null on the stdout transport and forgetting it would leak a pipe instance.
         try { _transportOwner?.Dispose(); } catch { /* ignore */ }
-        try { _process.Dispose(); } catch { /* ignore */ }
     }
 }

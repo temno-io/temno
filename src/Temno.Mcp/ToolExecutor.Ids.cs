@@ -30,6 +30,14 @@ public static partial class ToolExecutor
                     Add(ids, clip.LinkGroupId);
                     Add(ids, clip.MediaRef);
                     Add(ids, clip.MulticamGroupId);
+                    // Mask ids, so apply_mask takes the short ids get_timeline shows.
+                    foreach (var mask in clip.Masks ?? [])
+                        Add(ids, mask.Id);
+                    foreach (var effect in clip.Effects ?? [])
+                    {
+                        foreach (var mask in effect.Masks ?? [])
+                            Add(ids, mask.Id);
+                    }
                 }
             }
 

@@ -77,6 +77,9 @@ public static partial class ToolExecutor
     public static IVisualSearchService? VisualSearchServiceOverride { get; set; }
     public static ITranscriptionProvider? TranscriptionProviderOverride { get; set; }
 
+    /// <summary>Stands in for FFmpeg's audio decoding in sync_clips and manage_multicam create. For tests.</summary>
+    public static IAudioSource? AudioSourceOverride { get; set; }
+
     /// <summary>Clears the cached generation client so tests can change env vars between calls.</summary>
     public static void ResetGenerationService()
     {
@@ -123,10 +126,10 @@ public static partial class ToolExecutor
         // Markers
         "add_marker", "list_markers", "update_marker", "remove_marker",
         // Color / effects / keyframes / transitions
-        "apply_color", "apply_effect", "list_effects", "set_keyframes",
+        "apply_color", "apply_effect", "apply_mask", "list_effects", "set_keyframes",
         "add_transition", "list_transitions", "update_transition", "remove_transition",
         // Text
-        "add_texts", "update_text", "list_fonts",
+        "add_texts", "update_text", "list_fonts", "add_adjustment_layer",
         // Transcript
         "get_transcript", "remove_words", "add_captions",
         // Layout / color scopes
@@ -436,6 +439,38 @@ public static partial class ToolExecutor
         }
     }
 
+    /// <summary>Optional live background indexing status provider wired by the desktop editor.</summary>
+    public static Func<LibraryIndexingSnapshot?>? BackgroundIndexingStatusProvider { get; set; }
+
+    /// <summary>
+    /// Drops and disposes the cached <see cref="VisualSearchService"/> so newly downloaded or
+    /// removed SigLIP 2 text model assets take effect immediately without restarting the app.
+    /// </summary>
+    public static void ResetVisualSearchService()
+    {
+        IVisualSearchService? old;
+        lock (_visualSearchLock)
+        {
+            old = _visualSearchService;
+            _visualSearchService = null;
+        }
+
+        if (old is IDisposable disposable)
+            disposable.Dispose();
+    }
+
+    /// <summary>Returns the shared <see cref="VisualSearchService"/> when using the default service.</summary>
+    public static VisualSearchService? TryGetDefaultVisualSearchService()
+    {
+        lock (_visualSearchLock)
+        {
+            if (VisualSearchServiceOverride is not null)
+                return VisualSearchServiceOverride as VisualSearchService;
+            _visualSearchService ??= new VisualSearchService(new FfmpegFrameSource());
+            return _visualSearchService as VisualSearchService;
+        }
+    }
+
     private static IVisualSearchService GetVisualSearchService()
     {
         lock (_visualSearchLock)
@@ -492,6 +527,17 @@ public static partial class ToolExecutor
         "inspect_audio",
         // Read-only, but transcription is a minutes-long Whisper or cloud call.
         "get_transcript",
+        // The same wait, then an edit: each reads the timeline and makes its edit under the gate.
+        "add_captions",
+        "remove_words",
+        // Audio analysis, then an edit made under the gate.
+        "sync_clips",
+        "manage_multicam",
+        // Only the default-model lookup waits (when no model is passed); the submit runs once, under the gate.
+        "generate_video",
+        "generate_image",
+        "generate_audio",
+        "upscale_media",
         // Pure network call against the generation backend; touches no project state.
         "list_models",
         "quote_image",
@@ -519,7 +565,9 @@ public static partial class ToolExecutor
         try
         {
             RejectUnknownArguments(name, args);
-            var beforeIds = CollectIdUniverse();
+            // Under the gate even for a tool that runs off the dispatcher: the walk reads every timeline's clips,
+            // and the UI thread may be changing them. It is this thread that asks, so it is free to answer on.
+            var beforeIds = ProjectHub.RunSerialized(CollectIdUniverse);
             args = ToolIdShortener.Expand(args, beforeIds);
             AlsoKnownIds.Value = beforeIds;
 
@@ -580,6 +628,9 @@ public static partial class ToolExecutor
                 case "add_clips":
                     return Success(AddClips(args));
 
+                case "add_adjustment_layer":
+                    return Success(AddAdjustmentLayer(args));
+
                 case "insert_clips":
                     return Success(InsertClips(args));
 
@@ -629,6 +680,9 @@ public static partial class ToolExecutor
                 case "apply_effect":
                     return Success(ApplyEffectTool(args));
 
+                case "apply_mask":
+                    return Success(ApplyMaskTool(args));
+
                 case "list_effects":
                     return Success(ListEffects());
 
@@ -675,10 +729,10 @@ public static partial class ToolExecutor
                     return Success(GetTranscript(args));
 
                 case "remove_words":
-                    return Success(RemoveWords(args));
+                    return RemoveWords(args);
 
                 case "add_captions":
-                    return Success(AddCaptions(args));
+                    return AddCaptions(args);
 
                 // --- Inspection ---
                 case "inspect_timeline":
@@ -701,7 +755,7 @@ public static partial class ToolExecutor
                     return Success(RemoveSilenceTool(args));
 
                 case "sync_clips":
-                    return Success(SyncClips(args));
+                    return SyncClips(args);
 
                 // Moment detection ---
                 case "detect_shot_cuts":
@@ -721,13 +775,13 @@ public static partial class ToolExecutor
                     return Success(GetCreditBalance());
 
                 case "upscale_media":
-                    return Success(UpscaleMedia(args));
+                    return UpscaleMedia(args);
 
                 case "generate_video":
-                    return Success(GenerateVideo(args));
+                    return GenerateVideo(args);
 
                 case "generate_image":
-                    return Success(GenerateImage(args));
+                    return GenerateImage(args);
 
                 case "quote_image":
                     return Success(QuoteImage(args));
@@ -745,7 +799,7 @@ public static partial class ToolExecutor
                     return Success(CancelGenerationTool(args));
 
                 case "generate_audio":
-                    return Success(GenerateAudio(args));
+                    return GenerateAudio(args);
 
                 case "generate_google":
                     return Success(GenerateGoogle(args));
@@ -796,7 +850,7 @@ public static partial class ToolExecutor
                     return Success(ReadSkill(args));
 
                 case "manage_multicam":
-                    return Success(ManageMulticam(args));
+                    return ManageMulticam(args);
                 case "change_cam":
                     return Success(ChangeCam(args));
                 case "get_multicam":
@@ -867,7 +921,8 @@ public static partial class ToolExecutor
         try
         {
             options.Validate();
-            return Success(RemoveSilence(options));
+            // The editor has no per-call exemption to offer, so a track that cannot shift stays where it is.
+            return Success(RemoveSilence(options, followerPolicy: RippleFollowerPolicy.LeaveInPlace));
         }
         catch (Exception ex)
         {
@@ -893,7 +948,7 @@ public static partial class ToolExecutor
     private static ToolCallResult ShortenOutgoing(ToolCallResult result)
     {
         if (result.IsError) return result;
-        var universe = CollectIdUniverse();
+        var universe = ProjectHub.RunSerialized(CollectIdUniverse);
         if (AlsoKnownIds.Value is { Count: > 0 } extra)
             universe.UnionWith(extra);
         return ToolIdShortener.Shorten(result, universe);
@@ -1440,6 +1495,10 @@ public static partial class ToolExecutor
             {
                 outEffect["enabled"] = false;
             }
+            if (GetCompactMasks(e.Masks) is { } effectMasks)
+            {
+                outEffect["masks"] = effectMasks;
+            }
             outList.Add(outEffect);
         }
         return outList.Count > 0 ? outList : null;
@@ -1627,6 +1686,7 @@ public static partial class ToolExecutor
         };
 
         if (c.MediaType != ClipType.video) outDict["mediaType"] = c.MediaType.ToString();
+        if (c.IsAdjustmentLayer) outDict["adjustmentLayer"] = true;
         if (c.SourceClipType != c.MediaType) outDict["sourceClipType"] = c.SourceClipType.ToString();
 
         if (c.MediaType != ClipType.text)
@@ -1676,6 +1736,17 @@ public static partial class ToolExecutor
         if (compactedEffects != null && compactedEffects.Count > 0)
         {
             outDict["effects"] = compactedEffects;
+        }
+
+        if (GetCompactMasks(c.Masks) is { } clipMasks)
+        {
+            outDict["masks"] = clipMasks;
+        }
+
+        // Colour effects are summarised as the grade, which has no place for masks: list the masked ones here.
+        if (GetCompactColorMasks(c.Effects) is { } colorMasks)
+        {
+            outDict["colorMasks"] = colorMasks;
         }
 
         if (fold.PartnerByVisualId.TryGetValue(c.Id, out var partner))
@@ -3034,8 +3105,16 @@ public static partial class ToolExecutor
         if (scope is "visual" or "both")
         {
             var request = new VisualSearchRequest(cacheScope, assets, query, mediaRef, limit);
-            lock (_visualSearchLock)
+            try
             {
+                visual = GetVisualSearchService()
+                    .SearchAsync(request, CancellationToken.None)
+                    .GetAwaiter()
+                    .GetResult();
+            }
+            catch (ObjectDisposedException)
+            {
+                // A concurrent Settings model swap disposed the previous service before SearchAsync entered; retry once.
                 visual = GetVisualSearchService()
                     .SearchAsync(request, CancellationToken.None)
                     .GetAwaiter()
@@ -3085,7 +3164,8 @@ public static partial class ToolExecutor
             mediaRef = hit.MediaRef,
             name = hit.Name,
             timestampSeconds = Math.Round(hit.TimestampSeconds, 3),
-            startSeconds = Math.Round(hit.TimestampSeconds, 3),
+            startSeconds = Math.Round(hit.StartSeconds, 3),
+            endSeconds = Math.Round(hit.EndSeconds, 3),
             score = Math.Round(hit.Score, 4),
             meanColor = hit.MeanColorHex,
         }).ToList() ?? [];
@@ -3156,6 +3236,7 @@ public static partial class ToolExecutor
                         : "Spoken: no keyword matches.").Trim();
         }
 
+        var bgStatus = BackgroundIndexingStatusProvider?.Invoke();
         return new
         {
             status,
@@ -3182,12 +3263,15 @@ public static partial class ToolExecutor
                 cachePersisted = visual?.CachePersisted ?? false,
                 spokenCachedAssets,
                 spokenSkippedUncached = spokenSkipped,
+                backgroundIndexing = bgStatus is null ? "idle" : bgStatus.State.ToString().ToLowerInvariant(),
+                backgroundIndexed = bgStatus?.CompletedAssets ?? 0,
+                backgroundTotal = bgStatus?.TotalAssets ?? 0,
             },
             message,
         };
     }
 
-    private static string GetVisualSearchCacheScope(ProjectSession session)
+    public static string GetVisualSearchCacheScope(ProjectSession session)
     {
         if (!string.IsNullOrWhiteSpace(session.PackagePath))
             return "project:" + Path.GetFullPath(session.PackagePath);
@@ -3574,11 +3658,10 @@ public static partial class ToolExecutor
                     CustomWidth = customWidth,
                     CustomHeight = customHeight,
                 };
-                // preferHardware arg overrides the saved pref; default comes from user preferences.
+                // preferHardware arg overrides the saved video-encoder pref; compositor and effects resolve process-wide.
                 var preferHardware = args["preferHardware"]?.GetValue<bool>()
                     ?? UserPreferences.Load().ResolvePreferHardwareEncode();
-                // One selection seam for the compositor and the renderer beneath it.
-                var acceleration = preferHardware
+                var encodeAcceleration = preferHardware
                     ? HardwareAccelerationMode.PreferHardware
                     : HardwareAccelerationMode.Software;
 
@@ -3598,7 +3681,7 @@ public static partial class ToolExecutor
                     new ExportFrameSource(),
                     session.Resolver.ForTransfer(),
                     timelineLookup: SessionTimelineLookup.For(session),
-                    acceleration: acceleration,
+                    acceleration: encodeAcceleration,
                     ownsFrameSource: true);
                 // The editor's "Export anyway". Its consent covers the clips its warning listed; an
                 // agent consents before it can see a list, so this covers whatever the render drops,
@@ -3698,16 +3781,15 @@ public static partial class ToolExecutor
             {
                 var target = string.Equals(args["fcpxmlTarget"]?.GetValue<string>(), "fcp", StringComparison.OrdinalIgnoreCase)
                     ? FcpXmlTarget.Fcp : FcpXmlTarget.Resolve;
-                var report = FcpXmlExporter.Export(
-                    timeline, session.Resolver, outputPath,
-                    resolveTimeline: SessionTimelineLookup.For(session),
-                    target: target);
+                var (report, companionFiles) = InterchangeMediaExporter.ExportAsync(
+                    session, timeline.Id, outputPath, fcpxml: true, overwrite, target).GetAwaiter().GetResult();
                 return new
                 {
                     status = "success",
                     mode,
                     outputPath,
                     target = target.ToString(),
+                    companionFiles,
                     omissions = InterchangeOmissionsJson(report),
                     notTransported = report.NotTransported,
                 };
@@ -3715,17 +3797,15 @@ public static partial class ToolExecutor
             case "xml":
             {
                 // XMEML 4 (FCP7) for Premiere / Resolve.
-                var report = XmemlExporter.Export(
-                    timeline,
-                    session.Resolver,
-                    outputPath,
-                    resolveTimeline: SessionTimelineLookup.For(session));
+                var (report, companionFiles) = InterchangeMediaExporter.ExportAsync(
+                    session, timeline.Id, outputPath, fcpxml: false, overwrite).GetAwaiter().GetResult();
                 return new
                 {
                     status = "success",
                     mode,
                     outputPath,
                     format = report.Format,
+                    companionFiles,
                     omissions = InterchangeOmissionsJson(report),
                     notTransported = report.NotTransported,
                 };
@@ -3795,6 +3875,17 @@ public static partial class ToolExecutor
         {
             _exportQueue.JobChanged -= OnChanged;
         }
+    }
+
+    private static object AddAdjustmentLayer(JsonObject args)
+    {
+        var session = GetSession();
+        var start = args["startFrame"]?.GetValue<int>() ?? throw new InvalidOperationException("startFrame is required");
+        var end = args["endFrame"]?.GetValue<int>() ?? throw new InvalidOperationException("endFrame is required");
+        var snapshot = TakeTimelineSnapshot(session.ActiveTimeline);
+        var result = MediaLibraryCommands.AddAdjustmentLayer(session, start, end, args["trackIndex"]?.GetValue<int>(), out var clip);
+        if (!result.Ok || clip is null) throw new InvalidOperationException(result.Error ?? "add_adjustment_layer failed");
+        return GetMutationResult(session, snapshot, extra: new() { ["clipId"] = clip.Id });
     }
 
     private static object AddTextsTool(JsonObject args)
@@ -4201,7 +4292,46 @@ public static partial class ToolExecutor
         }
     }
 
-    private static object AddCaptions(JsonObject args)
+    /// <summary>
+    /// How long a tool that waited with the project gate free then waits for an open editor gesture to end before
+    /// it makes its edit.
+    /// </summary>
+    public static TimeSpan EditorGesturePatience { get; set; } = TimeSpan.FromSeconds(15);
+
+    /// <summary>
+    /// An agent's edit may not land inside a drag or a scrub the user has open. While a tool waits off the UI
+    /// thread the user can begin one, so the tool gives it a moment to end before it edits. If it does not end,
+    /// the edit is refused in the usual words ("An editor action is in progress"), and what the tool waited for,
+    /// a saved transcript say, is still there for a second call.
+    /// </summary>
+    private static void WaitOutEditorGesture(ProjectSession session)
+    {
+        // On the UI thread itself a gesture cannot end while this thread sleeps.
+        if (ProjectHub.OnDispatcherThread) return;
+        var patience = System.Diagnostics.Stopwatch.StartNew();
+        while (session.EditorGestureOpen && patience.Elapsed < EditorGesturePatience)
+            Thread.Sleep(50);
+    }
+
+    /// <summary>
+    /// For a tool that waited with the gate free: the project and the timeline it began on must still be the
+    /// ones the user has open, because everything it answers with describes the active timeline.
+    /// </summary>
+    private static void EnsureStillActive(
+        string tool, ProjectSession session, string timelineId, string waitedFor, string nothingDone, string wanted = "")
+    {
+        if (!ReferenceEquals(ProjectHub.ActiveSession, session))
+            throw new InvalidOperationException(
+                $"{tool}: the project was closed or changed while {waitedFor}, so {nothingDone}.");
+        if (!string.Equals(session.ActiveTimeline.Id, timelineId, StringComparison.Ordinal))
+            throw new InvalidOperationException(
+                $"{tool}: another timeline was opened while {waitedFor}, so {nothingDone}. Call {tool} again for the timeline you want{wanted}.");
+    }
+
+    // Off the dispatcher (OffDispatcherTools): the window stays live while Whisper or the cloud transcribes.
+    // Every read of the session and the edit itself go through ProjectHub.RunSerialized; the wait does not. The
+    // answer is built there too, so the ids it shortens are read with the edit, not after the gate is let go.
+    private static ToolCallResult AddCaptions(JsonObject args)
     {
         var session = GetSession();
 
@@ -4216,14 +4346,18 @@ public static partial class ToolExecutor
                 throw new InvalidOperationException(
                     "add_captions: subtitleMediaRef cannot be combined with other arguments (got "
                     + string.Join(", ", others) + ").");
-            return AddCaptionsFromSubtitle(session, subtitleRef);
+            return ProjectHub.RunSerialized(() => Success(AddCaptionsFromSubtitle(session, subtitleRef)));
         }
 
         if (args["censorProfanity"]?.GetValue<bool>() == true)
             throw new InvalidOperationException(
                 "add_captions: censorProfanity is not available with on-device Whisper on Windows.");
 
-        var request = new CaptionRequest { Language = args["language"]?.GetValue<string>() };
+        var request = new CaptionRequest
+        {
+            Language = args["language"]?.GetValue<string>(),
+            RemoveFillerWords = args["removeFillerWords"]?.GetValue<bool>() ?? false,
+        };
         ParseTextStylePatch(args, "add_captions").ApplyTo(request.Style);
 
         double? rotation = null;
@@ -4265,7 +4399,7 @@ public static partial class ToolExecutor
 
         if (args["trackIndex"]?.GetValue<int>() is { } captionTrackIndex)
         {
-            var trackCount = session.ActiveTimeline.Tracks.Count;
+            var trackCount = ProjectHub.RunSerialized(() => session.ActiveTimeline.Tracks.Count);
             if (captionTrackIndex < 0 || captionTrackIndex >= trackCount)
                 throw new InvalidOperationException(
                     $"add_captions: trackIndex {captionTrackIndex} out of range (0..{trackCount - 1})");
@@ -4278,37 +4412,45 @@ public static partial class ToolExecutor
         else if (animationPatch is not null)
             request.Animation = TextClipCommands.NormalizeNewAnimation(animationPatch);
 
-        var snapshot = TakeTimelineSnapshot(session.ActiveTimeline);
-        var result = CaptionGenerator
-            .GenerateAsync(session, GetTranscriptionProvider(), request)
-            .GetAwaiter().GetResult();
-        if (result.CreatedClipIds.Count == 0)
-            throw new InvalidOperationException("No speech detected to caption.");
+        // The gate is free for this wait. The timeline may change under it, so nothing read here is kept: the
+        // captions are planned below from the timeline as it is by then.
+        var transcripts = CaptionGenerator.TranscribeFor(session, GetTranscriptionProvider(), request);
+        WaitOutEditorGesture(session);
 
-        if (rotation is { } degrees)
+        return ProjectHub.RunSerialized(() =>
         {
-            foreach (var clip in session.ActiveTimeline.Tracks[0].Clips
-                         .Where(c => result.CreatedClipIds.Contains(c.Id)))
+            EnsureStillActive("add_captions", session, transcripts.TimelineId, "the audio was being transcribed", "no captions were added", " captioned");
+
+            var snapshot = TakeTimelineSnapshot(session.ActiveTimeline);
+            var result = CaptionGenerator.Place(session, CaptionGenerator.Plan(session, request, transcripts));
+            if (result.CreatedClipIds.Count == 0)
+                throw new InvalidOperationException("No speech detected to caption.");
+
+            if (rotation is { } degrees)
             {
-                clip.Transform ??= new Transform();
-                clip.Transform.Rotation = degrees;
+                foreach (var clip in session.ActiveTimeline.Tracks[0].Clips
+                             .Where(c => result.CreatedClipIds.Contains(c.Id)))
+                {
+                    clip.Transform ??= new Transform();
+                    clip.Transform.Rotation = degrees;
+                }
             }
-        }
 
-        var extra = new Dictionary<string, object>
-        {
-            ["captionsCreated"] = result.CreatedClipIds.Count,
-            ["captionGroupId"] = session.ActiveTimeline.Tracks[0].Clips
-                .First(c => c.Id == result.CreatedClipIds[0]).CaptionGroupId ?? "",
-            ["transcriptionSource"] = result.TranscriptionSource,
-        };
-        if (result.Skipped.Count > 0)
-        {
-            extra["skipped"] = result.Skipped
-                .Select(s => new { clipId = s.ClipId, mediaRef = s.MediaRef, reason = s.Reason })
-                .ToList();
-        }
-        return GetMutationResult(session, snapshot, touched: result.CreatedClipIds, extra: extra);
+            var extra = new Dictionary<string, object>
+            {
+                ["captionsCreated"] = result.CreatedClipIds.Count,
+                ["captionGroupId"] = session.ActiveTimeline.Tracks[0].Clips
+                    .First(c => c.Id == result.CreatedClipIds[0]).CaptionGroupId ?? "",
+                ["transcriptionSource"] = result.TranscriptionSource,
+            };
+            if (result.Skipped.Count > 0)
+            {
+                extra["skipped"] = result.Skipped
+                    .Select(s => new { clipId = s.ClipId, mediaRef = s.MediaRef, reason = s.Reason })
+                    .ToList();
+            }
+            return Success(GetMutationResult(session, snapshot, touched: result.CreatedClipIds, extra: extra));
+        });
     }
 
     /// <summary>
@@ -4377,7 +4519,7 @@ public static partial class ToolExecutor
     private static object GetTranscript(JsonObject args)
     {
         // Off-dispatcher (see OffDispatcherTools): transcribing a timeline runs Whisper or a cloud
-        // round-trip and takes minutes. TimelineTranscriptBuilder.BuildAsync only reads the session.
+        // round-trip and takes minutes. The session is read under the gate, before and after that wait.
         var (session, timeline) = ProjectHub.RunSerialized(() =>
         {
             var s = GetSession();
@@ -4407,9 +4549,15 @@ public static partial class ToolExecutor
             throw new InvalidOperationException($"granularity must be 'words' or 'segments' (got '{granularity}')");
         var segments = granularity == "segments";
 
-        var transcript = TimelineTranscriptBuilder
-            .BuildAsync(session, GetTranscriptionProvider(), args["language"]?.GetValue<string>())
-            .GetAwaiter().GetResult();
+        var gathered = TimelineTranscriptBuilder.TranscribeFor(session, GetTranscriptionProvider(), args["language"]?.GetValue<string>());
+        // The words and the rate their frames are counted in are read together, from the timeline as it is now:
+        // an undo during the wait puts another timeline object in the project.
+        var (transcript, storedFps, rate, dropFrame) = ProjectHub.RunSerialized(() =>
+        {
+            var built = TimelineTranscriptBuilder.Build(session, gathered);
+            var placedOn = session.ProjectFile.Timelines.First(t => string.Equals(t.Id, gathered.TimelineId, StringComparison.Ordinal));
+            return (built, placedOn.Fps, placedOn.Rate, placedOn.UsesDropFrame);
+        });
 
         // Payload mirrors Mac TimelineTranscript.responsePayload: project-frame words per clip,
         // capped with a continuation cursor; speakers as run-length turns.
@@ -4421,6 +4569,7 @@ public static partial class ToolExecutor
         string? currentSpeaker = null;
         var speakerRunStarted = false;
 
+        var shown = new List<TimelineWord>();
         foreach (var group in transcript.Groups(clipFilter))
         {
             if (trackFilter is { } onlyTrack && group.TrackIndex != onlyTrack) continue;
@@ -4442,6 +4591,7 @@ public static partial class ToolExecutor
                 }
             }
             if (visible.Count == 0) continue;
+            shown.AddRange(visible);
 
             var clipOut = new Dictionary<string, object>
             {
@@ -4451,7 +4601,7 @@ public static partial class ToolExecutor
                 ["endFrame"] = group.ClipEndFrame,
             };
             if (segments)
-                clipOut["segments"] = SegmentRows(visible, timeline.Rate.FramesPerSecond);
+                clipOut["segments"] = SegmentRows(visible, rate.FramesPerSecond);
             else
                 clipOut["words"] = visible.Select(w => new object[] { w.Index, w.Text, w.StartFrame }).ToList();
             clipsOut.Add(clipOut);
@@ -4459,10 +4609,10 @@ public static partial class ToolExecutor
 
         var outDict = new Dictionary<string, object>
         {
-            ["fps"] = timeline.Fps,
-            ["fpsNumerator"] = timeline.Rate.Numerator,
-            ["fpsDenominator"] = timeline.Rate.Denominator,
-            ["dropFrame"] = timeline.UsesDropFrame,
+            ["fps"] = storedFps,
+            ["fpsNumerator"] = rate.Numerator,
+            ["fpsDenominator"] = rate.Denominator,
+            ["dropFrame"] = dropFrame,
             ["timing"] = "projectFrames",
             ["transcriptionSource"] = transcript.Source,
             ["clips"] = clipsOut,
@@ -4491,7 +4641,78 @@ public static partial class ToolExecutor
                 .Select(s => new { clipId = s.ClipId, mediaRef = s.MediaRef, reason = s.Reason })
                 .ToList();
         }
+        // Recorded last, once there is an answer to give: these are the words this answer shows with a number.
+        // A read of one clip, one track or one stretch of the timeline shows only its own.
+        RememberWordsShown(session, gathered.TimelineId, shown);
         return outDict;
+    }
+
+    // The numbers get_transcript has shown for the timeline it answered about last, in each open project.
+    // remove_words checks a word number against it: the numbers count the words in timeline order, so a cut or an
+    // edit can leave a number pointing at another word. One timeline at a time, because every tool works on the
+    // timeline that is open and the transcript read last is the only one a caller can be going by.
+    private sealed class WordsShown
+    {
+        public string? TimelineId;
+        public readonly Dictionary<int, TimelineWord> ByNumber = [];
+    }
+
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ProjectSession, WordsShown> WordsShownByProject = new();
+
+    private static void RememberWordsShown(ProjectSession session, string timelineId, IReadOnlyList<TimelineWord> shown)
+    {
+        lock (WordsShownByProject)
+        {
+            var record = WordsShownByProject.GetOrCreateValue(session);
+            if (!string.Equals(record.TimelineId, timelineId, StringComparison.Ordinal))
+            {
+                record.TimelineId = timelineId;
+                record.ByNumber.Clear();
+            }
+            // A later answer replaces what an earlier one showed for the same number and leaves the rest: a long
+            // transcript is read a page at a time.
+            foreach (var word in shown) record.ByNumber[word.Index] = word;
+        }
+    }
+
+    /// <summary>
+    /// A copy of what has been shown for the timeline, or null with <paramref name="anotherTimelineWasRead"/>
+    /// saying whether a transcript was read at all.
+    /// </summary>
+    private static Dictionary<int, TimelineWord>? WordsShownFor(ProjectSession session, string timelineId, out bool anotherTimelineWasRead)
+    {
+        lock (WordsShownByProject)
+        {
+            anotherTimelineWasRead = false;
+            if (!WordsShownByProject.TryGetValue(session, out var record) || record.TimelineId is null) return null;
+            if (string.Equals(record.TimelineId, timelineId, StringComparison.Ordinal))
+                return new Dictionary<int, TimelineWord>(record.ByNumber);
+            anotherTimelineWasRead = true;
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Why word number <paramref name="index"/> no longer names the word get_transcript showed for it, or null
+    /// when it still does (or is no word at all, then or now). The same word is the same stretch of the same file
+    /// in the same clip. A clip that was moved, trimmed or slowed keeps its words; so does the left part of a clip
+    /// that was split or cut. The right part is a new clip, as a copy would be, and is read again.
+    /// </summary>
+    private static string? StaleWordNumber(int index, Dictionary<int, TimelineWord> shown, IReadOnlyList<TimelineWord> now)
+    {
+        var isNow = index < now.Count ? now[index] : null;
+        if (!shown.TryGetValue(index, out var was))
+            return isNow is null ? null : $"word {index} (\"{isNow.Text}\") is not a number get_transcript has returned for this timeline";
+        if (isNow is null)
+            return $"word {index} (\"{was.Text}\") was on the timeline when get_transcript last returned it and is not now";
+        if (was.Text != isNow.Text)
+            return $"word {index} was \"{was.Text}\" when get_transcript last returned it and is \"{isNow.Text}\" now: the timeline was edited, or words were removed, since";
+        if (was.ClipId == isNow.ClipId
+            && string.Equals(was.SourcePath, isNow.SourcePath, StringComparison.OrdinalIgnoreCase)
+            && was.SourceStart.Equals(isNow.SourceStart) && was.SourceEnd.Equals(isNow.SourceEnd))
+            return null;
+        return $"word {index} (\"{was.Text}\") is not the \"{was.Text}\" that get_transcript numbered {index}: "
+            + "its clip was split, replaced or relinked, or another one took its place";
     }
 
     /// <summary>Sentence-ish rows for comprehension reads (Mac segmentRows break rules).</summary>
@@ -4521,10 +4742,12 @@ public static partial class ToolExecutor
         return rows;
     }
 
-    private static object RemoveWords(JsonObject args)
+    // Off the dispatcher (OffDispatcherTools): with no saved transcript this waits on Whisper or the cloud, and the
+    // window stays live meanwhile. The words are placed, and the cut is planned and made, under the gate, on the
+    // timeline as it is when the wait ends.
+    private static ToolCallResult RemoveWords(JsonObject args)
     {
         var session = GetSession();
-        var timeline = session.ActiveTimeline;
 
         var rawWords = args["words"] as JsonArray;
         var rawMatches = args["matches"] as JsonArray;
@@ -4542,96 +4765,126 @@ public static partial class ToolExecutor
             throw new InvalidOperationException(
                 $"cutAggressiveness must be one of: {string.Join(", ", Enum.GetNames<CutAggressiveness>())}.");
 
-        var transcript = TimelineTranscriptBuilder
-            .BuildAsync(session, GetTranscriptionProvider(), args["language"]?.GetValue<string>())
-            .GetAwaiter().GetResult();
-        var allWords = transcript.Words;
-        if (allWords.Count == 0)
-            throw new InvalidOperationException("No transcribable speech on the timeline.");
+        var gathered = TimelineTranscriptBuilder.TranscribeFor(session, GetTranscriptionProvider(), args["language"]?.GetValue<string>());
+        WaitOutEditorGesture(session);
 
-        var selected = new HashSet<int>();
-        var ignored = new List<int>();
-        var maxIndex = allWords.Count - 1;
-        if (rawWords is not null)
+        return ProjectHub.RunSerialized(() =>
         {
-            foreach (var (a, b) in ParseWordSpans(rawWords))
+            EnsureStillActive("remove_words", session, gathered.TimelineId, "the audio was being transcribed", "no words were removed");
+            var timeline = session.ActiveTimeline;
+            var transcript = TimelineTranscriptBuilder.Build(session, gathered);
+            var allWords = transcript.Words;
+            // A number is only as good as the answer that showed it. Exact words ("um") are found wherever they
+            // are now and need no read.
+            var anotherTimelineWasRead = false;
+            var shown = rawWords is null ? null : WordsShownFor(session, gathered.TimelineId, out anotherTimelineWasRead);
+            if (allWords.Count == 0 && shown is not { Count: > 0 })
+                throw new InvalidOperationException("No transcribable speech on the timeline.");
+
+            var selected = new HashSet<int>();
+            var ignored = new List<int>();
+            var notFound = new List<string>();
+            var bridges = new List<(int Track, FrameRange Range)>();
+            var maxIndex = allWords.Count - 1;
+            if (rawWords is not null)
             {
-                var lo = Math.Min(a, b);
-                var hi = Math.Max(a, b);
-                if (hi < 0 || lo > maxIndex) { ignored.Add(lo); continue; }
-                if (lo < 0) ignored.Add(lo);
-                if (hi > maxIndex) ignored.Add(hi);
-                for (var idx = Math.Max(0, lo); idx <= Math.Min(maxIndex, hi); idx++) selected.Add(idx);
+                if (shown is null)
+                    throw new InvalidOperationException(
+                        "remove_words: word numbers come from get_transcript, and "
+                        + (anotherTimelineWasRead
+                            ? "the transcript read last was another timeline's"
+                            : "no transcript has been read since the project was opened")
+                        + ", so no words were removed. Call get_transcript with granularity='words' for this timeline, "
+                        + "then call remove_words again, or pass the exact words in matches.");
+                var lastNumbered = Math.Max(maxIndex, shown.Count == 0 ? -1 : shown.Keys.Max());
+                foreach (var (a, b) in ParseWordSpans(rawWords))
+                {
+                    var lo = Math.Min(a, b);
+                    var hi = Math.Max(a, b);
+                    for (var idx = Math.Max(0, lo); idx <= Math.Min(hi, lastNumbered); idx++)
+                    {
+                        if (StaleWordNumber(idx, shown, allWords) is { } stale)
+                            throw new InvalidOperationException(
+                                $"remove_words: {stale}. A number has to name the word get_transcript showed for it, so no words "
+                                + "were removed. Re-read get_transcript, then call remove_words again.");
+                    }
+                    if (hi < 0 || lo > maxIndex) { ignored.Add(lo); continue; }
+                    if (lo < 0) ignored.Add(lo);
+                    if (hi > maxIndex) ignored.Add(hi);
+                    for (var idx = Math.Max(0, lo); idx <= Math.Min(maxIndex, hi); idx++) selected.Add(idx);
+                }
+                if (allWords.Count == 0)
+                    throw new InvalidOperationException("No transcribable speech on the timeline.");
+                if (selected.Count == 0)
+                    throw new InvalidOperationException($"None of the requested word indices are in range 0...{maxIndex}. Re-read get_transcript.");
             }
-            if (selected.Count == 0)
-                throw new InvalidOperationException($"None of the requested word indices are in range 0...{maxIndex}. Re-read get_transcript.");
-        }
-        else
-        {
-            var matches = ParseWordMatches(rawMatches!);
-            foreach (var word in allWords)
+            else
             {
-                if (matches.Contains(NormalizedWordMatch(word.Text)))
-                    selected.Add(word.Index);
+                SelectMatches(transcript, timeline.Rate.FramesPerSecond, ParseWordMatches(rawMatches!), selected, bridges, notFound);
+                if (selected.Count == 0)
+                    throw new InvalidOperationException(
+                        $"No transcript words matched: {string.Join(", ", notFound)}. Re-read get_transcript or pass exact word indices.");
             }
-            if (selected.Count == 0)
+
+            var keepGapFrames = WordCutPlanner.KeepGapFrames(aggressiveness, timeline.Rate.FramesPerSecond);
+            var removedTexts = new List<string>();
+            var rangesByTrack = new Dictionary<int, List<FrameRange>>();
+            var involvedClipIds = new List<string>();
+            foreach (var group in transcript.Groups())
+            {
+                if (!group.Words.Any(w => selected.Contains(w.Index))) continue;
+                removedTexts.AddRange(group.Words
+                    .Where(w => selected.Contains(w.Index) && w.EndFrame > w.StartFrame)
+                    .Select(w => w.Text));
+                var planWords = group.Words
+                    .Select(w => new WordCutPlanner.Word(w.StartFrame, w.EndFrame, selected.Contains(w.Index)))
+                    .ToList();
+                var ranges = WordCutPlanner.CutRanges(planWords, group.ClipStartFrame, group.ClipEndFrame, keepGapFrames);
+                if (ranges.Count == 0) continue;
+                if (!rangesByTrack.TryGetValue(group.TrackIndex, out var list))
+                    rangesByTrack[group.TrackIndex] = list = [];
+                list.AddRange(ranges);
+                involvedClipIds.Add(group.ClipId);
+            }
+            if (rangesByTrack.Count == 0)
+                throw new InvalidOperationException("The selected words resolved to no removable frames. Re-read get_transcript.");
+            // A phrase that runs from one clip into the next goes as one stretch, as it does inside one clip.
+            foreach (var (track, range) in bridges)
+                if (rangesByTrack.TryGetValue(track, out var cuts)) cuts.Add(range);
+
+            var speechTracks = rangesByTrack.Keys.ToHashSet();
+            var merged = RippleEngine.MergeRanges(rangesByTrack.SelectMany(kv => kv.Value).ToList());
+            if (speechTracks.Count > 1 && !SpeechClipsAreLinkedTogether(timeline, involvedClipIds))
+            {
+                var tracks = string.Join(", ", speechTracks.OrderBy(t => t));
                 throw new InvalidOperationException(
-                    $"No transcript words matched: {string.Join(", ", matches.OrderBy(m => m, StringComparer.Ordinal))}. Re-read get_transcript or pass exact word indices.");
-        }
+                    $"Selected words span multiple unlinked tracks ({tracks}). Remove words one track at a time, or link the clips first.");
+            }
 
-        var keepGapFrames = WordCutPlanner.KeepGapFrames(aggressiveness, timeline.Rate.FramesPerSecond);
-        var removedTexts = new List<string>();
-        var rangesByTrack = new Dictionary<int, List<FrameRange>>();
-        var involvedClipIds = new List<string>();
-        foreach (var group in transcript.Groups())
-        {
-            if (!group.Words.Any(w => selected.Contains(w.Index))) continue;
-            removedTexts.AddRange(group.Words
-                .Where(w => selected.Contains(w.Index) && w.EndFrame > w.StartFrame)
-                .Select(w => w.Text));
-            var planWords = group.Words
-                .Select(w => new WordCutPlanner.Word(w.StartFrame, w.EndFrame, selected.Contains(w.Index)))
-                .ToList();
-            var ranges = WordCutPlanner.CutRanges(planWords, group.ClipStartFrame, group.ClipEndFrame, keepGapFrames);
-            if (ranges.Count == 0) continue;
-            if (!rangesByTrack.TryGetValue(group.TrackIndex, out var list))
-                rangesByTrack[group.TrackIndex] = list = [];
-            list.AddRange(ranges);
-            involvedClipIds.Add(group.ClipId);
-        }
-        if (rangesByTrack.Count == 0)
-            throw new InvalidOperationException("The selected words resolved to no removable frames. Re-read get_transcript.");
+            var plan = PlanRippleCutOrThrow(session, speechTracks, merged);
+            var snapshot = TakeTimelineSnapshot(timeline);
+            var applied = EditCommands.ApplyRippleCut(session, plan);
+            if (!applied.Ok)
+                throw new InvalidOperationException(applied.Error ?? "Ripple delete refused.");
 
-        var speechTracks = rangesByTrack.Keys.ToHashSet();
-        var merged = RippleEngine.MergeRanges(rangesByTrack.SelectMany(kv => kv.Value).ToList());
-        if (speechTracks.Count > 1 && !SpeechClipsAreLinkedTogether(timeline, involvedClipIds))
-        {
-            var tracks = string.Join(", ", speechTracks.OrderBy(t => t));
-            throw new InvalidOperationException(
-                $"Selected words span multiple unlinked tracks ({tracks}). Remove words one track at a time, or link the clips first.");
-        }
+            var extra = new Dictionary<string, object>
+            {
+                ["removedWords"] = removedTexts.Count,
+                ["removedFrames"] = merged.Sum(r => r.Length),
+                ["cutAggressiveness"] = aggressiveness.ToString(),
+                ["transcriptionSource"] = transcript.Source,
+            };
+            var preview = string.Join(" ", removedTexts.Take(24));
+            if (preview.Length > 0)
+                extra["removedText"] = removedTexts.Count > 24 ? preview + " …" : preview;
+            if (ignored.Count > 0)
+                extra["indicesIgnored"] = ignored.OrderBy(i => i).ToList();
 
-        var cutTracks = LinkedCutTracks(session, speechTracks, merged);
-        var snapshot = TakeTimelineSnapshot(timeline);
-        var applied = ApplyRippleCutsOnTracks(session, cutTracks, merged);
-        if (!applied.Ok)
-            throw new InvalidOperationException(applied.Error ?? "Ripple delete refused.");
-
-        var extra = new Dictionary<string, object>
-        {
-            ["removedWords"] = removedTexts.Count,
-            ["removedFrames"] = merged.Sum(r => r.Length),
-            ["cutAggressiveness"] = aggressiveness.ToString(),
-            ["transcriptionSource"] = transcript.Source,
-        };
-        var preview = string.Join(" ", removedTexts.Take(24));
-        if (preview.Length > 0)
-            extra["removedText"] = removedTexts.Count > 24 ? preview + " …" : preview;
-        if (ignored.Count > 0)
-            extra["indicesIgnored"] = ignored.OrderBy(i => i).ToList();
-
-        var notes = new List<string> { "Word indices shifted — re-read get_transcript before another remove_words." };
-        return GetMutationResult(session, snapshot, extra: extra, notes: notes);
+            var notes = new List<string> { "Word indices shifted — re-read get_transcript before another remove_words." };
+            if (notFound.Count > 0)
+                notes.Add($"No transcript words matched: {string.Join(", ", notFound)}.");
+            return Success(GetMutationResult(session, snapshot, extra: extra, notes: notes));
+        });
     }
 
     private static bool SpeechClipsAreLinkedTogether(Timeline timeline, IReadOnlyList<string> clipIds)
@@ -4645,102 +4898,32 @@ public static partial class ToolExecutor
     private static bool ClipOverlapsRanges(Clip clip, IReadOnlyList<FrameRange> ranges)
         => ranges.Any(r => clip.StartFrame < r.End && clip.EndFrame > r.Start);
 
-    private static EditResult ApplyRippleCutsOnTracks(
-        ProjectSession session,
-        IReadOnlyList<int> trackIndices,
-        IReadOnlyList<FrameRange> ranges)
-    {
-        if (ranges.Count == 0)
-            return EditResult.Success();
-
-        var uniqueTracks = trackIndices.Distinct().ToList();
-        var tuples = ranges.Select(r => (r.Start, r.End)).ToList();
-        return EditCommands.RippleDeleteRanges(session, uniqueTracks, tuples);
-    }
-
     /// <summary>
-    /// The tracks a ripple cut of <paramref name="ranges"/> on <paramref name="seedTracks"/> must cut, shared by
-    /// ripple_delete_ranges, remove_words and remove_silence. A cut trims, removes or moves every clip that ends after
-    /// the first range starts, and each such clip's partners must move with it, so their tracks are cut too, to a
-    /// fixed point. Partners share a link group or a multicam group (multicam clips carry no link). The Mac reaches the
-    /// same result through sync lock, on by default; Windows has none, so the groups are what carry the other tracks.
-    /// A track that joins through a partner may hold nothing inside the ranges but the clips being cut and their
-    /// partners: cutting an unrelated clip, or leaving the track out and putting the partners out of sync, are both
-    /// wrong, so the cut is refused (D-1).
+    /// Plans the ripple cut shared by ripple_delete_ranges, remove_words and remove_silence
+    /// (<see cref="EditCommands.PlanRippleCut"/>): the seed tracks lose the ranges, every clip linked to a clip the
+    /// cut trims, removes or moves there takes the same cut on its own track (link or multicam group), and every
+    /// other sync-locked track shifts along without being cut, as on the Mac. A refusal is thrown before anything
+    /// changes, naming the track and the clip, because the Audio tab shows the same text.
     /// </summary>
-    private static List<int> LinkedCutTracks(
+    private static RippleCutPlan PlanRippleCutOrThrow(
         ProjectSession session,
         IReadOnlyCollection<int> seedTracks,
-        IReadOnlyList<FrameRange> ranges)
+        IReadOnlyList<FrameRange> ranges,
+        IReadOnlyCollection<int>? ignoreSyncLockedTracks = null,
+        bool offersIgnore = false,
+        RippleFollowerPolicy policy = RippleFollowerPolicy.Refuse)
     {
-        var timeline = session.ActiveTimeline;
-        var cut = seedTracks.Distinct().ToList();
-        if (ranges.Count == 0)
-            return cut;
-
-        var trackOf = new Dictionary<string, int>(StringComparer.Ordinal);
-        var members = new Dictionary<string, List<Clip>>(StringComparer.Ordinal);
-        for (var t = 0; t < timeline.Tracks.Count; t++)
+        var plan = EditCommands.PlanRippleCut(session, seedTracks, ranges, ignoreSyncLockedTracks, policy, ShortIdForMessage);
+        if (plan.Ok)
+            return plan;
+        var message = plan.Refusal!;
+        if (plan.RefusalKind == RippleCutRefusalKind.FollowerCannotShift)
         {
-            foreach (var clip in timeline.Tracks[t].Clips)
-            {
-                trackOf[clip.Id] = t;
-                foreach (var group in GroupsOf(clip))
-                {
-                    if (!members.TryGetValue(group, out var list))
-                        members[group] = list = [];
-                    list.Add(clip);
-                }
-            }
+            message += offersIgnore
+                ? $" Pass ignoreSyncLockedTracks: [{plan.RefusalTrackIndex}] to cut anyway and leave that track's clips in place."
+                : " Turn that track's sync lock off (manage_tracks set, syncLocked false) to cut anyway and leave its clips in place.";
         }
-        IEnumerable<Clip> Partners(Clip clip) => GroupsOf(clip).SelectMany(g => members[g]);
-
-        // The clips the cut trims, removes or moves on the seed tracks, and every clip that shares a group with them,
-        // transitively. A moved clip counts: a J-cut's sound starts before its picture, so cutting the picture track's
-        // lead-in must cut that sound too.
-        var firstStart = ranges.Min(r => r.Start);
-        var family = new HashSet<string>(StringComparer.Ordinal);
-        var pending = new Queue<Clip>(cut.SelectMany(t => timeline.Tracks[t].Clips).Where(c => c.EndFrame > firstStart));
-        while (pending.TryDequeue(out var clip))
-        {
-            if (!family.Add(clip.Id)) continue;
-            foreach (var partner in Partners(clip))
-                pending.Enqueue(partner);
-        }
-
-        var included = cut.ToHashSet();
-        for (var next = 0; next < cut.Count; next++)
-        {
-            foreach (var clip in timeline.Tracks[cut[next]].Clips.Where(c => c.EndFrame > firstStart))
-            {
-                foreach (var partner in Partners(clip))
-                {
-                    if (included.Add(trackOf[partner.Id]))
-                        cut.Add(trackOf[partner.Id]);
-                }
-            }
-        }
-
-        var seeds = seedTracks.ToHashSet();
-        foreach (var trackIndex in cut.Where(t => !seeds.Contains(t)).OrderBy(t => t))
-        {
-            var stray = timeline.Tracks[trackIndex].Clips
-                .Where(c => ClipOverlapsRanges(c, ranges) && !family.Contains(c.Id))
-                .OrderBy(c => c.StartFrame)
-                .FirstOrDefault();
-            if (stray is not null)
-            {
-                // The Audio tab shows this too, so it names the track as its header does and the clip by its media.
-                var label = Temno.Core.Ui.TrackLabels.LabelFor(timeline.Tracks.Select(t => t.Type).ToList(), trackIndex);
-                var name = session.Manifest.Entries.FirstOrDefault(e => e.Id == stray.MediaRef)?.Name;
-                var clip = ShortIdForMessage(stray.Id) + (string.IsNullOrWhiteSpace(name) ? "" : $" (\"{name}\")");
-                throw new InvalidOperationException(
-                    $"Nothing was cut: track {trackIndex} ({label}) holds clip {clip} inside the cut, and it is not linked to the clips being cut. "
-                    + $"That track must be cut with them to keep their linked clips in sync. Move the clip to another track or out of the cut, then cut again.");
-            }
-        }
-
-        return cut;
+        throw new InvalidOperationException(message);
     }
 
     /// <summary><paramref name="ranges"/> with every frame of <paramref name="remove"/> taken out, in order.</summary>
@@ -4761,14 +4944,6 @@ public static partial class ToolExecutor
                 result.Add(new FrameRange(start, range.End));
         }
         return result;
-    }
-
-    private static IEnumerable<string> GroupsOf(Clip clip)
-    {
-        if (!string.IsNullOrEmpty(clip.LinkGroupId))
-            yield return "link:" + clip.LinkGroupId;
-        if (!string.IsNullOrEmpty(clip.MulticamGroupId))
-            yield return "multicam:" + clip.MulticamGroupId;
     }
 
     // Error results are not shortened on the way out, so a message that names an id shortens it here.
@@ -4800,28 +4975,177 @@ public static partial class ToolExecutor
         return spans;
     }
 
-    private static HashSet<string> ParseWordMatches(JsonArray raw)
+    /// <summary>
+    /// One entry of remove_words.matches. <see cref="Whole"/> is the entry as one word, the way a transcript word is
+    /// compared; <see cref="Words"/> are its words when it is read as a phrase; <see cref="Text"/> is how it is named
+    /// back to the caller.
+    /// </summary>
+    private sealed record WordMatch(string Whole, IReadOnlyList<string> Words)
     {
-        var matches = new HashSet<string>(StringComparer.Ordinal);
+        public string Text => string.Join(' ', Words);
+    }
+
+    private static List<WordMatch> ParseWordMatches(JsonArray raw)
+    {
+        var matches = new List<WordMatch>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
         for (var i = 0; i < raw.Count; i++)
         {
             var text = raw[i]?.GetValue<string>()
                 ?? throw new InvalidOperationException($"matches[{i}]: expected a string.");
-            var normalized = NormalizedWordMatch(text);
-            if (normalized.Length == 0)
+            var whole = NormalizedWordMatch(text);
+            if (whole.Length == 0)
                 throw new InvalidOperationException($"matches[{i}]: expected a non-empty word.");
-            matches.Add(normalized);
+            // Split on white space; each word loses the punctuation around it, and a piece that is only
+            // punctuation ("you - know") is no word.
+            var words = text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
+                .Select(NormalizedWordMatch)
+                .Where(word => word.Length > 0)
+                .ToArray();
+            if (seen.Add(whole)) matches.Add(new WordMatch(whole, words));
         }
         return matches;
     }
 
-    private static string NormalizedWordMatch(string text)
-        => text.Trim(TrimmableWordChars).ToLowerInvariant();
+    /// <summary>
+    /// Selects the words the entries of remove_words.matches name. An entry that is one transcript word: every
+    /// place it is spoken. An entry of several words: every place they are spoken one after another, taken from
+    /// the left without overlap, the way a find-and-replace reads it.
+    /// </summary>
+    /// <param name="bridges">
+    /// For a phrase that runs from one clip into the next: the frames between its last word in the one and its
+    /// first word in the other, so that it is cut as one stretch.
+    /// </param>
+    /// <param name="notFound">The entries that named nothing, as the caller would read them.</param>
+    private static void SelectMatches(
+        TimelineTranscript transcript, double framesPerSecond, List<WordMatch> matches,
+        HashSet<int> selected, List<(int Track, FrameRange Range)> bridges, List<string> notFound)
+    {
+        var foundTexts = new HashSet<string>(StringComparer.Ordinal);
 
-    private static readonly char[] TrimmableWordChars = Enumerable.Range(0, char.MaxValue + 1)
-        .Select(c => (char)c)
-        .Where(c => char.IsWhiteSpace(c) || char.IsPunctuation(c))
-        .ToArray();
+        var byWhole = new Dictionary<string, WordMatch>(StringComparer.Ordinal);
+        foreach (var match in matches) byWhole[match.Whole] = match;
+        foreach (var word in transcript.Words)
+        {
+            if (!byWhole.TryGetValue(NormalizedWordMatch(word.Text), out var match)) continue;
+            selected.Add(word.Index);
+            foundTexts.Add(match.Text);
+        }
+
+        var byFirstWord = new Dictionary<string, List<WordMatch>>(StringComparer.Ordinal);
+        foreach (var match in matches)
+        {
+            if (match.Words.Count < 2) continue;
+            if (!byFirstWord.TryGetValue(match.Words[0], out var sameStart)) byFirstWord[match.Words[0]] = sameStart = [];
+            sameStart.Add(match);
+        }
+        if (byFirstWord.Count > 0)
+        {
+            foreach (var run in SpokenRuns(transcript))
+            {
+                // A transcript word that is only punctuation is not spoken. It goes with the phrase it sits in.
+                var said = new List<(int At, string Text)>(run.Count);
+                for (var at = 0; at < run.Count; at++)
+                {
+                    var spoken = NormalizedWordMatch(run[at].Text);
+                    if (spoken.Length > 0) said.Add((at, spoken));
+                }
+                // Where each phrase may begin next: its places do not overlap.
+                var free = new Dictionary<WordMatch, int>(ReferenceEqualityComparer.Instance);
+                for (var from = 0; from < said.Count; from++)
+                {
+                    if (!byFirstWord.TryGetValue(said[from].Text, out var candidates)) continue;
+                    foreach (var phrase in candidates)
+                    {
+                        if (free.TryGetValue(phrase, out var next) && from < next) continue;
+                        if (!SpokenTogether(run, said, from, phrase.Words, framesPerSecond)) continue;
+                        var last = from + phrase.Words.Count - 1;
+                        for (var at = said[from].At; at <= said[last].At; at++) selected.Add(run[at].Index);
+                        for (var k = from; k < last; k++)
+                        {
+                            var word = run[said[k].At];
+                            var following = run[said[k + 1].At];
+                            if (word.ClipId != following.ClipId && following.StartFrame > word.EndFrame)
+                                bridges.Add((word.TrackIndex, new FrameRange(word.EndFrame, following.StartFrame)));
+                        }
+                        free[phrase] = last + 1;
+                        foundTexts.Add(phrase.Text);
+                    }
+                }
+            }
+        }
+
+        // "you know" and "You, know!" are one phrase written two ways: named once, and not at all if either found it.
+        notFound.AddRange(matches
+            .Select(match => match.Text)
+            .Where(text => !foundTexts.Contains(text))
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(text => text, StringComparer.Ordinal));
+    }
+
+    /// <summary>
+    /// Whether the words from <paramref name="from"/> on are the phrase, spoken in one go: each word has at least
+    /// a frame of its own (at a high speed a word can have none, and then it cannot be cut), follows the one
+    /// before it within a second, and is the same speaker's. A second is where get_transcript's segments break.
+    /// </summary>
+    private static bool SpokenTogether(
+        List<TimelineWord> run, List<(int At, string Text)> said, int from, IReadOnlyList<string> phrase, double longestPauseFrames)
+    {
+        if (from + phrase.Count > said.Count) return false;
+        for (var k = 0; k < phrase.Count; k++)
+        {
+            if (said[from + k].Text != phrase[k]) return false;
+            var word = run[said[from + k].At];
+            if (word.EndFrame <= word.StartFrame) return false;
+            if (k == 0) continue;
+            var before = run[said[from + k - 1].At];
+            if (word.StartFrame - before.EndFrame > longestPauseFrames) return false;
+            if (!string.Equals(word.Speaker, before.Speaker, StringComparison.Ordinal)) return false;
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// The transcript's words in the stretches they are spoken in without a break: one clip, or clips on one track
+    /// where each begins on the frame the one before it ends. A cut or a split leaves such clips.
+    /// </summary>
+    private static List<List<TimelineWord>> SpokenRuns(TimelineTranscript transcript)
+    {
+        var runs = new List<List<TimelineWord>>();
+        foreach (var track in transcript.Groups().GroupBy(group => group.TrackIndex))
+        {
+            List<TimelineWord>? run = null;
+            var runEnds = 0;
+            foreach (var group in track.OrderBy(group => group.ClipStartFrame))
+            {
+                if (run is null || group.ClipStartFrame != runEnds) runs.Add(run = []);
+                run.AddRange(group.Words);
+                runEnds = group.ClipEndFrame;
+            }
+        }
+        return runs;
+    }
+
+    /// <summary>
+    /// A word as it is compared: without the white space and punctuation around it, in lower case. Read a code
+    /// point at a time, because some punctuation takes two chars.
+    /// </summary>
+    private static string NormalizedWordMatch(string text)
+    {
+        var start = 0;
+        var end = text.Length;
+        while (start < end
+               && System.Text.Rune.DecodeFromUtf16(text.AsSpan(start, end - start), out var first, out var used) == System.Buffers.OperationStatus.Done
+               && IsAroundAWord(first))
+            start += used;
+        while (end > start
+               && System.Text.Rune.DecodeLastFromUtf16(text.AsSpan(start, end - start), out var last, out var used) == System.Buffers.OperationStatus.Done
+               && IsAroundAWord(last))
+            end -= used;
+        return text[start..end].ToLowerInvariant();
+    }
+
+    private static bool IsAroundAWord(System.Text.Rune rune) => System.Text.Rune.IsWhiteSpace(rune) || System.Text.Rune.IsPunctuation(rune);
 
     private static ToolCallResult InspectTimeline(JsonObject args)
     {
@@ -5296,7 +5620,7 @@ public static partial class ToolExecutor
             SpeechPaddingSeconds = paddingMs.HasValue
                 ? paddingMs.Value / 1000.0
                 : SilenceDetectionOptions.DefaultSpeechPaddingSeconds,
-            ThresholdDb = thresholdDb ?? SilenceDetector.DefaultThresholdDb,
+            ThresholdDb = thresholdDb,
         };
         try
         {
@@ -5310,7 +5634,11 @@ public static partial class ToolExecutor
         return RemoveSilence(options, trackIndex, dryRun);
     }
 
-    private static object RemoveSilence(SilenceDetectionOptions options, int? trackIndexFilter = null, bool dryRun = false)
+    private static object RemoveSilence(
+        SilenceDetectionOptions options,
+        int? trackIndexFilter = null,
+        bool dryRun = false,
+        RippleFollowerPolicy followerPolicy = RippleFollowerPolicy.Refuse)
     {
         var snap = ProjectHub.RunSerialized(() =>
         {
@@ -5448,17 +5776,17 @@ public static partial class ToolExecutor
             if (merged.Count == 0)
                 merged = mergedByTrack[primaryTrack];
 
-            // A cut removes the same frames from every track it reaches, so dead air is only where every clip with sound
-            // on those tracks is quiet: a multicam camera's silent scratch audio must not cut the mic (Astra).
+            // A cut removes the same frames from every clip it takes with it, so dead air is only where every one of
+            // those with sound is quiet: a multicam camera's silent scratch audio must not cut the mic (Astra).
             // A clip scanned without result counts as sound everywhere; a muted track's clips are not heard.
             var sounding = snap.list.Select(c => c.ClipId).Concat(snap.nestedPlan.Select(s => s.CarrierClipId)).ToHashSet(StringComparer.Ordinal);
             var quiet = hits.GroupBy(h => h.ClipId, StringComparer.Ordinal)
                 .ToDictionary(g => g.Key, g => RippleEngine.MergeRanges(g.Select(h => h.Range).ToList()), StringComparer.Ordinal);
-            var reached = LinkedCutTracks(session, [primaryTrack], merged);
-            var heard = reached
-                .Where(t => !timeline.Tracks[t].Muted)
-                .SelectMany(t => timeline.Tracks[t].Clips)
-                .Where(c => c.Enabled && sounding.Contains(c.Id) && ClipOverlapsRanges(c, merged))
+            var family = EditCommands.RippleCutFamily(timeline, [primaryTrack], merged);
+            var heard = timeline.Tracks
+                .Where(t => !t.Muted)
+                .SelectMany(t => t.Clips)
+                .Where(c => family.Contains(c.Id) && c.Enabled && sounding.Contains(c.Id) && ClipOverlapsRanges(c, merged))
                 .SelectMany(c => SubtractRanges([new FrameRange(c.StartFrame, c.EndFrame)], quiet.GetValueOrDefault(c.Id) ?? []))
                 .ToList();
             merged = SubtractRanges(merged, heard);
@@ -5493,10 +5821,11 @@ public static partial class ToolExecutor
                 };
             }
 
-            var cutTracks = LinkedCutTracks(session, [primaryTrack], merged);
+            var plan = PlanRippleCutOrThrow(session, [primaryTrack], merged, policy: followerPolicy);
+            var cutTracks = plan.CutTracks;
 
             var snapshot = TakeTimelineSnapshot(timeline);
-            var applied = ApplyRippleCutsOnTracks(session, cutTracks, merged);
+            var applied = EditCommands.ApplyRippleCut(session, plan);
             if (!applied.Ok)
                 throw new InvalidOperationException(applied.Error ?? "Ripple delete refused.");
 
@@ -5514,12 +5843,21 @@ public static partial class ToolExecutor
                     $"Removed dead air from track {string.Join(", ", cutTracks.OrderBy(i => i))}; "
                     + $"skipped unlinked track(s) {string.Join(", ", skippedTracks)}.");
             }
+            if (plan.LeftInPlace.Count > 0)
+            {
+                extra["tracksLeftInPlace"] = plan.LeftInPlace.Select(l => l.TrackIndex).ToList();
+                notes.Add(
+                    $"Track(s) {string.Join(", ", plan.LeftInPlace.Select(l => l.TrackIndex))} did not shift with the cut: "
+                    + string.Join("; ", plan.LeftInPlace.Select(l => $"track {l.TrackIndex}, {l.Reason}")) + ".");
+            }
 
             return GetMutationResult(session, snapshot, extra: extra, notes: notes);
         });
     }
 
-    private static object SyncClips(JsonObject args)
+    // Off the dispatcher (OffDispatcherTools): decoding and comparing the clips' audio is the wait, and the window
+    // stays live for it. The clips are read, and moved, under the gate.
+    private static ToolCallResult SyncClips(JsonObject args)
     {
         var session = GetSession();
         var referenceClipId = args["referenceClipId"]?.GetValue<string>()
@@ -5557,49 +5895,52 @@ public static partial class ToolExecutor
             return entry is null ? null : ResolveAssetPath(session, entry);
         }
 
-        var engine = new ClipSyncEngine(Resolve);
-        var snapshot = TakeTimelineSnapshot(session.ActiveTimeline);
-        var report = engine.SyncAsync(
-            session,
-            referenceClipId,
-            targets,
-            mode,
-            searchWindow,
-            minConfidence).GetAwaiter().GetResult();
+        // Resolve reads the manifest, so it is called only where the engine reads the timeline: under the gate.
+        var engine = new ClipSyncEngine(Resolve, AudioSourceOverride);
+        var request = ProjectHub.RunSerialized(() => engine.Read(session, referenceClipId, targets, mode, searchWindow, minConfidence));
+        var measured = engine.MeasureAsync(request).GetAwaiter().GetResult();
+        WaitOutEditorGesture(session);
 
-        if (report.Synced.Count == 0)
+        return ProjectHub.RunSerialized(() =>
         {
-            var reason = report.Failures.FirstOrDefault()?.Reason ?? "no clips aligned";
-            throw new InvalidOperationException("sync_clips: " + reason);
-        }
+            EnsureStillActive("sync_clips", session, request.TimelineId, "the clips were being compared", "no clip was moved");
+            var snapshot = TakeTimelineSnapshot(session.ActiveTimeline);
+            var report = ClipSyncEngine.Apply(session, engine.Resolve(session, request, measured));
 
-        var extra = new Dictionary<string, object>
-        {
-            ["referenceClipId"] = referenceClipId,
-            ["synced"] = report.Synced.Select(s => new
+            if (report.Synced.Count == 0)
             {
-                clipId = s.ClipId,
-                offsetFrames = s.OffsetFrames,
-                confidence = s.Confidence,
-                method = s.Method,
-            }).ToList(),
-        };
-        if (report.ShiftedFrames > 0)
-            extra["shiftedFrames"] = report.ShiftedFrames;
-        if (report.Failures.Count > 0)
-        {
-            extra["failed"] = report.Failures.Select(f => new
-            {
-                clipId = f.ClipId,
-                reason = f.Reason,
-            }).ToList();
-        }
+                var reason = report.Failures.FirstOrDefault()?.Reason ?? "no clips aligned";
+                throw new InvalidOperationException("sync_clips: " + reason);
+            }
 
-        return GetMutationResult(
-            session,
-            snapshot,
-            touched: report.Synced.Select(s => s.ClipId).ToList(),
-            extra: extra);
+            var extra = new Dictionary<string, object>
+            {
+                ["referenceClipId"] = referenceClipId,
+                ["synced"] = report.Synced.Select(s => new
+                {
+                    clipId = s.ClipId,
+                    offsetFrames = s.OffsetFrames,
+                    confidence = s.Confidence,
+                    method = s.Method,
+                }).ToList(),
+            };
+            if (report.ShiftedFrames > 0)
+                extra["shiftedFrames"] = report.ShiftedFrames;
+            if (report.Failures.Count > 0)
+            {
+                extra["failed"] = report.Failures.Select(f => new
+                {
+                    clipId = f.ClipId,
+                    reason = f.Reason,
+                }).ToList();
+            }
+
+            return Success(GetMutationResult(
+                session,
+                snapshot,
+                touched: report.Synced.Select(s => s.ClipId).ToList(),
+                extra: extra));
+        });
     }
 
     private static object DetectBeats(JsonObject args)
@@ -5641,7 +5982,10 @@ public static partial class ToolExecutor
         };
     }
 
-    private static object UpscaleMedia(JsonObject args)
+    private static ToolCallResult UpscaleMedia(JsonObject args) =>
+        WithDefaultModel("upscale_media", GenerationKind.Upscale, "upscale-v1", defaultModel => UpscaleMediaUnderGate(args, defaultModel));
+
+    private static object? UpscaleMediaUnderGate(JsonObject args, string? defaultModel)
     {
         if (TryRouteMediaSubmit(args, "upscale", out var hosted))
             return hosted!;
@@ -5655,9 +5999,12 @@ public static partial class ToolExecutor
         var sourcePath = TransferPath(session, source, mediaRef);
         if (sourcePath is null || !File.Exists(sourcePath))
             throw new InvalidOperationException($"Media {mediaRef} is offline; cannot upload it for upscaling.");
+        // Null when the clip shows its whole source.
+        var sourceClip = ResolveSourceClip(session, args, mediaRef, "mediaRef");
 
         _ = GetGenerationService();
-        var modelId = args["model"]?.GetValue<string>() ?? GetDefaultModel(GenerationKind.Upscale, "upscale-v1");
+        var modelId = args["model"]?.GetValue<string>() ?? defaultModel;
+        if (modelId is null) return null;   // nothing is changed yet: WithDefaultModel looks it up and comes back
         var placeholderId = Guid.NewGuid().ToString().ToUpperInvariant();
         var ext = source.Type == ClipType.image ? "png" : "mp4";
         var placeholder = new MediaManifestEntry
@@ -5666,7 +6013,7 @@ public static partial class ToolExecutor
             Name = source.Name + " (upscaled)",
             Type = source.Type,
             Source = MediaSource.Project($"media/gen-{placeholderId[..8]}.{ext}"),
-            Duration = source.Duration,
+            Duration = sourceClip?.Range.DurationSeconds ?? source.Duration,
             HasAudio = source.HasAudio,
             FolderId = source.FolderId,
             GenerationStatus = "preparing",
@@ -5678,15 +6025,10 @@ public static partial class ToolExecutor
             },
         };
 
-        lock (_sessionLock)
-        {
-            session.Manifest.Entries.Add(placeholder);
-            session.MarkDirty();
-            session.Save();
-        }
+        SaveGenerationPlaceholder(session, placeholder);
         var packagePath = session.PackagePath
             ?? throw new InvalidOperationException("Open project has no package path.");
-        var sourceDuration = source.Duration;
+        var sourceDuration = sourceClip?.Range.DurationSeconds ?? source.Duration;
 
         RunGenerationBackground(session, placeholderId, async token =>
         {
@@ -5694,7 +6036,9 @@ public static partial class ToolExecutor
             var client = service.Client;
             UpdatePlaceholderStatus(session, placeholderId, "generating", jobId: null);
 
-            var uploaded = await UploadReferencesAsync(session, client, [mediaRef], token);
+            var uploaded = sourceClip is not null
+                ? [await UploadTrimmedSourceAsync(session, client, sourceClip, token)]
+                : await UploadReferencesAsync(session, client, [mediaRef], token);
             if (uploaded.Count == 0)
                 throw new InvalidOperationException("Failed to upload the source asset for upscaling.");
 
@@ -5744,8 +6088,10 @@ public static partial class ToolExecutor
 
         return GenerationAccepted(
             placeholderId,
-            $"Upscale started. Placeholder asset ID: {placeholderId}. Model: {modelId}. Poll get_media pending=true for completion.",
-            new Dictionary<string, object> { ["sourceMediaRef"] = mediaRef });
+            $"Upscale started. Placeholder asset ID: {placeholderId}. Model: {modelId}{(sourceClip is null ? "" : $", clip {sourceClip.ClipId}'s trimmed range only")}. Poll get_media pending=true for completion.",
+            sourceClip is null
+                ? new Dictionary<string, object> { ["sourceMediaRef"] = mediaRef }
+                : new Dictionary<string, object> { ["sourceMediaRef"] = mediaRef, ["sourceRange"] = SourceRangeJson(sourceClip) });
     }
 
     private static object ManageExports(JsonObject args)
@@ -6560,7 +6906,8 @@ public static partial class ToolExecutor
             throw new InvalidOperationException($"units must be 'seconds' or 'frames' (got '{units}')");
         if ((clipId is null) == (trackIndexToken is null))
             throw new InvalidOperationException("Provide exactly one of 'clipId' (cut within a single clip; allows 'seconds') or 'trackIndex' (cut project-frame ranges spanning a whole track in one call).");
-        // Mac parity: validated as the Mac decodes it, [Int], then ignored; see LinkedCutTracks below.
+        // Mac parity: decoded as the Mac decodes it, [Int]. An index outside the timeline exempts nothing.
+        var ignoredSyncLocked = new HashSet<int>();
         if (args["ignoreSyncLockedTracks"] is { } ignoreSyncLocked)
         {
             if (ignoreSyncLocked is not JsonArray ignoredTracks)
@@ -6569,6 +6916,7 @@ public static partial class ToolExecutor
             {
                 if (Num(ignoredTracks[i]) is not { } index || index != Math.Floor(index))
                     throw new InvalidOperationException($"ignoreSyncLockedTracks[{i}]: expected an integer track index.");
+                ignoredSyncLocked.Add((int)index);
             }
         }
 
@@ -6643,10 +6991,12 @@ public static partial class ToolExecutor
                 merged.Add(range);
         }
 
-        // Linked partners are cut by the same frames in the same undo step. ignoreSyncLockedTracks stays on the
-        // wire for Mac parity and changes nothing: Windows has no sync lock (D-2).
-        var cutTracks = LinkedCutTracks(session, [resolvedTrackIdx], merged.Select(r => new FrameRange(r.Start, r.End)).ToList());
-        var result = EditCommands.RippleDeleteRanges(session, cutTracks, merged);
+        // Linked partners take the same cut in the same undo step, and sync-locked tracks shift along unless
+        // ignoreSyncLockedTracks exempts them for this call.
+        var plan = PlanRippleCutOrThrow(
+            session, [resolvedTrackIdx], merged.Select(r => new FrameRange(r.Start, r.End)).ToList(),
+            ignoredSyncLocked, offersIgnore: true);
+        var result = EditCommands.ApplyRippleCut(session, plan);
         if (!result.Ok)
         {
             throw new InvalidOperationException(result.Error ?? "Failed to ripple delete");
@@ -7452,6 +7802,34 @@ public static partial class ToolExecutor
         return result;
     }
 
+    /// <summary>
+    /// Runs a generation handler under the project gate, and keeps the one wait these tools have out of it. A
+    /// handler that reaches its model with none passed returns null, having changed nothing. The default model is
+    /// then looked up with the gate free and the handler is run again from the top with it. Everything a handler
+    /// does before that point is a check, so the placeholder and the job are made once.
+    /// </summary>
+    private static ToolCallResult WithDefaultModel(string tool, GenerationKind kind, string fallback, Func<string?, object?> handler)
+    {
+        ProjectSession? began = null;
+        var done = ProjectHub.RunSerialized(() =>
+        {
+            began = ProjectHub.ActiveSession;
+            return handler(null) is { } answer ? Success(answer) : null;
+        });
+        if (done is not null) return done;
+        var model = GetDefaultModel(kind, fallback);
+        return ProjectHub.RunSerialized(() =>
+        {
+            // The job is paid for and its result lands in the open project. If the user opened another one during
+            // the lookup, it is not the project this call was made for.
+            if (!ReferenceEquals(ProjectHub.ActiveSession, began))
+                throw new InvalidOperationException(
+                    $"{tool}: the project was closed or changed while the default model was being looked up, so nothing was generated. Call {tool} again.");
+            return Success(handler(model)
+                ?? throw new InvalidOperationException("The generation handler asked for a default model twice."));
+        });
+    }
+
     /// <summary>How long a model-list lookup may stall a caller before falling back.</summary>
     private static readonly TimeSpan DefaultModelLookupTimeout = TimeSpan.FromSeconds(5);
 
@@ -7464,8 +7842,9 @@ public static partial class ToolExecutor
             throw new InvalidOperationException(HostedGenerationClient.QuoteRequiredMessage);
         try
         {
-            // The generation handlers still run on the dispatcher (they mutate the manifest), so an
-            // unreachable backend would otherwise freeze the app for the HttpClient's full timeout.
+            // An agent's call makes this lookup off the dispatcher (WithDefaultModel). The generation panel
+            // still calls its tool on the UI thread, where an unreachable backend would otherwise freeze the
+            // app for the HttpClient's full timeout.
             var models = service.Client.ListModelsAsync()
                 .WaitAsync(DefaultModelLookupTimeout)
                 .GetAwaiter().GetResult();
@@ -7503,7 +7882,10 @@ public static partial class ToolExecutor
         return dict;
     }
 
-    private static object GenerateVideo(JsonObject args)
+    private static ToolCallResult GenerateVideo(JsonObject args) =>
+        WithDefaultModel("generate_video", GenerationKind.Video, "video-gen-v1", defaultModel => GenerateVideoUnderGate(args, defaultModel));
+
+    private static object? GenerateVideoUnderGate(JsonObject args, string? defaultModel)
     {
         if (TryRouteMediaSubmit(args, "video", out var hosted))
             return hosted!;
@@ -7511,7 +7893,8 @@ public static partial class ToolExecutor
         _ = GetGenerationService();
         var prompt = args["prompt"]?.GetValue<string>() ?? throw new InvalidOperationException("prompt is required");
         var name = args["name"]?.GetValue<string>();
-        var modelId = args["model"]?.GetValue<string>() ?? GetDefaultModel(GenerationKind.Video, "video-gen-v1");
+        var modelId = args["model"]?.GetValue<string>() ?? defaultModel;
+        if (modelId is null) return null;   // nothing is changed yet: WithDefaultModel looks it up and comes back
         var duration = args["duration"]?.GetValue<int>() ?? 5;
         var aspectRatio = args["aspectRatio"]?.GetValue<string>() ?? "16:9";
         var resolution = args["resolution"]?.GetValue<string>();
@@ -7524,6 +7907,8 @@ public static partial class ToolExecutor
         var referenceImageMediaRefs = ParseStringArray(args["referenceImageMediaRefs"]);
         var referenceVideoMediaRefs = ParseStringArray(args["referenceVideoMediaRefs"]);
         var referenceAudioMediaRefs = ParseStringArray(args["referenceAudioMediaRefs"]);
+        // Refused before a placeholder exists; null when the clip shows its whole source.
+        var sourceClip = ResolveSourceClip(session, args, sourceVideoMediaRef, "sourceVideoMediaRef");
 
         var placeholderId = Guid.NewGuid().ToString().ToUpperInvariant();
         var placeholderName = name ?? (prompt.Length > 30 ? prompt.Substring(0, 30) : prompt);
@@ -7551,12 +7936,7 @@ public static partial class ToolExecutor
             }
         };
 
-        lock (_sessionLock)
-        {
-            session.Manifest.Entries.Add(placeholder);
-            session.MarkDirty();
-            session.Save();
-        }
+        SaveGenerationPlaceholder(session, placeholder);
         var packagePath = session.PackagePath
             ?? throw new InvalidOperationException("Open project has no package path.");
 
@@ -7573,9 +7953,11 @@ public static partial class ToolExecutor
             var uploadedEndFrame = endFrameMediaRef != null
                 ? await UploadReferencesAsync(session, client, new List<string> { endFrameMediaRef }, token)
                 : new List<string>();
-            var uploadedSourceVideo = sourceVideoMediaRef != null
-                ? await UploadReferencesAsync(session, client, new List<string> { sourceVideoMediaRef }, token)
-                : new List<string>();
+            var uploadedSourceVideo = sourceClip is not null
+                ? [await UploadTrimmedSourceAsync(session, client, sourceClip, token)]
+                : sourceVideoMediaRef != null
+                    ? await UploadReferencesAsync(session, client, new List<string> { sourceVideoMediaRef }, token)
+                    : new List<string>();
 
             var uploadedImages = await UploadReferencesAsync(session, client, referenceImageMediaRefs, token);
             var uploadedVideos = await UploadReferencesAsync(session, client, referenceVideoMediaRefs, token);
@@ -7614,10 +7996,15 @@ public static partial class ToolExecutor
 
         return GenerationAccepted(
             placeholderId,
-            $"Generation started. Placeholder asset ID: {placeholderId}. Model: {modelId}, duration: {duration}s, aspect: {aspectRatio}");
+            $"Generation started. Placeholder asset ID: {placeholderId}. Model: {modelId}, duration: {duration}s, aspect: {aspectRatio}"
+            + (sourceClip is null ? "" : $", source: clip {sourceClip.ClipId}'s trimmed range only"),
+            sourceClip is null ? null : new Dictionary<string, object> { ["sourceRange"] = SourceRangeJson(sourceClip) });
     }
 
-    private static object GenerateImage(JsonObject args)
+    private static ToolCallResult GenerateImage(JsonObject args) =>
+        WithDefaultModel("generate_image", GenerationKind.Image, "image-gen-v1", defaultModel => GenerateImageUnderGate(args, defaultModel));
+
+    private static object? GenerateImageUnderGate(JsonObject args, string? defaultModel)
     {
         if (IsImagesSubmit(args))
             return SubmitImageJob(args, "generate_image");
@@ -7625,7 +8012,8 @@ public static partial class ToolExecutor
         _ = GetGenerationService();
         var prompt = args["prompt"]?.GetValue<string>() ?? throw new InvalidOperationException("prompt is required");
         var name = args["name"]?.GetValue<string>();
-        var modelId = args["model"]?.GetValue<string>() ?? GetDefaultModel(GenerationKind.Image, "image-gen-v1");
+        var modelId = args["model"]?.GetValue<string>() ?? defaultModel;
+        if (modelId is null) return null;   // nothing is changed yet: WithDefaultModel looks it up and comes back
         var aspectRatio = args["aspectRatio"]?.GetValue<string>() ?? "1:1";
         var resolution = args["resolution"]?.GetValue<string>();
         var quality = args["quality"]?.GetValue<string>();
@@ -7659,12 +8047,7 @@ public static partial class ToolExecutor
             }
         };
 
-        lock (_sessionLock)
-        {
-            session.Manifest.Entries.Add(placeholder);
-            session.MarkDirty();
-            session.Save();
-        }
+        SaveGenerationPlaceholder(session, placeholder);
         var packagePath = session.PackagePath
             ?? throw new InvalidOperationException("Open project has no package path.");
 
@@ -7712,7 +8095,10 @@ public static partial class ToolExecutor
             $"Generation started. Placeholder asset ID: {placeholderId}. Model: {modelId}, aspect: {aspectRatio}");
     }
 
-    private static object GenerateAudio(JsonObject args)
+    private static ToolCallResult GenerateAudio(JsonObject args) =>
+        WithDefaultModel("generate_audio", GenerationKind.Audio, "audio-gen-v1", defaultModel => GenerateAudioUnderGate(args, defaultModel));
+
+    private static object? GenerateAudioUnderGate(JsonObject args, string? defaultModel)
     {
         if (TryRouteMediaSubmit(args, "audio", out var hosted))
             return hosted!;
@@ -7720,14 +8106,27 @@ public static partial class ToolExecutor
         _ = GetGenerationService();
         var prompt = args["prompt"]?.GetValue<string>() ?? "";
         var name = args["name"]?.GetValue<string>();
-        var modelId = args["model"]?.GetValue<string>() ?? GetDefaultModel(GenerationKind.Audio, "audio-gen-v1");
+        var modelId = args["model"]?.GetValue<string>() ?? defaultModel;
+        if (modelId is null) return null;   // nothing is changed yet: WithDefaultModel looks it up and comes back
         var voice = args["voice"]?.GetValue<string>();
         var lyrics = args["lyrics"]?.GetValue<string>();
         var styleInstructions = args["styleInstructions"]?.GetValue<string>();
         var instrumental = args["instrumental"]?.GetValue<bool>() ?? false;
-        var duration = args["duration"]?.GetValue<int>() ?? 10;
         var videoSourceMediaRef = args["videoSourceMediaRef"]?.GetValue<string>();
         var folder = args["folder"]?.GetValue<string>();
+        // Mac parity: a span of the timeline is rendered and scored instead of an asset. Copied now, so the render
+        // shows the timeline as it was when the tool was called.
+        TimelineSpan? span = null;
+        if (ParseVideoSourceSpan(args) is { } frames)
+        {
+            if (!string.IsNullOrEmpty(videoSourceMediaRef))
+                throw new InvalidOperationException(
+                    "Pass either videoSourceMediaRef or videoSourceStartFrame with videoSourceEndFrame, not both.");
+            span = SnapshotTimelineSpan(session, frames.Start, frames.End);
+        }
+        // As on the Mac, a scored span sets the length unless one is asked for.
+        var duration = args["duration"]?.GetValue<int>()
+            ?? (span is null ? 10 : Math.Max(1, (int)Math.Round(span.Seconds, MidpointRounding.AwayFromZero)));
 
         var placeholderId = Guid.NewGuid().ToString().ToUpperInvariant();
         var placeholderName = name ?? (prompt.Length > 30 ? prompt.Substring(0, 30) : prompt);
@@ -7758,12 +8157,7 @@ public static partial class ToolExecutor
             }
         };
 
-        lock (_sessionLock)
-        {
-            session.Manifest.Entries.Add(placeholder);
-            session.MarkDirty();
-            session.Save();
-        }
+        SaveGenerationPlaceholder(session, placeholder);
         var packagePath = session.PackagePath
             ?? throw new InvalidOperationException("Open project has no package path.");
 
@@ -7775,7 +8169,13 @@ public static partial class ToolExecutor
             UpdatePlaceholderStatus(session, placeholderId, "generating", jobId: null);
 
             string? videoUrl = null;
-            if (!string.IsNullOrEmpty(videoSourceMediaRef))
+            if (span is not null)
+            {
+                var rendered = await RenderTimelineSpanAsync(session, span, token);
+                try { videoUrl = await client.UploadReferenceAsync(rendered, "video/mp4", token); }
+                finally { DeleteTemporaryUpload(rendered); }
+            }
+            else if (!string.IsNullOrEmpty(videoSourceMediaRef))
             {
                 var uploaded = await UploadReferencesAsync(session, client, new List<string> { videoSourceMediaRef }, token);
                 videoUrl = uploaded.FirstOrDefault();
@@ -7808,9 +8208,17 @@ public static partial class ToolExecutor
                 });
         });
 
+        // The Mac places a scored span's result on the timeline itself. Windows leaves it in the library and says
+        // where it belongs.
         return GenerationAccepted(
             placeholderId,
-            $"Generation started. Placeholder asset ID: {placeholderId}. Model: {modelId}, audio");
+            $"Generation started. Placeholder asset ID: {placeholderId}. Model: {modelId}, audio"
+            + (span is null ? "" : $", scoring timeline frames {span.StartFrame} to {span.EndFrame}. When it is ready, place it with add_clips at startFrame {span.StartFrame}"),
+            span is null ? null : new Dictionary<string, object>
+            {
+                ["timelineSpan"] = new Dictionary<string, object> { ["startFrame"] = span.StartFrame, ["endFrame"] = span.EndFrame },
+                ["placeAtFrame"] = span.StartFrame,
+            });
     }
 
     // --- Helpers ---
@@ -8169,6 +8577,19 @@ public static partial class ToolExecutor
         }
         return result;
     }
+
+    // Same order as a dispatched landing: hub gate, then session lock. Save can
+    // re-enter the gate without waiting for the dispatcher while holding the lock.
+    private static void SaveGenerationPlaceholder(ProjectSession session, MediaManifestEntry placeholder)
+        => ProjectHub.RunUnderGate(() =>
+        {
+            lock (_sessionLock)
+            {
+                session.Manifest.Entries.Add(placeholder);
+                session.MarkDirty();
+                session.Save();
+            }
+        });
 
     private static void UpdatePlaceholderStatus(
         ProjectSession session,

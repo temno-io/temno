@@ -85,7 +85,7 @@ public sealed class CaptionMcpContractTests : IDisposable
     {
         string[] honoured =
         [
-            "language", "transform", "textCase", "censorProfanity",
+            "language", "transform", "textCase", "censorProfanity", "removeFillerWords",
             "maxWords", "maxCharacters", "maximumGapSeconds", "trackIndex", "subtitleMediaRef",
             "animation", "highlightColor",
             // TextStylePatch keys read by ParseTextStylePatch.
@@ -96,6 +96,24 @@ public sealed class CaptionMcpContractTests : IDisposable
         var props = AddCaptionsSchema();
         foreach (var key in honoured)
             Assert.True(props[key] is not null, $"add_captions schema is missing '{key}'");
+    }
+
+    [Fact]
+    public void RemoveFillerWords_IsAnOptInBooleanAndReusesTheVerbatimTranscript()
+    {
+        var session = Session();
+        Assert.Equal("boolean", AddCaptionsSchema()["removeFillerWords"]!["type"]!.GetValue<string>());
+        ToolExecutor.TranscriptionProviderOverride = new FakeTranscriptionProvider(
+            FakeTranscriptionProvider.MakeTranscript(["Um,", "I'm", "like", "hmm."]));
+        var result = ToolExecutor.Execute("add_captions", new JsonObject { ["removeFillerWords"] = true });
+        Assert.False(result.IsError, result.Content[0].Text);
+        var caption = Assert.Single(session.ActiveTimeline.Tracks[0].Clips);
+        Assert.Equal("I'm like", caption.TextContent);
+        Assert.Equal(["I'm", "like"], caption.WordTimings!.Select(w => w.Text));
+        session.Undo();
+        result = ToolExecutor.Execute("add_captions", new JsonObject());
+        Assert.False(result.IsError, result.Content[0].Text);
+        Assert.Equal("Um, I'm like hmm.", Assert.Single(session.ActiveTimeline.Tracks[0].Clips).TextContent);
     }
 
     [Fact]

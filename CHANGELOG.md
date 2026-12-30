@@ -3,6 +3,60 @@
 What changes for people who use Temno, one section per release. Each version matches the installer
 on [temno.io](https://temno.io) and the tag of the same name in this repository.
 
+## 0.1.0.5
+
+- **Masks, Mosaic redaction, and reusable adjustment layers (96 MCP tools).** Mask any clip or
+  individual effect with a rectangle, ellipse, or pen-drawn path directly in the monitor, with
+  feather, expansion, opacity, invert, add/subtract/intersect modes, and shape keyframes. Pair
+  masks with the new **Mosaic** effect to redact regions cleanly. Create reusable **Adjustment
+  layers** and editable **Color mattes** from **Media → New item** or the timeline, and edit matte
+  colors live in the Inspector. Expands MCP to **96 tools** (22 read-only) with `apply_mask` and
+  `add_adjustment_layer`.
+- **Out-of-the-box visual search and moment search.** Searching in the **Media** panel now returns
+  collapsible **Moments**, **Spoken**, and **Files** sections with frame thumbnails and timestamps
+  you can preview in Source or drop straight onto the timeline as trimmed subclips with linked
+  audio. The installer now bundles the Apache-2.0 SigLIP 2 text model alongside the vision model
+  for multi-crop free-text visual search with low-priority background indexing that pauses during
+  playback and export. **Index → Markers** adds a **Detect** menu (including single-undo **Split
+  clips at shot cuts**), persistent live filtering, and `Shift+M` / `Ctrl+Shift+M` navigation.
+- **Smoother timeline, faster layered playback, and exact seeking.** Retained timeline visuals and
+  single-geometry clip waveforms remove stutter while zooming, scrolling, and trimming, with
+  clearer trim and track-resize cursors and edge highlights. Layered playback, Glow, masks,
+  dissolves, and animated captions run smoother via lookahead frame prep, shared decoders, and
+  playhead-first audio loading. MPEG-TS and open-GOP clips seek to the exact frame, NTSC (`23.976`
+  / `29.97` / `59.94`) preview stays locked to export timing, D3D11 capability probing is
+  time-bounded, and **Settings → Export** shows live compositor diagnostics while keeping preview
+  and export color effects identical regardless of the hardware-encoding toggle.
+- **Faster layered exports, audio retry recovery, and richer XML interchange.** Concurrent
+  per-layer decoding and frame pooling speed up picture-in-picture and nested-sequence exports by 15
+  to 25 percent with byte-identical output, and same-clip cross dissolves no longer stall. Temno
+  verifies encoded audio upfront and keeps the finished video and mix for seven days if a final
+  export fails so you can choose **Retry audio** without re-rendering video. XMEML and FCPXML
+  exports now carry embedded source timecode, drop-frame timing, timeline markers, supported
+  transitions, and transparent `.mov` sidecars for Lottie clips.
+- **Speech-aware captions, Remove Silence, and clean ripple cuts.** Local Whisper transcription
+  now uses bundled Silero VAD to break captions cleanly at speech pauses over music or game audio,
+  adds **Remove filler words** across Local, Cloud, and MCP captions, and keeps quiet speech intact
+  during **Remove Silence**. **Typewriter** captions type along with speech and show a caret,
+  overlapping captions stay intact, and ripple cuts affect only the targeted clip and its linked
+  audio while sync-locked tracks and markers shift cleanly.
+- **Non-blocking agents, phrase removal, and editor reliability fixes.** Long-running agent tools
+  (`add_captions`, `remove_words`, `sync_clips`, `manage_multicam`, and generation lookups) now
+  keep the window responsive while working, and timed-out or cancelled consent prompts close
+  cleanly without shutting down Temno. `remove_words` now matches multi-word phrases and checks
+  transcript word numbers against the last read so stale numbers never cut the wrong word.
+  Inspector numeric fields focus and undo cleanly, **Agent → Tools** wraps long JSON and shows calm
+  guard notices, long chat pastes attach as removable chips, hosted chat updates held and available
+  credits live, Home project sizes include deduplicated linked media, and timeline saves and
+  cancelled proxy transcodes clean up reliably.
+- **22 hosted chat models, Gemini Helium default for new downloads, and Muse 2 generation.** Hosted
+  chat adds **Claude Opus 5.6**, **Claude Sonnet 5.6**, **GPT-6.3 Astra**, **Gemini Helium**, and
+  **Muse Ember 1.1** (replacing Muse Ember) with cleaner Gemini picker names, and Anthropic own-key
+  chat adds Claude Opus 5.6 and Sonnet 5.6. New downloads start on **Gemini Helium**, while
+  existing installs keep **Claude Haiku 5.5** or your chosen model. Hosted generation adds **Muse
+  Image 2**, **Muse Video 2** (including video continuation), and **Nano Banana 3** / **Nano Banana
+  3 Upsample**.
+
 ## 0.1.0.4
 
 - **Caption box styles, sliding Highlight Block, and live Inspector preview.** Captions and text

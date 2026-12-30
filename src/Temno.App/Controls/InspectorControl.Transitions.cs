@@ -33,6 +33,7 @@ public sealed partial class InspectorControl : UserControl
     /// </summary>
     public void ShowTransition(TransitionBlockRef blockRef, bool expandLinks = true)
     {
+        ClearMatte();
         EndLiveEdit(commit: true);
         if (_transitionRef != blockRef || _transitionExpandLinks != expandLinks) EndTransitionEdit(commit: true);
         if (_session is null || TransitionBlocks.Find(_session.ActiveTimeline, blockRef) is not { } block)

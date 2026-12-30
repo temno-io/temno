@@ -32,6 +32,8 @@ public sealed partial class InspectorControl : UserControl
     private void FillClipFields(ClipModel clip, bool multi)
     {
         _suppress = true;
+        EnsureClipFields();
+        BindMatte(ClipMatteRows, !multi && clip.MediaType == ClipType.image ? clip.MediaRef : null, clip.Id);
         var clips = multi
             ? _clipIds.Select(FindClip).OfType<ClipModel>().ToList()
             : [clip];
@@ -48,7 +50,7 @@ public sealed partial class InspectorControl : UserControl
 
         ClipTitle.Text = multi ? $"{_clipIds.Count} clips" : ClipPresentation.Title(clip, _session?.Manifest);
         var disabledSuffix = !anyEnabled ? " · disabled" : mixedEnabled ? " · partially disabled" : "";
-        ClipTypeLabel.Text = (multi
+        ClipTypeLabel.Text = (clip.IsAdjustmentLayer ? "Tracks below" : multi
             ? $"batch · focused {clip.MediaType}"
             : _pairAudioId is not null ? $"{clip.MediaType} · A/V linked" : clip.MediaType.ToString())
             + disabledSuffix;
@@ -65,11 +67,23 @@ public sealed partial class InspectorControl : UserControl
         foreach (var button in new[] { OpacityKfStampBtn, ScaleKfStampBtn, PositionKfStampBtn, RotationKfStampBtn, CropKfStampBtn })
             button.Visibility = multi ? Visibility.Collapsed : Visibility.Visible;
         OpacityKfRow.Visibility = multi ? Visibility.Collapsed : Visibility.Visible;
-        ScaleKfRow.Visibility = multi ? Visibility.Collapsed : Visibility.Visible;
-        PositionKfRow.Visibility = multi ? Visibility.Collapsed : Visibility.Visible;
-        RotationKfRow.Visibility = multi ? Visibility.Collapsed : Visibility.Visible;
-        CropKfRow.Visibility = multi ? Visibility.Collapsed : Visibility.Visible;
-        KeyframeLaneHost.Visibility = multi ? Visibility.Collapsed : Visibility.Visible;
+        var adjustment = clips.Any(c => c.IsAdjustmentLayer);
+        var retimable = InspectorRetimingPolicy.FilterRetimable(clips);
+        var canRetime = InspectorRetimingPolicy.CanShowSpeed(clips);
+        TransformSection.Title = adjustment ? "Blend" : "Transform";
+        var geometry = adjustment ? Visibility.Collapsed : Visibility.Visible;
+        ScaleRow.Visibility = PosXRow.Visibility = PosYRow.Visibility = RotationRow.Visibility = geometry;
+        FlipControls.Visibility = CropSection.Visibility = geometry;
+        // Nested sequence carriers and adjustment layers do not support retiming (matching Mac's
+        // supportsRetiming filter and update_clips). Legacy saved retimed nests keep their stored
+        // Speed intact on load and across non-speed edits, while the Inspector hides new speed edits.
+        PlaybackSection.Visibility = canRetime ? Visibility.Visible : Visibility.Collapsed;
+        SpeedRow.Visibility = canRetime ? Visibility.Visible : Visibility.Collapsed;
+        SpeedBox.IsEnabled = canRetime;
+        var geometryKeys = multi ? Visibility.Collapsed : geometry;
+        ScaleKfRow.Visibility = PositionKfRow.Visibility = RotationKfRow.Visibility = CropKfRow.Visibility = geometryKeys;
+        KeyframeLaneHost.Visibility = geometryKeys;
+        KeyframeLanesTitle.Visibility = KeyframeLanesHint.Visibility = KeyframeGraph.Visibility = geometry;
 
         var canvasW = Math.Max(1, _session?.ActiveTimeline.Width ?? 1920);
         var canvasH = Math.Max(1, _session?.ActiveTimeline.Height ?? 1080);
@@ -78,7 +92,8 @@ public sealed partial class InspectorControl : UserControl
         BindNumeric(StartBox, clip.StartFrame, clips, c => c.StartFrame);
         BindNumeric(DurationBox, clip.DurationFrames, clips, c => c.DurationFrames);
         RefreshAnimatableFields(clip, clips, multi);
-        BindNumeric(SpeedBox, clip.Speed, clips, c => c.Speed);
+        if (canRetime)
+            BindNumeric(SpeedBox, clip.SupportsRetiming ? clip.Speed : retimable[0].Speed, retimable, c => c.Speed);
         FlipHBtn.IsChecked = clip.Transform.FlipHorizontal;
         FlipVBtn.IsChecked = clip.Transform.FlipVertical;
         var blendTags = clips.Select(c => string.IsNullOrEmpty(c.BlendMode) ? "normal" : c.BlendMode).ToList();
@@ -108,6 +123,7 @@ public sealed partial class InspectorControl : UserControl
         LoadLottieFields(clip, multi);
         LoadGradeFields(clip, clips);
         PopulateEffects(clip, multi);
+        PopulateMasks(clip, multi);
         LoadMulticamFields(clip);
         RebuildAvailableTabs(clip);
         ApplyTabVisibility();
@@ -484,7 +500,10 @@ public sealed partial class InspectorControl : UserControl
 
     private void LoadTextFields(ClipModel clip, IReadOnlyList<ClipModel> clips)
     {
+        if (!clips.Any(c => c.MediaType == ClipType.text || !string.IsNullOrEmpty(c.TextContent))) return;
+        EnsureTextRows();
         TextContentBox.Text = clip.TextContent ?? "";
+        _lastContentText = TextContentBox.Text;
         // The style rows are the shared control; LoadTextFields only feeds it the clip's
         // style (or a fresh default) and the animate rows below keep their own widgets.
         var style = ReadTextStyle(clip) ?? new TextStyle();

@@ -20,7 +20,7 @@ internal static class ExportAudioMaster
     private static string OutputFormat(ExportAudioSettings audio) =>
         $"aformat=sample_fmts=fltp:sample_rates={audio.SampleRate}:channel_layouts={(audio.Channels == 1 ? "mono" : "stereo")}";
 
-    internal static string MasterFilter(ExportAudioSettings audio, double gainDb, bool limit, double trimDb)
+    internal static string MasterFilter(ExportAudioSettings audio, double gainDb, bool limit, double limitDb)
     {
         var filters = new List<string> { OutputFormat(audio) };
         if (gainDb != 0) filters.Add($"volume={gainDb.ToString("R", Inv)}dB");
@@ -29,12 +29,53 @@ internal static class ExportAudioMaster
             // One continuous, linked look-ahead across every mix write. Disable automatic makeup
             // and compensate look-ahead delay so the first transient and the tail stay in sync.
             filters.Add($"aresample={4 * audio.SampleRate}");
-            filters.Add("alimiter=limit=0.891250938:attack=5:release=50:level=false:latency=true");
+            var peak = Math.Pow(10, limitDb / 20).ToString("R", Inv);
+            filters.Add($"alimiter=limit={peak}:attack=5:release=50:level=false:latency=true");
             filters.Add($"aresample={audio.SampleRate}");
         }
-        if (trimDb != 0) filters.Add($"volume={trimDb.ToString("R", Inv)}dB");
         filters.Add("asoftclip=type=hard");
         return string.Join(",", filters);
+    }
+
+    internal static async Task<ExportAudioMeasurement> EncodeAsync(string ffmpeg, ExportAudioSettings audio,
+        string path, Func<Stream, CancellationToken, Task> writeMix, CancellationToken ct,
+        Action<ExportAudioMeasurement>? measured = null)
+    {
+        audio.Validate(path);
+        var input = await MeasureAsync(ffmpeg, audio, null, writeMix, ct).ConfigureAwait(false);
+        var target = input.IntegratedLufs.HasValue ? audio.TargetLufs : null;
+        var gain = (target - input.IntegratedLufs) ?? 0;
+        var codec = audio.Codec == "aac" ? $"aac -b:a {audio.BitrateKbps}k" : "pcm_s24le";
+        // AAC synthesis can rebuild peaks above even a 4x oversampled limiter. Leave headroom
+        // for hot mixes, then correct only the limiter threshold, never turn down the whole mix.
+        var threshold = Ceiling - (audio.Codec == "aac" ? 3.5 : 0.05);
+        var limit = false;
+        for (var pass = 1; ; pass++)
+        {
+            limit |= audio.Limiter && input.TruePeakDbtp + gain > Ceiling;
+            var filter = MasterFilter(audio, gain, limit, threshold);
+            var args = $"-hide_banner -nostats -loglevel error -y {MixInput} -af {filter} " +
+                $"-ar {audio.SampleRate} -ac {audio.Channels} -c:a {codec} -f mov \"{path}\"";
+            await RunAsync(ffmpeg, args, writeMix, ct).ConfigureAwait(false);
+            var delivered = await MeasureAsync(ffmpeg, audio, path, null, ct).ConfigureAwait(false);
+            measured?.Invoke(delivered);
+            var overshoot = audio.Limiter ? (delivered.TruePeakDbtp - Ceiling) ?? 0 : 0;
+            var error = target.HasValue ? target - delivered.IntegratedLufs : 0;
+            if (overshoot <= 0 && error is >= -0.5 and <= 0.5) return delivered;
+            if (pass >= 4)
+                throw new InvalidOperationException("Could not meet the requested audio settings. " +
+                    $"Requested {audio.TargetLufs?.ToString("F1", Inv) ?? "Off"} LUFS, " +
+                    $"limit {(audio.Limiter ? "−1 dBTP" : "off")}. Encoded file measured " +
+                    $"{delivered.IntegratedLufs:F1} LUFS and {delivered.TruePeakDbtp:F2} dBTP.");
+
+            if (overshoot > 0)
+            {
+                threshold = Math.Max(-24, Math.Min(threshold, (input.TruePeakDbtp ?? 0) + gain) - overshoot - 0.3);
+                limit = true;
+            }
+            if (error is null) gain += 0.25;
+            else if (Math.Abs(error.Value) > 0.5) gain += Math.Clamp(error.Value, -12, 12);
+        }
     }
 
     internal static async Task<ExportAudioMeasurement> MeasureAsync(string ffmpeg, ExportAudioSettings audio,

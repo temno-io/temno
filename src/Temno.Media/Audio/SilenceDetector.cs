@@ -2,10 +2,10 @@ namespace Temno.Media.Audio;
 
 /// <summary>
 /// Dead-air (silence) detector over decoded PCM. Mac equivalent:
-/// Audio/Analysis/SpeechMaskStore.swift dead-air pass over 32 ms VoiceActivity
-/// cells. The Mac gates on a Silero VAD speech mask and flags quiet non-speech
-/// runs; Windows has no on-device VAD, so each cell is gated directly on its
-/// peak level against the threshold.
+/// Audio/Analysis/SpeechMaskStore.swift dead-air pass over 32 ms VoiceActivity cells.
+/// Like the Mac, a cell is dead air only when the voice model hears no speech in it and its
+/// peak sits well under the recording's own speech level. Without the voice model, or for a
+/// caller that passes no speech cells, each cell is gated on its peak level alone.
 /// </summary>
 public sealed class SilenceDetector
 {
@@ -19,11 +19,20 @@ public sealed class SilenceDetector
     public const double NoiseFloorDb = -50.0;
 
     /// <summary>
-    /// Default silence threshold in dBFS. Mac: SpeechMaskStore.noSpeechFloor = 0.56 on the
-    /// normalized quietness scale, i.e. 0.56 x -50 dB = -28 dB (the absolute fallback the Mac
-    /// uses when no speech exists to derive its adaptive median-speech-peak - 12 dB floor).
+    /// The quiet level used when the recording gives none: no speech was heard, or no speech
+    /// cells were supplied. Mac: SpeechMaskStore.noSpeechFloor = 0.56 on the normalized
+    /// quietness scale, i.e. 0.56 x -50 dB = -28 dB.
     /// </summary>
     public const double DefaultThresholdDb = -28.0;
+
+    /// <summary>How far under its speech a recording's dead air sits. Mac: speechGap = 0.24 x 50 dB.</summary>
+    public const double SpeechGapDb = 12.0;
+
+    /// <summary>The loudest the derived quiet level may be. Mac: 0.44 on the quietness scale.</summary>
+    public const double LoudestQuietFloorDb = -22.0;
+
+    /// <summary>The quietest the derived quiet level may be. Mac: 0.8 on the quietness scale.</summary>
+    public const double QuietestQuietFloorDb = -40.0;
 
     private const double TimeEpsilon = 1e-9;
 
@@ -67,20 +76,99 @@ public sealed class SilenceDetector
             return [];
         }
 
-        return AnalyzeSamples(buffer.Samples, buffer.SampleRate, options);
+        var speech = buffer.SampleRate == SampleRate
+            ? SpeechCells(buffer.Samples, cancellationToken)
+            : null;
+        return AnalyzeSamples(buffer.Samples, buffer.SampleRate, options, speech);
     }
 
     /// <summary>
-    /// Pure analysis path used by unit tests. Samples are mono float32 PCM.
-    /// Mirrors SpeechMaskStore.buildDeadAirMask: bucket into ~32 ms cells, measure each
-    /// cell's peak level, and flag maximal runs of quiet cells that stay at least
-    /// <see cref="SilenceDetectionOptions.MinimumPauseSeconds"/> long before keeping
-    /// <see cref="SilenceDetectionOptions.SpeechPaddingSeconds"/> next to adjacent loud audio.
+    /// One flag per 32 ms cell of mono 16 kHz PCM: true where the voice model hears speech.
+    /// Null when the model is not beside the app, in which case detection gates on level alone.
+    /// </summary>
+    public static bool[]? SpeechCells(float[] samples, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(samples);
+        using var vad = SileroVoiceActivityDetector.Open();
+        if (vad is null)
+            return null;
+
+        const int cell = 512;
+        var cells = new bool[(samples.Length + cell - 1) / cell];
+        var islands = SileroVoiceActivityDetector.Islands(
+            vad.Probabilities(samples, cancellationToken, ListeningGain(samples, cell)), samples.Length);
+        foreach (var island in islands)
+        {
+            var from = Math.Max(0, island.Start / cell);
+            var to = Math.Min(cells.Length, (island.End + cell - 1) / cell);
+            for (var c = from; c < to; c++)
+                cells[c] = true;
+        }
+        return cells;
+    }
+
+    /// <summary>
+    /// The voice model misses words in a very quiet recording, so it listens to the samples raised
+    /// until the loud cells (the 95th percentile of cell peaks) reach -12 dBFS. Never lowers, and
+    /// never raises by more than 40 dB, so a file of digital silence stays silent.
+    /// </summary>
+    internal static float ListeningGain(ReadOnlySpan<float> samples, int cellSamples)
+    {
+        if (samples.Length == 0)
+            return 1f;
+        var peaks = new float[(samples.Length + cellSamples - 1) / cellSamples];
+        for (var c = 0; c < peaks.Length; c++)
+        {
+            var peak = 0f;
+            foreach (var sample in samples.Slice(c * cellSamples, Math.Min(cellSamples, samples.Length - c * cellSamples)))
+                peak = Math.Max(peak, Math.Abs(sample));
+            peaks[c] = peak;
+        }
+        Array.Sort(peaks);
+        var loud = peaks[(int)((peaks.Length - 1) * 0.95)];
+        const float target = 0.25f;
+        return loud <= 0f ? 1f : Math.Clamp(target / loud, 1f, 100f);
+    }
+
+    /// <summary>
+    /// The level under which a non-speech cell is dead air: 12 dB under the median peak of the
+    /// recording's speech cells, kept between -40 and -22 dBFS, or -28 dBFS when no speech was
+    /// heard. Mac: SpeechMaskStore.buildDeadAirMask quietFloor.
+    /// </summary>
+    public static double QuietFloorDb(IReadOnlyList<double> cellPeaksDb, IReadOnlyList<bool> speechCells)
+    {
+        ArgumentNullException.ThrowIfNull(cellPeaksDb);
+        ArgumentNullException.ThrowIfNull(speechCells);
+        var speechPeaks = new List<double>();
+        for (var c = 0; c < cellPeaksDb.Count && c < speechCells.Count; c++)
+        {
+            if (speechCells[c])
+                speechPeaks.Add(cellPeaksDb[c]);
+        }
+        if (speechPeaks.Count == 0)
+            return DefaultThresholdDb;
+        speechPeaks.Sort();
+        // The Mac sorts quietness ascending and takes [count / 2]; in dB that is the same cell
+        // counted from the loud end.
+        var median = speechPeaks[speechPeaks.Count - 1 - speechPeaks.Count / 2];
+        return Math.Clamp(median - SpeechGapDb, QuietestQuietFloorDb, LoudestQuietFloorDb);
+    }
+
+    /// <summary>
+    /// Pure analysis path. Samples are mono float32 PCM. Mirrors SpeechMaskStore.buildDeadAirMask:
+    /// bucket into ~32 ms cells, measure each cell's peak level, and flag maximal runs of quiet
+    /// cells that stay at least <see cref="SilenceDetectionOptions.MinimumPauseSeconds"/> long
+    /// before keeping <see cref="SilenceDetectionOptions.SpeechPaddingSeconds"/> next to the
+    /// adjacent audio. With <paramref name="speechCells"/> (one flag per cell), a cell the voice
+    /// model calls speech is never quiet, and an unset threshold comes from
+    /// <see cref="QuietFloorDb"/>. Without them the threshold defaults to
+    /// <see cref="DefaultThresholdDb"/> and level alone decides.
     /// </summary>
     public static IReadOnlyList<SilenceRange> AnalyzeSamples(
         float[] samples,
         int sampleRate = SampleRate,
-        SilenceDetectionOptions? options = null)
+        SilenceDetectionOptions? options = null,
+        IReadOnlyList<bool>? speechCells = null)
     {
         ArgumentNullException.ThrowIfNull(samples);
         if (sampleRate <= 0)
@@ -101,7 +189,14 @@ public sealed class SilenceDetector
         var cellSeconds = (double)cellSamples / sampleRate;
         var duration = (double)samples.Length / sampleRate;
 
-        var quiet = new bool[cellCount];
+        if (speechCells is not null && speechCells.Count != cellCount)
+        {
+            throw new ArgumentException(
+                $"Expected {cellCount} speech cells for {samples.Length} samples, got {speechCells.Count}.",
+                nameof(speechCells));
+        }
+
+        var peaksDb = new double[cellCount];
         for (var c = 0; c < cellCount; c++)
         {
             var s0 = c * cellSamples;
@@ -117,9 +212,14 @@ public sealed class SilenceDetector
             }
 
             // Same normalization as Mac WaveformExtractor: dBFS clamped at the -50 dB floor.
-            var peakDb = peak > 0 ? Math.Max(NoiseFloorDb, 20.0 * Math.Log10(peak)) : NoiseFloorDb;
-            quiet[c] = peakDb <= options.ThresholdDb;
+            peaksDb[c] = peak > 0 ? Math.Max(NoiseFloorDb, 20.0 * Math.Log10(peak)) : NoiseFloorDb;
         }
+
+        var thresholdDb = options.ThresholdDb
+            ?? (speechCells is null ? DefaultThresholdDb : QuietFloorDb(peaksDb, speechCells));
+        var quiet = new bool[cellCount];
+        for (var c = 0; c < cellCount; c++)
+            quiet[c] = peaksDb[c] <= thresholdDb && speechCells?[c] != true;
 
         var rawRanges = new List<SilenceRange>();
         var cell = 0;

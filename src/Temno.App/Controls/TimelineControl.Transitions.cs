@@ -36,21 +36,17 @@ public sealed partial class TimelineControl
     private const double GripWidthPx = 2;
     private const double TabSize = 12;
     private const double TabLabelGap = 2;
-    private const int BlockZIndex = 1;
-    private const int EdgeHandleZIndex = 2;
     private const int TabZIndex = 4;
     private const int ReadoutZIndex = 5;
 
     private TransitionIndex? _transitionIndex;
     private IReadOnlyList<TransitionBlock> _transitionBlocks = [];
     private readonly List<BlockHit> _blockHits = [];
-    private readonly Dictionary<int, List<UIElement>> _blockElements = new();
     private readonly Dictionary<string, double> _labelWidths = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, ClipLabelSlot> _clipLabels = new(StringComparer.Ordinal);
     private TransitionBlockRef? _selectedTransition;
     private bool _selectedTransitionExpandLinks = true;
     private string? _hoverTabClipId;
-    private readonly List<UIElement> _tabVisuals = [];
+    private readonly List<CornerTab> _cornerTabs = [];
     private TransitionDrag? _transitionDrag;
     private bool _transitionDragExpandLinks = true;
     private int _transitionGrabOffset;
@@ -83,8 +79,6 @@ public sealed partial class TimelineControl
         _transitionIndex = new TransitionIndex(timeline);
         _transitionBlocks = TransitionBlocks.ForTimeline(_transitionIndex);
         _blockHits.Clear();
-        _blockElements.Clear();
-        _clipLabels.Clear();
     }
 
     /// <summary>How far in from one clip edge its name must keep: past that edge's block and its corner tab.</summary>
@@ -97,22 +91,23 @@ public sealed partial class TimelineControl
     }
 
     /// <summary>Places a clip's name in the room its blocks leave; hides it when that room is too narrow.</summary>
-    private void PlaceClipLabel(Clip clip, ClipLabelSlot slot)
+    private void PlaceClipName(Clip clip, ClipVisual visual)
     {
-        var left = Math.Max(slot.Vx, slot.Cx + ClipLabelInset(clip)) + 2;
-        var right = Math.Min(slot.Vx + slot.Vw, slot.Cx + slot.Cw - ClipLabelInset(clip, tail: true)) - 2;
-        slot.Label.MaxWidth = Math.Max(2, right - left);
-        slot.Label.Visibility = right - left > 16 ? Visibility.Visible : Visibility.Collapsed;
-        Canvas.SetLeft(slot.Label, LocalX(left));
+        var span = visual.Span;
+        var left = Math.Max(span.Vx, span.Cx + ClipLabelInset(clip)) + 2;
+        var right = Math.Min(span.Vx + span.Vw, span.Cx + span.Cw - ClipLabelInset(clip, tail: true)) - 2;
+        visual.Name.LimitWidth(Math.Max(2, right - left));
+        visual.Name.Show(right - left > 16);
+        visual.Name.Place(LocalX(left), span.Cy + 2);
     }
 
     /// <summary>A block drag or an Inspector scrub moves blocks without a lane rebuild; the names follow.</summary>
-    private void ReplaceClipLabels(IEnumerable<string> clipIds)
+    private void ReplaceClipNames(IEnumerable<string> clipIds)
     {
         foreach (var id in clipIds)
         {
-            if (_clipLabels.TryGetValue(id, out var slot) && FindClip(id) is { } clip)
-                PlaceClipLabel(clip, slot);
+            if (_clipVisuals.TryGetValue(id, out var visual) && FindClip(id) is { } clip)
+                PlaceClipName(clip, visual);
         }
     }
 
@@ -124,26 +119,35 @@ public sealed partial class TimelineControl
     private void DrawTransitionBlocks(int trackIndex)
     {
         _blockHits.RemoveAll(hit => hit.Block.TrackIndex == trackIndex);
-        if (_blockElements.TryGetValue(trackIndex, out var old))
-        {
-            foreach (var element in old)
-                LaneCanvas.Children.Remove(element);
-        }
-
-        var list = new List<UIElement>();
+        if ((uint)trackIndex >= (uint)_lanes.Count) return;
+        var lane = _lanes[trackIndex];
         var viewRight = _viewLeft + _viewWidth;
+        var drawn = new List<(TransitionBlock Block, double X, double Y, double W, double H)>();
         foreach (var block in _transitionBlocks)
         {
             if (block.TrackIndex != trackIndex) continue;
             var (x, w) = BlockSpan(block);
             var (_, y, _, h) = _geo.ClipRect(block.Clip, trackIndex);
             _blockHits.Add(new BlockHit(block, x, y, w, h));
-            if (x + w < _viewLeft - 64 || x > viewRight + 64) continue;
-            var element = MakeBlock(block, x, y, w, h);
-            LaneCanvas.Children.Add(element);
-            list.Add(element);
+            if (x + w >= _viewLeft - 64 && x <= viewRight + 64) drawn.Add((block, x, y, w, h));
         }
-        _blockElements[trackIndex] = list;
+
+        var wanted = drawn.Select(entry => lane.Blocks.Find(visual => visual.Block?.Ref == entry.Block.Ref)).ToList();
+        var free = new Stack<BlockVisual>(lane.Blocks.Except(wanted.OfType<BlockVisual>()));
+        for (var i = 0; i < wanted.Count; i++)
+        {
+            wanted[i] ??= free.TryPop(out var left) ? left : _spareBlocks.TryPop(out var spare) ? spare : MakeBlockVisual();
+            var (block, x, y, w, h) = drawn[i];
+            DrawBlock(wanted[i]!, block, x, y, w, h);
+        }
+        SyncOrder(lane.BlockHost.Children, lane.Blocks, wanted!);
+        foreach (var visual in free) ReleaseBlock(visual);
+    }
+
+    private void ReleaseBlock(BlockVisual visual)
+    {
+        visual.Block = null;
+        if (_spareBlocks.Count < MaxSpareBlocks) _spareBlocks.Push(visual);
     }
 
     /// <summary>
@@ -180,54 +184,31 @@ public sealed partial class TimelineControl
         private void Select() => select();
     }
 
-    private FrameworkElement MakeBlock(TransitionBlock block, double x, double y, double w, double h)
+    /// <summary>One block's elements, kept while its transition is on screen.</summary>
+    private sealed class BlockVisual : IRetainedParts
     {
-        var selected = _selectedTransition == block.Ref;
-        var locked = IsTrackLocked(block.TrackIndex);
-        var audio = block.Clip.MediaType == ClipType.audio;
-        var fps = _session?.ActiveTimeline.Rate.FramesPerSecond ?? 30;
-        var root = new TransitionBlockElement(() =>
-        {
-            if (TransitionsInteractive && !IsTrackLocked(block.TrackIndex))
-                SelectTransition(block.Ref);
-        })
-        {
-            Width = Math.Max(1, w),
-            Height = Math.Max(4, h),
-            // A transparent brush keeps the whole block hit-testable; the slab alone would be too.
-            Background = new SolidColorBrush(Colors.Transparent),
-            IsHitTestVisible = TransitionsInteractive && !locked,
-            Tag = new BlockTag(block.Ref, block.TrackIndex),
-        };
+        private readonly Canvas _curve = new() { IsHitTestVisible = false };
+        private readonly List<(Polyline Line, Point[] Points)> _lines = [];
 
-        root.Children.Add(new Border
+        public BlockVisual(Action<BlockVisual> select)
         {
-            Background = audio ? AppTheme.Transition.AudioFillBrush : AppTheme.Transition.FillBrush,
-            BorderBrush = selected ? AppTheme.Accent.BrandBrush : AppTheme.Transition.StrokeBrush,
-            BorderThickness = new Thickness(selected ? AppTheme.BorderWidth.Thick : AppTheme.BorderWidth.Thin),
-            CornerRadius = new CornerRadius(AppTheme.Radius.XsSm),
-            IsHitTestVisible = false,
-        });
-        root.Children.Add(MakeBlockCurve(block, w, h));
-
-        foreach (var right in new[] { false, true })
-        {
-            if (!block.Resizes(right) || w < GripWidthPx * 4) continue;
-            root.Children.Add(new Rectangle
+            Root = new(new TransitionBlockElement(() => select(this))
             {
-                Width = GripWidthPx,
-                Height = Math.Max(2, h - (BlockInsetPx * 2)),
-                Fill = selected ? AppTheme.Accent.ReadableBrush : AppTheme.Transition.GripIdleBrush,
-                HorizontalAlignment = right ? HorizontalAlignment.Right : HorizontalAlignment.Left,
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(right ? 0 : GripWidthPx, 0, right ? GripWidthPx : 0, 0),
-                IsHitTestVisible = false,
+                // A transparent brush keeps the whole block hit-testable; the slab alone would be too.
+                Background = new SolidColorBrush(Colors.Transparent),
             });
-        }
-
-        if (BlockLabel(block, fps, w) is { } text)
-        {
-            root.Children.Add(new Border
+            Slab = new Border { CornerRadius = new CornerRadius(AppTheme.Radius.XsSm), IsHitTestVisible = false };
+            LeftGrip = Grip(right: false);
+            RightGrip = Grip(right: true);
+            LabelText = new TextBlock
+            {
+                FontSize = AppTheme.FontSize.Xs,
+                FontFamily = AppTheme.FontFamily.Ui,
+                Foreground = AppTheme.Text.PrimaryBrush,
+                VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+            };
+            Label = new(new Border
             {
                 Background = AppTheme.Transition.LabelChipBrush,
                 CornerRadius = new CornerRadius(AppTheme.Radius.Xs),
@@ -236,91 +217,159 @@ public sealed partial class TimelineControl
                 HorizontalAlignment = HorizontalAlignment.Left,
                 VerticalAlignment = VerticalAlignment.Top,
                 Margin = new Thickness(BlockInsetPx + GripWidthPx, BlockInsetPx, 0, 0),
-                MaxWidth = Math.Max(1, w - (BlockInsetPx * 2) - (GripWidthPx * 2)),
                 IsHitTestVisible = false,
-                Child = new TextBlock
-                {
-                    Text = text,
-                    FontSize = AppTheme.FontSize.Xs,
-                    FontFamily = AppTheme.FontFamily.Ui,
-                    Foreground = AppTheme.Text.PrimaryBrush,
-                    VerticalAlignment = VerticalAlignment.Center,
-                    TextTrimming = TextTrimming.CharacterEllipsis,
-                },
+                Child = LabelText,
             });
+            foreach (var part in new UIElement[] { Slab, _curve, LeftGrip.Element, RightGrip.Element, Label.Element })
+                Root.Element.Children.Add(part);
+            Parts = [Root.Element];
         }
 
-        var description = TransitionBlocks.Describe(block, fps);
-        AutomationProperties.SetName(root, $"{description}, {BlockPlace(block)}");
+        public Retained<TransitionBlockElement> Root { get; }
+        public UIElement[] Parts { get; }
+        public Border Slab { get; }
+        public Retained<Rectangle> LeftGrip { get; }
+        public Retained<Rectangle> RightGrip { get; }
+        public Retained<Border> Label { get; }
+        public TextBlock LabelText { get; }
+        public TransitionBlock? Block { get; set; }
+        public BlockLook? Look { get; set; }
+
+        private static Retained<Rectangle> Grip(bool right) => new(new Rectangle
+        {
+            HorizontalAlignment = right ? HorizontalAlignment.Right : HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(right ? 0 : GripWidthPx, 0, right ? GripWidthPx : 0, 0),
+            IsHitTestVisible = false,
+        });
+
+        public void SetCurve(List<Point[]> lines)
+        {
+            for (var i = 0; i < lines.Count; i++)
+            {
+                if (i == _lines.Count)
+                {
+                    var added = new Polyline
+                    {
+                        Stroke = AppTheme.Transition.CurveBrush,
+                        StrokeThickness = AppTheme.BorderWidth.Medium,
+                        StrokeLineJoin = PenLineJoin.Round,
+                        StrokeStartLineCap = PenLineCap.Round,
+                        StrokeEndLineCap = PenLineCap.Round,
+                        IsHitTestVisible = false,
+                    };
+                    _lines.Add((added, []));
+                    _curve.Children.Add(added);
+                }
+                SetLine(i, lines[i]);
+            }
+            for (var i = lines.Count; i < _lines.Count; i++) SetLine(i, []);
+        }
+
+        private void SetLine(int index, Point[] wanted)
+        {
+            var (line, points) = _lines[index];
+            if (points.AsSpan().SequenceEqual(wanted)) return;
+            var collection = new PointCollection();
+            foreach (var point in wanted) collection.Add(point);
+            line.Points = collection;
+            _lines[index] = (line, wanted);
+        }
+    }
+
+    /// <summary>Everything a block's look depends on except its place, size and curve.</summary>
+    private readonly record struct BlockLook(
+        TransitionBlockRef Ref, int TrackIndex, bool Selected, bool Audio, bool Live, string Description, string Place, string? Label);
+
+    private BlockVisual MakeBlockVisual()
+    {
+        var visual = new BlockVisual(pressed =>
+        {
+            if (pressed.Block is { } block && TransitionsInteractive && !IsTrackLocked(block.TrackIndex))
+                SelectTransition(block.Ref);
+        });
+        visual.Root.Element.PointerPressed += Block_PointerPressed;
+        return visual;
+    }
+
+    private void DrawBlock(BlockVisual visual, TransitionBlock block, double x, double y, double w, double h)
+    {
+        var fps = _session?.ActiveTimeline.Rate.FramesPerSecond ?? 30;
+        visual.Block = block;
+        visual.Root.Size(Math.Max(1, w), Math.Max(4, h));
+        visual.Root.Place(LocalX(x), y);
+        visual.SetCurve(BlockCurve(block, w, h));
+        visual.LeftGrip.Show(block.Resizes(false) && w >= GripWidthPx * 4);
+        visual.RightGrip.Show(block.Resizes(true) && w >= GripWidthPx * 4);
+        visual.LeftGrip.Size(GripWidthPx, Math.Max(2, h - (BlockInsetPx * 2)));
+        visual.RightGrip.Size(GripWidthPx, Math.Max(2, h - (BlockInsetPx * 2)));
+        visual.Label.LimitWidth(Math.Max(1, w - (BlockInsetPx * 2) - (GripWidthPx * 2)));
+
+        var look = new BlockLook(
+            block.Ref,
+            block.TrackIndex,
+            _selectedTransition == block.Ref,
+            block.Clip.MediaType == ClipType.audio,
+            TransitionsInteractive && !IsTrackLocked(block.TrackIndex),
+            TransitionBlocks.Describe(block, fps),
+            BlockPlace(block),
+            BlockLabel(block, fps, w));
+        if (visual.Look == look) return;
+        visual.Look = look;
+
+        var root = visual.Root.Element;
+        root.IsHitTestVisible = look.Live;
+        root.Tag = new BlockTag(block.Ref, block.TrackIndex);
+        visual.Slab.Background = look.Audio ? AppTheme.Transition.AudioFillBrush : AppTheme.Transition.FillBrush;
+        visual.Slab.BorderBrush = look.Selected ? AppTheme.Accent.BrandBrush : AppTheme.Transition.StrokeBrush;
+        visual.Slab.BorderThickness = new Thickness(look.Selected ? AppTheme.BorderWidth.Thick : AppTheme.BorderWidth.Thin);
+        visual.LeftGrip.Element.Fill = visual.RightGrip.Element.Fill =
+            look.Selected ? AppTheme.Accent.ReadableBrush : AppTheme.Transition.GripIdleBrush;
+        visual.Label.Show(look.Label is not null);
+        visual.LabelText.Text = look.Label ?? "";
+        AutomationProperties.SetName(root, $"{look.Description}, {look.Place}");
         AutomationProperties.SetAutomationId(root, $"Transition.{block.Kind}.{block.Ref.Id}");
         ToolTipService.SetToolTip(root, block.IsCut
-            ? $"{description}\nDrag either edge to change the length. Right-click for the type or to remove it."
-            : $"{description}\nDrag the inner edge to change the length. Right-click for Linear, Smooth or Remove.");
-        root.PointerPressed += Block_PointerPressed;
-        Canvas.SetLeft(root, LocalX(x));
-        Canvas.SetTop(root, y);
-        Canvas.SetZIndex(root, BlockZIndex);
-        return root;
+            ? $"{look.Description}\nDrag either edge to change the length. Right-click for the type or to remove it."
+            : $"{look.Description}\nDrag the inner edge to change the length. Right-click for Linear, Smooth or Remove.");
     }
 
     /// <summary>
     /// A fade draws its own ramp (the multiplier the renderer uses). A cut transition draws an X,
     /// the outgoing clip going down as the incoming one comes up, or a V for a dip through a colour.
     /// </summary>
-    private static UIElement MakeBlockCurve(TransitionBlock block, double w, double h)
+    private static List<Point[]> BlockCurve(TransitionBlock block, double w, double h)
     {
-        var canvas = new Canvas { IsHitTestVisible = false };
         var top = BlockInsetPx + 1;
         var bottom = Math.Max(top + 1, h - BlockInsetPx - 1);
-        Polyline Line(PointCollection points) => new()
-        {
-            Points = points,
-            Stroke = AppTheme.Transition.CurveBrush,
-            StrokeThickness = AppTheme.BorderWidth.Medium,
-            StrokeLineJoin = PenLineJoin.Round,
-            StrokeStartLineCap = PenLineCap.Round,
-            StrokeEndLineCap = PenLineCap.Round,
-            IsHitTestVisible = false,
-        };
-
         if (block.IsCut)
         {
-            var dip = block.Transition?.Type is TransitionType.FadeToBlack or TransitionType.FadeToWhite;
-            if (block.Transition?.Type == TransitionType.ConstantPower)
+            switch (block.Transition?.Type)
             {
-                var outgoing = new PointCollection();
-                var incoming = new PointCollection();
-                for (int i = 0; i <= 16; i++)
-                {
-                    double t = i / 16.0;
-                    outgoing.Add(new Point(w * t, bottom - (bottom - top) * Math.Cos(t * Math.PI / 2)));
-                    incoming.Add(new Point(w * t, bottom - (bottom - top) * Math.Sin(t * Math.PI / 2)));
-                }
-                canvas.Children.Add(Line(outgoing));
-                canvas.Children.Add(Line(incoming));
+                case TransitionType.ConstantPower:
+                    var outgoing = new Point[17];
+                    var incoming = new Point[17];
+                    for (var i = 0; i <= 16; i++)
+                    {
+                        var t = i / 16.0;
+                        outgoing[i] = new Point(w * t, bottom - (bottom - top) * Math.Cos(t * Math.PI / 2));
+                        incoming[i] = new Point(w * t, bottom - (bottom - top) * Math.Sin(t * Math.PI / 2));
+                    }
+                    return [outgoing, incoming];
+                case TransitionType.FadeToBlack or TransitionType.FadeToWhite:
+                    return [[new Point(0, top), new Point(w / 2, bottom), new Point(w, top)]];
+                default:
+                    return [[new Point(0, top), new Point(w, bottom)], [new Point(0, bottom), new Point(w, top)]];
             }
-            else if (dip)
-            {
-                canvas.Children.Add(Line([new Point(0, top), new Point(w / 2, bottom), new Point(w, top)]));
-            }
-            else
-            {
-                canvas.Children.Add(Line([new Point(0, top), new Point(w, bottom)]));
-                canvas.Children.Add(Line([new Point(0, bottom), new Point(w, top)]));
-            }
-            return canvas;
         }
 
         var edge = block.Ref.Edge;
-        var ramp = new PointCollection();
-        foreach (var sample in FadeRamp.Samples(block.Clip, edge))
-        {
-            var along = sample.T * w;
-            var px = edge == FadeEdge.In ? along : w - along;
-            ramp.Add(new Point(px, bottom - (sample.Multiplier * (bottom - top))));
-        }
-        if (ramp.Count >= 2) canvas.Children.Add(Line(ramp));
-        return canvas;
+        var ramp = FadeRamp.Samples(block.Clip, edge)
+            .Select(sample => new Point(
+                edge == FadeEdge.In ? sample.T * w : w - (sample.T * w),
+                bottom - (sample.Multiplier * (bottom - top))))
+            .ToArray();
+        return ramp.Length >= 2 ? [ramp] : [];
     }
 
     /// <summary>The longest label that fits: name and length, then the name, then the length.</summary>
@@ -354,7 +403,7 @@ public sealed partial class TimelineControl
 
     private void RestyleTransitionBlocks()
     {
-        foreach (var track in _blockElements.Keys.ToList())
+        for (var track = 0; track < _lanes.Count; track++)
             DrawTransitionBlocks(track);
     }
 
@@ -362,17 +411,43 @@ public sealed partial class TimelineControl
 
     private void RedrawTransitionTabs()
     {
-        foreach (var element in _tabVisuals)
-            OverlayCanvas.Children.Remove(element);
-        _tabVisuals.Clear();
+        var corners = VisibleCorners();
+        var tabs = corners.Select(corner => _cornerTabs.Find(tab => tab.Corner == (corner.Clip.Id, corner.Edge))).ToList();
+        var free = new Stack<CornerTab>(_cornerTabs.Except(tabs.OfType<CornerTab>()));
+        for (var i = 0; i < corners.Count; i++)
+            DrawCornerTab(tabs[i] ?? (free.TryPop(out var spare) ? spare : MakeCornerTab()), corners[i]);
+        foreach (var tab in free) tab.Retire();
+        _transitionTabHover = _cornerTabs.Exists(tab => tab.Hovered);
+        SyncTimelineCursor();
+    }
+
+    private void HideTransitionTabs()
+    {
+        foreach (var tab in _cornerTabs) tab.Retire();
+        _transitionTabHover = false;
+    }
+
+    /// <summary>The free, on-screen corners of the selected and hovered clips.</summary>
+    private List<ClipCorner> VisibleCorners()
+    {
+        var corners = new List<ClipCorner>();
         if (_session is null || _transitionIndex is null || _dragKind != DragKind.None || !TransitionsInteractive)
-            return;
+            return corners;
 
         var clipIds = new HashSet<string>(_selectedClipIds, StringComparer.Ordinal);
         if (_hoverTabClipId is not null) clipIds.Add(_hoverTabClipId);
-        if (clipIds.Count == 0) return;
+        if (clipIds.Count == 0) return corners;
 
-        var drawn = new HashSet<(string, FadeEdge)>();
+        var seen = new HashSet<(string, FadeEdge)>();
+        void Add(ClipCorner corner)
+        {
+            if (!seen.Add((corner.Clip.Id, corner.Edge))) return;
+            var (cx, _, cw, _) = _geo.ClipRect(corner.Clip, corner.TrackIndex);
+            if (cw < (TabSize * 2) + (EdgeHitPx * 2)) return;
+            var x = corner.Edge == FadeEdge.In ? cx : cx + cw - TabSize;
+            if (x + TabSize >= _viewLeft && x <= _viewLeft + _viewWidth) corners.Add(corner);
+        }
+
         var timeline = _session.ActiveTimeline;
         foreach (var id in clipIds)
         {
@@ -382,61 +457,95 @@ public sealed partial class TimelineControl
             {
                 if (!string.Equals(corner.Clip.Id, id, StringComparison.Ordinal)) continue;
                 if (!TransitionBlocks.IsFree(_transitionIndex, corner)) continue;
-                AddTab(corner, drawn);
+                Add(corner);
                 // A cut belongs to both clips: show the other half of its notch too.
-                if (corner.Neighbour is { } other)
-                {
-                    var facing = TransitionBlocks.Corner(timeline, other.Id, corner.Edge == FadeEdge.In ? FadeEdge.Out : FadeEdge.In, _session);
-                    if (facing is { } f) AddTab(f, drawn);
-                }
+                if (corner.Neighbour is { } other
+                    && TransitionBlocks.Corner(timeline, other.Id, corner.Edge == FadeEdge.In ? FadeEdge.Out : FadeEdge.In, _session) is { } facing)
+                    Add(facing);
             }
         }
+        return corners;
     }
 
-    private void AddTab(ClipCorner corner, HashSet<(string, FadeEdge)> drawn)
+    /// <summary>A tab at a clip corner. The overlay reuses its tabs for whichever corners show one.</summary>
+    private sealed class CornerTab : Retained<Canvas>
     {
-        if (!drawn.Add((corner.Clip.Id, corner.Edge))) return;
-        var (cx, cy, cw, _) = _geo.ClipRect(corner.Clip, corner.TrackIndex);
-        if (cw < (TabSize * 2) + (EdgeHitPx * 2)) return;
-        var x = corner.Edge == FadeEdge.In ? cx : cx + cw - TabSize;
-        if (x + TabSize < _viewLeft || x > _viewLeft + _viewWidth) return;
-
-        var head = corner.Edge == FadeEdge.In;
-        var tab = new Canvas
+        private readonly Polygon _shape = new()
         {
-            Width = TabSize,
-            Height = TabSize,
-            Background = new SolidColorBrush(Colors.Transparent),
-            Tag = new TabTag(corner.Clip.Id, corner.Edge),
-        };
-        tab.Children.Add(new Polygon
-        {
-            Points = head
-                ? [new Point(0, 0), new Point(TabSize, 0), new Point(0, TabSize)]
-                : [new Point(0, 0), new Point(TabSize, 0), new Point(TabSize, TabSize)],
             Fill = AppTheme.Transition.TabFillBrush,
             Stroke = AppTheme.Transition.TabStrokeBrush,
             StrokeThickness = AppTheme.BorderWidth.Hairline,
             IsHitTestVisible = false,
-        });
+        };
+        private FadeEdge? _edge;
+        private (string Name, string Tip)? _words;
 
+        public CornerTab()
+            : base(new Canvas { Width = TabSize, Height = TabSize, Background = new SolidColorBrush(Colors.Transparent) })
+            => Element.Children.Add(_shape);
+
+        public (string ClipId, FadeEdge Edge)? Corner { get; private set; }
+
+        /// <summary>The pointer is on this tab. It stays so through a redraw, which raises no new PointerEntered.</summary>
+        public bool Hovered { get; set; }
+
+        public void SetCorner(string clipId, FadeEdge edge)
+        {
+            if (Corner == (clipId, edge)) return;
+            Corner = (clipId, edge);
+            Hovered = false;
+            Element.Tag = new TabTag(clipId, edge);
+            AutomationProperties.SetAutomationId(Element, $"TransitionTab.{edge}.{clipId}");
+            if (_edge == edge) return;
+            _edge = edge;
+            _shape.Points = edge == FadeEdge.In
+                ? [new Point(0, 0), new Point(TabSize, 0), new Point(0, TabSize)]
+                : [new Point(0, 0), new Point(TabSize, 0), new Point(TabSize, TabSize)];
+        }
+
+        public void Describe(string name, string tip)
+        {
+            if (_words == (name, tip)) return;
+            _words = (name, tip);
+            AutomationProperties.SetName(Element, name);
+            ToolTipService.SetToolTip(Element, tip);
+        }
+
+        public void Retire()
+        {
+            Show(false);
+            Corner = null;
+            Hovered = false;
+        }
+    }
+
+    private CornerTab MakeCornerTab()
+    {
+        var tab = new CornerTab();
+        tab.Element.PointerPressed += Tab_PointerPressed;
+        tab.Element.PointerEntered += (_, _) => { tab.Hovered = true; SetTransitionTabHover(true); };
+        tab.Element.PointerExited += (_, _) => { tab.Hovered = false; SetTransitionTabHover(false); };
+        Canvas.SetZIndex(tab.Element, TabZIndex);
+        OverlayCanvas.Children.Add(tab.Element);
+        _cornerTabs.Add(tab);
+        return tab;
+    }
+
+    private void DrawCornerTab(CornerTab tab, ClipCorner corner)
+    {
+        var (cx, cy, cw, _) = _geo.ClipRect(corner.Clip, corner.TrackIndex);
+        var head = corner.Edge == FadeEdge.In;
         var what = corner.CreatesCut ? TransitionBlocks.DisplayName(TransitionBlocks.DefaultTypeFor(corner.Clip.MediaType)) : head ? "fade in" : "fade out";
-        var name = corner.Pair is { } pair
-            ? $"Add {what} between {ClipLabel(pair.A)} and {ClipLabel(pair.B)}"
-            : $"Add {what} to {ClipLabel(corner.Clip)}";
-        AutomationProperties.SetName(tab, name);
-        AutomationProperties.SetAutomationId(tab, $"TransitionTab.{corner.Edge}.{corner.Clip.Id}");
-        ToolTipService.SetToolTip(tab, corner.CreatesCut
-            ? $"Drag to add a {what}. Ctrl+D adds one at the playhead."
-            : $"Drag inward to add a {what}. Ctrl+D adds one at the playhead.");
-        tab.PointerPressed += Tab_PointerPressed;
-        tab.PointerEntered += (_, _) => SetResizeCursor(true);
-        tab.PointerExited += (_, _) => { if (_dragKind == DragKind.None) SetResizeCursor(false); };
-        Canvas.SetLeft(tab, LocalX(x));
-        Canvas.SetTop(tab, cy);
-        Canvas.SetZIndex(tab, TabZIndex);
-        OverlayCanvas.Children.Add(tab);
-        _tabVisuals.Add(tab);
+        tab.SetCorner(corner.Clip.Id, corner.Edge);
+        tab.Describe(
+            corner.Pair is { } pair
+                ? $"Add {what} between {ClipLabel(pair.A)} and {ClipLabel(pair.B)}"
+                : $"Add {what} to {ClipLabel(corner.Clip)}",
+            corner.CreatesCut
+                ? $"Drag to add a {what}. Ctrl+D adds one at the playhead."
+                : $"Drag inward to add a {what}. Ctrl+D adds one at the playhead.");
+        tab.Place(LocalX(head ? cx : cx + cw - TabSize), cy);
+        tab.Show(true);
     }
 
     private void UpdateTransitionHover(Point lanePoint)
@@ -501,10 +610,14 @@ public sealed partial class TimelineControl
     {
         if (block.IsCut) return false;
         var clipX = block.Clip.StartFrame * _pixelsPerFrame;
-        var clipRight = block.Clip.EndFrame * _pixelsPerFrame;
-        return block.Kind == TransitionBlockKind.FadeIn
-            ? contentX <= clipX + EdgeHitPx
-            : contentX >= clipRight - EdgeHitPx;
+        var clipW = block.Clip.DurationFrames * _pixelsPerFrame;
+        var expected = block.Kind == TransitionBlockKind.FadeIn ? ClipTrimEdge.Left : ClipTrimEdge.Right;
+        return TimelineGeometry.HitTestClipTrimEdge(
+            contentX,
+            clipX,
+            clipW,
+            EdgeHitPx,
+            trimToolActive: EditorEditContext.Current.ToolMode == EditorToolMode.Trim) == expected;
     }
 
     private TransitionBlock? BlockAt(Point lanePoint)
@@ -536,8 +649,8 @@ public sealed partial class TimelineControl
             var at = e.GetCurrentPoint(anchor).Position;
             var expand = ResolveTransitionExpandLinks(tag.Ref);
             SelectTransition(tag.Ref, expandLinks: expand);
-            // Selecting redraws the blocks, so the pressed element may have left the tree; a flyout
-            // shown at a detached element never opens. Its replacement sits in the same place.
+            // Selecting redraws the blocks, and the pressed element may now draw another one; a flyout
+            // shown at a detached element never opens.
             ShowTransitionMenu(BlockElement(tag.Ref, tag.TrackIndex) ?? anchor, at, block);
             return;
         }
@@ -634,7 +747,7 @@ public sealed partial class TimelineControl
         if (drag.Ref is { } current) _selectedTransition = current;
         foreach (var track in drag.ClipIds.Select(TrackIndexOf).Where(t => t >= 0).Distinct())
             DrawTransitionBlocks(track);
-        ReplaceClipLabels(drag.ClipIds);
+        ReplaceClipNames(drag.ClipIds);
     }
 
     /// <summary>
@@ -647,9 +760,9 @@ public sealed partial class TimelineControl
         var timeline = _session.ActiveTimeline;
         _transitionIndex = new TransitionIndex(timeline);
         _transitionBlocks = TransitionBlocks.ForTimeline(_transitionIndex);
-        foreach (var track in _blockElements.Keys.Concat(_transitionBlocks.Select(b => b.TrackIndex)).Distinct().ToList())
+        for (var track = 0; track < _lanes.Count; track++)
             DrawTransitionBlocks(track);
-        ReplaceClipLabels(_clipLabels.Keys.ToList());
+        ReplaceClipNames(_clipVisuals.Keys.ToList());
     }
 
     private void CommitTransitionDrag()
@@ -711,9 +824,8 @@ public sealed partial class TimelineControl
 
     private void ClearTabsForDrag()
     {
-        foreach (var element in _tabVisuals)
-            OverlayCanvas.Children.Remove(element);
-        _tabVisuals.Clear();
+        HideTransitionTabs();
+        ClearClipTrimHover();
     }
 
     /// <summary>Playhead, every clip edge and every marker; a transition may end on any of them.</summary>
@@ -781,14 +893,10 @@ public sealed partial class TimelineControl
 
     private void SetResizeCursor(bool on)
     {
-        if (EditorEditContext.Current.ToolMode == EditorToolMode.Blade)
-        {
-            _resizeCursor = false;
-            return;
-        }
-        if (_resizeCursor == on) return;
-        _resizeCursor = on;
-        ProtectedCursor = InputSystemCursor.Create(on ? InputSystemCursorShape.SizeWestEast : InputSystemCursorShape.Arrow);
+        var effective = on && EditorEditContext.Current.ToolMode != EditorToolMode.Blade;
+        if (_resizeCursor == effective) return;
+        _resizeCursor = effective;
+        SyncTimelineCursor();
     }
 
     private void HookTransitionKeys(bool on)
@@ -963,8 +1071,8 @@ public sealed partial class TimelineControl
     }
 
     private FrameworkElement? BlockElement(TransitionBlockRef blockRef, int trackIndex)
-        => _blockElements.TryGetValue(trackIndex, out var elements)
-            ? elements.OfType<FrameworkElement>().FirstOrDefault(element => element.Tag is BlockTag t && t.Ref == blockRef)
+        => (uint)trackIndex < (uint)_lanes.Count
+            ? _lanes[trackIndex].Blocks.Find(visual => visual.Block?.Ref == blockRef)?.Root.Element
             : null;
 
     private void ShowTransitionMenu(FrameworkElement anchor, Point at, TransitionBlock block)
@@ -1018,7 +1126,6 @@ public sealed partial class TimelineControl
     }
 
     private sealed record BlockHit(TransitionBlock Block, double X, double Y, double W, double H);
-    private sealed record ClipLabelSlot(Border Label, double Vx, double Vw, double Cx, double Cw);
     private sealed record BlockTag(TransitionBlockRef Ref, int TrackIndex);
     private sealed record TabTag(string ClipId, FadeEdge Edge);
 }
